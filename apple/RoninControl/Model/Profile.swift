@@ -931,8 +931,9 @@ struct StudioProfile: Codable, Equatable, Sendable {
     var olimexWifiMac: String
     var olimexEthMac: String
     var olimexApMac: String
-    /// 사용자가 그린 무대와 FOH 입니다. 없으면 화면이 기본 사각형을 그립니다.
+    /// 사용자가 그린 무대입니다. 없으면 화면이 기본 사각형을 그립니다.
     var stageMark: FloorMark?
+    /// 예전 FOH 칸 저장용입니다. 새 배치에서는 쓰지 않습니다.
     var fohMark: FloorMark?
 
     init(

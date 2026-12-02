@@ -36,7 +36,6 @@ struct StudioControlScreen: View {
     @State private var ptzSearching = false
     @State private var ptzPose: [UUID: PtzPose] = [:]
     @State private var ptzOnline: Set<UUID> = []
-    @State private var floorTool: FloorTool = .look
     @State private var ptzDrive: Task<Void, Never>?
     @State private var ptzSent = Date.distantPast
     /// 공용 속도 단(0느림·1보통·2빠름). 방향마다 두지 않고 한 줄 뱅크입니다.
@@ -282,9 +281,9 @@ struct StudioControlScreen: View {
     }
 
     private var transport: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // 제목 옆: 묶음 녹화/정지. 연결(같은 와이파이)은 왼쪽 설정 안.
-            HStack(spacing: 8) {
+        // 한 줄 헤더: 모두·그룹 녹화 버튼이 헤더 전체 높이를 채웁니다.
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("로닌 컨트롤")
                     .font(.title3.weight(.bold))
                     .foregroundStyle(ink)
@@ -293,115 +292,124 @@ struct StudioControlScreen: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(record)
                 }
-                Button("모두 녹화") { Task { await batchRecord(group: "all", start: true) } }
-                    .buttonStyle(DeskButtonStyle(tone: .record))
-                    .disabled(volunteerLock)
-                Button("모두 정지") { Task { await batchRecord(group: "all", start: false) } }
-                    .buttonStyle(DeskButtonStyle(tone: .stop))
-                ForEach(["A", "B", "C"], id: \.self) { name in
-                    let count = studio.profile.cameraGroups[name]?.count ?? 0
-                    let recCount = (studio.profile.cameraGroups[name] ?? []).filter { camRecording.contains($0) }.count
-                    Button("\(name) \(count)") { Task { await batchRecord(group: name, start: true) } }
-                        .buttonStyle(DeskButtonStyle(selected: count > 0, tone: .record))
-                        .disabled(volunteerLock)
-                        .accessibilityLabel("\(name) 묶음 녹화")
-                    Button("정지") { Task { await batchRecord(group: name, start: false) } }
-                        .buttonStyle(DeskButtonStyle(tone: .stop))
-                        .accessibilityLabel("\(name) 묶음 정지")
-                    if recCount > 0 {
-                        Text("●\(recCount)")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(record)
-                    }
-                }
-                if !camRecordFailed.isEmpty {
-                    Text("실패 \(camRecordFailed.count)")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
-                }
-                Spacer(minLength: 8)
-                Toggle("잠금", isOn: $volunteerLock)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .accessibilityLabel("자원봉사자 잠금")
-                Text(volunteerLock ? "잠금" : "잠금")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
             }
-            HStack(spacing: 8) {
-                Spacer()
+            Button("모두 녹화") { Task { await batchRecord(group: "all", start: true) } }
+                .buttonStyle(DeskButtonStyle(tone: .record, fillHeader: true))
+                .frame(maxHeight: .infinity)
+                .disabled(volunteerLock)
+            Button("모두 정지") { Task { await batchRecord(group: "all", start: false) } }
+                .buttonStyle(DeskButtonStyle(tone: .stop, fillHeader: true))
+                .frame(maxHeight: .infinity)
+            ForEach(["A", "B", "C"], id: \.self) { name in
+                let count = studio.profile.cameraGroups[name]?.count ?? 0
+                let recCount = (studio.profile.cameraGroups[name] ?? []).filter { camRecording.contains($0) }.count
+                Button("\(name) \(count)") { Task { await batchRecord(group: name, start: true) } }
+                    .buttonStyle(DeskButtonStyle(selected: count > 0, tone: .record, fillHeader: true))
+                    .frame(maxHeight: .infinity)
+                    .disabled(volunteerLock)
+                    .accessibilityLabel("\(name) 묶음 녹화")
+                Button("정지") { Task { await batchRecord(group: name, start: false) } }
+                    .buttonStyle(DeskButtonStyle(tone: .stop, fillHeader: true))
+                    .frame(maxHeight: .infinity)
+                    .accessibilityLabel("\(name) 묶음 정지")
+                if recCount > 0 {
+                    Text("●\(recCount)")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(record)
+                }
+            }
+            if !camRecordFailed.isEmpty {
+                Text("실패 \(camRecordFailed.count)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack(spacing: 6) {
+                    Toggle("잠금", isOn: $volunteerLock)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .accessibilityLabel("자원봉사자 잠금")
+                    Text("잠금")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
+                }
                 if !volunteerLock {
-                    Menu {
-                        Text("지금 · \(studio.venues.currentName)")
-                        Button("지금 장소 다시 저장") { studio.saveCurrentVenue() }
-                        Button("새 이름으로 저장…") {
-                            venueNameDraft = studio.venues.currentName == "이름 없는 장소" ? "" : studio.venues.currentName
-                            askVenueSave = true
-                        }
-                        Button("iCloud에서 맞추기") { studio.syncVenuesFromCloud(forceNote: true) }
-                        if !studio.cloudSyncNote.isEmpty {
-                            Text(studio.cloudSyncNote)
-                        }
-                        if !studio.venues.places.isEmpty {
-                            Divider()
-                            ForEach(studio.venues.places) { place in
-                                Button {
-                                    studio.loadVenue(place.id)
-                                } label: {
-                                    HStack {
-                                        Text(place.name)
-                                        if studio.venues.currentId == place.id {
-                                            Text("✓")
+                    HStack(spacing: 6) {
+                        Menu {
+                            Text("지금 · \(studio.venues.currentName)")
+                            Button("지금 장소 다시 저장") { studio.saveCurrentVenue() }
+                            Button("새 이름으로 저장…") {
+                                venueNameDraft = studio.venues.currentName == "이름 없는 장소" ? "" : studio.venues.currentName
+                                askVenueSave = true
+                            }
+                            Button("iCloud에서 맞추기") { studio.syncVenuesFromCloud(forceNote: true) }
+                            if !studio.cloudSyncNote.isEmpty {
+                                Text(studio.cloudSyncNote)
+                            }
+                            if !studio.venues.places.isEmpty {
+                                Divider()
+                                ForEach(studio.venues.places) { place in
+                                    Button {
+                                        studio.loadVenue(place.id)
+                                    } label: {
+                                        HStack {
+                                            Text(place.name)
+                                            if studio.venues.currentId == place.id {
+                                                Text("✓")
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            Divider()
-                            ForEach(studio.venues.places) { place in
-                                Button("이름 바꾸기 · \(place.name)") {
-                                    askVenueRename = place.id
-                                    venueRenameDraft = place.name
+                                Divider()
+                                ForEach(studio.venues.places) { place in
+                                    Button("이름 바꾸기 · \(place.name)") {
+                                        askVenueRename = place.id
+                                        venueRenameDraft = place.name
+                                    }
+                                    Button("삭제 · \(place.name)", role: .destructive) {
+                                        studio.deleteVenue(place.id)
+                                    }
                                 }
-                                Button("삭제 · \(place.name)", role: .destructive) {
-                                    studio.deleteVenue(place.id)
-                                }
                             }
+                        } label: {
+                            Text("장소 · \(studio.venues.currentName)")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
                         }
-                    } label: {
-                        Text("장소 · \(studio.venues.currentName)")
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
+                        Menu {
+                            Button("올리멕스 · 고프로·액션5") {
+                                studio.registerOlimex()
+                                sideTab = .fixedCam
+                                pick = .olimex
+                            }
+                            Button("보드 (C3·S3)") { askC3Job = true }
+                            Button("PTZ 카메라") {
+                                sideTab = .ptz
+                                showPtz = true
+                            }
+                        } label: {
+                            Text("기판 등록")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
+                        }
+                        Button("처음 연결") { showJoin = true }
+                            .buttonStyle(DeskButtonStyle())
                     }
-                    Menu {
-                        Button("올리멕스 · 고프로·액션5") {
-                            studio.registerOlimex()
-                            sideTab = .fixedCam
-                            pick = .olimex
-                        }
-                        Button("보드 (C3·S3)") { askC3Job = true }
-                        Button("PTZ 카메라") {
-                            sideTab = .ptz
-                            showPtz = true
-                        }
-                    } label: {
-                        Text("기판 등록")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
-                    }
-                    Button("처음 연결") { showJoin = true }
-                        .buttonStyle(DeskButtonStyle())
+                    .font(.caption)
                 }
             }
-            .font(.caption)
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(minHeight: 92)
         .background(panel)
         .overlay(alignment: .bottom) { Rectangle().fill(line).frame(height: 1) }
         .alert("장소 이름", isPresented: $askVenueSave) {
@@ -430,34 +438,43 @@ struct StudioControlScreen: View {
         return "온라인"
     }
 
-    /// 왼쪽: 탭 + 장치 선택·온라인 점(다이어트). IP·MAC·로그는 「세부」로.
+    /// 왼쪽: 위 여백에 큰 서류철 탭 + 장치 선택. IP·MAC·로그는 「세부」로.
     private var tabRail: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
+            // 서류철 탭을 패널 바로 위 여백에 크게 올립니다.
             StudioTabBar(tab: $sideTab)
-            if !volunteerLock {
-                tabRegisterRow
-            }
-            Toggle(showTabDetails ? "세부 숨기기" : "세부(IP·MAC)", isOn: $showTabDetails)
-                .toggleStyle(.button)
-                .font(.caption2.weight(.semibold))
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    switch sideTab {
-                    case .ptz:
-                        ptzTabDevices
-                    case .fixedCam:
-                        fixedCamTabDevices
-                    case .ronin:
-                        roninTabDevices
-                    case .light:
-                        lightTabDevices
-                    }
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
+            VStack(alignment: .leading, spacing: 10) {
+                if !volunteerLock {
+                    tabRegisterRow
                 }
-                .padding(.bottom, 8)
+                Toggle(showTabDetails ? "세부 숨기기" : "세부(IP·MAC)", isOn: $showTabDetails)
+                    .toggleStyle(.button)
+                    .font(.caption2.weight(.semibold))
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        switch sideTab {
+                        case .ptz:
+                            ptzTabDevices
+                        case .fixedCam:
+                            fixedCamTabDevices
+                        case .ronin:
+                            roninTabDevices
+                        case .light:
+                            lightTabDevices
+                        }
+                    }
+                    .padding(.bottom, 8)
+                }
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(panel)
         }
-        .padding(10)
-        .background(panel)
+        .background(Color(red: 0.07, green: 0.08, blue: 0.09))
         .overlay(alignment: .trailing) { Rectangle().fill(line).frame(width: 1) }
     }
 
@@ -1311,10 +1328,8 @@ struct StudioControlScreen: View {
             lens: LensLook(name: fov),
             liveYaw: yaw,
             livePitch: pitch,
-            tool: floorTool,
             camerasOnline: link.state == .online,
             liveC3: c3Link.state == .online ? c3Link.boardId : nil,
-            onTool: { floorTool = $0 },
             onMoveCamera: { id, x, y in cameraMeters[id] = CGPoint(x: x, y: y) },
             onMoveGimbal: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
             ptz: studio.profile.ptzCameras,
@@ -2412,20 +2427,6 @@ private enum DeskPick: Hashable {
     case ptz(UUID)
 }
 
-private enum FloorTool: String, CaseIterable, Identifiable {
-    case look
-    case stage
-    case foh
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .look: return "보기"
-        case .stage: return "무대 배치"
-        case .foh: return "FOH 배치"
-        }
-    }
-}
-
 /// 방향은 누르는 동안만, 끝은 그 방향의 한계, 가운데는 제자리입니다.
 private struct AimPad: View {
     var nudge: (Double, Double) -> Void
@@ -2492,7 +2493,7 @@ private struct LensLook {
     }
 }
 
-/// 가로 14m, 깊이 18m 무대를 미터로만 그립니다. 0°는 객석(+Y)입니다.
+/// 가로 14m, 깊이 18m. 화면 위=무대, FOH 없음. 카메라는 무대 위에만. 0°는 객석(+Y, 화면 아래).
 private struct FloorPlan: View {
     @EnvironmentObject private var studio: Studio
     var gimbal: C3BoardRecord?
@@ -2502,10 +2503,8 @@ private struct FloorPlan: View {
     var lens: LensLook
     var liveYaw: Double
     var livePitch: Double
-    var tool: FloorTool
     var camerasOnline: Bool
     var liveC3: UUID?
-    var onTool: (FloorTool) -> Void
     var onMoveCamera: (String, Double, Double) -> Void
     var onMoveGimbal: (UUID, Double, Double) -> Void
     var ptz: [PtzRecord]
@@ -2520,17 +2519,10 @@ private struct FloorPlan: View {
     var onMoveLight: ((String, Double, Double) -> Void)?
     @State private var drag: String?
     @State private var dragAim = false
-    @State private var draft: FloorMark?
-    @State private var dragStart: FloorMark?
-    @State private var sizeWidth = ""
-    @State private var sizeDepth = ""
 
+    /// 고정 무대 칸(크기 설정 UI 없음). 위쪽(작은 y).
     private var stageMark: FloorMark {
-        studio.profile.stageMark ?? FloorMark(x: -StageRoom.width * 0.35, y: 0.2, w: StageRoom.width * 0.7, d: 2)
-    }
-
-    private var fohMark: FloorMark {
-        studio.profile.fohMark ?? FloorMark(x: -2.4, y: 11.5, w: 4.8, d: 3.2)
+        studio.profile.stageMark ?? FloorMark(x: -StageRoom.width * 0.4, y: 1.4, w: StageRoom.width * 0.8, d: 3.2)
     }
 
     var body: some View {
@@ -2540,11 +2532,8 @@ private struct FloorPlan: View {
                 let room = rect(x0: -StageRoom.width / 2, y0: 0, x1: StageRoom.width / 2, y1: StageRoom.length, size: size)
                 context.fill(Path(room), with: .color(Color(red: 0.14, green: 0.15, blue: 0.17)))
                 context.stroke(Path(room), with: .color(.white.opacity(0.35)), lineWidth: 1.5)
-                let stageDraw = tool == .stage ? sized(stageMark) : stageMark
-                let fohDraw = tool == .foh ? sized(fohMark) : fohMark
-                paintZone(context: context, size: size, mark: stageDraw, title: "무대", fill: Color(red: 0.45, green: 0.62, blue: 0.78).opacity(0.28), stroke: Color(red: 0.62, green: 0.78, blue: 0.9))
-                paintZone(context: context, size: size, mark: fohDraw, title: "FOH", fill: Color(red: 0.54, green: 0.42, blue: 0.20).opacity(0.28), stroke: Color(red: 0.93, green: 0.78, blue: 0.42))
-                context.draw(Text("객석").font(.caption2).foregroundColor(.white.opacity(0.7)), at: CGPoint(x: size.width / 2, y: 14), anchor: .center)
+                paintZone(context: context, size: size, mark: stageMark, title: "무대", fill: Color(red: 0.45, green: 0.62, blue: 0.78).opacity(0.28), stroke: Color(red: 0.62, green: 0.78, blue: 0.9))
+                context.draw(Text("객석").font(.caption2).foregroundColor(.white.opacity(0.7)), at: CGPoint(x: size.width / 2, y: size.height - 12), anchor: .center)
                 if let gimbal {
                     let spot = studio.stageSpot(for: gimbal.id)
                     let chosen = selected == gimbal.id.uuidString
@@ -2629,18 +2618,6 @@ private struct FloorPlan: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if tool != .look {
-                            if dragStart == nil {
-                                dragStart = sized(tool == .stage ? stageMark : fohMark)
-                            }
-                            let a = unplan(value.startLocation, size: geo.size)
-                            let b = unplan(value.location, size: geo.size)
-                            var next = dragStart ?? sized(tool == .stage ? stageMark : fohMark)
-                            next.x += b.x - a.x
-                            next.y += b.y - a.y
-                            draft = next
-                            return
-                        }
                         if drag == nil {
                             let body = hit(value.startLocation, size: geo.size)
                             if let body, body != selected || !canAim(body) {
@@ -2675,70 +2652,34 @@ private struct FloorPlan: View {
                         }
                     }
                     .onEnded { _ in
-                        dragStart = nil
                         drag = nil
                         dragAim = false
                     }
             )
-            .onAppear { fillSizes(tool) }
-            .onChange(of: tool) { new in
-                draft = nil
-                fillSizes(new)
-            }
-            .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        ForEach(FloorTool.allCases) { item in
-                            Button(item.title) { onTool(item) }
-                                .buttonStyle(DeskButtonStyle(selected: tool == item))
-                        }
-                    }
-                    if tool != .look {
-                        HStack(spacing: 6) {
-                            TextField("가로 m", text: $sizeWidth)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 72)
-                            TextField("세로 m", text: $sizeDepth)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 72)
-                            Button("이 자리에 고정") { lockZone() }
-                                .buttonStyle(DeskButtonStyle(selected: true))
-                        }
-                        Text("가로·세로를 적고, 사각형을 끌어 자리를 정한 뒤 고정합니다.")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.8))
-                    }
-                }
-                .padding(8)
-            }
+            .onAppear { ensureTopStageLayout() }
         }
     }
 
-    private func fillSizes(_ tool: FloorTool) {
-        let mark = tool == .foh ? fohMark : stageMark
-        guard tool != .look else { return }
-        sizeWidth = String(format: "%.1f", mark.w)
-        sizeDepth = String(format: "%.1f", mark.d)
-    }
-
-    private func meters(_ text: String, fallback: Double) -> Double {
-        let value = Double(text.replacingOccurrences(of: ",", with: ".")) ?? fallback
-        return max(0.4, value)
-    }
-
-    private func sized(_ base: FloorMark) -> FloorMark {
-        var mark = draft ?? base
-        mark.w = meters(sizeWidth, fallback: base.w)
-        mark.d = meters(sizeDepth, fallback: base.d)
-        return mark
-    }
-
-    private func lockZone() {
-        let base = tool == .stage ? stageMark : fohMark
-        let mark = sized(base)
-        if tool == .stage { studio.profile.stageMark = mark }
-        if tool == .foh { studio.profile.fohMark = mark }
-        draft = nil
+    /// 옛 FOH·아래쪽 무대를 버리고 위=무대 고정 칸만 둡니다. 객석쪽(큰 y)에 있던 카메라는 무대 위로 올립니다.
+    private func ensureTopStageLayout() {
+        let top = FloorMark(x: -StageRoom.width * 0.4, y: 1.4, w: StageRoom.width * 0.8, d: 3.2)
+        let markNeeds = studio.profile.fohMark != nil
+            || studio.profile.stageMark == nil
+            || abs((studio.profile.stageMark?.y ?? 0) - top.y) > 0.05
+            || abs((studio.profile.stageMark?.d ?? 0) - top.d) > 0.05
+        if markNeeds {
+            studio.profile.stageMark = top
+            studio.profile.fohMark = nil
+        }
+        var spots = studio.profile.stageSpots
+        var moved = false
+        for i in spots.indices where spots[i].y > 4.5 {
+            let placed = StageRoom.place(index: i, count: max(spots.count, 1))
+            spots[i].x = placed.x
+            spots[i].y = placed.y
+            moved = true
+        }
+        if moved { studio.profile.stageSpots = spots }
     }
 
     private func paintZone(context: GraphicsContext, size: CGSize, mark: FloorMark, title: String, fill: Color, stroke: Color) {
@@ -2746,9 +2687,6 @@ private struct FloorPlan: View {
         context.fill(Path(box), with: .color(fill))
         context.stroke(Path(box), with: .color(stroke), lineWidth: 2)
         context.draw(Text(title).font(.caption.weight(.bold)).foregroundColor(.white), at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
-        if title == "FOH" {
-            context.draw(Text("객석 앞").font(.caption2).foregroundColor(.white.opacity(0.8)), at: CGPoint(x: box.midX, y: box.midY + 14), anchor: .center)
-        }
     }
 
     private let pad: CGFloat = 28
@@ -2851,9 +2789,10 @@ private struct FloorPlan: View {
         return min(tMax, hypot(StageRoom.width, StageRoom.length))
     }
 
+    /// 위=무대(작은 y), 아래=객석(큰 y).
     private func plan(x: Double, y: Double, size: CGSize) -> CGPoint {
         let nx = (x + StageRoom.width / 2) / StageRoom.width
-        let ny = 1 - (y / StageRoom.length)
+        let ny = y / StageRoom.length
         return CGPoint(
             x: pad + (size.width - pad * 2) * nx,
             y: pad + (size.height - pad * 2) * ny
@@ -2863,7 +2802,7 @@ private struct FloorPlan: View {
     private func unplan(_ point: CGPoint, size: CGSize) -> (x: Double, y: Double) {
         let nx = (point.x - pad) / max(1, size.width - pad * 2)
         let ny = (point.y - pad) / max(1, size.height - pad * 2)
-        return (Double(nx) * StageRoom.width - StageRoom.width / 2, (1 - Double(ny)) * StageRoom.length)
+        return (Double(nx) * StageRoom.width - StageRoom.width / 2, Double(ny) * StageRoom.length)
     }
 
     private func pixels(_ meters: Double, size: CGSize) -> CGFloat {
@@ -2902,10 +2841,11 @@ private struct FloorPlan: View {
         return (spot.x + spread, spot.y)
     }
 
+    /// 무대 칸 위쪽(작은 y)에만 기본 배치합니다.
     private func defaultMeters(_ index: Int, count: Int) -> (x: Double, y: Double) {
         let span = min(StageRoom.width * 0.62, Double(max(count - 1, 1)) * 1.6)
         let t = count <= 1 ? 0.5 : Double(index) / Double(max(count - 1, 1))
-        return (-span / 2 + span * t, 4)
+        return (-span / 2 + span * t, 0.55)
     }
 
     private func symbolName(_ camera: BoardCamera) -> String {

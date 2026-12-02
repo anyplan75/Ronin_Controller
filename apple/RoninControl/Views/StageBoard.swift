@@ -22,7 +22,8 @@ enum StageRoom {
         let span = min(width * 0.62, Double(max(count - 1, 1)) * 1.6)
         let t = count <= 1 ? 0.5 : Double(index) / Double(max(count - 1, 1))
         let x = -span / 2 + span * t
-        return (x, 1.6, 1.6)
+        // 무대 위쪽(작은 y).
+        return (x, 0.55, 1.6)
     }
 }
 

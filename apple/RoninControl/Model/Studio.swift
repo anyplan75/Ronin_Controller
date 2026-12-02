@@ -869,7 +869,7 @@ final class Studio: ObservableObject {
         }
     }
 
-    /// 무대 배치 제자리 — 장치 자리·무대/FOH 칸을 기본값으로 되돌립니다. 짐벌 홈(패드 중앙)과 다릅니다.
+    /// 무대 배치 제자리 — 장치 자리·무대 칸을 기본값으로 되돌립니다. 짐벌 홈(패드 중앙)과 다릅니다.
     func resetStagePlacement() {
         let deviceIds = profile.devices.map(\.id)
             + profile.c3Boards.map(\.id)
@@ -893,8 +893,8 @@ final class Studio: ObservableObject {
             )
         }
         profile.stageSpots = spots
-        profile.stageMark = FloorMark(x: -StageRoom.width * 0.35, y: 0.2, w: StageRoom.width * 0.7, d: 2)
-        profile.fohMark = FloorMark(x: -2.4, y: 11.5, w: 4.8, d: 3.2)
+        profile.stageMark = FloorMark(x: -StageRoom.width * 0.4, y: 1.4, w: StageRoom.width * 0.8, d: 3.2)
+        profile.fohMark = nil
         note("무대 배치를 제자리(기본 자리)로 되돌렸습니다. 짐벌 홈은 그대로입니다.")
     }
 

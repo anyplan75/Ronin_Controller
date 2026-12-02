@@ -153,18 +153,87 @@ struct DeviceThumbCard: View {
     }
 }
 
-/// 왼쪽 큰 탭. 고른 탭 아래 기기·조종판이 이어집니다.
+/// 서류철 탭 한 장. 왼쪽 위에 짧은 귀(이어)가 있는 폴더 모양입니다.
+private struct FolderTabShape: Shape {
+    var selected: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let lift: CGFloat = selected ? 0 : 10
+        let top = rect.minY + lift
+        let earH: CGFloat = selected ? 14 : 11
+        let earW = min(rect.width * 0.42, selected ? 36 : 30)
+        let r: CGFloat = 7
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: top + earH + r))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX + r, y: top + earH),
+            control: CGPoint(x: rect.minX, y: top + earH)
+        )
+        p.addLine(to: CGPoint(x: rect.minX + earW - 4, y: top + earH))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX + earW + 2, y: top + 4),
+            control: CGPoint(x: rect.minX + earW, y: top + earH)
+        )
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX + earW + 10, y: top),
+            control: CGPoint(x: rect.minX + earW + 4, y: top)
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: top))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: top + r),
+            control: CGPoint(x: rect.maxX, y: top)
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// 왼쪽 서류철 탭. 패널 바로 위 여백에 크게 두고, 고른 탭이 본문과 이어집니다.
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
 
+    private let selectedFill = Color(red: 0.22, green: 0.24, blue: 0.29)
+    private let idleFill = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let selectedStroke = Color(red: 0.82, green: 0.86, blue: 0.94)
+    private let idleStroke = Color.white.opacity(0.22)
+
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .bottom, spacing: 3) {
             ForEach(StudioSideTab.allCases) { item in
-                Button(item.title) { tab = item }
-                    .font(.subheadline.weight(.bold))
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .buttonStyle(DeskButtonStyle(selected: tab == item, expand: true))
+                let on = tab == item
+                Button {
+                    tab = item
+                } label: {
+                    Text(item.title)
+                        .font(.system(size: on ? 18 : 15, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(on ? 1.0 : 0.68))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 2)
+                        .padding(.top, on ? 22 : 16)
+                        .padding(.bottom, on ? 14 : 10)
+                        .background(
+                            FolderTabShape(selected: on)
+                                .fill(on ? selectedFill : idleFill)
+                                .shadow(color: on ? Color.black.opacity(0.35) : .clear, radius: 3, y: 1)
+                        )
+                        .overlay(
+                            FolderTabShape(selected: on)
+                                .stroke(on ? selectedStroke : idleStroke, lineWidth: on ? 2.2 : 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .zIndex(on ? 3 : Double(StudioSideTab.allCases.firstIndex(of: item) ?? 0))
+                .accessibilityLabel("\(item.title) 탭")
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .frame(height: 72)
+        .padding(.horizontal, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("장치 서류철 탭")
     }
 }
