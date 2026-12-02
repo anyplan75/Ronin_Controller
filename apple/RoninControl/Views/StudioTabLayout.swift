@@ -153,6 +153,14 @@ struct DeviceThumbCard: View {
     }
 }
 
+/// 서류철 판·탭이 같은 색으로 이어지게 합니다.
+enum StudioFolderChrome {
+    static let board = Color(red: 0.16, green: 0.18, blue: 0.22)
+    static let idleTab = Color(red: 0.10, green: 0.11, blue: 0.13)
+    static let stroke = Color(red: 0.78, green: 0.82, blue: 0.90)
+    static let idleStroke = Color.white.opacity(0.22)
+}
+
 /// 서류철 탭 한 장. 왼쪽 위에 짧은 귀(이어)가 있는 폴더 모양입니다.
 private struct FolderTabShape: Shape {
     var selected: Bool
@@ -190,14 +198,9 @@ private struct FolderTabShape: Shape {
     }
 }
 
-/// 왼쪽 서류철 탭. 패널 바로 위 여백에 크게 두고, 고른 탭이 본문과 이어집니다.
+/// 서류철 탭. 고른 탭이 아래 폴더 판(왼·중·오)과 같은 색으로 이어집니다.
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
-
-    private let selectedFill = Color(red: 0.22, green: 0.24, blue: 0.29)
-    private let idleFill = Color(red: 0.10, green: 0.11, blue: 0.13)
-    private let selectedStroke = Color(red: 0.82, green: 0.86, blue: 0.94)
-    private let idleStroke = Color.white.opacity(0.22)
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 3) {
@@ -213,16 +216,15 @@ struct StudioTabBar: View {
                         .minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 2)
-                        .padding(.top, on ? 22 : 16)
-                        .padding(.bottom, on ? 14 : 10)
+                        .padding(.top, on ? 18 : 12)
+                        .padding(.bottom, on ? 12 : 8)
                         .background(
                             FolderTabShape(selected: on)
-                                .fill(on ? selectedFill : idleFill)
-                                .shadow(color: on ? Color.black.opacity(0.35) : .clear, radius: 3, y: 1)
+                                .fill(on ? StudioFolderChrome.board : StudioFolderChrome.idleTab)
                         )
                         .overlay(
                             FolderTabShape(selected: on)
-                                .stroke(on ? selectedStroke : idleStroke, lineWidth: on ? 2.2 : 1)
+                                .stroke(on ? StudioFolderChrome.stroke : StudioFolderChrome.idleStroke, lineWidth: on ? 2 : 1)
                         )
                 }
                 .buttonStyle(.plain)
@@ -231,8 +233,7 @@ struct StudioTabBar: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .frame(height: 72)
-        .padding(.horizontal, 2)
+        .frame(height: 58)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("장치 서류철 탭")
     }

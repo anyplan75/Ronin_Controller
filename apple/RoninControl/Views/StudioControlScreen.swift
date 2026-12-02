@@ -119,17 +119,41 @@ struct StudioControlScreen: View {
         VStack(spacing: 0) {
             transport
             GeometryReader { geo in
-                // iPad·아이폰 모두 가로(landscape)만. 세로/좁은 폭 분기는 쓰지 않습니다.
-                HStack(spacing: 0) {
-                    tabRail.frame(width: min(300, max(220, geo.size.width * 0.24)))
-                    VStack(spacing: 0) {
-                        floor
-                            .frame(maxHeight: .infinity)
-                            .clipped()
-                        bottomStage
-                            .frame(height: bottomStageHeight(geo.size.height))
+                // 서류철: 위 탭 + 아래 왼·중·오가 한 폴더 판.
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        StudioTabBar(tab: $sideTab)
+                            .frame(width: min(420, max(280, geo.size.width * 0.42)))
+                        Spacer(minLength: 0)
                     }
-                    inspector.frame(width: min(340, max(240, geo.size.width * 0.26)))
+                    .padding(.horizontal, 10)
+                    .zIndex(2)
+                    HStack(spacing: 0) {
+                        tabRail
+                            .frame(width: min(300, max(220, geo.size.width * 0.24)))
+                        Rectangle().fill(line).frame(width: 1)
+                        VStack(spacing: 0) {
+                            floor
+                                .frame(maxHeight: .infinity)
+                                .clipped()
+                            bottomStage
+                                .frame(height: bottomStageHeight(geo.size.height))
+                        }
+                        Rectangle().fill(line).frame(width: 1)
+                        inspector
+                            .frame(width: min(340, max(240, geo.size.width * 0.26)))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(StudioFolderChrome.board)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(StudioFolderChrome.stroke.opacity(0.85), lineWidth: 1.5)
+                    )
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+                    // 고른 탭이 판에 붙도록 살짝 겹칩니다.
+                    .padding(.top, -2)
                 }
             }
         }
@@ -430,44 +454,35 @@ struct StudioControlScreen: View {
         return "온라인"
     }
 
-    /// 왼쪽: 위 여백에 큰 서류철 탭 + 장치 선택. IP·MAC·로그는 「세부」로.
+    /// 왼쪽: 폴더 판 안 장치 선택. 탭·판 테두리는 바깥 서류철이 담당.
     private var tabRail: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // 서류철 탭을 패널 바로 위 여백에 크게 올립니다.
-            StudioTabBar(tab: $sideTab)
-                .padding(.horizontal, 6)
-                .padding(.top, 4)
-            VStack(alignment: .leading, spacing: 10) {
-                if !volunteerLock {
-                    tabRegisterRow
-                }
-                Toggle(showTabDetails ? "세부 숨기기" : "세부(IP·MAC)", isOn: $showTabDetails)
-                    .toggleStyle(.button)
-                    .font(.caption2.weight(.semibold))
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        switch sideTab {
-                        case .ptz:
-                            ptzTabDevices
-                        case .fixedCam:
-                            fixedCamTabDevices
-                        case .ronin:
-                            roninTabDevices
-                        case .light:
-                            lightTabDevices
-                        }
-                    }
-                    .padding(.bottom, 8)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            if !volunteerLock {
+                tabRegisterRow
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 10)
-            .padding(.bottom, 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(panel)
+            Toggle(showTabDetails ? "세부 숨기기" : "세부(IP·MAC)", isOn: $showTabDetails)
+                .toggleStyle(.button)
+                .font(.caption2.weight(.semibold))
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    switch sideTab {
+                    case .ptz:
+                        ptzTabDevices
+                    case .fixedCam:
+                        fixedCamTabDevices
+                    case .ronin:
+                        roninTabDevices
+                    case .light:
+                        lightTabDevices
+                    }
+                }
+                .padding(.bottom, 8)
+            }
         }
-        .background(Color(red: 0.07, green: 0.08, blue: 0.09))
-        .overlay(alignment: .trailing) { Rectangle().fill(line).frame(width: 1) }
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var tabRegisterRow: some View {
@@ -1462,8 +1477,7 @@ struct StudioControlScreen: View {
                 }
             }
         }
-        .background(panel)
-        .overlay(alignment: .leading) { Rectangle().fill(line).frame(width: 1) }
+        // 배경·테두리는 바깥 서류철 한 판이 담당합니다.
         .alert("장면 이름", isPresented: Binding(
             get: { askSceneRenameNumber != nil },
             set: { if !$0 { askSceneRenameNumber = nil } }
