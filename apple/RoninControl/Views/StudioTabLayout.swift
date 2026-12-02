@@ -157,84 +157,112 @@ struct DeviceThumbCard: View {
 enum StudioFolderChrome {
     /// 바깥 캔버스보다 밝게 — 왼·중·오가 한 서류철 판으로 보이게.
     static let board = Color(red: 0.20, green: 0.22, blue: 0.27)
-    static let idleTab = Color(red: 0.11, green: 0.12, blue: 0.14)
+    static let idleTab = Color(red: 0.13, green: 0.14, blue: 0.17)
     static let stroke = Color(red: 0.86, green: 0.89, blue: 0.95)
     static let idleStroke = Color.white.opacity(0.28)
 }
 
-/// 서류철 탭 한 장. 왼쪽 위에 짧은 귀(이어)가 있는 폴더 모양입니다.
-private struct FolderTabShape: Shape {
+/// 직사각 탭. 고른 탭은 아래가 열려 판과 붙고, 안 고른 탭만 떠 보이지 않게 판에 붙입니다.
+private struct RectFolderTabShape: Shape {
     var selected: Bool
+    var corner: CGFloat = 8
 
     func path(in rect: CGRect) -> Path {
-        let lift: CGFloat = selected ? 0 : 10
-        let top = rect.minY + lift
-        let earH: CGFloat = selected ? 14 : 11
-        let earW = min(rect.width * 0.42, selected ? 36 : 30)
-        let r: CGFloat = 7
+        // 고른 탭: 위·좌·우만 둥글고 아래는 판에 붙은 직선.
+        // 안 고른 탭: 조금 낮은 직사각(위만 둥글게).
+        let topInset: CGFloat = selected ? 0 : 6
         var p = Path()
+        let r = min(corner, (rect.height - topInset) * 0.35, rect.width * 0.2)
+        let minY = rect.minY + topInset
         p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        p.addLine(to: CGPoint(x: rect.minX, y: top + earH + r))
+        p.addLine(to: CGPoint(x: rect.minX, y: minY + r))
         p.addQuadCurve(
-            to: CGPoint(x: rect.minX + r, y: top + earH),
-            control: CGPoint(x: rect.minX, y: top + earH)
+            to: CGPoint(x: rect.minX + r, y: minY),
+            control: CGPoint(x: rect.minX, y: minY)
         )
-        p.addLine(to: CGPoint(x: rect.minX + earW - 4, y: top + earH))
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: minY))
         p.addQuadCurve(
-            to: CGPoint(x: rect.minX + earW + 2, y: top + 4),
-            control: CGPoint(x: rect.minX + earW, y: top + earH)
-        )
-        p.addQuadCurve(
-            to: CGPoint(x: rect.minX + earW + 10, y: top),
-            control: CGPoint(x: rect.minX + earW + 4, y: top)
-        )
-        p.addLine(to: CGPoint(x: rect.maxX - r, y: top))
-        p.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: top + r),
-            control: CGPoint(x: rect.maxX, y: top)
+            to: CGPoint(x: rect.maxX, y: minY + r),
+            control: CGPoint(x: rect.maxX, y: minY)
         )
         p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        if !selected {
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        }
+        // selected: 아래를 닫지 않아 스트로크가 판과 끊기지 않게 함(채우기는 닫힌 것처럼 동작).
+        if selected {
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        }
         p.closeSubpath()
         return p
     }
 }
 
-/// 서류철 탭. 고른 탭이 아래 폴더 판(왼·중·오)과 같은 색으로 이어집니다.
+/// 고른 직사각 탭의 위·좌·우만 그립니다(아래는 판에 붙음).
+private struct RectFolderTabTopStroke: Shape {
+    var corner: CGFloat = 8
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(corner, rect.height * 0.35, rect.width * 0.2)
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX + r, y: rect.minY),
+            control: CGPoint(x: rect.minX, y: rect.minY)
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY + r),
+            control: CGPoint(x: rect.maxX, y: rect.minY)
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        return p
+    }
+}
+
+/// 직사각 서류철 탭. 떠 있지 않고 아래 판에 붙습니다.
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 3) {
+        HStack(alignment: .bottom, spacing: 0) {
             ForEach(StudioSideTab.allCases) { item in
                 let on = tab == item
                 Button {
                     tab = item
                 } label: {
                     Text(item.title)
-                        .font(.system(size: on ? 18 : 15, weight: .bold))
-                        .foregroundStyle(Color.white.opacity(on ? 1.0 : 0.68))
+                        .font(.system(size: on ? 16 : 14, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(on ? 1.0 : 0.7))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 2)
-                        .padding(.top, on ? 18 : 12)
-                        .padding(.bottom, on ? 12 : 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.horizontal, 4)
                         .background(
-                            FolderTabShape(selected: on)
+                            RectFolderTabShape(selected: on)
                                 .fill(on ? StudioFolderChrome.board : StudioFolderChrome.idleTab)
                         )
-                        .overlay(
-                            FolderTabShape(selected: on)
-                                .stroke(on ? StudioFolderChrome.stroke : StudioFolderChrome.idleStroke, lineWidth: on ? 2 : 1)
-                        )
+                        .overlay {
+                            // 고른 탭은 아래 선 없음(판과 한 몸). 안 고른 탭만 테두리.
+                            if on {
+                                RectFolderTabTopStroke()
+                                    .stroke(StudioFolderChrome.stroke, lineWidth: 2)
+                            } else {
+                                RectFolderTabShape(selected: false)
+                                    .stroke(StudioFolderChrome.idleStroke, lineWidth: 1)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
-                .zIndex(on ? 3 : Double(StudioSideTab.allCases.firstIndex(of: item) ?? 0))
+                .frame(maxWidth: .infinity)
+                .frame(height: on ? 40 : 34)
+                .zIndex(on ? 2 : 0)
                 .accessibilityLabel("\(item.title) 탭")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .frame(height: 58)
+        .frame(height: 40, alignment: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("장치 서류철 탭")
     }

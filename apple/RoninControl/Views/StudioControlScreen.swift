@@ -119,15 +119,15 @@ struct StudioControlScreen: View {
         VStack(spacing: 0) {
             transport
             GeometryReader { geo in
-                // 서류철: 위 탭 + 아래 왼·중·오가 한 폴더 판.
+                // 서류철 한 장: 직사각 탭이 판 위에 붙어 있고, 아래 왼·중·오가 같은 판.
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         StudioTabBar(tab: $sideTab)
                             .frame(width: min(420, max(280, geo.size.width * 0.42)))
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 10)
-                    .zIndex(2)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
                     HStack(spacing: 0) {
                         tabRail
                             .frame(width: min(300, max(220, geo.size.width * 0.24)))
@@ -144,17 +144,16 @@ struct StudioControlScreen: View {
                             .frame(width: min(340, max(240, geo.size.width * 0.26)))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(StudioFolderChrome.board)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(StudioFolderChrome.stroke.opacity(0.85), lineWidth: 1.5)
-                    )
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
-                    // 고른 탭이 판에 붙도록 살짝 겹칩니다.
-                    .padding(.top, -2)
                 }
+                .background(StudioFolderChrome.board)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(StudioFolderChrome.stroke.opacity(0.9), lineWidth: 1.5)
+                )
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
+                .padding(.top, 4)
             }
         }
         .background(canvas)
