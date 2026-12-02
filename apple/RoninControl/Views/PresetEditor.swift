@@ -10,7 +10,7 @@ struct PresetEditor: View {
         Form {
             Section("프리셋") {
                 TextField("이름", text: preset.name)
-                TextField("메모", text: preset.note, axis: .vertical)
+                TextField("메모", text: preset.note)
                 Text("적용은 설정을 보낼 뿐 녹화를 시작하지 않습니다. 장치 주소도 이 프리셋에 같이 저장됩니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -100,7 +100,6 @@ struct PresetEditor: View {
             }
             }
         }
-        .formStyle(.grouped)
         .navigationTitle(preset.wrappedValue.name)
         .onAppear {
             preset.wrappedValue.gopro = GoProCatalog.merged(preset.wrappedValue.gopro)

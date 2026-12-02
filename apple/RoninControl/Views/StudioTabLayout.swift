@@ -19,7 +19,37 @@ enum StudioSideTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// 기기 줄: 썸네일 이미지 + 이름 + 세부 상태 + 온라인/오프라인. 녹화 중이면 빨간 테두리.
+/// 보드·장치 역할 배지(액션캠 / RS2 / SC / 울란지 / PTZ).
+struct RoleBadge: View {
+    var text: String
+    var tone: RoleBadgeTone = .neutral
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(tone.fg)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(tone.bg, in: Capsule())
+    }
+}
+
+enum RoleBadgeTone {
+    case ptz, actionCam, rs2, sc, light, neutral
+    var fg: Color {
+        switch self {
+        case .ptz: return Color(red: 0.55, green: 0.78, blue: 1.0)
+        case .actionCam: return Color(red: 0.95, green: 0.75, blue: 0.45)
+        case .rs2: return Color(red: 0.55, green: 0.90, blue: 0.70)
+        case .sc: return Color(red: 0.70, green: 0.85, blue: 0.55)
+        case .light: return Color(red: 1.0, green: 0.88, blue: 0.45)
+        case .neutral: return Color.white.opacity(0.85)
+        }
+    }
+    var bg: Color { fg.opacity(0.18) }
+}
+
+/// 기기 줄: 썸네일 + 역할 배지 + 이름 + 상태 점·라벨. 녹화 중이면 빨간 테두리.
 struct DeviceThumbCard: View {
     var title: String
     var subtitle: String
@@ -29,9 +59,16 @@ struct DeviceThumbCard: View {
     var online: Bool?
     var selected: Bool
     var recording: Bool = false
+    var moving: Bool = false
+    var failed: Bool = false
+    var role: String? = nil
+    var roleTone: RoleBadgeTone = .neutral
     var action: () -> Void
 
     private let recordRed = Color(red: 0.86, green: 0.28, blue: 0.28)
+    private let moveAmber = Color(red: 0.95, green: 0.72, blue: 0.28)
+    private let okGreen = Color(red: 0.55, green: 0.85, blue: 0.55)
+    private let failOrange = Color(red: 0.95, green: 0.45, blue: 0.25)
 
     var body: some View {
         Button(action: action) {
@@ -46,13 +83,18 @@ struct DeviceThumbCard: View {
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
-                        .stroke(recording ? recordRed : Color.white.opacity(0.22), lineWidth: recording ? 2.5 : 1)
+                        .stroke(borderColor, lineWidth: recording || failed ? 2.5 : 1)
                 )
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color(red: 0.93, green: 0.94, blue: 0.95))
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color(red: 0.93, green: 0.94, blue: 0.95))
+                            .lineLimit(1)
+                        if let role {
+                            RoleBadge(text: role, tone: roleTone)
+                        }
+                    }
                     Text(subtitle)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color.white.opacity(0.78))
@@ -61,17 +103,31 @@ struct DeviceThumbCard: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
-                    if let online {
-                        Text(online ? "온라인" : "오프라인")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(online
-                                             ? Color(red: 0.55, green: 0.85, blue: 0.55)
-                                             : Color.white.opacity(0.5))
-                    }
-                    if recording {
-                        Text("녹화 중")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(recordRed)
+                    HStack(spacing: 6) {
+                        if let online {
+                            statusDot(online ? okGreen : Color.white.opacity(0.45))
+                            Text(online ? "연결됨" : "오프라인")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(online ? okGreen : Color.white.opacity(0.5))
+                        }
+                        if moving {
+                            statusDot(moveAmber)
+                            Text("이동 중")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(moveAmber)
+                        }
+                        if recording {
+                            statusDot(recordRed)
+                            Text("녹화 중")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(recordRed)
+                        }
+                        if failed {
+                            statusDot(failOrange)
+                            Text("실패")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(failOrange)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -84,6 +140,16 @@ struct DeviceThumbCard: View {
             )
         }
         .buttonStyle(DeskButtonStyle(selected: selected, expand: true))
+    }
+
+    private var borderColor: Color {
+        if recording { return recordRed }
+        if failed { return failOrange }
+        return Color.white.opacity(0.22)
+    }
+
+    private func statusDot(_ color: Color) -> some View {
+        Circle().fill(color).frame(width: 7, height: 7)
     }
 }
 

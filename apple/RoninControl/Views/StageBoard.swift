@@ -172,7 +172,7 @@ struct StageBoard: View {
                 studio.ensureStageSpots()
                 if selection == nil { selection = studio.profile.devices.first?.id }
             }
-            .onChange(of: studio.profile.devices.map(\.id)) { _, ids in
+            .onChange(of: studio.profile.devices.map(\.id)) { ids in
                 if let selection, !ids.contains(selection) {
                     self.selection = ids.first
                 }
@@ -194,9 +194,11 @@ struct StageBoard: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 8)
+                // iOS 15 호환: 위치 onTapGesture(iOS17) 없이, 짧은 드래그=선택·긴 드래그=궤도.
+                DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if dragKind == 0 {
+                        let moved = hypot(value.translation.width, value.translation.height)
+                        if dragKind == 0, moved >= 8 {
                             if let hit = pick(value.startLocation, in: geo.size) {
                                 selection = hit
                                 dragKind = 1
@@ -212,20 +214,20 @@ struct StageBoard: View {
                         camera.yaw += dx * 0.008
                         camera.pitch = min(1.48, max(0.08, camera.pitch + dy * 0.008))
                     }
-                    .onEnded { _ in
+                    .onEnded { value in
+                        if dragKind == 0,
+                           hypot(value.translation.width, value.translation.height) < 10,
+                           let hit = pick(value.location, in: geo.size) {
+                            selection = hit
+                        }
                         dragKind = 0
                         orbitFrom = .zero
                     }
             )
-            .onTapGesture { location in
-                if let hit = pick(location, in: geo.size) {
-                    selection = hit
-                }
-            }
             .simultaneousGesture(
-                MagnifyGesture()
+                MagnificationGesture()
                     .onChanged { value in
-                        camera.zoom = min(2.4, max(0.55, zoomBase * value.magnification))
+                        camera.zoom = min(2.4, max(0.55, zoomBase * value))
                     }
                     .onEnded { _ in
                         zoomBase = camera.zoom
@@ -328,13 +330,13 @@ struct StageBoard: View {
             paintGlyph(context: context, device: device, at: top, aim: tip, chosen: chosen, recording: recordMark(device) != nil)
             if let mark = recordMark(device) {
                 context.draw(
-                    Text(mark).font(.system(size: 10, weight: .bold)).foregroundStyle(StagePalette.oxblood),
+                    Text(mark).font(.system(size: 10, weight: .bold)).foregroundColor(StagePalette.oxblood),
                     at: CGPoint(x: top.x, y: top.y - 28),
                     anchor: .bottom
                 )
             }
             context.draw(
-                Text(device.name).font(.system(size: 11, weight: chosen ? .bold : .semibold)).foregroundStyle(StagePalette.ink),
+                Text(device.name).font(.system(size: 11, weight: chosen ? .bold : .semibold)).foregroundColor(StagePalette.ink),
                 at: CGPoint(x: top.x, y: top.y - 16),
                 anchor: .bottom
             )

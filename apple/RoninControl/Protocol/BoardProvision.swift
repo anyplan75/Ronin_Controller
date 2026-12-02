@@ -332,7 +332,7 @@ struct FirstJoinSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             Form {
                 if let board = radio.boards.first(where: { $0.id == editing }) {
                     oneBoard(board)

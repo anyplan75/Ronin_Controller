@@ -18,7 +18,7 @@ struct DeskButtonStyle: ButtonStyle {
         configuration.label
             .font(.caption.weight(selected || pressed ? .bold : .semibold))
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, expand ? 6 : 10)
             .padding(.vertical, 8)
             .frame(maxWidth: expand ? .infinity : nil, alignment: .leading)
             .foregroundStyle(ink(pressed))

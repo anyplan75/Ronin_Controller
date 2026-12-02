@@ -789,6 +789,35 @@ final class Studio: ObservableObject {
         }
     }
 
+    /// 무대 배치 제자리 — 장치 자리·무대/FOH 칸을 기본값으로 되돌립니다. 짐벌 홈(패드 중앙)과 다릅니다.
+    func resetStagePlacement() {
+        let deviceIds = profile.devices.map(\.id)
+            + profile.c3Boards.map(\.id)
+            + profile.ptzCameras.map(\.id)
+        let unique = Array(Set(deviceIds))
+        let count = max(unique.count, 1)
+        var spots: [StageSpot] = []
+        for (index, id) in unique.enumerated() {
+            let placed = StageRoom.place(index: index, count: count)
+            let old = profile.stageSpots.first(where: { $0.deviceId == id })
+            spots.append(
+                StageSpot(
+                    deviceId: id,
+                    x: placed.x,
+                    y: placed.y,
+                    z: placed.z,
+                    aimYaw: 0,
+                    homeYaw: old?.homeYaw ?? 0,
+                    homePitch: old?.homePitch ?? 0
+                )
+            )
+        }
+        profile.stageSpots = spots
+        profile.stageMark = FloorMark(x: -StageRoom.width * 0.35, y: 0.2, w: StageRoom.width * 0.7, d: 2)
+        profile.fohMark = FloorMark(x: -2.4, y: 11.5, w: 4.8, d: 3.2)
+        note("무대 배치를 제자리(기본 자리)로 되돌렸습니다. 짐벌 홈은 그대로입니다.")
+    }
+
     func stageSpot(for deviceId: UUID) -> StageSpot {
         if let found = profile.stageSpots.first(where: { $0.deviceId == deviceId }) {
             return found
