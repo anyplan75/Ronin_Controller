@@ -324,92 +324,87 @@ struct StudioControlScreen: View {
                     .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
             }
             Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 6) {
-                HStack(spacing: 6) {
-                    Toggle("잠금", isOn: $volunteerLock)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .accessibilityLabel("자원봉사자 잠금")
-                    Text("잠금")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
-                }
-                if !volunteerLock {
-                    HStack(spacing: 6) {
-                        Menu {
-                            Text("지금 · \(studio.venues.currentName)")
-                            Button("지금 장소 다시 저장") { studio.saveCurrentVenue() }
-                            Button("새 이름으로 저장…") {
-                                venueNameDraft = studio.venues.currentName == "이름 없는 장소" ? "" : studio.venues.currentName
-                                askVenueSave = true
-                            }
-                            Button("iCloud에서 맞추기") { studio.syncVenuesFromCloud(forceNote: true) }
-                            if !studio.cloudSyncNote.isEmpty {
-                                Text(studio.cloudSyncNote)
-                            }
-                            if !studio.venues.places.isEmpty {
-                                Divider()
-                                ForEach(studio.venues.places) { place in
-                                    Button {
-                                        studio.loadVenue(place.id)
-                                    } label: {
-                                        HStack {
-                                            Text(place.name)
-                                            if studio.venues.currentId == place.id {
-                                                Text("✓")
-                                            }
-                                        }
-                                    }
-                                }
-                                Divider()
-                                ForEach(studio.venues.places) { place in
-                                    Button("이름 바꾸기 · \(place.name)") {
-                                        askVenueRename = place.id
-                                        venueRenameDraft = place.name
-                                    }
-                                    Button("삭제 · \(place.name)", role: .destructive) {
-                                        studio.deleteVenue(place.id)
-                                    }
-                                }
-                            }
-                        } label: {
-                            Text("장소 · \(studio.venues.currentName)")
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
-                        }
-                        Menu {
-                            Button("올리멕스 · 고프로·액션5") {
-                                studio.registerOlimex()
-                                sideTab = .fixedCam
-                                pick = .olimex
-                            }
-                            Button("보드 (C3·S3)") { askC3Job = true }
-                            Button("PTZ 카메라") {
-                                sideTab = .ptz
-                                showPtz = true
-                            }
-                        } label: {
-                            Text("기판 등록")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
-                        }
-                        Button("처음 연결") { showJoin = true }
-                            .buttonStyle(DeskButtonStyle())
+            // 오른쪽도 한 줄 — 헤더 높이가 녹화 버튼과 같아지게.
+            if !volunteerLock {
+                Menu {
+                    Text("지금 · \(studio.venues.currentName)")
+                    Button("지금 장소 다시 저장") { studio.saveCurrentVenue() }
+                    Button("새 이름으로 저장…") {
+                        venueNameDraft = studio.venues.currentName == "이름 없는 장소" ? "" : studio.venues.currentName
+                        askVenueSave = true
                     }
-                    .font(.caption)
+                    Button("iCloud에서 맞추기") { studio.syncVenuesFromCloud(forceNote: true) }
+                    if !studio.cloudSyncNote.isEmpty {
+                        Text(studio.cloudSyncNote)
+                    }
+                    if !studio.venues.places.isEmpty {
+                        Divider()
+                        ForEach(studio.venues.places) { place in
+                            Button {
+                                studio.loadVenue(place.id)
+                            } label: {
+                                HStack {
+                                    Text(place.name)
+                                    if studio.venues.currentId == place.id {
+                                        Text("✓")
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        ForEach(studio.venues.places) { place in
+                            Button("이름 바꾸기 · \(place.name)") {
+                                askVenueRename = place.id
+                                venueRenameDraft = place.name
+                            }
+                            Button("삭제 · \(place.name)", role: .destructive) {
+                                studio.deleteVenue(place.id)
+                            }
+                        }
+                    }
+                } label: {
+                    Text("장소 · \(studio.venues.currentName)")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .frame(maxHeight: .infinity)
+                        .padding(.horizontal, 10)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.45), lineWidth: 1))
                 }
+                Menu {
+                    Button("올리멕스 · 고프로·액션5") {
+                        studio.registerOlimex()
+                        sideTab = .fixedCam
+                        pick = .olimex
+                    }
+                    Button("보드 (C3·S3)") { askC3Job = true }
+                    Button("PTZ 카메라") {
+                        sideTab = .ptz
+                        showPtz = true
+                    }
+                } label: {
+                    Text("기판 등록")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxHeight: .infinity)
+                        .padding(.horizontal, 10)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.45), lineWidth: 1))
+                }
+                Button("처음 연결") { showJoin = true }
+                    .buttonStyle(DeskButtonStyle(fillHeader: true))
+                    .frame(maxHeight: .infinity)
             }
+            Toggle("잠금", isOn: $volunteerLock)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .accessibilityLabel("자원봉사자 잠금")
+            Text("잠금")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .frame(minHeight: 92)
+        .frame(height: 92)
         .background(panel)
         .overlay(alignment: .bottom) { Rectangle().fill(line).frame(height: 1) }
         .alert("장소 이름", isPresented: $askVenueSave) {
