@@ -22,82 +22,185 @@ enum MusicBankMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// 기본 카메라 워킹 스킬 10개. 이름·짧은 설명은 현장 안내용입니다.
-enum CameraWalkSkill: Int, CaseIterable, Identifiable {
-    case slowPanLR = 1
-    case slowPanRL
-    case slowTiltUp
-    case slowTiltDown
-    case pushIn
-    case pullBack
-    case diagUpRight
-    case diagUpLeft
-    case revealWide
-    case closeLock
+/// Music Bank 스킬 한 줄(표시용). PTZ·로닌이 서로 다른 목록을 넣습니다.
+struct BankSkillRow: Identifiable, Equatable {
+    var id: Int
+    var title: String
+    var blurb: String
+}
+
+/// PTZ 스킬 10개 — 한계 안쪽·부드러운 워킹(휩/크래시 없음).
+enum PtzWalkSkill: Int, CaseIterable, Identifiable {
+    case softPanLR = 1
+    case softPanRL
+    case softTiltUp
+    case softTiltDown
+    case softPushIn
+    case softPullBack
+    case softDiagUR
+    case softArc
+    case softReveal
+    case softClose
 
     var id: Int { rawValue }
+    var row: BankSkillRow { BankSkillRow(id: id, title: title, blurb: blurb) }
 
     var title: String {
         switch self {
-        case .slowPanLR: return "슬로우 팬 좌→우"
-        case .slowPanRL: return "슬로우 팬 우→좌"
-        case .slowTiltUp: return "슬로우 틸트 업"
-        case .slowTiltDown: return "슬로우 틸트 다운"
-        case .pushIn: return "와이드→텔레 푸시인"
-        case .pullBack: return "텔레→와이드 풀백"
-        case .diagUpRight: return "대각 팬(좌하→우상)"
-        case .diagUpLeft: return "대각 팬(우하→좌상)"
-        case .revealWide: return "무대 중앙 드러내기"
-        case .closeLock: return "인물 클로즈 락"
+        case .softPanLR: return "소프트 팬 좌→우"
+        case .softPanRL: return "소프트 팬 우→좌"
+        case .softTiltUp: return "소프트 틸트 업"
+        case .softTiltDown: return "소프트 틸트 다운"
+        case .softPushIn: return "소프트 푸시인"
+        case .softPullBack: return "소프트 풀백"
+        case .softDiagUR: return "소프트 대각(좌하→우상)"
+        case .softArc: return "소프트 원호"
+        case .softReveal: return "소프트 리빌(와이드)"
+        case .softClose: return "소프트 클로즈"
         }
     }
-
     var blurb: String {
         switch self {
-        case .slowPanLR: return "천천히 왼쪽에서 오른쪽으로"
-        case .slowPanRL: return "천천히 오른쪽에서 왼쪽으로"
-        case .slowTiltUp: return "아래에서 위로 천천히"
-        case .slowTiltDown: return "위에서 아래로 천천히"
-        case .pushIn: return "넓게 보다가 천천히 줌인"
-        case .pullBack: return "클로즈에서 천천히 줌아웃"
-        case .diagUpRight: return "왼쪽 아래에서 오른쪽 위로"
-        case .diagUpLeft: return "오른쪽 아래에서 왼쪽 위로"
-        case .revealWide: return "와이드 홈으로 무대 열기"
-        case .closeLock: return "텔레로 인물 고정"
+        case .softPanLR: return "한계 안에서 천천히 좌→우"
+        case .softPanRL: return "한계 안에서 천천히 우→좌"
+        case .softTiltUp: return "부드럽게 올려 보기"
+        case .softTiltDown: return "부드럽게 내려 보기"
+        case .softPushIn: return "천천히 줌인(한계 안)"
+        case .softPullBack: return "천천히 줌아웃"
+        case .softDiagUR: return "대각으로 부드럽게"
+        case .softArc: return "원호로 부드럽게 훑기"
+        case .softReveal: return "와이드 홈으로 부드럽게"
+        case .softClose: return "텔레로 부드럽게 고정"
         }
     }
-
-    /// 연속 구동용 방향(느림 단 기준). 홈/줌 고정형은 0.
     var pan: Double {
         switch self {
-        case .slowPanLR, .diagUpRight: return 0.22
-        case .slowPanRL, .diagUpLeft: return -0.22
+        case .softPanLR, .softDiagUR: return 0.22
+        case .softPanRL: return -0.22
+        case .softArc: return 0.2
+        case .softPushIn: return 0.06
         default: return 0
         }
     }
     var tilt: Double {
         switch self {
-        case .slowTiltUp, .diagUpRight, .diagUpLeft: return 0.18
-        case .slowTiltDown: return -0.18
+        case .softTiltUp, .softDiagUR: return 0.16
+        case .softTiltDown: return -0.16
+        case .softArc: return 0.12
         default: return 0
         }
     }
     var zoom: Double {
         switch self {
-        case .pushIn: return 0.22
-        case .pullBack: return -0.22
+        case .softPushIn: return 0.18
+        case .softPullBack: return -0.18
         default: return 0
         }
     }
     var duration: Double {
         switch self {
-        case .revealWide, .closeLock: return 0.05
-        case .pushIn, .pullBack: return 4.5
-        default: return 5.5
+        case .softReveal, .softClose: return 0.2
+        case .softArc: return 4.5
+        default: return 3.8
+        }
+    }
+    var tick: Double { 0.08 }
+    var isHomeWide: Bool { self == .softReveal }
+    var isCloseLock: Bool { self == .softClose }
+    var isOrbit: Bool { self == .softArc }
+    /// PTZ 상대각 한계(도). 이 안쪽에서만 움직입니다.
+    static let yawLimit = 90.0
+    static let pitchLimit = 35.0
+}
+
+/// 로닌 스킬 10개 — 빠른 뮤직비디오식(휩·오빗·크래시 등).
+enum RoninWalkSkill: Int, CaseIterable, Identifiable {
+    case whipPanLR = 1
+    case whipPanRL
+    case crashZoomIn
+    case crashZoomOut
+    case pushIn
+    case orbitSweep
+    case revealWide
+    case snapClose
+    case tiltPunch
+    case diagWhip
+
+    var id: Int { rawValue }
+    var row: BankSkillRow { BankSkillRow(id: id, title: title, blurb: blurb) }
+
+    var title: String {
+        switch self {
+        case .whipPanLR: return "휩 팬 좌→우"
+        case .whipPanRL: return "휩 팬 우→좌"
+        case .crashZoomIn: return "크래시 줌인"
+        case .crashZoomOut: return "크래시 줌아웃"
+        case .pushIn: return "푸시인"
+        case .orbitSweep: return "오빗 스윕"
+        case .revealWide: return "리빌 와이드"
+        case .snapClose: return "스냅 클로즈"
+        case .tiltPunch: return "틸트 펀치 업"
+        case .diagWhip: return "대각 휩"
+        }
+    }
+    var blurb: String {
+        switch self {
+        case .whipPanLR: return "뮤비 컷처럼 좌→우로 확 Sweep"
+        case .whipPanRL: return "뮤비 컷처럼 우→좌로 확 Sweep"
+        case .crashZoomIn: return "와이드에서 텔레로 쾅 들이댐"
+        case .crashZoomOut: return "클로즈에서 와이드로 확 뺌"
+        case .pushIn: return "살짝 팬하며 빠르게 줌인"
+        case .orbitSweep: return "원호로 휘둘러 지나가기"
+        case .revealWide: return "와이드 홈으로 무대 확 열기"
+        case .snapClose: return "인물 텔레로 바로 고정"
+        case .tiltPunch: return "아래에서 위로 짧게 올려침"
+        case .diagWhip: return "대각으로 빠르게 훑기"
+        }
+    }
+    var pan: Double {
+        switch self {
+        case .whipPanLR: return 1.0
+        case .whipPanRL: return -1.0
+        case .pushIn: return 0.25
+        case .orbitSweep: return 0.9
+        case .diagWhip: return 0.95
+        default: return 0
+        }
+    }
+    var tilt: Double {
+        switch self {
+        case .tiltPunch: return 1.0
+        case .orbitSweep: return 0.55
+        case .diagWhip: return 0.75
+        case .pushIn: return 0.12
+        default: return 0
+        }
+    }
+    var zoom: Double {
+        switch self {
+        case .crashZoomIn, .pushIn: return 1.0
+        case .crashZoomOut: return -1.0
+        default: return 0
+        }
+    }
+    var duration: Double {
+        switch self {
+        case .revealWide, .snapClose: return 0.08
+        case .whipPanLR, .whipPanRL, .tiltPunch, .diagWhip: return 0.65
+        case .crashZoomIn, .crashZoomOut: return 0.85
+        case .pushIn: return 1.25
+        case .orbitSweep: return 1.8
+        }
+    }
+    var tick: Double {
+        switch self {
+        case .whipPanLR, .whipPanRL, .crashZoomIn, .crashZoomOut, .diagWhip, .tiltPunch: return 0.045
+        default: return 0.06
         }
     }
     var isHomeWide: Bool { self == .revealWide }
-    var isCloseLock: Bool { self == .closeLock }
+    var isCloseLock: Bool { self == .snapClose }
+    var isOrbit: Bool { self == .orbitSweep }
 }
 
 /// 이동 탭 고정 프리셋 9개.
@@ -165,6 +268,9 @@ enum StageMovePreset: Int, CaseIterable, Identifiable {
 struct MusicBankPanel: View {
     @Binding var mode: MusicBankMode
     @Binding var twoStep: Bool
+    /// 탭별 스킬 목록(PTZ=소프트, 로닌=뮤비).
+    var skills: [BankSkillRow]
+    var skillCaption: String = "스킬"
     var scenes: [PtzScene]
     var selectedScene: Int?
     var selectedSkill: Int?
@@ -191,9 +297,14 @@ struct MusicBankPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("Music Bank")
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(ink)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Music Bank")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(ink)
+                    Text(skillCaption)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 0)
                 Button(action: onStop) {
                     Text("정지")
@@ -297,7 +408,7 @@ struct MusicBankPanel: View {
     private var skillList: some View {
         ScrollView {
             LazyVStack(spacing: 6) {
-                ForEach(CameraWalkSkill.allCases) { skill in
+                ForEach(skills) { skill in
                     let selected = selectedSkill == skill.id
                     Button {
                         tapSkill(skill.id)

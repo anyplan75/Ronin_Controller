@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// 왼쪽 메뉴 네 칸입니다. PTZ · 고정캠 · 로닌 · 조명.
+/// 왼쪽 큰 탭 네 칸입니다. 순서: PTZ · 로닌 · 고정 · 조명. 아래 기기 목록이 탭에 맞춰집니다.
 enum StudioSideTab: String, CaseIterable, Identifiable {
     case ptz
-    case fixedCam
     case ronin
+    case fixedCam
     case light
 
     var id: String { rawValue }
@@ -12,8 +12,8 @@ enum StudioSideTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .ptz: return "PTZ"
-        case .fixedCam: return "고정캠"
         case .ronin: return "로닌"
+        case .fixedCam: return "고정"
         case .light: return "조명"
         }
     }
@@ -153,16 +153,16 @@ struct DeviceThumbCard: View {
     }
 }
 
-/// 왼쪽 탭 버튼 줄입니다. 네 칸이 한 줄에 들어갑니다(터치용 큰 타깃).
+/// 왼쪽 큰 탭. 고른 탭 아래 기기·조종판이 이어집니다.
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             ForEach(StudioSideTab.allCases) { item in
                 Button(item.title) { tab = item }
-                    .font(.caption.weight(.bold))
-                    .frame(minHeight: 40)
+                    .font(.subheadline.weight(.bold))
+                    .frame(maxWidth: .infinity, minHeight: 48)
                     .buttonStyle(DeskButtonStyle(selected: tab == item, expand: true))
             }
         }

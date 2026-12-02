@@ -21,6 +21,8 @@ struct StudioControlScreen: View {
     @State private var lightOnByKey: [String: Bool] = [:]
     /// 카메라 자리입니다. x는 좌우 미터, y는 무대에서 객석 쪽 깊이 미터입니다.
     @State private var cameraMeters: [String: CGPoint] = [:]
+    /// 울란지 대별 무대 자리(키: "보드UUID-칸index"). 보드 한 덩어리로 묶지 않습니다.
+    @State private var lightMeters: [String: CGPoint] = [:]
     @State private var showJoin = false
     @State private var showPtz = false
     @State private var ptzHost = "192.168.10.203"
@@ -295,7 +297,8 @@ struct StudioControlScreen: View {
 
     private var transport: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+            // 제목 옆: 묶음 녹화/정지. 연결(같은 와이파이)은 왼쪽 설정 안.
+            HStack(spacing: 8) {
                 Text("로닌 컨트롤")
                     .font(.title3.weight(.bold))
                     .foregroundStyle(ink)
@@ -303,45 +306,22 @@ struct StudioControlScreen: View {
                     Text(recordCount)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(record)
-                    Text(link.detail)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
-                Spacer(minLength: 8)
-                Picker("연결", selection: Binding(get: { link.lane }, set: { studio.chooseLane($0) })) {
-                    ForEach(BoardLane.allCases) { lane in
-                        Text(lane.title).tag(lane)
-                    }
-                }
-                .pickerStyle(.menu)
-                Button(link.state == .connecting ? "연결 중" : "지금 연결") {
-                    studio.reconnectOlimex()
-                }
-                .buttonStyle(DeskButtonStyle(selected: link.state == .online || link.state == .connecting))
-                .disabled(link.state == .connecting || !studio.profile.olimexRegistered || !link.lane.shoots)
                 Button("모두 녹화") { Task { await batchRecord(group: "all", start: true) } }
                     .buttonStyle(DeskButtonStyle(tone: .record))
                     .disabled(volunteerLock)
                 Button("모두 정지") { Task { await batchRecord(group: "all", start: false) } }
                     .buttonStyle(DeskButtonStyle(tone: .stop))
-                Toggle("잠금", isOn: $volunteerLock)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .accessibilityLabel("자원봉사자 잠금")
-                Text(volunteerLock ? "잠금 켜짐" : "잠금")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
-            }
-            HStack(spacing: 8) {
                 ForEach(["A", "B", "C"], id: \.self) { name in
                     let count = studio.profile.cameraGroups[name]?.count ?? 0
                     let recCount = (studio.profile.cameraGroups[name] ?? []).filter { camRecording.contains($0) }.count
-                    Button("\(name) 묶음 \(count) 녹화") { Task { await batchRecord(group: name, start: true) } }
+                    Button("\(name) \(count)") { Task { await batchRecord(group: name, start: true) } }
                         .buttonStyle(DeskButtonStyle(selected: count > 0, tone: .record))
                         .disabled(volunteerLock)
+                        .accessibilityLabel("\(name) 묶음 녹화")
                     Button("정지") { Task { await batchRecord(group: name, start: false) } }
                         .buttonStyle(DeskButtonStyle(tone: .stop))
+                        .accessibilityLabel("\(name) 묶음 정지")
                     if recCount > 0 {
                         Text("●\(recCount)")
                             .font(.caption2.weight(.bold))
@@ -349,81 +329,88 @@ struct StudioControlScreen: View {
                     }
                 }
                 if !camRecordFailed.isEmpty {
-                    Text("실패 \(camRecordFailed.count)대")
+                    Text("실패 \(camRecordFailed.count)")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
                 }
-                Text("카메라 줄의 A·B·C가 묶음입니다.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Toggle("잠금", isOn: $volunteerLock)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .accessibilityLabel("자원봉사자 잠금")
+                Text(volunteerLock ? "잠금" : "잠금")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
+            }
+            HStack(spacing: 8) {
                 Spacer()
                 if !volunteerLock {
-                Menu {
-                    Text("지금 · \(studio.venues.currentName)")
-                    Button("지금 장소 다시 저장") { studio.saveCurrentVenue() }
-                    Button("새 이름으로 저장…") {
-                        venueNameDraft = studio.venues.currentName == "이름 없는 장소" ? "" : studio.venues.currentName
-                        askVenueSave = true
-                    }
-                    Button("iCloud에서 맞추기") { studio.syncVenuesFromCloud(forceNote: true) }
-                    if !studio.cloudSyncNote.isEmpty {
-                        Text(studio.cloudSyncNote)
-                    }
-                    if !studio.venues.places.isEmpty {
-                        Divider()
-                        ForEach(studio.venues.places) { place in
-                            Button {
-                                studio.loadVenue(place.id)
-                            } label: {
-                                HStack {
-                                    Text(place.name)
-                                    if studio.venues.currentId == place.id {
-                                        Text("✓")
+                    Menu {
+                        Text("지금 · \(studio.venues.currentName)")
+                        Button("지금 장소 다시 저장") { studio.saveCurrentVenue() }
+                        Button("새 이름으로 저장…") {
+                            venueNameDraft = studio.venues.currentName == "이름 없는 장소" ? "" : studio.venues.currentName
+                            askVenueSave = true
+                        }
+                        Button("iCloud에서 맞추기") { studio.syncVenuesFromCloud(forceNote: true) }
+                        if !studio.cloudSyncNote.isEmpty {
+                            Text(studio.cloudSyncNote)
+                        }
+                        if !studio.venues.places.isEmpty {
+                            Divider()
+                            ForEach(studio.venues.places) { place in
+                                Button {
+                                    studio.loadVenue(place.id)
+                                } label: {
+                                    HStack {
+                                        Text(place.name)
+                                        if studio.venues.currentId == place.id {
+                                            Text("✓")
+                                        }
                                     }
                                 }
                             }
-                        }
-                        Divider()
-                        ForEach(studio.venues.places) { place in
-                            Button("이름 바꾸기 · \(place.name)") {
-                                askVenueRename = place.id
-                                venueRenameDraft = place.name
+                            Divider()
+                            ForEach(studio.venues.places) { place in
+                                Button("이름 바꾸기 · \(place.name)") {
+                                    askVenueRename = place.id
+                                    venueRenameDraft = place.name
+                                }
+                                Button("삭제 · \(place.name)", role: .destructive) {
+                                    studio.deleteVenue(place.id)
+                                }
                             }
-                            Button("삭제 · \(place.name)", role: .destructive) {
-                                studio.deleteVenue(place.id)
-                            }
                         }
+                    } label: {
+                        Text("장소 · \(studio.venues.currentName)")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
                     }
-                } label: {
-                    Text("장소 · \(studio.venues.currentName)")
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
-                }
-                Menu {
-                    Button("올리멕스 · 고프로·액션5") {
-                        studio.registerOlimex()
-                        sideTab = .fixedCam
-                        pick = .olimex
+                    Menu {
+                        Button("올리멕스 · 고프로·액션5") {
+                            studio.registerOlimex()
+                            sideTab = .fixedCam
+                            pick = .olimex
+                        }
+                        Button("보드 (C3·S3)") { askC3Job = true }
+                        Button("PTZ 카메라") {
+                            sideTab = .ptz
+                            showPtz = true
+                        }
+                    } label: {
+                        Text("기판 등록")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
                     }
-                    Button("보드 (C3·S3)") { askC3Job = true }
-                    Button("PTZ 카메라") {
-                        sideTab = .ptz
-                        showPtz = true
-                    }
-                } label: {
-                    Text("기판 등록")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
-                }
-                Button("처음 연결") { showJoin = true }
-                    .buttonStyle(DeskButtonStyle())
+                    Button("처음 연결") { showJoin = true }
+                        .buttonStyle(DeskButtonStyle())
                 }
             }
             .font(.caption)
@@ -1152,22 +1139,10 @@ struct StudioControlScreen: View {
                     Task { await studio.scanUlanziLights(board.id) }
                 }
                 .buttonStyle(DeskButtonStyle())
-                if c3Link.savedLights.count > 1 {
-                    Button("묶음") {
-                        let first = c3Link.savedLights[0]
-                        let key = lightKey(board.id, first.index)
-                        Task {
-                            await studio.setAllLights(
-                                board.id,
-                                brightness: Int(lightLevel[key] ?? 40),
-                                kelvin: Int(lightKelvin[key] ?? 4500),
-                                on: lightOnByKey[key] ?? true
-                            )
-                        }
-                    }
-                    .buttonStyle(DeskButtonStyle())
-                }
             }
+            Text("울란지마다 밝기·색·자리를 따로 둡니다. 묶음 조작은 없습니다.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             if !c3Link.gimbals.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(c3Link.gimbals) { light in
@@ -1178,14 +1153,16 @@ struct StudioControlScreen: View {
                     }
                 }
             }
-            if c3Link.savedLights.isEmpty {
+            let lights = c3Bag.socket(for: board.id).savedLights
+            if lights.isEmpty {
                 Text("저장된 울란지가 없습니다. 스캔 후 붙이거나 보드가 예전에 저장한 2대를 기다리세요.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else {
                 HStack(alignment: .top, spacing: 10) {
-                    ForEach(c3Link.savedLights) { light in
+                    ForEach(lights) { light in
                         lightUnitPane(board.id, light)
+                            .id(light.id)
                     }
                 }
             }
@@ -1193,7 +1170,8 @@ struct StudioControlScreen: View {
     }
 
     private func lightUnitPane(_ boardId: UUID, _ light: SavedLight) -> some View {
-        let key = lightKey(boardId, light.index)
+        // 칸 번호가 아니라 BLE id 로 상태를 나눠, 두 슬라이더가 같이 움직이지 않게 합니다.
+        let key = lightKey(boardId, light)
         return VStack(alignment: .leading, spacing: 4) {
             Text("칸 \(light.index) · \(light.name)")
                 .font(.caption.weight(.semibold))
@@ -1202,13 +1180,13 @@ struct StudioControlScreen: View {
                 .font(.caption2)
             Slider(value: Binding(
                 get: { lightLevel[key] ?? 40 },
-                set: { lightLevel[key] = $0; queueLight(boardId, index: light.index) }
+                set: { lightLevel[key] = $0; queueLight(boardId, light: light) }
             ), in: 0...100, step: 1)
             Text("색온도 \(Int(lightKelvin[key] ?? 4500))K")
                 .font(.caption2)
             Slider(value: Binding(
                 get: { lightKelvin[key] ?? 4500 },
-                set: { lightKelvin[key] = $0; queueLight(boardId, index: light.index) }
+                set: { lightKelvin[key] = $0; queueLight(boardId, light: light) }
             ), in: 2700...6500, step: 100)
             Toggle(isOn: Binding(
                 get: { lightOnByKey[key] ?? true },
@@ -1218,6 +1196,8 @@ struct StudioControlScreen: View {
                         await studio.setLight(
                             boardId,
                             index: light.index,
+                            lightId: light.id,
+                            name: light.name,
                             brightness: Int(lightLevel[key] ?? 40),
                             kelvin: Int(lightKelvin[key] ?? 4500),
                             on: next
@@ -1248,17 +1228,15 @@ struct StudioControlScreen: View {
     private var stageLightUnits: [(id: String, name: String, boardId: UUID, index: Int)] {
         var rows: [(id: String, name: String, boardId: UUID, index: Int)] = []
         for board in studio.profile.c3Boards where board.duty == .light {
-            let lights: [SavedLight]
-            if c3Link.boardId == board.id, !c3Link.savedLights.isEmpty {
-                lights = c3Link.savedLights
-            } else {
-                lights = []
-            }
+            let lights = c3Bag.socket(for: board.id).savedLights
             if lights.isEmpty {
                 rows.append((id: board.id.uuidString, name: board.name, boardId: board.id, index: 0))
             } else {
                 for light in lights {
-                    rows.append((id: "\(board.id.uuidString)-\(light.index)", name: light.name, boardId: board.id, index: light.index))
+                    let unitId = light.id.isEmpty
+                        ? "\(board.id.uuidString)-\(light.index)"
+                        : "\(board.id.uuidString)-\(light.id.lowercased())"
+                    rows.append((id: unitId, name: light.name, boardId: board.id, index: light.index))
                 }
             }
         }
@@ -1286,7 +1264,9 @@ struct StudioControlScreen: View {
             onMovePtz: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
             onAim: { id, heading in aimOnStage(id, heading: heading) },
             camRecording: camRecording,
-            lightUnits: stageLightUnits
+            lightUnits: stageLightUnits,
+            lightMeters: lightMeters,
+            onMoveLight: { id, x, y in lightMeters[id] = CGPoint(x: x, y: y) }
         )
         .onChange(of: link.tallyNote) { note in
             if !note.isEmpty { studio.note(note) }
@@ -1459,6 +1439,8 @@ struct StudioControlScreen: View {
             MusicBankPanel(
                 mode: $ptzBankMode,
                 twoStep: $ptzTwoStep,
+                skills: PtzWalkSkill.allCases.map(\.row),
+                skillCaption: "PTZ · 한계 안 부드러운 스킬",
                 scenes: scenes,
                 selectedScene: ptzSelectedScene[camera.id],
                 selectedSkill: ptzSelectedSkill[camera.id],
@@ -1499,6 +1481,8 @@ struct StudioControlScreen: View {
             MusicBankPanel(
                 mode: $roninBankMode,
                 twoStep: $roninTwoStep,
+                skills: RoninWalkSkill.allCases.map(\.row),
+                skillCaption: "로닌 · 빠른 뮤직비디오 스킬",
                 scenes: roninScenes,
                 selectedScene: roninSelectedScene,
                 selectedSkill: roninSelectedSkill,
@@ -1572,32 +1556,50 @@ struct StudioControlScreen: View {
     }
 
     private func runPtzSkill(_ camera: PtzRecord, skillId: Int) {
-        guard let skill = CameraWalkSkill(rawValue: skillId) else { return }
+        guard let skill = PtzWalkSkill(rawValue: skillId) else { return }
         stopBankMotion()
         if skill.isHomeWide {
             setPose(camera.id, yaw: 0, pitch: 0, zoom: 0)
             sendAbsolute(camera)
-            studio.note("스킬 · \(skill.title)")
+            studio.note("PTZ 스킬 · \(skill.title)")
             return
         }
         if skill.isCloseLock {
             setPose(camera.id, zoom: 1)
             sendZoomOnly(camera)
-            studio.note("스킬 · \(skill.title)")
+            studio.note("PTZ 스킬 · \(skill.title)")
             return
         }
         bankRunning = true
         padMoving = true
+        let start = ptzPose[camera.id] ?? PtzPose()
         ptzSequenceTask = Task {
             let end = Date().addingTimeInterval(skill.duration)
+            let mid = Date().addingTimeInterval(skill.duration * 0.5)
+            var flip = false
+            let tickNs = UInt64(max(0.03, skill.tick) * 1_000_000_000)
             while Date() < end && !Task.isCancelled {
-                steer(camera, pan: skill.pan, tilt: skill.tilt, zoom: skill.zoom)
-                try? await Task.sleep(nanoseconds: 90_000_000)
+                if skill.isOrbit, Date() >= mid { flip = true }
+                var pan = skill.pan
+                var tilt = skill.isOrbit && flip ? -skill.tilt : skill.tilt
+                let pose = ptzPose[camera.id] ?? start
+                // 시작각 기준 상대 한계 — 넘기기 직전 해당 축만 멈춥니다.
+                let yawDelta = shortestYawDelta(from: start.yaw, to: pose.yaw)
+                let pitchDelta = pose.pitch - start.pitch
+                if pan > 0, yawDelta >= PtzWalkSkill.yawLimit { pan = 0 }
+                if pan < 0, yawDelta <= -PtzWalkSkill.yawLimit { pan = 0 }
+                if tilt > 0, pitchDelta >= PtzWalkSkill.pitchLimit { tilt = 0 }
+                if tilt < 0, pitchDelta <= -PtzWalkSkill.pitchLimit { tilt = 0 }
+                if pan == 0 && tilt == 0 && abs(skill.zoom) < 0.01 {
+                    break
+                }
+                steer(camera, pan: pan, tilt: tilt, zoom: skill.zoom)
+                try? await Task.sleep(nanoseconds: tickNs)
             }
             halt(camera)
             bankRunning = false
             padMoving = false
-            studio.note("스킬 끝 · \(skill.title)")
+            studio.note("PTZ 스킬 끝 · \(skill.title)")
         }
     }
 
@@ -1623,41 +1625,50 @@ struct StudioControlScreen: View {
     }
 
     private func runRoninSkill(_ board: C3BoardRecord, skillId: Int) {
-        guard let skill = CameraWalkSkill(rawValue: skillId) else { return }
+        guard let skill = RoninWalkSkill(rawValue: skillId) else { return }
         stopBankMotion()
         if skill.isHomeWide {
             yaw = 0
             pitch = 0
             queueRonin(yaw: 0, pitch: 0, home: true)
-            studio.note("스킬 · \(skill.title)")
+            studio.note("로닌 스킬 · \(skill.title)")
             return
         }
         if skill.isCloseLock {
             guard board.boardSlot == .oled else {
-                studio.note("클로즈 락 줌은 RS2(OLED)만 지원합니다.")
+                studio.note("스냅 클로즈 줌은 RS2(OLED)만 지원합니다.")
                 return
             }
-            Task { await studio.zoomRonin(speed: 400, boardId: board.id, quiet: true) }
-            studio.note("스킬 · \(skill.title)")
+            Task { await studio.zoomRonin(speed: 700, boardId: board.id, quiet: true) }
+            studio.note("로닌 스킬 · \(skill.title)")
             return
         }
         bankRunning = true
         padMoving = true
         ptzSequenceTask = Task {
             let end = Date().addingTimeInterval(skill.duration)
+            let mid = Date().addingTimeInterval(skill.duration * 0.5)
+            var flip = false
+            let tickNs = UInt64(max(0.03, skill.tick) * 1_000_000_000)
+            // 줌 스킬은 줌을 먼저 세게 걸고 팬·틸트와 같이 갑니다.
+            if skill.zoom != 0, board.boardSlot == .oled {
+                let speed = Int((skill.zoom * 900).rounded())
+                await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true)
+            }
             while Date() < end && !Task.isCancelled {
-                steerRonin(pan: skill.pan, tilt: skill.tilt)
-                try? await Task.sleep(nanoseconds: 90_000_000)
+                if skill.isOrbit, Date() >= mid { flip = true }
+                let tilt = skill.isOrbit && flip ? -skill.tilt : skill.tilt
+                if abs(skill.pan) > 0.01 || abs(tilt) > 0.01 {
+                    steerRonin(pan: skill.pan, tilt: tilt)
+                }
+                try? await Task.sleep(nanoseconds: tickNs)
             }
             if skill.zoom != 0, board.boardSlot == .oled {
-                let speed = Int((skill.zoom * 800).rounded())
-                await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true)
-                try? await Task.sleep(nanoseconds: UInt64(skill.duration * 0.4 * 1_000_000_000))
                 await studio.zoomRonin(speed: 0, boardId: board.id, quiet: true)
             }
             bankRunning = false
             padMoving = false
-            studio.note("스킬 끝 · \(skill.title)")
+            studio.note("로닌 스킬 끝 · \(skill.title)")
         }
     }
 
@@ -2046,6 +2057,11 @@ struct StudioControlScreen: View {
         return next
     }
 
+    /// 두 각 사이 최단 상대각(도). PTZ 스킬 한계 판정용.
+    private func shortestYawDelta(from: Double, to: Double) -> Double {
+        wrapDegrees(to - from)
+    }
+
     private func aimOnStage(_ id: String, heading: Double) {
         guard let uuid = UUID(uuidString: id) else { return }
         let spot = studio.stageSpot(for: uuid)
@@ -2190,13 +2206,17 @@ struct StudioControlScreen: View {
         }
     }
 
-    private func lightKey(_ boardId: UUID, _ index: Int) -> String {
-        "\(boardId.uuidString)-\(index)"
+    private func lightKey(_ boardId: UUID, _ light: SavedLight) -> String {
+        let ble = light.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ble.isEmpty {
+            return "\(boardId.uuidString)-\(light.index)"
+        }
+        return "\(boardId.uuidString)-\(ble.lowercased())"
     }
 
-    /// 칸별 슬라이더: 최신값만 남기고 바로 보냅니다(짧은 간격으로 펌웨어 덮어쓰기와 맞춤).
-    private func queueLight(_ boardId: UUID, index: Int) {
-        let key = lightKey(boardId, index)
+    /// 대별 슬라이더: 최신값만 남기고 바로 보냅니다(짧은 간격으로 펌웨어 덮어쓰기와 맞춤).
+    private func queueLight(_ boardId: UUID, light: SavedLight) {
+        let key = lightKey(boardId, light)
         lightSendTask[key]?.cancel()
         lightSendTask[key] = Task {
             try? await Task.sleep(nanoseconds: 20_000_000)
@@ -2204,7 +2224,16 @@ struct StudioControlScreen: View {
             let brightness = Int(lightLevel[key] ?? 40)
             let kelvin = Int(lightKelvin[key] ?? 4500)
             let on = lightOnByKey[key] ?? true
-            await studio.setLight(boardId, index: index, brightness: brightness, kelvin: kelvin, on: on, quiet: true)
+            await studio.setLight(
+                boardId,
+                index: light.index,
+                lightId: light.id,
+                name: light.name,
+                brightness: brightness,
+                kelvin: kelvin,
+                on: on,
+                quiet: true
+            )
         }
     }
 
@@ -2458,8 +2487,10 @@ private struct FloorPlan: View {
     var onMovePtz: (UUID, Double, Double) -> Void
     var onAim: (String, Double) -> Void
     var camRecording: Set<String> = []
-    /// 울란지 대별 표시. 2대면 무대에 2개.
+    /// 울란지 대별 표시. 2대면 무대에 2개 — 각자 자리.
     var lightUnits: [(id: String, name: String, boardId: UUID, index: Int)] = []
+    var lightMeters: [String: CGPoint] = [:]
+    var onMoveLight: ((String, Double, Double) -> Void)?
     @State private var drag: String?
     @State private var dragAim = false
     @State private var draft: FloorMark?
@@ -2510,26 +2541,21 @@ private struct FloorPlan: View {
                 let lightRows = lightUnits.isEmpty
                     ? studio.profile.c3Boards.filter { $0.duty == .light }.map { (id: $0.id.uuidString, name: $0.name, boardId: $0.id, index: 0) }
                     : lightUnits
-                let lightsByBoard = Dictionary(grouping: lightRows, by: \.boardId)
-                for (boardId, units) in lightsByBoard {
-                    let spot = studio.stageSpot(for: boardId)
-                    let count = max(units.count, 1)
-                    for (i, unit) in units.enumerated() {
-                        let spread = count <= 1 ? 0.0 : (Double(i) - Double(count - 1) / 2.0) * 1.4
-                        paint(
-                            context: context,
-                            size: size,
-                            x: spot.x + spread,
-                            y: spot.y,
-                            aim: 0,
-                            pitch: 0,
-                            title: unit.name,
-                            mark: "lightbulb.fill",
-                            chosen: selected == boardId.uuidString,
-                            useLens: false,
-                            online: liveC3 == boardId
-                        )
-                    }
+                for (i, unit) in lightRows.enumerated() {
+                    let place = lightPlace(unit, index: i, count: lightRows.count)
+                    paint(
+                        context: context,
+                        size: size,
+                        x: place.x,
+                        y: place.y,
+                        aim: 0,
+                        pitch: 0,
+                        title: unit.name,
+                        mark: "lightbulb.fill",
+                        chosen: selected == unit.id || selected == unit.boardId.uuidString,
+                        useLens: false,
+                        online: liveC3 == unit.boardId
+                    )
                 }
                 for camera in ptz {
                     let spot = studio.stageSpot(for: camera.id)
@@ -2611,7 +2637,9 @@ private struct FloorPlan: View {
                             onAim(drag, heading)
                             return
                         }
-                        if let id = UUID(uuidString: drag), gimbal?.id == id || studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .light }) {
+                        if lightUnits.contains(where: { $0.id == drag }) {
+                            onMoveLight?(drag, room.x, room.y)
+                        } else if let id = UUID(uuidString: drag), gimbal?.id == id {
                             onMoveGimbal(id, room.x, room.y)
                         } else if let id = UUID(uuidString: drag), ptz.contains(where: { $0.id == id }) {
                             onMovePtz(id, room.x, room.y)
@@ -2833,6 +2861,20 @@ private struct FloorPlan: View {
         return defaultMeters(index, count: count)
     }
 
+    /// 울란지 한 대씩 따로 자리. 저장된 칸이 없으면 보드 자리 + 좌우 벌림.
+    private func lightPlace(
+        _ unit: (id: String, name: String, boardId: UUID, index: Int),
+        index: Int,
+        count: Int
+    ) -> (x: Double, y: Double) {
+        if let saved = lightMeters[unit.id] {
+            return (Double(saved.x), Double(saved.y))
+        }
+        let spot = studio.stageSpot(for: unit.boardId)
+        let spread = count <= 1 ? 0.0 : (Double(index) - Double(count - 1) / 2.0) * 1.8
+        return (spot.x + spread, spot.y)
+    }
+
     private func defaultMeters(_ index: Int, count: Int) -> (x: Double, y: Double) {
         let span = min(StageRoom.width * 0.62, Double(max(count - 1, 1)) * 1.6)
         let t = count <= 1 ? 0.5 : Double(index) / Double(max(count - 1, 1))
@@ -2874,10 +2916,13 @@ private struct FloorPlan: View {
             let at = plan(x: spot.x, y: spot.y, size: size)
             if hypot(at.x - point.x, at.y - point.y) < 28 { return camera.id.uuidString }
         }
-        for board in studio.profile.c3Boards where board.duty == .light {
-            let spot = studio.stageSpot(for: board.id)
-            let at = plan(x: spot.x, y: spot.y, size: size)
-            if hypot(at.x - point.x, at.y - point.y) < 28 { return board.id.uuidString }
+        let lightRows = lightUnits.isEmpty
+            ? studio.profile.c3Boards.filter { $0.duty == .light }.map { (id: $0.id.uuidString, name: $0.name, boardId: $0.id, index: 0) }
+            : lightUnits
+        for (i, unit) in lightRows.enumerated() {
+            let place = lightPlace(unit, index: i, count: lightRows.count)
+            let at = plan(x: place.x, y: place.y, size: size)
+            if hypot(at.x - point.x, at.y - point.y) < 28 { return unit.id }
         }
         return nil
     }
