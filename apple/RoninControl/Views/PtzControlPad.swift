@@ -37,6 +37,8 @@ struct PtzControlPad: View {
     var volunteerLock: Bool = false
     /// Music Bank: 고정 장면 / 이동 경로.
     @Binding var bankMode: MusicBankMode
+    /// 중앙 홈을 눌러 드래그 중이면 조이스틱 모드.
+    @State private var homeStickActive = false
 
     private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
     private let pad = Color(red: 0.16, green: 0.17, blue: 0.19)
@@ -67,9 +69,9 @@ struct PtzControlPad: View {
                 Spacer(minLength: 0)
             }
 
-            // 패드는 높이만큼 정사각, 남는 폭은 왼쪽·Music Bank가 전부 먹음(빈 회색 없음).
+            // 패드는 높이만큼 정사각, 남는 폭은 왼쪽·Music Bank. 양옆은 약간의 간격만.
             GeometryReader { geo in
-                let gap: CGFloat = 2
+                let gap: CGFloat = 8
                 let minLeft: CGFloat = 92
                 let minRight: CGFloat = 220
                 let maxPad = max(120, geo.size.width - minLeft - minRight - gap * 2)
@@ -275,24 +277,52 @@ struct PtzControlPad: View {
     private func homeButton(size: CGFloat) -> some View {
         let icon = max(12, size * 0.22)
         let label = max(10, size * 0.16)
+        let stickThreshold: CGFloat = 12
+        let stickRadius = max(size * 0.45, 28)
         return VStack(spacing: 2) {
-            Image(systemName: "house.fill")
+            Image(systemName: homeStickActive ? "circle.circle.fill" : "house.fill")
                 .font(.system(size: icon, weight: .bold))
-            Text("홈")
+            Text(homeStickActive ? "조이" : "홈")
                 .font(.system(size: label, weight: .bold))
         }
-        .foregroundStyle(ink)
+        .foregroundStyle(homeStickActive ? Color.black : ink)
         .frame(width: size, height: size)
-        .background(Color(red: 0.28, green: 0.29, blue: 0.32), in: Circle())
-        .overlay(Circle().stroke(Color.white.opacity(0.45), lineWidth: 1.5))
+        .background(
+            Circle().fill(homeStickActive ? moveAmber : Color(red: 0.28, green: 0.29, blue: 0.32))
+        )
+        .overlay(
+            Circle().stroke(
+                homeStickActive ? moveAmber : Color.white.opacity(0.45),
+                lineWidth: homeStickActive ? 2 : 1.5
+            )
+        )
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onEnded { _ in
-                    if let onHome { onHome() } else { onStop() }
+                .onChanged { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    let dist = hypot(dx, dy)
+                    if dist >= stickThreshold {
+                        homeStickActive = true
+                        let pan = Double(min(1, max(-1, dx / stickRadius)))
+                        let tilt = Double(min(1, max(-1, -dy / stickRadius)))
+                        onNudge(pan, tilt, tier.amount)
+                    }
+                }
+                .onEnded { value in
+                    let wasStick = homeStickActive
+                    homeStickActive = false
+                    if wasStick || hypot(value.translation.width, value.translation.height) >= stickThreshold {
+                        onStop()
+                    } else if let onHome {
+                        onHome()
+                    } else {
+                        onStop()
+                    }
                 }
         )
-        .accessibilityLabel("짐벌 홈")
-        .help("짐벌을 기본 시선(홈)으로 돌립니다. 무대 배치 제자리와 다릅니다.")
+        .accessibilityLabel("짐벌 홈 · 끌면 조이스틱")
+        .help("짧게 누르면 짐벌 홈, 누른 채 끌면 조이스틱입니다. 무대 배치 제자리와 다릅니다.")
     }
 
     private func padWedge(_ dir: PadDir, ring: CGFloat, button: CGFloat) -> some View {
