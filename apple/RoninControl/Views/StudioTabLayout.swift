@@ -198,30 +198,7 @@ private struct RectFolderTabShape: Shape {
     }
 }
 
-/// 고른 직사각 탭의 위·좌·우만 그립니다(아래는 판에 붙음).
-private struct RectFolderTabTopStroke: Shape {
-    var corner: CGFloat = 8
-
-    func path(in rect: CGRect) -> Path {
-        let r = min(corner, rect.height * 0.35, rect.width * 0.2)
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
-        p.addQuadCurve(
-            to: CGPoint(x: rect.minX + r, y: rect.minY),
-            control: CGPoint(x: rect.minX, y: rect.minY)
-        )
-        p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
-        p.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.minY + r),
-            control: CGPoint(x: rect.maxX, y: rect.minY)
-        )
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        return p
-    }
-}
-
-/// 직사각 서류철 탭. 떠 있지 않고 아래 판에 붙습니다.
+/// 직사각 서류철 탭. 떠 있지 않고 아래 판에 붙습니다. 흰 테두리 없음.
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
 
@@ -243,16 +220,6 @@ struct StudioTabBar: View {
                             RectFolderTabShape(selected: on)
                                 .fill(on ? StudioFolderChrome.board : StudioFolderChrome.idleTab)
                         )
-                        .overlay {
-                            // 고른 탭은 아래 선 없음(판과 한 몸). 안 고른 탭만 테두리.
-                            if on {
-                                RectFolderTabTopStroke()
-                                    .stroke(StudioFolderChrome.stroke, lineWidth: 2)
-                            } else {
-                                RectFolderTabShape(selected: false)
-                                    .stroke(StudioFolderChrome.idleStroke, lineWidth: 1)
-                            }
-                        }
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
