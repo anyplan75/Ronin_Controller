@@ -194,8 +194,8 @@ struct StudioControlScreen: View {
         case .fixedCam:
             return liveReady.isEmpty ? 64 : min(220, max(140, total * 0.24))
         case .ptz, .ronin:
-            // 가운데 큰 패드용 — 키우되 창 밖으로 넘치지 않게
-            return min(340, max(250, total * 0.36))
+            // 여백 없이 버튼·패드로 채움
+            return min(380, max(280, total * 0.40))
         case .light:
             return min(220, max(160, total * 0.26))
         }
@@ -752,7 +752,7 @@ struct StudioControlScreen: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
-                .padding(8)
+                .padding(1)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(panel)
                 .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
@@ -771,7 +771,7 @@ struct StudioControlScreen: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
-                .padding(8)
+                .padding(1)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(panel)
                 .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
@@ -1159,7 +1159,9 @@ struct StudioControlScreen: View {
             onMovePtz: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
             onAim: { id, heading in aimOnStage(id, heading: heading) },
             camRecording: camRecording,
-            lightUnits: stageLightUnits
+            lightUnits: stageLightUnits,
+            showLayoutReset: !volunteerLock,
+            onResetPlacement: { studio.resetStagePlacement() }
         )
         .onChange(of: link.tallyNote) { _, note in
             if !note.isEmpty { studio.note(note) }
@@ -2040,6 +2042,9 @@ private struct FloorPlan: View {
     var camRecording: Set<String> = []
     /// 울란지 대별 표시. 2대면 무대에 2개.
     var lightUnits: [(id: String, name: String, boardId: UUID, index: Int)] = []
+    /// 무대 배치 제자리(기본 자리 리셋). 짐벌 홈(패드 중앙)과 다릅니다.
+    var showLayoutReset = true
+    var onResetPlacement: (() -> Void)? = nil
     @State private var drag: String?
     @State private var dragAim = false
     @State private var draft: FloorMark?
@@ -2212,6 +2217,16 @@ private struct FloorPlan: View {
                         ForEach(FloorTool.allCases) { item in
                             Button(item.title) { onTool(item) }
                                 .buttonStyle(DeskButtonStyle(selected: tool == item))
+                        }
+                        if showLayoutReset, let onResetPlacement {
+                            Button("제자리") {
+                                draft = nil
+                                onResetPlacement()
+                                fillSizes(tool)
+                            }
+                            .buttonStyle(DeskButtonStyle(selected: true))
+                            .accessibilityLabel("무대 배치 제자리 리셋")
+                            .help("장치 자리·무대/FOH 칸을 기본값으로 되돌립니다. 짐벌 홈과 다릅니다.")
                         }
                     }
                     if tool != .look {

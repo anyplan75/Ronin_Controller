@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 큰 8방향 패드 + 공용 느림|보통|빠름 + 제자리/정지. Music Bank 고정/이동 유지.
+/// 큰 8방향 패드 + 공용 느림|보통|빠름 + 정지. 홈은 패드 중앙만. Music Bank 고정/이동 유지.
 struct PtzControlPad: View {
     var title: String = "PTZ"
     /// 공용 속도 단(0=느림·미세, 1=보통, 2=빠름).
@@ -50,85 +50,127 @@ struct PtzControlPad: View {
     private var tier: SpeedTier { SpeedTier(rawValue: speedTier) ?? .normal }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(ink)
+                    .lineLimit(1)
                 statusChip
                 if volunteerLock {
                     Text("잠금")
                         .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
                         .background(Color.white.opacity(0.12), in: Capsule())
                 }
                 Spacer(minLength: 0)
             }
 
-            // 왼쪽 좁은 버튼열 · 가운데 큰 패드 · 오른쪽 Music Bank
-            HStack(alignment: .center, spacing: 8) {
-                leftButtonRail
-                    .frame(width: 84)
-                    .padding(6)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .background(pad, in: RoundedRectangle(cornerRadius: 12))
+            // 패드는 높이만큼 정사각, 남는 폭은 왼쪽·Music Bank가 전부 먹음(빈 회색 없음).
+            GeometryReader { geo in
+                let gap: CGFloat = 2
+                let minLeft: CGFloat = 92
+                let minRight: CGFloat = 220
+                let maxPad = max(120, geo.size.width - minLeft - minRight - gap * 2)
+                let padSide = max(120, min(geo.size.height, maxPad))
+                let leftW = max(minLeft, min(120, (geo.size.width - padSide - gap * 2) * 0.28))
+                HStack(alignment: .center, spacing: gap) {
+                    leftButtonRail
+                        .frame(width: leftW, height: geo.size.height)
+                        .background(pad, in: RoundedRectangle(cornerRadius: 8))
 
-                eightWayPad
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(6)
-                    .clipped()
-                    .background(pad, in: RoundedRectangle(cornerRadius: 12))
+                    eightWayPad
+                        .frame(width: padSide, height: padSide)
+                        .clipped()
+                        .background(pad, in: RoundedRectangle(cornerRadius: 8))
 
-                VStack(alignment: .leading, spacing: 6) {
-                    if showIris && !volunteerLock {
-                        irisColumn
-                    }
                     musicBankBlock
+                        .padding(2)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .frame(height: geo.size.height)
+                        .background(pad, in: RoundedRectangle(cornerRadius: 8))
                 }
-                .padding(8)
-                .frame(width: 260, alignment: .topLeading)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .background(pad, in: RoundedRectangle(cornerRadius: 12))
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    /// 속도·제자리·정지·줌을 왼쪽에 좁게 세워 패드 폭을 확보합니다.
+    /// 속도·정지·줌을 왼쪽에 세우고 남는 높이를 버튼이 나눠 먹습니다. 홈은 패드 중앙.
     private var leftButtonRail: some View {
-        VStack(spacing: 6) {
-            Text("속도")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            ForEach(SpeedTier.allCases) { item in
-                speedTierButton(item)
+        GeometryReader { geo in
+            let sizes = leftRailSizes(height: geo.size.height)
+            let innerW = geo.size.width - 4
+            VStack(spacing: 2) {
+                ForEach(SpeedTier.allCases) { item in
+                    speedTierButton(item)
+                        .frame(width: innerW, height: sizes.each)
+                }
+                // 제자리(=홈)는 패드 중앙 홈과 중복 → 왼쪽에서는 정지만 둡니다.
+                railActionButton(title: "정지", symbol: "stop.fill", selected: false) {
+                    onStop()
+                    onStopPreset()
+                }
+                .frame(width: innerW, height: sizes.each)
+                if showZoom {
+                    verticalSlider(
+                        top: "T",
+                        bottom: "W",
+                        label: "Zoom",
+                        value: Binding(
+                            get: { zoom },
+                            set: { zoom = $0; onZoomChanged($0) }
+                        ),
+                        range: 0...1
+                    )
+                    .frame(width: innerW, height: sizes.zoom)
+                }
+                if showFocus {
+                    focusHoldColumn
+                        .frame(width: innerW, height: sizes.focus)
+                        .clipped()
+                }
+                if showIris && !volunteerLock {
+                    irisColumn
+                        .frame(width: innerW, height: sizes.iris)
+                        .clipped()
+                }
             }
-            railActionButton(title: "제자리", symbol: "scope", selected: true) {
-                if let onHome { onHome() } else { onStop() }
-            }
-            railActionButton(title: "정지", symbol: "stop.fill", selected: false) {
-                onStop()
-                onStopPreset()
-            }
-            if showZoom {
-                verticalSlider(
-                    top: "T",
-                    bottom: "W",
-                    label: "Zoom",
-                    value: Binding(
-                        get: { zoom },
-                        set: { zoom = $0; onZoomChanged($0) }
-                    ),
-                    range: 0...1
-                )
-            }
-            if showFocus {
-                focusHoldColumn
-            }
-            Spacer(minLength: 0)
+            .padding(2)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            .clipped()
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// 왼쪽 레일 높이 배분 — 느림·보통·빠름·정지 4개를 우선하고, 줌/포커스/아이리스는 남은 칸만.
+    private func leftRailSizes(height: CGFloat) -> (each: CGFloat, zoom: CGFloat, focus: CGFloat, iris: CGFloat) {
+        let showIrisCol = showIris && !volunteerLock
+        let mainCount: CGFloat = 4 // 느림·보통·빠름·정지 (제자리=패드 홈과 통합)
+        let extras = (showZoom ? 1 : 0) + (showFocus ? 1 : 0) + (showIrisCol ? 1 : 0)
+        let gaps = CGFloat(3 + max(0, extras)) * 2
+        let inset: CGFloat = 4
+        // 줌만 있으면 메인 버튼 72%, 포커스·아이리스까지면 55% — 합이 높이를 넘지 않게.
+        let buttonRatio: CGFloat = extras == 0 ? 0.96 : (extras == 1 ? 0.72 : 0.55)
+        let buttonBudget = max(100, height * buttonRatio - inset)
+        let each = buttonBudget / mainCount
+        var left = max(0, height - buttonBudget - gaps - inset)
+        let zoom: CGFloat
+        if showZoom {
+            zoom = min(84, max(40, extras <= 1 ? left : left * 0.42))
+            left = max(0, left - zoom)
+        } else {
+            zoom = 0
+        }
+        let focus: CGFloat
+        if showFocus {
+            focus = min(60, max(32, showIrisCol ? left * 0.5 : left))
+            left = max(0, left - focus)
+        } else {
+            focus = 0
+        }
+        let iris: CGFloat = showIrisCol ? min(60, max(32, left)) : 0
+        return (each, zoom, focus, iris)
     }
 
     private func speedTierButton(_ item: SpeedTier) -> some View {
@@ -142,14 +184,13 @@ struct PtzControlPad: View {
                     .font(.system(size: 10, weight: .bold))
             }
             .foregroundStyle(selected ? ink : ink.opacity(0.85))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 6)
                     .fill(selected ? accent.opacity(0.45) : Color.white.opacity(0.06))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 6)
                     .stroke(selected ? accent : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
             )
         }
@@ -161,13 +202,22 @@ struct PtzControlPad: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .bold))
                 Text(title)
                     .font(.system(size: 10, weight: .bold))
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .foregroundStyle(ink)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(selected ? Color(red: 0.36, green: 0.28, blue: 0.12) : Color.white.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(selected ? Color(red: 0.93, green: 0.78, blue: 0.42) : Color.white.opacity(0.25), lineWidth: selected ? 2 : 1)
+            )
         }
-        .buttonStyle(DeskButtonStyle(selected: selected, expand: true))
+        .buttonStyle(.plain)
     }
 
     private var statusChip: some View {
@@ -198,18 +248,18 @@ struct PtzControlPad: View {
     /// 가운데 영역 높이에 맞춰 커지는 8방향 패드입니다.
     private var eightWayPad: some View {
         GeometryReader { geo in
-            // 화살표가 테두리에 잘리지 않게 안쪽으로 여유를 둡니다.
-            let side = max(120, min(geo.size.width, geo.size.height) - 16)
+            // 정사각 칸을 원으로 거의 채움(옆 회색 최소화)
+            let side = max(120, min(geo.size.width, geo.size.height) - 1)
             padDisk(side: side)
                 .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 
     private func padDisk(side: CGFloat) -> some View {
-        let btn = max(40, side * 0.20)
-        // 링 반지름 = (지름/2) - (버튼/2) - 여유 → 화살표가 원 안에 들어감
-        let ring = max(36, side * 0.5 - btn * 0.55)
-        let home = max(52, side * 0.26)
+        let btn = max(42, side * 0.21)
+        // 링 반지름 = (지름/2) - (버튼/2) → 화살표가 원 가장자리까지
+        let ring = max(36, side * 0.5 - btn * 0.5)
+        let home = max(56, side * 0.28)
         return ZStack {
             Circle()
                 .fill(Color.black.opacity(0.55))
@@ -241,7 +291,8 @@ struct PtzControlPad: View {
                     if let onHome { onHome() } else { onStop() }
                 }
         )
-        .accessibilityLabel("홈")
+        .accessibilityLabel("짐벌 홈")
+        .help("짐벌을 기본 시선(홈)으로 돌립니다. 무대 배치 제자리와 다릅니다.")
     }
 
     private func padWedge(_ dir: PadDir, ring: CGFloat, button: CGFloat) -> some View {
@@ -283,10 +334,10 @@ struct PtzControlPad: View {
     }
 
     private var musicBankBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
                 Text("Music Bank")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(ink)
                 Spacer(minLength: 0)
                 if !volunteerLock {
@@ -296,37 +347,50 @@ struct PtzControlPad: View {
                 }
             }
 
-            // 고정 | 이동 전환 (BPM 장식은 쓰지 않음).
-            HStack(spacing: 6) {
+            HStack(spacing: 2) {
                 bankModeButton(.fixed, title: "고정", symbol: "lock.fill", tone: fixedTeal)
                 bankModeButton(.move, title: "이동", symbol: "arrow.left.and.right", tone: pathAmber)
             }
+            .frame(height: 34)
 
-            HStack(spacing: 8) {
-                Button("Recall") {
+            HStack(spacing: 2) {
+                Button {
                     if bankMode == .fixed {
                         onRecall()
                     } else if let path = movePaths.first {
                         onRecallPath?(path)
                     }
+                } label: {
+                    Text("Recall")
+                        .font(.caption.weight(.bold))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(red: 0.36, green: 0.28, blue: 0.12), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(red: 0.93, green: 0.78, blue: 0.42), lineWidth: 2))
                 }
-                .buttonStyle(DeskButtonStyle(selected: true))
-                Button("Stop") { onStopPreset() }
-                    .buttonStyle(DeskButtonStyle())
+                .buttonStyle(.plain)
+                Button {
+                    onStopPreset()
+                } label: {
+                    Text("Stop")
+                        .font(.caption.weight(.bold))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             }
+            .frame(height: 34)
 
-            if bankMode == .fixed {
-                fixedPresetGrid
-            } else {
-                movePathList
+            Group {
+                if bankMode == .fixed {
+                    fixedPresetGrid
+                } else {
+                    movePathList
+                }
             }
-
-            Text(bankMode == .fixed
-                 ? "고정: 저장한 장면으로 바로 갑니다."
-                 : "이동: 장면을 순서대로 불러 경로를 탑니다.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func bankModeButton(_ mode: MusicBankMode, title: String, symbol: String, tone: Color) -> some View {
@@ -340,8 +404,7 @@ struct PtzControlPad: View {
             }
             .font(.caption.weight(.bold))
             .foregroundStyle(selected ? ink : ink.opacity(0.8))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 8)
                     .fill(selected ? tone.opacity(0.35) : Color.white.opacity(0.06))
@@ -356,56 +419,69 @@ struct PtzControlPad: View {
 
     private var fixedPresetGrid: some View {
         let pathSceneNumbers = Set(movePaths.flatMap { $0.steps.map(\.sceneNumber) })
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-            ForEach(Array(scenes.prefix(9))) { scene in
-                let isMove = pathSceneNumbers.contains(scene.number)
-                Button {
-                    onSelectScene(scene.number)
-                    if !twoStep.wrappedValue {
-                        onRecall()
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text("\(scene.number)")
-                                .font(.caption2.weight(.bold))
-                            Text(isMove ? "이동" : "고정")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(isMove ? pathAmber : fixedTeal)
-                            Spacer(minLength: 0)
+        let cells = Array(scenes.prefix(9))
+        return VStack(spacing: 2) {
+            ForEach(0..<3, id: \.self) { row in
+                HStack(spacing: 2) {
+                    ForEach(0..<3, id: \.self) { col in
+                        let index = row * 3 + col
+                        if index < cells.count {
+                            presetCell(cells[index], isMove: pathSceneNumbers.contains(cells[index].number))
+                        } else {
+                            Color.clear
                         }
-                        Text(scene.name)
-                            .font(.caption2)
-                            .lineLimit(1)
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color.black.opacity(0.55))
-                            .frame(height: 22)
-                            .overlay(
-                                Text(scene.saved ? "저장" : "빈칸")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            )
                     }
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(selectedScene == scene.number ? accent.opacity(0.25) : Color.white.opacity(0.06))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(
-                                selectedScene == scene.number
-                                ? accent
-                                : (isMove ? pathAmber.opacity(0.7) : Color.white.opacity(0.2)),
-                                lineWidth: selectedScene == scene.number ? 2 : 1
-                            )
-                    )
                 }
-                .buttonStyle(.plain)
-                .disabled(!scene.saved && twoStep.wrappedValue == false)
+                .frame(maxHeight: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func presetCell(_ scene: PtzScene, isMove: Bool) -> some View {
+        Button {
+            onSelectScene(scene.number)
+            if !twoStep.wrappedValue {
+                onRecall()
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 3) {
+                    Text("\(scene.number)")
+                        .font(.caption2.weight(.bold))
+                    Text(isMove ? "이동" : "고정")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(isMove ? pathAmber : fixedTeal)
+                    Spacer(minLength: 0)
+                }
+                Text(scene.name)
+                    .font(.caption2)
+                    .lineLimit(1)
+                Text(scene.saved ? "저장" : "빈칸")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 3))
+            }
+            .padding(4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(selectedScene == scene.number ? accent.opacity(0.25) : Color.white.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(
+                        selectedScene == scene.number
+                        ? accent
+                        : (isMove ? pathAmber.opacity(0.7) : Color.white.opacity(0.2)),
+                        lineWidth: selectedScene == scene.number ? 2 : 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .disabled(!scene.saved && twoStep.wrappedValue == false)
     }
 
     private var movePathList: some View {
@@ -461,69 +537,76 @@ struct PtzControlPad: View {
     }
 
     private func verticalSlider(top: String, bottom: String, label: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        VStack(spacing: 4) {
-            Text(top).font(.caption2).foregroundStyle(.secondary)
-            Slider(value: value, in: range)
-                .rotationEffect(.degrees(-90))
-                .frame(width: 84, height: 24)
-                .frame(width: 28, height: 84)
-                .tint(accent)
-            Text(bottom).font(.caption2).foregroundStyle(.secondary)
-            Text(label).font(.caption2.weight(.semibold)).foregroundStyle(ink)
+        GeometryReader { geo in
+            let track = max(28, geo.size.height - 36)
+            VStack(spacing: 1) {
+                Text(top).font(.system(size: 9)).foregroundStyle(.secondary)
+                Slider(value: value, in: range)
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: track, height: 18)
+                    .frame(width: 22, height: track)
+                    .tint(accent)
+                Text(bottom).font(.system(size: 9)).foregroundStyle(.secondary)
+                Text(label).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .frame(width: 40)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private var focusHoldColumn: some View {
-        VStack(spacing: 4) {
-            Text("Far").font(.caption2).foregroundStyle(.secondary)
-            Text("▲")
-                .font(.caption2.weight(.bold))
-                .frame(width: 28, height: 28)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { _ in onFocusHold(1) }
-                        .onEnded { _ in onFocusStop() }
-                )
-            Slider(value: $focus, in: 0...1)
-                .rotationEffect(.degrees(-90))
-                .frame(width: 70, height: 20)
-                .frame(width: 26, height: 70)
-                .tint(accent)
-            Text("▼")
-                .font(.caption2.weight(.bold))
-                .frame(width: 28, height: 28)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { _ in onFocusHold(-1) }
-                        .onEnded { _ in onFocusStop() }
-                )
-            Text("Focus").font(.caption2.weight(.semibold)).foregroundStyle(ink)
+        GeometryReader { geo in
+            HStack(spacing: 4) {
+                Text("Focus").font(.system(size: 9, weight: .semibold)).foregroundStyle(ink)
+                Text("▲")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { _ in onFocusHold(1) }
+                            .onEnded { _ in onFocusStop() }
+                    )
+                Text("▼")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { _ in onFocusHold(-1) }
+                            .onEnded { _ in onFocusStop() }
+                    )
+            }
+            .padding(2)
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .frame(width: 40)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private var irisColumn: some View {
-        VStack(spacing: 6) {
-            Button("+") { onIrisStep(1) }
-                .buttonStyle(DeskButtonStyle())
-                .frame(width: 36)
-            Slider(value: $iris, in: 0...1)
-                .rotationEffect(.degrees(-90))
-                .frame(width: 70, height: 20)
-                .frame(width: 26, height: 70)
-                .tint(accent)
-            Button("−") { onIrisStep(-1) }
-                .buttonStyle(DeskButtonStyle())
-                .frame(width: 36)
-            Button("Auto") { onIrisAuto() }
-                .buttonStyle(DeskButtonStyle(selected: true))
-                .frame(width: 44)
-            Text("Iris").font(.caption2.weight(.semibold)).foregroundStyle(ink)
+        GeometryReader { geo in
+            HStack(spacing: 3) {
+                Text("Iris").font(.system(size: 9, weight: .semibold)).foregroundStyle(ink)
+                Button("+") { onIrisStep(1) }
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    .buttonStyle(.plain)
+                Button("−") { onIrisStep(-1) }
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    .buttonStyle(.plain)
+                Button("A") { onIrisAuto() }
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(red: 0.36, green: 0.28, blue: 0.12), in: RoundedRectangle(cornerRadius: 4))
+                    .buttonStyle(.plain)
+            }
+            .padding(2)
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .frame(width: 48)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
