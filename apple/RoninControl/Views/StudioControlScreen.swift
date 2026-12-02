@@ -5,7 +5,8 @@ import SwiftUI
 struct StudioControlScreen: View {
     @EnvironmentObject private var studio: Studio
     @EnvironmentObject private var link: BoardSocket
-    @EnvironmentObject private var c3Link: C3JobSocket
+    /// 앱이 넣는 것은 C3SocketBag 입니다. 예전 C3JobSocket EnvironmentObject는 없어 기동이 바로 죽었습니다.
+    @EnvironmentObject private var c3Bag: C3SocketBag
     @State private var pick: DeskPick = .olimex
     @State private var sideTab: StudioSideTab = .ptz
     @State private var askC3Job = false
@@ -90,6 +91,23 @@ struct StudioControlScreen: View {
     private let line = Color.white.opacity(0.14)
     private let record = Color(red: 0.86, green: 0.28, blue: 0.28)
 
+    /// 고른 C3(없으면 첫 보드) 소켓. 기존 c3Link 호출을 가방(C3SocketBag)에 맞게 이어 줍니다.
+    private var c3Link: C3JobSocket {
+        if case .c3(let id) = pick {
+            return c3Bag.socket(for: id)
+        }
+        if let board = studio.profile.c3Boards.first(where: { $0.duty == .ronin }) {
+            return c3Bag.socket(for: board.id)
+        }
+        if let board = studio.profile.c3Boards.first {
+            return c3Bag.socket(for: board.id)
+        }
+        // 보드가 아직 없을 때도 EnvironmentObject 크래시 없이 빈 소켓을 돌려줍니다.
+        return c3Bag.socket(for: StudioControlScreen.emptyC3Id)
+    }
+
+    private static let emptyC3Id = UUID(uuidString: "00000000-0000-0000-0000-0000000000C3")!
+
     var body: some View {
         VStack(spacing: 0) {
             transport
@@ -163,13 +181,18 @@ struct StudioControlScreen: View {
         .onChange(of: link.ethMac) { _ in
             studio.rememberOlimex(wifi: link.wifiMac, ethernet: link.ethMac, hotspot: link.apMac)
         }
-        .onChange(of: c3Link.wifiMac) { _ in
-            studio.applyBoardHello(boardId: c3Link.boardId, slot: c3Link.lastSlot, wifi: c3Link.wifiMac, host: "")
-            if let id = c3Link.boardId { studio.rememberC3(id, wifi: c3Link.wifiMac, hotspot: c3Link.apMac) }
-        }
-        .onChange(of: c3Link.lastSlot) { slot in
-            guard !slot.isEmpty else { return }
-            studio.applyBoardHello(boardId: c3Link.boardId, slot: slot, wifi: c3Link.wifiMac, host: "")
+        .onReceive(c3Bag.objectWillChange) { _ in
+            for board in studio.profile.c3Boards {
+                let sock = c3Bag.socket(for: board.id)
+                guard sock.state == .online else { continue }
+                studio.applyBoardHello(boardId: board.id, slot: sock.lastSlot, wifi: sock.wifiMac, host: sock.lastHost)
+                if !sock.wifiMac.isEmpty {
+                    studio.rememberC3(board.id, wifi: sock.wifiMac, hotspot: sock.apMac)
+                }
+                if !sock.lastSlot.isEmpty {
+                    studio.boardLanAlive[sock.lastSlot] = true
+                }
+            }
         }
         .task {
             guard !didLaunchBoards else { return }
@@ -236,22 +259,16 @@ struct StudioControlScreen: View {
         }
     }
 
-    /// 로닌·조명 탭으로 오면 해당 보드 소켓을 붙입니다. (한 소켓이라 탭마다 바꿔 붙음)
+    /// 로닌·조명 탭으로 오면 해당 보드 소켓을 붙입니다. OLED·RMSID·S3 를 동시에 유지합니다.
     private func ensureC3ForTab(_ tab: StudioSideTab) {
         switch tab {
         case .ronin:
-            if case .c3(let id) = pick,
-               studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .ronin }) {
-                studio.reconnectC3(id)
-            } else if let first = studio.profile.c3Boards.first(where: { $0.duty == .ronin }) {
-                studio.reconnectC3(first.id)
+            for board in studio.profile.c3Boards where board.duty == .ronin && board.link.shoots {
+                studio.reconnectC3(board.id)
             }
         case .light:
-            if case .c3(let id) = pick,
-               studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .light }) {
-                studio.reconnectC3(id)
-            } else if let first = studio.profile.c3Boards.first(where: { $0.duty == .light }) {
-                studio.reconnectC3(first.id)
+            for board in studio.profile.c3Boards where board.duty == .light && board.link.shoots {
+                studio.reconnectC3(board.id)
             }
         default:
             break
@@ -259,14 +276,15 @@ struct StudioControlScreen: View {
     }
 
     private func c3OnlineText(for board: C3BoardRecord) -> (label: String, online: Bool?) {
-        if c3Link.boardId == board.id {
-            switch c3Link.state {
-            case .online: return ("온라인", true)
-            case .connecting: return ("연결 중", nil)
-            case .offline: return ("오프라인", false)
+        switch c3Bag.state(for: board.id) {
+        case .online: return ("온라인", true)
+        case .connecting: return ("연결 중", nil)
+        case .offline:
+            if board.link == .lan, let slot = board.boardSlot, studio.boardLanAlive[slot.rawValue] == false {
+                return ("망 무응답 \(board.socketHost)", false)
             }
+            return ("오프라인", false)
         }
-        return ("대기(다른 보드 연결)", nil)
     }
 
     private var transport: some View {

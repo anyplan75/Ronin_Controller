@@ -163,7 +163,11 @@ final class Studio: ObservableObject {
             boardSocket.reportedHost = profile.olimexLanHost
             boardSocket.reportedPort = 81
         }
-        startCloudSync()
+        // 기동 직후 KVS/동기화로 화면을 막지 않습니다. 첫 프레임 뒤에 맞춥니다.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            self?.startCloudSync()
+        }
         Task { await bootBoards() }
         Task { await maintainGoProSessions() }
         sceneDoor.onRequest = { [weak self] method, target, body in
@@ -2065,7 +2069,9 @@ final class Studio: ObservableObject {
     }
 
     private func startCloudSync() {
+        // 구름 맞춤 실패해도 로컬만으로 화면은 열리게 둡니다.
         mergeCloudPack(pushAfter: true, forceNote: false)
+        if cloudObserver != nil { return }
         cloudObserver = NotificationCenter.default.addObserver(
             forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
             object: VenueCloudSync.store,
