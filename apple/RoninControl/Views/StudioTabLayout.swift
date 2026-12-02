@@ -153,7 +153,7 @@ struct DeviceThumbCard: View {
     }
 }
 
-/// 왼쪽 탭 버튼 줄입니다. 네 칸이 한 줄에 들어갑니다.
+/// 왼쪽 탭 버튼 줄입니다. 네 칸이 한 줄에 들어갑니다(터치용 큰 타깃).
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
 
@@ -161,7 +161,8 @@ struct StudioTabBar: View {
         HStack(spacing: 4) {
             ForEach(StudioSideTab.allCases) { item in
                 Button(item.title) { tab = item }
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.bold))
+                    .frame(minHeight: 40)
                     .buttonStyle(DeskButtonStyle(selected: tab == item, expand: true))
             }
         }
