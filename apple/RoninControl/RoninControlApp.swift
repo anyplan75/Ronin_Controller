@@ -22,6 +22,9 @@ struct RootView: View {
 
     var body: some View {
         StudioControlScreen()
-            .task { await studio.refresh() }
+            .task {
+                studio.note(DeviceBootLog.line)
+                await studio.refresh()
+            }
     }
 }
