@@ -235,8 +235,10 @@ static void pinAddress(const IPAddress& ip) {
 static void startHotspot(int channel) {
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  if (channel >= 1 && channel <= 13) WiFi.softAP("Ronin-C3", nullptr, channel);
-  else WiFi.softAP("Ronin-C3");
+  // 슬롯마다 핫스팟 이름(Ronin-OLED / Ronin-RMSID / Ronin-S3). 전부 Ronin-C3 면 어느 보드인지 모릅니다.
+  const char* apName = slotBleName(slot);
+  if (channel >= 1 && channel <= 13) WiFi.softAP(apName, nullptr, channel);
+  else WiFi.softAP(apName);
 }
 
 /// 랜(STA)에 붙었으면 핫스팟을 끕니다. AP+STA 동시는 C3에서 ping은 되는데 HTTP/WS가 끊기는 원인이었습니다.
@@ -384,7 +386,9 @@ static void banner() {
   Serial.println(FW_VERSION);
   Serial.print("맡은 일: ");
   Serial.println(job == "light" ? "울란지 조명" : "로닌 제어(블루투스)");
-  Serial.println("핫스팟 Ronin-C3 192.168.4.1 웹소켓 82 · OTA http://ip/update");
+  Serial.print("핫스팟 ");
+  Serial.print(slotBleName(slot));
+  Serial.println(" 192.168.4.1 웹소켓 82 · OTA http://ip/update");
   Serial.print("같은 와이파이 기본 ");
   Serial.print(slotDefaultIp(slot));
   Serial.println(":82. CAN 아님. 조명은 탈리와 별개.");
@@ -409,8 +413,10 @@ static void applyMode(const char* mode) {
     prefs.putString("mode", "ap");
     WiFi.mode(WIFI_AP);
     WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-    WiFi.softAP("Ronin-C3");
-    Serial.println("핫스팟 Ronin-C3 로 바꿨습니다.");
+    WiFi.softAP(slotBleName(slot));
+    Serial.print("핫스팟 ");
+    Serial.print(slotBleName(slot));
+    Serial.println(" 로 바꿨습니다.");
     return;
   }
   prefs.putString("mode", "lan");
@@ -438,8 +444,10 @@ static void applyMode(const char* mode) {
 #else
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  WiFi.softAP("Ronin-C3");
-  Serial.println("저장된 와이파이가 없습니다. 블루투스 Ronin-C3 로 처음 설정을 받으세요.");
+  WiFi.softAP(slotBleName(slot));
+  Serial.print("저장된 와이파이가 없습니다. 블루투스 ");
+  Serial.print(slotBleName(slot));
+  Serial.println(" 로 처음 설정을 받으세요.");
 #endif
 }
 
@@ -702,32 +710,64 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     bool on = doc["on"] | true;
     char reason[200];
     bool ok = false;
-    // 개별이 기본입니다. index / id / name 중 하나로 한 대만 보냅니다.
-    // action=all 일 때만 묶음입니다.
+    // 개별이 기본입니다. id → index → name 순으로 한 칸만. action=all 만 묶음.
+    // (id를 먼저 보면 앱 칸 번호가 꼬여도 다른 대가 같이 움직이지 않습니다.)
     if (strcmp(action, "all") == 0) {
       ok = ulanziBleApplyAll(brightness, kelvin, on, reason, sizeof(reason));
-    } else if (doc["index"].is<int>()) {
-      int idx = doc["index"] | -1;
-      ok = (idx >= 0 && idx < 2)
-               ? ulanziBleApplyIndex((uint8_t)idx, brightness, kelvin, on, reason, sizeof(reason))
-               : false;
-      if (!ok && reason[0] == 0) snprintf(reason, sizeof(reason), "울란지 칸 번호가 잘못되었습니다.");
     } else {
       const char* name = doc["name"] | "";
       const char* id = doc["id"] | "";
-      if (id[0] || name[0]) {
+      int idx = -1;
+      if (id[0]) {
+        for (uint8_t i = 0; i < ulanziBleSavedCount(); i++) {
+          const char* saved = ulanziBleSavedId(i);
+          if (saved && strcasecmp(saved, id) == 0) {
+            idx = (int)i;
+            break;
+          }
+        }
+      }
+      if (idx < 0 && !doc["index"].isNull() && !doc["index"].is<const char*>() && !doc["index"].is<bool>()) {
+        idx = doc["index"].as<int>();
+      }
+      if (idx >= 0 && idx < 2) {
+        ok = ulanziBleApplyIndex((uint8_t)idx, brightness, kelvin, on, reason, sizeof(reason));
+        if (!ok && reason[0] == 0) snprintf(reason, sizeof(reason), "울란지 칸 번호가 잘못되었습니다.");
+      } else if (id[0] || name[0]) {
         char pairReason[160];
         if (!ulanziBlePair(name, id, pairReason, sizeof(pairReason))) {
           snprintf(reason, sizeof(reason), "%s", pairReason);
           ok = false;
         } else {
-          ok = ulanziBleApply(brightness, kelvin, on, reason, sizeof(reason));
+          // pair 직후 그 칸만. 첫 연결 칸으로 묶지 않습니다.
+          int paired = -1;
+          if (id[0]) {
+            for (uint8_t i = 0; i < ulanziBleSavedCount(); i++) {
+              const char* saved = ulanziBleSavedId(i);
+              if (saved && strcasecmp(saved, id) == 0) {
+                paired = (int)i;
+                break;
+              }
+            }
+          }
+          if (paired < 0 && name[0]) {
+            for (uint8_t i = 0; i < ulanziBleSavedCount(); i++) {
+              const char* saved = ulanziBleSavedName(i);
+              if (saved && strcasecmp(saved, name) == 0) {
+                paired = (int)i;
+                break;
+              }
+            }
+          }
+          ok = (paired >= 0)
+                   ? ulanziBleApplyIndex((uint8_t)paired, brightness, kelvin, on, reason, sizeof(reason))
+                   : ulanziBleApply(brightness, kelvin, on, reason, sizeof(reason));
         }
       } else if (ulanziBleSavedCount() == 1) {
         ok = ulanziBleApplyIndex(0, brightness, kelvin, on, reason, sizeof(reason));
       } else {
         snprintf(reason, sizeof(reason),
-                 "울란지 칸(index) 또는 이름을 지정하세요. 2대는 묶음이 아니라 개별로 조절합니다.");
+                 "울란지 id·칸(index)·이름 중 하나를 지정하세요. 2대는 묶음이 아니라 개별로 조절합니다.");
         ok = false;
       }
     }
