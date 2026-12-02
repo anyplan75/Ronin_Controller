@@ -496,6 +496,24 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     reply(num, true, "연결 방식을 저장했습니다. 웹소켓은 잠깐 끊길 수 있습니다.");
     return;
   }
+  if (strcmp(op, "wifi") == 0) {
+    // SoftAP·랜 WS 로 와이파이 받기(블루투스 프로비저닝과 동일). SoftAP 복구용.
+    joinSsid = doc["ssid"] | "";
+    joinPass = doc["pass"] | "";
+    joinIp = doc["ip"] | "";
+    if (joinSsid.isEmpty()) {
+      reply(num, false, "와이파이 이름이 없습니다.");
+      return;
+    }
+    IPAddress ignore;
+    if (!joinIp.isEmpty() && !fixedLan(joinIp, &ignore)) {
+      reply(num, false, "고정 주소는 192.168.10.1 부터 254 사이만 됩니다.");
+      return;
+    }
+    joinAsked = true;
+    reply(num, true, "와이파이 설정을 받아 붙는 중입니다. SoftAP 가 잠깐 끊길 수 있습니다.");
+    return;
+  }
 #if defined(BOARD_HAS_RONIN)
   if (strcmp(op, "scan") == 0) {
     if (job != "ronin") {
