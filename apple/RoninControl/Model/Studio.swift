@@ -1361,8 +1361,17 @@ final class Studio: ObservableObject {
         note(result.sent ? result.reason : "울란지 붙이기를 보내지 못했습니다. \(result.reason)")
     }
 
-    /// 울란지 한 대(칸 index). 묶음이 아닙니다. 오프라인이면 붙인 뒤 바로 보냅니다.
-    func setLight(_ id: UUID, index: Int, brightness: Int, kelvin: Int, on: Bool, quiet: Bool = false) async {
+    /// 울란지 한 대(칸 index + BLE id). 묶음이 아닙니다. 오프라인이면 붙인 뒤 바로 보냅니다.
+    func setLight(
+        _ id: UUID,
+        index: Int,
+        lightId: String = "",
+        name: String = "",
+        brightness: Int,
+        kelvin: Int,
+        on: Bool,
+        quiet: Bool = false
+    ) async {
         guard let board = profile.c3Boards.first(where: { $0.id == id && $0.duty == .light }) else {
             if !quiet { note("조명 담당 S3 를 찾지 못했습니다.") }
             return
@@ -1375,13 +1384,19 @@ final class Studio: ObservableObject {
             if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
             return
         }
-        let payload: [String: Any] = [
+        // id를 함께 보내 칸 번호가 꼬여도 다른 대가 같이 움직이지 않게 합니다.
+        var payload: [String: Any] = [
             "op": "light",
+            "action": "set",
             "index": index,
             "brightness": brightness,
             "kelvin": kelvin,
             "on": on,
         ]
+        let trimmedId = lightId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedId.isEmpty { payload["id"] = trimmedId }
+        if !trimmedName.isEmpty { payload["name"] = trimmedName }
         // 슬라이더(quiet)는 ack 대기 없이 바로 보냅니다. 펌웨어가 최신값만 남깁니다.
         if quiet {
             _ = await c3Socket(for: board).fire(payload)
