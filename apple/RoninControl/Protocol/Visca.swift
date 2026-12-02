@@ -21,6 +21,7 @@ enum Visca {
     }
 
     /// 무대 시선의 절대각입니다. 1단계는 0.075° 이고, 90 41 이 올 때만 성공입니다.
+    /// 팬·틸트와 줌을 같이 보냅니다(장면 호출 등). 줌만 바꿀 때는 `zoomAbsolute` 를 씁니다.
     static func absolute(host: String, port: UInt16 = 1259, pan: Double, tilt: Double, zoom: Double) async -> Bool {
         let panSteps = Int((max(-170, min(170, pan)) / 0.075).rounded())
         let tiltSteps = Int((max(-90, min(90, tilt)) / 0.075).rounded())
@@ -29,12 +30,17 @@ enum Visca {
         bytes.append(contentsOf: nibbles(tiltSteps))
         bytes.append(0xFF)
         let moved = await send(host: host, port: port, bytes: bytes)
+        let zoomed = await zoomAbsolute(host: host, port: port, zoom: zoom)
+        return moved || zoomed
+    }
+
+    /// 줌만 절대값으로 보냅니다. 팬·틸트 명령을 넣지 않아 지금 각도를 유지합니다.
+    static func zoomAbsolute(host: String, port: UInt16 = 1259, zoom: Double) async -> Bool {
         let zoomSteps = Int((max(0, min(1, zoom)) * 0x4000).rounded())
         var zoomBytes: [UInt8] = [0x81, 0x01, 0x04, 0x47]
         zoomBytes.append(contentsOf: nibbles(zoomSteps))
         zoomBytes.append(0xFF)
-        let zoomed = await send(host: host, port: port, bytes: zoomBytes)
-        return moved || zoomed
+        return await send(host: host, port: port, bytes: zoomBytes)
     }
 
     /// 카메라 안에 장면을 넣거나 부릅니다. 번호는 1–10 이고, 90 41 이 올 때만 성공입니다.
