@@ -155,11 +155,13 @@ struct DeviceThumbCard: View {
 
 /// 서류철 판·탭이 같은 색으로 이어지게 합니다.
 enum StudioFolderChrome {
-    /// 바깥 캔버스보다 밝게 — 왼·중·오가 한 서류철 판으로 보이게.
-    static let board = Color(red: 0.20, green: 0.22, blue: 0.27)
-    static let idleTab = Color(red: 0.13, green: 0.14, blue: 0.17)
+    /// 고른 탭·아래 판(한 몸). 비선택 탭보다 확실히 밝게.
+    static let board = Color(red: 0.30, green: 0.33, blue: 0.40)
+    /// 비선택 탭(로닌·고정·조명 등). 판보다 훨씬 어둡게.
+    static let idleTab = Color(red: 0.08, green: 0.09, blue: 0.11)
+    static let selectedInk = Color.white
+    static let idleInk = Color.white.opacity(0.42)
     static let stroke = Color(red: 0.86, green: 0.89, blue: 0.95)
-    static let idleStroke = Color.white.opacity(0.28)
 }
 
 /// 직사각 탭. 고른 탭은 아래가 열려 판과 붙고, 안 고른 탭만 떠 보이지 않게 판에 붙입니다.
@@ -203,15 +205,15 @@ struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 0) {
+        HStack(alignment: .bottom, spacing: 3) {
             ForEach(StudioSideTab.allCases) { item in
                 let on = tab == item
                 Button {
                     tab = item
                 } label: {
                     Text(item.title)
-                        .font(.system(size: on ? 16 : 14, weight: .bold))
-                        .foregroundStyle(Color.white.opacity(on ? 1.0 : 0.7))
+                        .font(.system(size: on ? 16 : 13, weight: .bold))
+                        .foregroundStyle(on ? StudioFolderChrome.selectedInk : StudioFolderChrome.idleInk)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -223,13 +225,13 @@ struct StudioTabBar: View {
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
-                .frame(height: on ? 40 : 34)
+                .frame(height: on ? 42 : 30)
                 .zIndex(on ? 2 : 0)
                 .accessibilityLabel("\(item.title) 탭")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .frame(height: 40, alignment: .bottom)
+        .frame(height: 42, alignment: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("장치 서류철 탭")
     }
