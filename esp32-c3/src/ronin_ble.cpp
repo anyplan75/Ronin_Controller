@@ -20,8 +20,8 @@ static bool linked = false;
 static bool busy = false;
 static bool authed = false;
 static bool followModeSet = false;   // follow(1) 을 넣은 적 있는지
-static uint32_t lastFollowMs = 0;    // RS2 가 잠금으로 돌아가면 주기적으로 다시 넣음
-static constexpr uint32_t kFollowRefreshMs = 2500;
+static uint32_t lastFollowMs = 0;    // 유휴일 때만 keepalive
+// 이동 중 follow 재전송 금지. 마지막 BLE 송신 후 이 시간이 지나야 keepalive.
 static constexpr uint32_t kFollowKeepaliveMs = 8000;
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
@@ -45,6 +45,11 @@ static float offerRoll = 0;
 static bool offerHome = false;
 static int16_t offerZoomSpeed = 0;
 static uint32_t lastBleSendMs = 0;
+// 앱·hello 진단용 마지막 명령 각도(절대각).
+static float cmdPan = 0;
+static float cmdPitch = 0;
+static float cmdRoll = 0;
+static void clearOffersAndCmd();
 
 // FFF4 알림을 모아 응답 코드를 봅니다. write 성공만으로 움직였다고 치지 않습니다.
 static constexpr size_t kRxCap = 256;
@@ -189,8 +194,7 @@ static void clearLink(bool keepPrefs) {
   followModeSet = false;
   lastFollowMs = 0;
   dumlPathOk = false;
-  offerMovePending = false;
-  offerZoomPending = false;
+  clearOffersAndCmd();
   writeUuid[0] = 0;
   clearRx();
   if (client != nullptr) {
@@ -238,10 +242,12 @@ static uint32_t nextAutoPairMs = 0;
 
 static bool bleWrite(const uint8_t* frame, size_t len);  // 아래 정의
 
-/// follow(1)=잠금 해제. RS2 는 유휴 후 lock(0)으로 돌아가 움직여도 다시 굳습니다.
+/// follow(1)=잠금 해제. 이동 중엔 force 아니면 재전송하지 않습니다(끼어듦·튀김 방지).
 static bool ensureFollow(bool force) {
   uint32_t now = millis();
-  if (!force && followModeSet && lastFollowMs != 0 && (now - lastFollowMs) < kFollowRefreshMs) {
+  if (!force && followModeSet) return true;
+  // 최근 이동 write 직후엔 force 도 생략(페어 직후 prepare 는 lastBleSendMs==0).
+  if (force && lastBleSendMs != 0 && (now - lastBleSendMs) < 500 && followModeSet) {
     return true;
   }
   uint8_t mode[40];
@@ -252,32 +258,81 @@ static bool ensureFollow(bool force) {
   return true;
 }
 
-bool roninBleWake(char* reason, size_t reasonCap) {
+static void clearOffersAndCmd() {
+  offerMovePending = false;
+  offerZoomPending = false;
+  offerPan = 0;
+  offerPitch = 0;
+  offerRoll = 0;
+  offerHome = false;
+  offerZoomSpeed = 0;
+  cmdPan = 0;
+  cmdPitch = 0;
+  cmdRoll = 0;
+}
+
+bool roninBlePrepare(char* reason, size_t reasonCap) {
   if (reason == nullptr || reasonCap == 0) return false;
   reason[0] = 0;
   if (!roninBleLinked()) {
     snprintf(reason, reasonCap, "붙은 로닌이 없습니다. 먼저 페어하세요.");
     return false;
   }
+  clearOffersAndCmd();
   followModeSet = false;
   lastFollowMs = 0;
   if (!ensureFollow(true)) {
     snprintf(reason, reasonCap, "follow(잠금 해제) 명령을 보내지 못했습니다.");
     return false;
   }
-  // 슬립 깨우기 겸 제자리 절대각 한 번(짧게). notify 대기는 아래에서 짧게만.
-  uint8_t frame[48];
-  size_t len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, 0, 0, 0.30f, 0);
-  clearRx();
-  if (len > 0) bleWrite(frame, len);
-  uint32_t start = millis();
-  while (millis() - start < 180) {
-    boardNetPump();
-    if (lastDumlSeen) break;
-    delay(5);
-  }
-  snprintf(reason, reasonCap, "%s follow(unlock) 재적용. 모터가 풀리는지 봐 주세요.", linkedName);
+  // 절대 0° 는 보내지 않음 — 제자리는 action:home 만.
+  snprintf(reason, reasonCap,
+           "%s 준비: follow·목표리셋. 상태 follow=%u cmd=0/0/0",
+           linkedName, followModeSet ? 1u : 0u);
   return true;
+}
+
+bool roninBleWake(char* reason, size_t reasonCap) {
+  return roninBlePrepare(reason, reasonCap);
+}
+
+bool roninBleStop(char* reason, size_t reasonCap) {
+  if (reason == nullptr || reasonCap == 0) return false;
+  reason[0] = 0;
+  if (!roninBleLinked()) {
+    snprintf(reason, reasonCap, "붙은 로닌이 없습니다. 먼저 페어하세요.");
+    return false;
+  }
+  clearOffersAndCmd();
+  uint8_t frame[48];
+  size_t len = dumlSpeed(frame, sizeof(frame), dumlSeq++, 0, 0, 0);
+  clearRx();
+  bool ok = (len > 0 && bleWrite(frame, len));
+  lastBleSendMs = millis();
+  snprintf(reason, reasonCap, ok ? "%s 정지(속도0)·대기열 비움." : "%s 정지 write 실패.", linkedName);
+  return ok;
+}
+
+void roninBleFillStatus(JsonDocument& doc) {
+  doc["bleLinked"] = roninBleLinked() ? 1 : 0;
+  if (linkedName[0]) doc["paired"] = linkedName;
+  if (linkedId[0]) doc["pairedId"] = linkedId;
+  doc["savedAddrType"] = linkedAddrType;
+  doc["follow"] = followModeSet ? 1 : 0;
+  doc["authed"] = authed ? 1 : 0;
+  doc["offerMove"] = offerMovePending ? 1 : 0;
+  doc["offerZoom"] = offerZoomPending ? 1 : 0;
+  doc["cmdPan"] = (int)lroundf(cmdPan);
+  doc["cmdPitch"] = (int)lroundf(cmdPitch);
+  doc["cmdRoll"] = (int)lroundf(cmdRoll);
+  doc["writeUuid"] = writeUuid[0] ? writeUuid : "";
+  uint32_t now = millis();
+  doc["followAgeMs"] = (followModeSet && lastFollowMs) ? (int)(now - lastFollowMs) : -1;
+  doc["bleAgeMs"] = lastBleSendMs ? (int)(now - lastBleSendMs) : -1;
+  doc["adsRaw"] = lastScanDiag.adsRaw;
+  doc["adsFff0"] = lastScanDiag.adsFff0;
+  doc["adsLooksDrop"] = lastScanDiag.adsLooksDrop;
+  doc["adsMatched"] = lastScanDiag.adsMatched;
 }
 
 /// 스트림용: 최신 절대각 한 프레임만 writeWithoutResponse. 긴 notify 대기 없음.
@@ -291,14 +346,20 @@ static bool streamAbsNow(float panDeg, float pitchDeg, float rollDeg, bool home)
 #if defined(BOARD_SLOT_RMSID)
   rollDeg = -rollDeg;
 #endif
-  if (!ensureFollow(false)) return false;
+  // 이미 follow 면 재전송 없음(이동 중 끼어듦 방지). 미설정일 때만 1회.
+  if (!followModeSet && !ensureFollow(true)) return false;
   uint8_t frame[48];
   size_t len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, home ? 0.45f : 0.30f, rollDeg);
   if (len == 0) return false;
   clearRx();
   bool ok = bleWrite(frame, len);
   lastBleSendMs = millis();
-  if (ok) dumlPathOk = true;  // 스트림은 write 성패만. 눈확인 전 「된다」 아님.
+  if (ok) {
+    dumlPathOk = true;  // 스트림은 write 성패만. 눈확인 전 「된다」 아님.
+    cmdPan = panDeg;
+    cmdPitch = pitchDeg;
+    cmdRoll = rollDeg;
+  }
   return ok;
 }
 
@@ -355,6 +416,15 @@ void roninBleOfferMove(float panDeg, float pitchDeg, float rollDeg, bool home) {
   offerRoll = rollDeg;
   offerHome = home;
   offerMovePending = true;
+  if (!home) {
+    cmdPan = panDeg;
+    cmdPitch = pitchDeg;
+    cmdRoll = rollDeg;
+  } else {
+    cmdPan = 0;
+    cmdPitch = 0;
+    cmdRoll = 0;
+  }
 }
 
 void roninBleOfferZoom(int16_t speed) {
@@ -370,10 +440,14 @@ void roninBleLoop() {
   }
   // 붙어 있으면 추가 스캔 없음. 최신 목표만 40ms 간격으로 비움.
   drainLatestOffers();
-  // RS2 유휴 잠금 방지: 붙어 있는 동안 follow 를 주기적으로 다시 넣습니다(WS ping 과 별개).
-  if (!busy && roninBleLinked() && lastFollowMs != 0 &&
-      (millis() - lastFollowMs) >= kFollowKeepaliveMs) {
-    ensureFollow(true);
+  // 유휴일 때만 follow keepalive. 이동·offer 중에는 끼우지 않음.
+  {
+    uint32_t now = millis();
+    if (!busy && roninBleLinked() && !offerMovePending && !offerZoomPending &&
+        lastBleSendMs != 0 && (now - lastBleSendMs) >= kFollowKeepaliveMs &&
+        (lastFollowMs == 0 || (now - lastFollowMs) >= kFollowKeepaliveMs)) {
+      ensureFollow(true);
+    }
   }
   // OTA·재부팅 뒤 저장 이름으로 다시 붙습니다. 실패 시 간격을 늘려 스캔 폭주를 막습니다.
   // 연결 중에는 절대 스캔·재페어하지 않습니다(BLE 라디오 부하 분리).
@@ -737,7 +811,13 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
   store.putUChar("gimbalAddrType", linkedAddrType);
   store.end();
   busy = false;
-  snprintf(reason, reasonCap, "로닌 %s 에 블루투스로 붙었습니다.", linkedName);
+  // 연결 직후 자동 준비: follow + 목표/대기열 리셋(절대 0° 없음).
+  char prep[160];
+  if (roninBlePrepare(prep, sizeof(prep))) {
+    snprintf(reason, reasonCap, "로닌 %s 에 블루투스로 붙었습니다. %s", linkedName, prep);
+  } else {
+    snprintf(reason, reasonCap, "로닌 %s 에 블루투스로 붙었습니다. 준비 실패: %s", linkedName, prep);
+  }
   Serial.println(reason);
   return true;
 }
@@ -808,8 +888,11 @@ bool roninBleMove(float panDeg, float pitchDeg, bool home, char* reason, size_t 
   // 절대각 이동 시간도 짧게(예전 2.0s 는 느리게 보였음).
   const float durationSec = home ? 0.45f : 0.30f;
 
-  // follow 는 유휴 후 잠금으로 돌아가므로 주기적으로 재적용(매 명령 delay 없음).
-  ensureFollow(false);
+  // follow 미설정일 때만. 이동마다 재전송하지 않음.
+  if (!followModeSet) ensureFollow(true);
+  cmdPan = panDeg;
+  cmdPitch = pitchDeg;
+  cmdRoll = reportRoll;
 
   // 1) DUML 절대각 — 즉시 write, 짧은 notify
   {
@@ -961,7 +1044,7 @@ bool roninBleProbePayload(int axisSlot, float deg, int rawByte, int rawValue, ch
     snprintf(reason, reasonCap, "붙은 로닌이 없습니다. 프로브 전에 페어하세요.");
     return false;
   }
-  ensureFollow(false);
+  if (!followModeSet) ensureFollow(true);
 
   uint8_t payload[8] = {};
   char label[48] = {};

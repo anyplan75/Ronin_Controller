@@ -35,8 +35,14 @@ const char* roninBleName();
 const char* roninBleSavedId();
 uint8_t roninBleSavedAddrType();
 RoninScanDiag roninBleLastScanDiag();
-/// follow(1) 모드를 다시 넣습니다. RS2 가 잠금/슬립으로 돌아가면 강제 깨우기.
+/// 연결 직후·유휴 복귀: follow 만 넣고 목표각·대기열을 리셋합니다. 절대 0°(제자리)는 보내지 않습니다.
+bool roninBlePrepare(char* reason, size_t reasonCap);
+/// prepare 와 동일(호환). 예전 wake 의 절대 0° 끼움은 제거했습니다.
 bool roninBleWake(char* reason, size_t reasonCap);
+/// 대기 이동·줌을 비우고 속도 0 을 보냅니다.
+bool roninBleStop(char* reason, size_t reasonCap);
+/// hello·진단용: paired/follow/cmd/offer/bleAge 등.
+void roninBleFillStatus(JsonDocument& doc);
 size_t roninBleScan(RoninFound* out, size_t cap, bool manageBusy = true);
 bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonCap);
 bool roninBleAutoPair(char* reason, size_t reasonCap);

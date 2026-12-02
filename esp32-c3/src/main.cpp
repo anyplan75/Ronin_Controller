@@ -108,7 +108,7 @@ static void replyDoc(uint8_t num, JsonDocument& doc) {
   if (slot == BoardSlot::OledRs2) doc["oledReady"] = boardOledReady() ? 1 : 0;
   if (job == "ronin") {
 #if defined(BOARD_HAS_RONIN)
-    if (roninBleLinked()) doc["paired"] = roninBleName();
+    roninBleFillStatus(doc);
 #endif
   } else if (job == "light") {
 #if defined(BOARD_HAS_LIGHT)
@@ -597,12 +597,28 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       return;
     }
     if (strcmp(action, "wake") == 0 || strcmp(action, "follow") == 0 ||
-        strcmp(action, "unlock") == 0) {
-      // RS2 소프트웨어 잠금/유휴 슬립 해제. 물리 축 잠금 레버는 손으로.
+        strcmp(action, "unlock") == 0 || strcmp(action, "prepare") == 0 ||
+        strcmp(action, "reset") == 0) {
+      // 연결 준비: follow + 목표/대기열 리셋. 절대 0°(제자리)는 home 만.
       char reason[180];
-      bool ok = roninBleWake(reason, sizeof(reason));
+      bool ok = roninBlePrepare(reason, sizeof(reason));
       refreshOled(true);
       reply(num, ok, reason);
+      return;
+    }
+    if (strcmp(action, "stop") == 0 || strcmp(action, "halt") == 0) {
+      char reason[160];
+      bool ok = roninBleStop(reason, sizeof(reason));
+      refreshOled(true);
+      reply(num, ok, reason);
+      return;
+    }
+    if (strcmp(action, "status") == 0 || strcmp(action, "diag") == 0) {
+      JsonDocument out;
+      out["ack"] = true;
+      out["reason"] = "로닌 BLE 상태";
+      roninBleFillStatus(out);
+      replyDoc(num, out);
       return;
     }
     if (strcmp(action, "zoom") == 0 || strcmp(action, "zoomIn") == 0 ||
@@ -639,10 +655,13 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       return;
     }
     bool home = doc["home"] | false;
-    // 팬: pan 우선, 없으면 예전 호환 yaw. 요: roll(롤 모터). 팬≠요.
-    float pan = doc["pan"] | (doc["yaw"] | 0.0f);
+    // 팬≠요. pan 키만 팬. yaw 키는 action:yaw 또는 pan 없을 때만 레거시 팬.
+    float pan = 0.0f;
     float pitch = doc["pitch"] | 0.0f;
     float roll = doc["roll"] | 0.0f;
+    const bool hasPan = !doc["pan"].isNull();
+    const bool hasYawKey = !doc["yaw"].isNull();
+    if (hasPan) pan = doc["pan"] | 0.0f;
     if (strcmp(action, "home") == 0) home = true;
     // action:yaw → 요(롤)만. 팬·틸트 필드는 무시.
     if (strcmp(action, "yaw") == 0) {
@@ -650,6 +669,9 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       pan = 0;
       pitch = 0;
       home = false;
+    } else if (!hasPan && hasYawKey) {
+      // 예전 앱 호환: pan 없이 yaw 만 오면 팬으로 읽음.
+      pan = doc["yaw"] | 0.0f;
     }
     // 제자리만 동기(notify 확인). 연속 팬·틸트·요는 최신값 덮어쓰기+40ms 송신.
     if (home) {

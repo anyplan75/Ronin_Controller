@@ -177,6 +177,13 @@ struct StudioControlScreen: View {
                 studio.reconnectC3(id)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .roninGimbalPrepared)) { _ in
+            // 페어·prepare 후 패드 누적각·대기열 UI 리셋.
+            yaw = 0
+            pitch = 0
+            rollYaw = 0
+            roninPending = nil
+        }
         .onChange(of: sideTab) { _, tab in
             syncPickToTab(tab)
             ensureC3ForTab(tab)
