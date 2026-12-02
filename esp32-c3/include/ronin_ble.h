@@ -35,6 +35,8 @@ const char* roninBleName();
 const char* roninBleSavedId();
 uint8_t roninBleSavedAddrType();
 RoninScanDiag roninBleLastScanDiag();
+/// follow(1) 모드를 다시 넣습니다. RS2 가 잠금/슬립으로 돌아가면 강제 깨우기.
+bool roninBleWake(char* reason, size_t reasonCap);
 size_t roninBleScan(RoninFound* out, size_t cap, bool manageBusy = true);
 bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonCap);
 bool roninBleAutoPair(char* reason, size_t reasonCap);

@@ -1,21 +1,18 @@
 import SwiftUI
 
-/// 오른쪽 패널 탭. 기본=고정 9칸, 촬영기법은 이동·뮤뱅(PTZ/로닌 각각 화려한 기법).
+/// 오른쪽 촬영기법 탭(이동·뮤뱅). 고정 9칸은 패드 바로 옆에 둡니다.
 enum MusicBankMode: String, CaseIterable, Identifiable {
-    case fixed
     case move
     case music
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .fixed: return "고정"
         case .move: return "이동"
         case .music: return "뮤뱅"
         }
     }
     var symbol: String {
         switch self {
-        case .fixed: return "lock.fill"
         case .move: return "arrow.left.and.right"
         case .music: return "film"
         }
@@ -264,15 +261,133 @@ enum StageMovePreset: Int, CaseIterable, Identifiable {
     var isArc: Bool { self == .arcPan }
 }
 
-/// 오른쪽 패널. 2단 설명 → 고정/이동/뮤뱅. 뮤뱅은 PTZ·로닌별 화려한 기법.
+/// 패드 바로 옆 고정 프리셋 9(3×3). 가로 레이아웃에서 조종판 옆에 붙입니다.
+struct FixedPresetBesidePad: View {
+    var scenes: [PtzScene]
+    var selectedScene: Int?
+    var twoStep: Bool
+    var volunteerLock: Bool
+    var enabled: Bool
+    var onSelectScene: (Int) -> Void
+    var onRecallScene: () -> Void
+    var onSaveScene: (() -> Void)?
+    var onRenameScene: ((Int, String) -> Void)?
+
+    private let ink = Color.white.opacity(0.92)
+    private let fixedTeal = Color(red: 0.30, green: 0.72, blue: 0.78)
+    private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("고정 9")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(ink)
+            fixedGrid
+            if let onSaveScene, !volunteerLock {
+                Button("지금 각 저장", action: onSaveScene)
+                    .buttonStyle(DeskButtonStyle(selected: true, expand: true))
+                    .frame(minHeight: 36)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(red: 0.16, green: 0.17, blue: 0.19), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.14), lineWidth: 1))
+        .opacity(enabled ? 1 : 0.55)
+    }
+
+    private var fixedGrid: some View {
+        let cells = Array(scenes.prefix(9))
+        return VStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { row in
+                HStack(spacing: 4) {
+                    ForEach(0..<3, id: \.self) { col in
+                        let index = row * 3 + col
+                        if index < cells.count {
+                            fixedCell(cells[index])
+                        } else {
+                            Color.clear
+                        }
+                    }
+                }
+                .frame(maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func fixedCell(_ scene: PtzScene) -> some View {
+        let selected = selectedScene == scene.number
+        return Button {
+            tapScene(scene.number)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 2) {
+                    Text("\(scene.number)")
+                        .font(.caption2.weight(.bold))
+                    Text("고정")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(fixedTeal)
+                    Spacer(minLength: 0)
+                }
+                Text(scene.name)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(ink)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                Text(scene.saved ? "저장" : "빈칸")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                if selected && twoStep {
+                    Text("다시 실행")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(selected ? accent.opacity(0.28) : Color.white.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(selected ? accent : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled || (!scene.saved && !twoStep))
+        .contextMenu {
+            if let onRenameScene, !volunteerLock {
+                Button("이름 · \(scene.name)") {
+                    onRenameScene(scene.number, scene.name)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func tapScene(_ number: Int) {
+        if twoStep {
+            if selectedScene == number {
+                onRecallScene()
+            } else {
+                onSelectScene(number)
+            }
+        } else {
+            onSelectScene(number)
+            onRecallScene()
+        }
+    }
+}
+
+/// 오른쪽 패널. 2단 설명 → 이동/뮤뱅(화려한 기법). 고정은 패드 옆.
 struct MusicBankPanel: View {
     @Binding var mode: MusicBankMode
     @Binding var twoStep: Bool
     /// 뮤뱅 화려한 기법(PTZ=소프트, 로닌=뮤비).
     var skills: [BankSkillRow]
     var skillCaption: String = "뮤뱅"
-    var scenes: [PtzScene]
-    var selectedScene: Int?
     var selectedSkill: Int?
     var selectedMove: Int?
     var recalling: Bool
@@ -280,17 +395,12 @@ struct MusicBankPanel: View {
     var enabled: Bool
     var onSelectSkill: (Int) -> Void
     var onRunSkill: (Int) -> Void
-    var onSelectScene: (Int) -> Void
-    var onRecallScene: () -> Void
     var onSelectMove: (Int) -> Void
     var onRunMove: (Int) -> Void
     var onStop: () -> Void
-    var onSaveScene: (() -> Void)?
-    var onRenameScene: ((Int, String) -> Void)?
 
     private let ink = Color.white.opacity(0.92)
     private let skillTone = Color(red: 0.55, green: 0.72, blue: 0.95)
-    private let fixedTeal = Color(red: 0.30, green: 0.72, blue: 0.78)
     private let pathAmber = Color(red: 0.92, green: 0.62, blue: 0.22)
     private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
 
@@ -327,20 +437,10 @@ struct MusicBankPanel: View {
                 Text("촬영기법")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(ink)
-                if mode == .music {
-                    Text(skillCaption)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                } else if mode == .fixed {
-                    Text("고정 프리셋 9")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("이동 프리셋 9")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
+                Text(mode == .music ? skillCaption : "이동 프리셋 9")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
             }
 
@@ -355,19 +455,11 @@ struct MusicBankPanel: View {
                 switch mode {
                 case .music:
                     skillList
-                case .fixed:
-                    fixedGrid
                 case .move:
                     moveGrid
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-            if mode == .fixed, let onSaveScene, !volunteerLock {
-                Button("지금 각을 장면 \(selectedScene ?? 1) 에 저장", action: onSaveScene)
-                    .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-                    .frame(minHeight: 44)
-            }
 
             if !enabled {
                 Text("왼쪽에서 PTZ 또는 로닌을 고르면 실행됩니다.")
@@ -390,7 +482,6 @@ struct MusicBankPanel: View {
         let tone: Color = {
             switch item {
             case .music: return skillTone
-            case .fixed: return fixedTeal
             case .move: return pathAmber
             }
         }()
@@ -466,78 +557,6 @@ struct MusicBankPanel: View {
         }
     }
 
-    private var fixedGrid: some View {
-        let cells = Array(scenes.prefix(9))
-        return VStack(spacing: 6) {
-            ForEach(0..<3, id: \.self) { row in
-                HStack(spacing: 6) {
-                    ForEach(0..<3, id: \.self) { col in
-                        let index = row * 3 + col
-                        if index < cells.count {
-                            fixedCell(cells[index])
-                        } else {
-                            Color.clear
-                        }
-                    }
-                }
-                .frame(maxHeight: .infinity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func fixedCell(_ scene: PtzScene) -> some View {
-        let selected = selectedScene == scene.number
-        return Button {
-            tapScene(scene.number)
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("\(scene.number)")
-                        .font(.caption.weight(.bold))
-                    Text("고정")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(fixedTeal)
-                    Spacer(minLength: 0)
-                }
-                Text(scene.name)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(ink)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                Text(scene.saved ? "저장됨" : "빈칸")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                if selected && twoStep {
-                    Text("다시 눌러 실행")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(accent)
-                }
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(selected ? accent.opacity(0.28) : Color.white.opacity(0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(selected ? accent : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled || (!scene.saved && !twoStep))
-        .contextMenu {
-            if let onRenameScene, !volunteerLock {
-                Button("이름 · \(scene.name)") {
-                    // 호출 쪽에서 알림으로 바꿀 수 있게 번호만 넘김 — 기본은 번호 이름.
-                    onRenameScene(scene.number, scene.name)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
     private var moveGrid: some View {
         let items = Array(StageMovePreset.allCases)
         return VStack(spacing: 6) {
@@ -609,19 +628,6 @@ struct MusicBankPanel: View {
         } else {
             onSelectSkill(id)
             onRunSkill(id)
-        }
-    }
-
-    private func tapScene(_ number: Int) {
-        if twoStep {
-            if selectedScene == number {
-                onRecallScene()
-            } else {
-                onSelectScene(number)
-            }
-        } else {
-            onSelectScene(number)
-            onRecallScene()
         }
     }
 

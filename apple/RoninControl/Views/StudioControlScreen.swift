@@ -42,8 +42,8 @@ struct StudioControlScreen: View {
     /// 공용 속도 단(0느림·1보통·2빠름). 방향마다 두지 않고 한 줄 뱅크입니다.
     @State private var ptzSpeedTier = SpeedTier.normal.rawValue
     @State private var roninSpeedTier = SpeedTier.normal.rawValue
-    @State private var ptzBankMode: MusicBankMode = .fixed
-    @State private var roninBankMode: MusicBankMode = .fixed
+    @State private var ptzBankMode: MusicBankMode = .music
+    @State private var roninBankMode: MusicBankMode = .music
     @State private var goproChoice: [Int: Int] = [:]
     @State private var osmoMode = 0x01
     @State private var liveReady: [String: URL] = [:]
@@ -120,31 +120,17 @@ struct StudioControlScreen: View {
         VStack(spacing: 0) {
             transport
             GeometryReader { geo in
-                // 좌·우 패널은 위→아래 전체 높이. 중간만 평면도+하단 조종(하단 스크롤 없음).
-                if geo.size.width < 760 {
-                    HStack(spacing: 0) {
-                        tabRail.frame(width: min(160, geo.size.width * 0.34))
-                        VStack(spacing: 0) {
-                            floor
-                                .frame(maxHeight: .infinity)
-                                .clipped()
-                            bottomStage
-                                .frame(height: bottomStageHeight(geo.size.height))
-                        }
-                        inspector.frame(width: min(180, geo.size.width * 0.34))
+                // iPad·아이폰 모두 가로(landscape)만. 세로/좁은 폭 분기는 쓰지 않습니다.
+                HStack(spacing: 0) {
+                    tabRail.frame(width: min(300, max(220, geo.size.width * 0.24)))
+                    VStack(spacing: 0) {
+                        floor
+                            .frame(maxHeight: .infinity)
+                            .clipped()
+                        bottomStage
+                            .frame(height: bottomStageHeight(geo.size.height))
                     }
-                } else {
-                    HStack(spacing: 0) {
-                        tabRail.frame(width: min(300, geo.size.width * 0.26))
-                        VStack(spacing: 0) {
-                            floor
-                                .frame(maxHeight: .infinity)
-                                .clipped()
-                            bottomStage
-                                .frame(height: bottomStageHeight(geo.size.height))
-                        }
-                        inspector.frame(width: min(320, geo.size.width * 0.26))
-                    }
+                    inspector.frame(width: min(340, max(240, geo.size.width * 0.26)))
                 }
             }
         }
@@ -998,7 +984,38 @@ struct StudioControlScreen: View {
         let pose = ptzPose[camera.id] ?? PtzPose()
         let online = ptzOnline.contains(camera.id)
         let status = padStatus(forOnline: online)
-        return PtzControlPad(
+        let scenes = Array(PtzScene.ten(camera.scenes).prefix(9))
+        // 가로: 패드(+속도) 바로 옆에 고정 3×3.
+        return HStack(alignment: .top, spacing: 8) {
+            ptzPad(camera, status: status)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            FixedPresetBesidePad(
+                scenes: scenes,
+                selectedScene: ptzSelectedScene[camera.id],
+                twoStep: ptzTwoStep,
+                volunteerLock: volunteerLock,
+                enabled: true,
+                onSelectScene: { ptzSelectedScene[camera.id] = $0 },
+                onRecallScene: { recallPtzSelected(camera) },
+                onSaveScene: volunteerLock ? nil : {
+                    let number = ptzSelectedScene[camera.id] ?? 1
+                    let current = ptzPose[camera.id] ?? PtzPose()
+                    Task { await studio.savePtzScene(camera.id, number: number, pan: current.yaw, tilt: current.pitch, zoom: current.zoom) }
+                },
+                onRenameScene: volunteerLock ? nil : { number, name in
+                    sceneRenameIsRonin = false
+                    askSceneRenameNumber = number
+                    sceneRenameDraft = name
+                }
+            )
+            .frame(width: 280)
+            .frame(maxHeight: .infinity)
+        }
+        .accessibilityLabel("PTZ 조종 \(camera.name) 팬 \(Int(pose.yaw)) 틸트 \(Int(pose.pitch))")
+    }
+
+    private func ptzPad(_ camera: PtzRecord, status: (String, PadStatusKind)) -> some View {
+        PtzControlPad(
             title: "PTZ · \(camera.name)",
             speedTier: $ptzSpeedTier,
             zoom: Binding(
@@ -1071,13 +1088,47 @@ struct StudioControlScreen: View {
             setPose(camera.id, yaw: aim.pan, pitch: aim.tilt, zoom: aim.zoom)
         }
         .task(id: camera.id) { await refreshPtz(camera) }
-        .accessibilityLabel("PTZ 조종 \(camera.name) 팬 \(Int(pose.yaw)) 틸트 \(Int(pose.pitch))")
     }
 
     private func roninControlStage(_ board: C3BoardRecord) -> some View {
         let online = c3Link.boardId == board.id && c3Link.state == .online
         let status = padStatus(forOnline: online)
-        return PtzControlPad(
+        return HStack(alignment: .top, spacing: 8) {
+            roninPad(board, status: status)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            FixedPresetBesidePad(
+                scenes: roninScenes,
+                selectedScene: roninSelectedScene,
+                twoStep: roninTwoStep,
+                volunteerLock: volunteerLock,
+                enabled: true,
+                onSelectScene: { roninSelectedScene = $0 },
+                onRecallScene: { recallRoninSelected() },
+                onSaveScene: volunteerLock ? nil : {
+                    if let idx = roninScenes.firstIndex(where: { $0.number == roninSelectedScene }) {
+                        roninScenes[idx].pan = yaw
+                        roninScenes[idx].tilt = pitch
+                        roninScenes[idx].zoom = roninZoomSlider
+                        roninScenes[idx].saved = true
+                        if roninScenes[idx].name.hasPrefix("장면") || roninScenes[idx].name.isEmpty {
+                            roninScenes[idx].name = "로닌 \(roninSelectedScene)"
+                        }
+                        studio.note("로닌 장면 \(roninSelectedScene) 을 저장했습니다.")
+                    }
+                },
+                onRenameScene: volunteerLock ? nil : { number, name in
+                    sceneRenameIsRonin = true
+                    askSceneRenameNumber = number
+                    sceneRenameDraft = name
+                }
+            )
+            .frame(width: 280)
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func roninPad(_ board: C3BoardRecord, status: (String, PadStatusKind)) -> some View {
+        PtzControlPad(
             title: "로닌 · \(board.listTitle)",
             speedTier: $roninSpeedTier,
             zoom: $roninZoomSlider,
@@ -1366,7 +1417,7 @@ struct StudioControlScreen: View {
         liveReady = next
     }
 
-    /// 오른쪽: 촬영기법(고정9·이동9·뮤뱅10). 설정 상세는 왼쪽 기기 박스.
+    /// 오른쪽: 촬영기법(이동·뮤뱅). 고정9는 패드 옆. 설정은 왼쪽 기기 박스.
     private var inspector: some View {
         VStack(spacing: 0) {
             switch sideTab {
@@ -1431,7 +1482,7 @@ struct StudioControlScreen: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("촬영기법")
                 .font(.headline.weight(.bold))
-            Text("고정 9 · 이동 9 · 뮤뱅(화려한 기법)")
+            Text("고정9는 패드 옆 · 오른쪽은 이동·뮤뱅")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
             Text(text)
@@ -1445,15 +1496,12 @@ struct StudioControlScreen: View {
     }
 
     private func ptzMusicBank(_ camera: PtzRecord) -> some View {
-        let scenes = Array(PtzScene.ten(camera.scenes).prefix(9))
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             MusicBankPanel(
                 mode: $ptzBankMode,
                 twoStep: $ptzTwoStep,
                 skills: PtzWalkSkill.allCases.map(\.row),
                 skillCaption: "PTZ · 한계 안 화려한 기법",
-                scenes: scenes,
-                selectedScene: ptzSelectedScene[camera.id],
                 selectedSkill: ptzSelectedSkill[camera.id],
                 selectedMove: ptzSelectedMove[camera.id],
                 recalling: bankRunning,
@@ -1461,23 +1509,11 @@ struct StudioControlScreen: View {
                 enabled: true,
                 onSelectSkill: { ptzSelectedSkill[camera.id] = $0 },
                 onRunSkill: { runPtzSkill(camera, skillId: $0) },
-                onSelectScene: { ptzSelectedScene[camera.id] = $0 },
-                onRecallScene: { recallPtzSelected(camera) },
                 onSelectMove: { ptzSelectedMove[camera.id] = $0 },
                 onRunMove: { runPtzMove(camera, moveId: $0) },
                 onStop: {
                     stopBankMotion()
                     halt(camera)
-                },
-                onSaveScene: volunteerLock ? nil : {
-                    let number = ptzSelectedScene[camera.id] ?? 1
-                    let current = ptzPose[camera.id] ?? PtzPose()
-                    Task { await studio.savePtzScene(camera.id, number: number, pan: current.yaw, tilt: current.pitch, zoom: current.zoom) }
-                },
-                onRenameScene: volunteerLock ? nil : { number, name in
-                    sceneRenameIsRonin = false
-                    askSceneRenameNumber = number
-                    sceneRenameDraft = name
                 }
             )
             LogList()
@@ -1494,8 +1530,6 @@ struct StudioControlScreen: View {
                 twoStep: $roninTwoStep,
                 skills: RoninWalkSkill.allCases.map(\.row),
                 skillCaption: "로닌 · 빠른 뮤비 화려한 기법",
-                scenes: roninScenes,
-                selectedScene: roninSelectedScene,
                 selectedSkill: roninSelectedSkill,
                 selectedMove: roninSelectedMove,
                 recalling: bankRunning,
@@ -1503,8 +1537,6 @@ struct StudioControlScreen: View {
                 enabled: true,
                 onSelectSkill: { roninSelectedSkill = $0 },
                 onRunSkill: { runRoninSkill(board, skillId: $0) },
-                onSelectScene: { roninSelectedScene = $0 },
-                onRecallScene: { recallRoninSelected() },
                 onSelectMove: { roninSelectedMove = $0 },
                 onRunMove: { runRoninMove(board, moveId: $0) },
                 onStop: {
@@ -1513,23 +1545,6 @@ struct StudioControlScreen: View {
                     pitch = 0
                     // 정지=기본 시선 복귀. 기계 home 리셋은 쓰지 않음.
                     queueRonin(yaw: 0, pitch: 0, home: false)
-                },
-                onSaveScene: volunteerLock ? nil : {
-                    if let idx = roninScenes.firstIndex(where: { $0.number == roninSelectedScene }) {
-                        roninScenes[idx].pan = yaw
-                        roninScenes[idx].tilt = pitch
-                        roninScenes[idx].zoom = roninZoomSlider
-                        roninScenes[idx].saved = true
-                        if roninScenes[idx].name.hasPrefix("장면") || roninScenes[idx].name.isEmpty {
-                            roninScenes[idx].name = "로닌 \(roninSelectedScene)"
-                        }
-                        studio.note("로닌 장면 \(roninSelectedScene) 을 저장했습니다.")
-                    }
-                },
-                onRenameScene: volunteerLock ? nil : { number, name in
-                    sceneRenameIsRonin = true
-                    askSceneRenameNumber = number
-                    sceneRenameDraft = name
                 }
             )
             LogList()
