@@ -154,17 +154,17 @@ struct StudioControlScreen: View {
                 studio.adoptLan(kind, host: host, port: port, radios: radios, name: name)
             }
         }
-        .onChange(of: link.wifiMac) { _, _ in
+        .onChange(of: link.wifiMac) { _ in
             studio.rememberOlimex(wifi: link.wifiMac, ethernet: link.ethMac, hotspot: link.apMac)
         }
-        .onChange(of: link.ethMac) { _, _ in
+        .onChange(of: link.ethMac) { _ in
             studio.rememberOlimex(wifi: link.wifiMac, ethernet: link.ethMac, hotspot: link.apMac)
         }
-        .onChange(of: c3Link.wifiMac) { _, _ in
+        .onChange(of: c3Link.wifiMac) { _ in
             studio.applyBoardHello(boardId: c3Link.boardId, slot: c3Link.lastSlot, wifi: c3Link.wifiMac, host: "")
             if let id = c3Link.boardId { studio.rememberC3(id, wifi: c3Link.wifiMac, hotspot: c3Link.apMac) }
         }
-        .onChange(of: c3Link.lastSlot) { _, slot in
+        .onChange(of: c3Link.lastSlot) { slot in
             guard !slot.isEmpty else { return }
             studio.applyBoardHello(boardId: c3Link.boardId, slot: slot, wifi: c3Link.wifiMac, host: "")
         }
@@ -174,13 +174,13 @@ struct StudioControlScreen: View {
             await studio.ensureBoardRolesOnLaunch()
             syncPickToTab(sideTab)
         }
-        .onChange(of: pick) { _, next in
+        .onChange(of: pick) { next in
             if case .c3(let id) = next {
                 // 이미 같은 보드 온라인이면 connect 가 바로 return — 불필요 재연결 없음.
                 studio.reconnectC3(id)
             }
         }
-        .onChange(of: sideTab) { _, tab in
+        .onChange(of: sideTab) { tab in
             syncPickToTab(tab)
             ensureC3ForTab(tab)
         }
@@ -902,7 +902,7 @@ struct StudioControlScreen: View {
             volunteerLock: volunteerLock,
             bankMode: $ptzBankMode
         )
-        .onChange(of: studio.ptzRecallTick) { _, _ in
+        .onChange(of: studio.ptzRecallTick) { _ in
             guard let aim = studio.ptzLive[camera.id] else { return }
             setPose(camera.id, yaw: aim.pan, pitch: aim.tilt, zoom: aim.zoom)
         }
@@ -1163,7 +1163,7 @@ struct StudioControlScreen: View {
             showLayoutReset: !volunteerLock,
             onResetPlacement: { studio.resetStagePlacement() }
         )
-        .onChange(of: link.tallyNote) { _, note in
+        .onChange(of: link.tallyNote) { note in
             if !note.isEmpty { studio.note(note) }
         }
         .background(canvas)
@@ -1851,7 +1851,7 @@ struct StudioControlScreen: View {
     }
 
     private var ptzSheet: some View {
-        NavigationStack {
+        CompatibleNavigation {
             Form {
                 Section("바로 등록") {
                     Text("찾기 없이 적힌 값으로 바로 넣습니다. 기본값은 이 카메라 화면의 주소입니다.")
@@ -2071,7 +2071,7 @@ private struct FloorPlan: View {
                 let fohDraw = tool == .foh ? sized(fohMark) : fohMark
                 paintZone(context: context, size: size, mark: stageDraw, title: "무대", fill: Color(red: 0.45, green: 0.62, blue: 0.78).opacity(0.28), stroke: Color(red: 0.62, green: 0.78, blue: 0.9))
                 paintZone(context: context, size: size, mark: fohDraw, title: "FOH", fill: Color(red: 0.54, green: 0.42, blue: 0.20).opacity(0.28), stroke: Color(red: 0.93, green: 0.78, blue: 0.42))
-                context.draw(Text("객석").font(.caption2).foregroundStyle(.white.opacity(0.7)), at: CGPoint(x: size.width / 2, y: 14), anchor: .center)
+                context.draw(Text("객석").font(.caption2).foregroundColor(.white.opacity(0.7)), at: CGPoint(x: size.width / 2, y: 14), anchor: .center)
                 if let gimbal {
                     let spot = studio.stageSpot(for: gimbal.id)
                     let chosen = selected == gimbal.id.uuidString
@@ -2207,7 +2207,7 @@ private struct FloorPlan: View {
                     }
             )
             .onAppear { fillSizes(tool) }
-            .onChange(of: tool) { _, new in
+            .onChange(of: tool) { new in
                 draft = nil
                 fillSizes(new)
             }
@@ -2281,9 +2281,9 @@ private struct FloorPlan: View {
         let box = rect(x0: mark.x, y0: mark.y, x1: mark.x + mark.w, y1: mark.y + mark.d, size: size)
         context.fill(Path(box), with: .color(fill))
         context.stroke(Path(box), with: .color(stroke), lineWidth: 2)
-        context.draw(Text(title).font(.caption.weight(.bold)).foregroundStyle(.white), at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
+        context.draw(Text(title).font(.caption.weight(.bold)).foregroundColor(.white), at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
         if title == "FOH" {
-            context.draw(Text("객석 앞").font(.caption2).foregroundStyle(.white.opacity(0.8)), at: CGPoint(x: box.midX, y: box.midY + 14), anchor: .center)
+            context.draw(Text("객석 앞").font(.caption2).foregroundColor(.white.opacity(0.8)), at: CGPoint(x: box.midX, y: box.midY + 14), anchor: .center)
         }
     }
 
@@ -2309,7 +2309,7 @@ private struct FloorPlan: View {
             context.fill(path, with: .color(Color(red: 0.55, green: 0.22, blue: 0.24).opacity(0.28)))
             let tip = offset(x: x, y: y, degrees: aim, meters: reach)
             let tipPt = plan(x: tip.x, y: tip.y, size: size)
-            context.draw(Text(String(format: "%.1f m", reach)).font(.caption2).foregroundStyle(brass), at: tipPt, anchor: .bottom)
+            context.draw(Text(String(format: "%.1f m", reach)).font(.caption2).foregroundColor(brass), at: tipPt, anchor: .bottom)
         }
         var aimLine = Path()
         let tip = offset(x: x, y: y, degrees: aim, meters: useLens ? reach : 1.8)
@@ -2328,8 +2328,8 @@ private struct FloorPlan: View {
         context.draw(icon, in: CGRect(x: at.x - side / 2, y: at.y - side / 2 - 4, width: side, height: side))
         let state = recording ? "녹화" : (online ? "온라인" : "오프라인")
         let stateColor: Color = recording ? recordRed : (online ? Color(red: 0.55, green: 0.85, blue: 0.55) : Color.white.opacity(0.55))
-        context.draw(Text(state).font(.caption2.weight(.bold)).foregroundStyle(stateColor), at: CGPoint(x: at.x, y: box.maxY - 2), anchor: .bottom)
-        context.draw(Text(title).font(.caption2.weight(chosen ? .bold : .regular)).foregroundStyle(.white), at: CGPoint(x: at.x, y: box.minY - 4), anchor: .bottom)
+        context.draw(Text(state).font(.caption2.weight(.bold)).foregroundColor(stateColor), at: CGPoint(x: at.x, y: box.maxY - 2), anchor: .bottom)
+        context.draw(Text(title).font(.caption2.weight(chosen ? .bold : .regular)).foregroundColor(.white), at: CGPoint(x: at.x, y: box.minY - 4), anchor: .bottom)
     }
 
     private func plan(x: Double, y: Double, size: CGSize) -> CGPoint {

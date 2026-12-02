@@ -275,27 +275,22 @@ struct PtzControlPad: View {
     }
 
     private func homeButton(size: CGFloat) -> some View {
-        let icon = max(12, size * 0.22)
-        let label = max(10, size * 0.16)
+        let icon = max(16, size * 0.36)
         let stickThreshold: CGFloat = 12
         let stickRadius = max(size * 0.45, 28)
-        return VStack(spacing: 2) {
-            Image(systemName: homeStickActive ? "circle.circle.fill" : "house.fill")
-                .font(.system(size: icon, weight: .bold))
-            Text(homeStickActive ? "조이" : "홈")
-                .font(.system(size: label, weight: .bold))
-        }
-        .foregroundStyle(homeStickActive ? Color.black : ink)
-        .frame(width: size, height: size)
-        .background(
-            Circle().fill(homeStickActive ? moveAmber : Color(red: 0.28, green: 0.29, blue: 0.32))
-        )
-        .overlay(
-            Circle().stroke(
-                homeStickActive ? moveAmber : Color.white.opacity(0.45),
-                lineWidth: homeStickActive ? 2 : 1.5
+        return Image(systemName: homeStickActive ? "circle.circle.fill" : "house.fill")
+            .font(.system(size: icon, weight: .bold))
+            .foregroundStyle(homeStickActive ? Color.black : ink)
+            .frame(width: size, height: size)
+            .background(
+                Circle().fill(homeStickActive ? moveAmber : Color(red: 0.28, green: 0.29, blue: 0.32))
             )
-        )
+            .overlay(
+                Circle().stroke(
+                    homeStickActive ? moveAmber : Color.white.opacity(0.45),
+                    lineWidth: homeStickActive ? 2 : 1.5
+                )
+            )
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
