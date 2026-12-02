@@ -194,8 +194,8 @@ struct StudioControlScreen: View {
         case .fixedCam:
             return liveReady.isEmpty ? 64 : min(220, max(140, total * 0.24))
         case .ptz, .ronin:
-            // 옆배치 축소판 — 한 화면에 맞춤
-            return min(240, max(180, total * 0.28))
+            // 가운데 큰 패드용 — 하단을 키워 컨트롤 높이를 확보(잘림 방지)
+            return min(400, max(300, total * 0.44))
         case .light:
             return min(220, max(160, total * 0.26))
         }
@@ -739,36 +739,40 @@ struct StudioControlScreen: View {
             case .fixedCam:
                 liveStrip
             case .ptz:
-                VStack(alignment: .leading, spacing: 8) {
+                Group {
                     if case .ptz(let id) = pick,
                        let camera = studio.profile.ptzCameras.first(where: { $0.id == id }) {
                         ptzControlStage(camera)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         Text("왼쪽에서 PTZ를 고르면 아래에 조종판이 열립니다.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(panel)
                 .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
                 .clipped()
             case .ronin:
-                VStack(alignment: .leading, spacing: 8) {
+                Group {
                     if case .c3(let id) = pick,
                        let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
                         roninControlStage(board)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         Text("왼쪽에서 로닌 보드를 고르면 아래에 조종판이 열립니다.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(panel)
                 .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
                 .clipped()

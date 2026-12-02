@@ -50,7 +50,7 @@ struct PtzControlPad: View {
     private var tier: SpeedTier { SpeedTier(rawValue: speedTier) ?? .normal }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
@@ -66,48 +66,106 @@ struct PtzControlPad: View {
                 Spacer(minLength: 0)
             }
 
-            HStack(alignment: .top, spacing: 12) {
-                // 왼쪽: 큰 패드 + 공용 속도뱅크 + 제자리/정지
-                VStack(spacing: 10) {
-                    eightWayPad
-                        .frame(width: 168, height: 168)
-                    sharedSpeedBank
-                    homeStopRow
-                    if showZoom || showFocus {
-                        HStack(alignment: .bottom, spacing: 8) {
-                            if showZoom {
-                                verticalSlider(
-                                    top: "Tele",
-                                    bottom: "Wide",
-                                    label: "Zoom",
-                                    value: Binding(
-                                        get: { zoom },
-                                        set: { zoom = $0; onZoomChanged($0) }
-                                    ),
-                                    range: 0...1
-                                )
-                            }
-                            if showFocus {
-                                focusHoldColumn
-                            }
-                        }
-                    }
-                }
-                .padding(10)
-                .background(pad, in: RoundedRectangle(cornerRadius: 12))
+            // 왼쪽 좁은 버튼열 · 가운데 큰 패드 · 오른쪽 Music Bank
+            HStack(alignment: .center, spacing: 8) {
+                leftButtonRail
+                    .frame(width: 84)
+                    .padding(6)
+                    .frame(maxHeight: .infinity)
+                    .background(pad, in: RoundedRectangle(cornerRadius: 12))
 
-                // 오른쪽: Music Bank 고정/이동
-                VStack(alignment: .leading, spacing: 8) {
+                eightWayPad
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(6)
+                    .background(pad, in: RoundedRectangle(cornerRadius: 12))
+
+                VStack(alignment: .leading, spacing: 6) {
                     if showIris && !volunteerLock {
                         irisColumn
                     }
                     musicBankBlock
                 }
-                .padding(10)
+                .padding(8)
+                .frame(width: 260, alignment: .topLeading)
+                .frame(maxHeight: .infinity, alignment: .top)
                 .background(pad, in: RoundedRectangle(cornerRadius: 12))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// 속도·제자리·정지·줌을 왼쪽에 좁게 세워 패드 폭을 확보합니다.
+    private var leftButtonRail: some View {
+        VStack(spacing: 6) {
+            Text("속도")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ForEach(SpeedTier.allCases) { item in
+                speedTierButton(item)
+            }
+            railActionButton(title: "제자리", symbol: "scope", selected: true) {
+                if let onHome { onHome() } else { onStop() }
+            }
+            railActionButton(title: "정지", symbol: "stop.fill", selected: false) {
+                onStop()
+                onStopPreset()
+            }
+            Spacer(minLength: 4)
+            if showZoom {
+                verticalSlider(
+                    top: "T",
+                    bottom: "W",
+                    label: "Zoom",
+                    value: Binding(
+                        get: { zoom },
+                        set: { zoom = $0; onZoomChanged($0) }
+                    ),
+                    range: 0...1
+                )
+            }
+            if showFocus {
+                focusHoldColumn
             }
         }
+    }
+
+    private func speedTierButton(_ item: SpeedTier) -> some View {
+        let selected = speedTier == item.rawValue
+        return Button {
+            speedTier = item.rawValue
+        } label: {
+            VStack(spacing: 2) {
+                runnerStack(count: item.runnerCount, selected: selected)
+                Text(item.title)
+                    .font(.system(size: 10, weight: .bold))
+            }
+            .foregroundStyle(selected ? ink : ink.opacity(0.85))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(selected ? accent.opacity(0.45) : Color.white.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(selected ? accent : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("속도 \(item.title)")
+    }
+
+    private func railActionButton(title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol)
+                Text(title)
+                    .font(.system(size: 10, weight: .bold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(DeskButtonStyle(selected: selected, expand: true))
     }
 
     private var statusChip: some View {
@@ -135,48 +193,68 @@ struct PtzControlPad: View {
         }
     }
 
+    /// 가운데 영역 높이에 맞춰 커지는 8방향 패드입니다.
     private var eightWayPad: some View {
-        ZStack {
-            Circle()
-                .fill(Color.black.opacity(0.55))
-                .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1.5))
-            ForEach(PadDir.allCases) { dir in
-                padWedge(dir)
-            }
-            VStack(spacing: 2) {
-                Image(systemName: "house.fill")
-                    .font(.caption.weight(.bold))
-                Text("홈")
-                    .font(.caption2.weight(.bold))
-            }
-            .foregroundStyle(ink)
-            .frame(width: 56, height: 56)
-            .background(Color(red: 0.28, green: 0.29, blue: 0.32), in: Circle())
-            .overlay(Circle().stroke(Color.white.opacity(0.45), lineWidth: 1.5))
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onEnded { _ in
-                        if let onHome { onHome() } else { onStop() }
-                    }
-            )
-            .accessibilityLabel("홈")
+        GeometryReader { geo in
+            // 화살표가 테두리에 잘리지 않게 안쪽으로 여유를 둡니다.
+            let side = max(120, min(geo.size.width, geo.size.height) - 16)
+            padDisk(side: side)
+                .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 
-    private func padWedge(_ dir: PadDir) -> some View {
+    private func padDisk(side: CGFloat) -> some View {
+        let btn = max(40, side * 0.20)
+        // 링 반지름 = (지름/2) - (버튼/2) - 여유 → 화살표가 원 안에 들어감
+        let ring = max(36, side * 0.5 - btn * 0.55)
+        let home = max(52, side * 0.26)
+        return ZStack {
+            Circle()
+                .fill(Color.black.opacity(0.55))
+                .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1.5))
+                .frame(width: side, height: side)
+            ForEach(PadDir.allCases) { dir in
+                padWedge(dir, ring: ring, button: btn)
+            }
+            homeButton(size: home)
+        }
+    }
+
+    private func homeButton(size: CGFloat) -> some View {
+        let icon = max(12, size * 0.22)
+        let label = max(10, size * 0.16)
+        return VStack(spacing: 2) {
+            Image(systemName: "house.fill")
+                .font(.system(size: icon, weight: .bold))
+            Text("홈")
+                .font(.system(size: label, weight: .bold))
+        }
+        .foregroundStyle(ink)
+        .frame(width: size, height: size)
+        .background(Color(red: 0.28, green: 0.29, blue: 0.32), in: Circle())
+        .overlay(Circle().stroke(Color.white.opacity(0.45), lineWidth: 1.5))
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onEnded { _ in
+                    if let onHome { onHome() } else { onStop() }
+                }
+        )
+        .accessibilityLabel("홈")
+    }
+
+    private func padWedge(_ dir: PadDir, ring: CGFloat, button: CGFloat) -> some View {
         let rad = dir.degrees * .pi / 180
         let held = heldDirection == dir.rawValue
+        let fontSize = max(16, button * 0.42)
+        let dx = sin(rad) * Double(ring)
+        let dy = -cos(rad) * Double(ring)
         return Text(dir.symbol)
-            .font(.system(size: 22, weight: .bold))
+            .font(.system(size: fontSize, weight: .bold))
             .foregroundStyle(held ? Color.black : ink)
-            .frame(width: 46, height: 46)
-            .background(
-                Circle().fill(held ? moveAmber : Color.white.opacity(0.10))
-            )
-            .overlay(
-                Circle().stroke(held ? moveAmber : Color.white.opacity(0.28), lineWidth: held ? 2 : 1)
-            )
-            .offset(x: CGFloat(sin(rad) * 56), y: CGFloat(-cos(rad) * 56))
+            .frame(width: button, height: button)
+            .background(Circle().fill(held ? moveAmber : Color.white.opacity(0.10)))
+            .overlay(Circle().stroke(held ? moveAmber : Color.white.opacity(0.28), lineWidth: held ? 2 : 1))
+            .offset(x: dx, y: dy)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in onNudge(dir.pan, dir.tilt, tier.amount) }
@@ -185,81 +263,21 @@ struct PtzControlPad: View {
             .accessibilityLabel(dir.label)
     }
 
-    /// 공용 속도뱅크 한 줄: 느림·보통·빠름 = 달리는 사람 1·2·3 겹침.
-    private var sharedSpeedBank: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("속도 (공용)")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            HStack(spacing: 6) {
-                ForEach(SpeedTier.allCases) { item in
-                    let selected = speedTier == item.rawValue
-                    Button {
-                        speedTier = item.rawValue
-                    } label: {
-                        VStack(spacing: 4) {
-                            runnerStack(count: item.runnerCount, selected: selected)
-                            Text(item.title)
-                                .font(.caption2.weight(.bold))
-                        }
-                        .foregroundStyle(selected ? ink : ink.opacity(0.85))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(selected ? accent.opacity(0.45) : Color.white.opacity(0.06))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(selected ? accent : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("속도 \(item.title)")
-                }
-            }
-        }
-    }
-
     /// 달리는 사람 아이콘을 count개 살짝 겹쳐 그립니다(1=느림, 2=보통, 3=빠름).
     private func runnerStack(count: Int, selected: Bool) -> some View {
         let n = max(1, min(3, count))
-        let step: CGFloat = 9
-        let width = 18 + CGFloat(n - 1) * step
+        let step: CGFloat = 7
+        let width = 14 + CGFloat(n - 1) * step
         return ZStack(alignment: .leading) {
             ForEach(0..<n, id: \.self) { i in
                 Image(systemName: "figure.run")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .opacity(selected ? 1.0 : 0.75 - Double(n - 1 - i) * 0.08)
                     .offset(x: CGFloat(i) * step)
             }
         }
-        .frame(width: width, height: 20, alignment: .leading)
+        .frame(width: width, height: 16, alignment: .leading)
         .frame(maxWidth: .infinity)
-    }
-
-    private var homeStopRow: some View {
-        HStack(spacing: 8) {
-            Button {
-                if let onHome { onHome() } else { onStop() }
-            } label: {
-                Label("제자리", systemImage: "scope")
-                    .font(.caption.weight(.bold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-            }
-            .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-            Button {
-                onStop()
-                onStopPreset()
-            } label: {
-                Label("정지", systemImage: "stop.fill")
-                    .font(.caption.weight(.bold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-            }
-            .buttonStyle(DeskButtonStyle(expand: true))
-        }
     }
 
     private var musicBankBlock: some View {
