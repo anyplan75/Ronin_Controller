@@ -5,7 +5,7 @@ import SwiftUI
 struct StudioControlScreen: View {
     @EnvironmentObject private var studio: Studio
     @EnvironmentObject private var link: BoardSocket
-    @EnvironmentObject private var c3Bag: C3SocketBag
+    @EnvironmentObject private var c3Link: C3JobSocket
     @State private var pick: DeskPick = .olimex
     @State private var sideTab: StudioSideTab = .ptz
     @State private var askC3Job = false
@@ -36,12 +36,19 @@ struct StudioControlScreen: View {
     @State private var floorTool: FloorTool = .look
     @State private var ptzDrive: Task<Void, Never>?
     @State private var ptzSent = Date.distantPast
-    @State private var stickSpeed = 0.45
+    /// 공용 속도 단(0느림·1보통·2빠름). 방향마다 두지 않고 한 줄 뱅크입니다.
+    @State private var ptzSpeedTier = SpeedTier.normal.rawValue
+    @State private var roninSpeedTier = SpeedTier.normal.rawValue
+    @State private var ptzBankMode: MusicBankMode = .fixed
+    @State private var roninBankMode: MusicBankMode = .fixed
     @State private var goproChoice: [Int: Int] = [:]
     @State private var osmoMode = 0x01
     @State private var liveReady: [String: URL] = [:]
     @State private var absoluteTask: Task<Void, Never>?
     @State private var absolutePending: (PtzRecord, Double, Double, Double)?
+    /// 줌만 보낼 때 팬·틸트 절대각과 섞지 않습니다.
+    @State private var zoomOnlyTask: Task<Void, Never>?
+    @State private var zoomOnlyPending: (PtzRecord, Double)?
     @State private var roninTask: Task<Void, Never>?
     @State private var roninPending: (Double, Double)?
     @State private var askVenueSave = false
@@ -65,12 +72,17 @@ struct StudioControlScreen: View {
     /// 로닌용 앱 쪽 정지 프리셋(보드 장면과 별개).
     @State private var roninScenes: [PtzScene] = (1...9).map { PtzScene.empty($0) }
     @State private var roninMovePath = PtzMovePath(name: "로닌 경로", steps: [])
-    /// 고정캠 녹화 중 표시. 소켓 send 가 아니라 기판 BLE tally.note(또는 cameras[].recording) 성공 때만 넣습니다.
+    /// 고정캠 녹화 중 표시(앱이 보낸 뒤 성공한 카메라 id). 기판이 대별 상태를 안 주면 이 표시를 씁니다.
     @State private var camRecording: Set<String> = []
-    /// 녹화/정지 요청을 보낸 뒤 BLE 답을 기다리는 카메라 id.
-    @State private var camRecordPending: Set<String> = []
-    /// 묶음 녹화 때 대별 답을 맞추기 위한 기대 시작/정지.
-    @State private var camRecordWantStart: [String: Bool] = [:]
+    /// 일괄·개별 녹화 실패 id(부분 실패 표시).
+    @State private var camRecordFailed: Set<String> = []
+    /// 자원봉사자 잠금: 등록·삭제·IP 숨김, 패드·프리셋 호출만.
+    @State private var volunteerLock = false
+    @State private var padHeldDirection: Int? = nil
+    @State private var padMoving = false
+    @State private var padFailed = false
+    @State private var recallingPathId: UUID? = nil
+    @State private var showTabDetails = false
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let panel = Color(red: 0.11, green: 0.12, blue: 0.14)
@@ -85,7 +97,7 @@ struct StudioControlScreen: View {
                 // 좌·우 패널은 위→아래 전체 높이. 중간만 평면도+하단 조종(하단 스크롤 없음).
                 if geo.size.width < 760 {
                     HStack(spacing: 0) {
-                        tabRail.frame(width: min(140, geo.size.width * 0.28))
+                        tabRail.frame(width: min(160, geo.size.width * 0.34))
                         VStack(spacing: 0) {
                             floor
                                 .frame(maxHeight: .infinity)
@@ -93,12 +105,11 @@ struct StudioControlScreen: View {
                             bottomStage
                                 .frame(height: bottomStageHeight(geo.size.height))
                         }
-                        // 이동형 프리셋이 반드시 보이도록 최소 폭 확보
-                        inspector.frame(width: max(168, min(200, geo.size.width * 0.36)))
+                        inspector.frame(width: min(180, geo.size.width * 0.34))
                     }
                 } else {
                     HStack(spacing: 0) {
-                        tabRail.frame(width: min(260, geo.size.width * 0.22))
+                        tabRail.frame(width: min(300, geo.size.width * 0.26))
                         VStack(spacing: 0) {
                             floor
                                 .frame(maxHeight: .infinity)
@@ -106,7 +117,7 @@ struct StudioControlScreen: View {
                             bottomStage
                                 .frame(height: bottomStageHeight(geo.size.height))
                         }
-                        inspector.frame(width: max(220, min(280, geo.size.width * 0.22)))
+                        inspector.frame(width: min(320, geo.size.width * 0.26))
                     }
                 }
             }
@@ -146,24 +157,19 @@ struct StudioControlScreen: View {
                 studio.adoptLan(kind, host: host, port: port, radios: radios, name: name)
             }
         }
-        .onChange(of: link.wifiMac) { _, _ in
+        .onChange(of: link.wifiMac) { _ in
             studio.rememberOlimex(wifi: link.wifiMac, ethernet: link.ethMac, hotspot: link.apMac)
         }
-        .onChange(of: link.ethMac) { _, _ in
+        .onChange(of: link.ethMac) { _ in
             studio.rememberOlimex(wifi: link.wifiMac, ethernet: link.ethMac, hotspot: link.apMac)
         }
-        .onReceive(c3Bag.objectWillChange) { _ in
-            for board in studio.profile.c3Boards {
-                let link = c3(board)
-                guard link.state == .online else { continue }
-                studio.applyBoardHello(boardId: board.id, slot: link.lastSlot, wifi: link.wifiMac, host: link.lastHost)
-                if !link.wifiMac.isEmpty {
-                    studio.rememberC3(board.id, wifi: link.wifiMac, hotspot: link.apMac)
-                }
-                if !link.lastSlot.isEmpty {
-                    studio.boardLanAlive[link.lastSlot] = true
-                }
-            }
+        .onChange(of: c3Link.wifiMac) { _ in
+            studio.applyBoardHello(boardId: c3Link.boardId, slot: c3Link.lastSlot, wifi: c3Link.wifiMac, host: "")
+            if let id = c3Link.boardId { studio.rememberC3(id, wifi: c3Link.wifiMac, hotspot: c3Link.apMac) }
+        }
+        .onChange(of: c3Link.lastSlot) { slot in
+            guard !slot.isEmpty else { return }
+            studio.applyBoardHello(boardId: c3Link.boardId, slot: slot, wifi: c3Link.wifiMac, host: "")
         }
         .task {
             guard !didLaunchBoards else { return }
@@ -171,13 +177,13 @@ struct StudioControlScreen: View {
             await studio.ensureBoardRolesOnLaunch()
             syncPickToTab(sideTab)
         }
-        .onChange(of: pick) { _, next in
+        .onChange(of: pick) { next in
             if case .c3(let id) = next {
                 // 이미 같은 보드 온라인이면 connect 가 바로 return — 불필요 재연결 없음.
                 studio.reconnectC3(id)
             }
         }
-        .onChange(of: sideTab) { _, tab in
+        .onChange(of: sideTab) { tab in
             syncPickToTab(tab)
             ensureC3ForTab(tab)
         }
@@ -189,12 +195,12 @@ struct StudioControlScreen: View {
     private func bottomStageHeight(_ total: CGFloat) -> CGFloat {
         switch sideTab {
         case .fixedCam:
-            return liveReady.isEmpty ? 48 : min(120, max(90, total * 0.14))
+            return liveReady.isEmpty ? 64 : min(220, max(140, total * 0.24))
         case .ptz, .ronin:
-            // 프리셋은 오른쪽, 조종부는 아래를 키움
-            return min(320, max(220, total * 0.36))
+            // 여백 없이 버튼·패드로 채움
+            return min(380, max(280, total * 0.40))
         case .light:
-            return min(240, max(180, total * 0.28))
+            return min(220, max(160, total * 0.26))
         }
     }
 
@@ -230,35 +236,37 @@ struct StudioControlScreen: View {
         }
     }
 
-    /// 로닌·조명 탭: 해당 역할 보드를 **모두** 붙입니다(동시 연결).
+    /// 로닌·조명 탭으로 오면 해당 보드 소켓을 붙입니다. (한 소켓이라 탭마다 바꿔 붙음)
     private func ensureC3ForTab(_ tab: StudioSideTab) {
         switch tab {
         case .ronin:
-            for board in studio.profile.c3Boards where board.duty == .ronin && board.link.shoots {
-                studio.reconnectC3(board.id)
+            if case .c3(let id) = pick,
+               studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .ronin }) {
+                studio.reconnectC3(id)
+            } else if let first = studio.profile.c3Boards.first(where: { $0.duty == .ronin }) {
+                studio.reconnectC3(first.id)
             }
         case .light:
-            for board in studio.profile.c3Boards where board.duty == .light && board.link.shoots {
-                studio.reconnectC3(board.id)
+            if case .c3(let id) = pick,
+               studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .light }) {
+                studio.reconnectC3(id)
+            } else if let first = studio.profile.c3Boards.first(where: { $0.duty == .light }) {
+                studio.reconnectC3(first.id)
             }
         default:
             break
         }
     }
 
-    private func c3(_ board: C3BoardRecord) -> C3JobSocket { c3Bag.socket(for: board.id) }
-    private func c3(_ id: UUID) -> C3JobSocket { c3Bag.socket(for: id) }
-
     private func c3OnlineText(for board: C3BoardRecord) -> (label: String, online: Bool?) {
-        switch c3Bag.state(for: board.id) {
-        case .online: return ("온라인", true)
-        case .connecting: return ("연결 중", nil)
-        case .offline:
-            if board.link == .lan, let slot = board.boardSlot, studio.boardLanAlive[slot.rawValue] == false {
-                return ("망 무응답 \(board.socketHost)", false)
+        if c3Link.boardId == board.id {
+            switch c3Link.state {
+            case .online: return ("온라인", true)
+            case .connecting: return ("연결 중", nil)
+            case .offline: return ("오프라인", false)
             }
-            return ("오프라인", false)
         }
+        return ("대기(다른 보드 연결)", nil)
     }
 
     private var transport: some View {
@@ -282,41 +290,54 @@ struct StudioControlScreen: View {
                 }
                 .buttonStyle(DeskButtonStyle(selected: link.state == .online || link.state == .connecting))
                 .disabled(link.state == .connecting || !studio.profile.olimexRegistered || !link.lane.shoots)
-                Button("모두 녹화") {
-                    markGroupRecordPending(group: "all", start: true)
-                    Task { await studio.fieldRecord(group: "all", start: true) }
-                }
-                .buttonStyle(DeskButtonStyle(tone: .record))
-                Button("모두 정지") {
-                    markGroupRecordPending(group: "all", start: false)
-                    Task { await studio.fieldRecord(group: "all", start: false) }
-                }
-                .buttonStyle(DeskButtonStyle(tone: .stop))
+                Button("모두 녹화") { Task { await batchRecord(group: "all", start: true) } }
+                    .buttonStyle(DeskButtonStyle(tone: .record))
+                    .disabled(volunteerLock)
+                Button("모두 정지") { Task { await batchRecord(group: "all", start: false) } }
+                    .buttonStyle(DeskButtonStyle(tone: .stop))
+                Toggle("잠금", isOn: $volunteerLock)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .accessibilityLabel("자원봉사자 잠금")
+                Text(volunteerLock ? "잠금 켜짐" : "잠금")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
             }
             HStack(spacing: 8) {
                 ForEach(["A", "B", "C"], id: \.self) { name in
                     let count = studio.profile.cameraGroups[name]?.count ?? 0
-                    Button("\(name) 묶음 \(count) 녹화") {
-                        markGroupRecordPending(group: name, start: true)
-                        Task { await studio.fieldRecord(group: name, start: true) }
+                    let recCount = (studio.profile.cameraGroups[name] ?? []).filter { camRecording.contains($0) }.count
+                    Button("\(name) 묶음 \(count) 녹화") { Task { await batchRecord(group: name, start: true) } }
+                        .buttonStyle(DeskButtonStyle(selected: count > 0, tone: .record))
+                        .disabled(volunteerLock)
+                    Button("정지") { Task { await batchRecord(group: name, start: false) } }
+                        .buttonStyle(DeskButtonStyle(tone: .stop))
+                    if recCount > 0 {
+                        Text("●\(recCount)")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(record)
                     }
-                    .buttonStyle(DeskButtonStyle(selected: count > 0, tone: .record))
-                    Button("정지") {
-                        markGroupRecordPending(group: name, start: false)
-                        Task { await studio.fieldRecord(group: name, start: false) }
-                    }
-                    .buttonStyle(DeskButtonStyle(tone: .stop))
                 }
-                Text("카메라 줄의 A·B·C가 묶음입니다. 빨간 테두리는 BLE 답 이후.")
+                if !camRecordFailed.isEmpty {
+                    Text("실패 \(camRecordFailed.count)대")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
+                }
+                Text("카메라 줄의 A·B·C가 묶음입니다.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
+                if !volunteerLock {
                 Menu {
                     Text("지금 · \(studio.venues.currentName)")
                     Button("지금 장소 다시 저장") { studio.saveCurrentVenue() }
                     Button("새 이름으로 저장…") {
                         venueNameDraft = studio.venues.currentName == "이름 없는 장소" ? "" : studio.venues.currentName
                         askVenueSave = true
+                    }
+                    Button("iCloud에서 맞추기") { studio.syncVenuesFromCloud(forceNote: true) }
+                    if !studio.cloudSyncNote.isEmpty {
+                        Text(studio.cloudSyncNote)
                     }
                     if !studio.venues.places.isEmpty {
                         Divider()
@@ -373,6 +394,7 @@ struct StudioControlScreen: View {
                 }
                 Button("처음 연결") { showJoin = true }
                     .buttonStyle(DeskButtonStyle())
+                }
             }
             .font(.caption)
         }
@@ -384,7 +406,7 @@ struct StudioControlScreen: View {
             Button("저장") { studio.saveVenue(named: venueNameDraft) }
             Button("취소", role: .cancel) {}
         } message: {
-            Text("보드·무대·PTZ·카메라·로닌 설정을 이 이름으로 저장합니다.")
+            Text("보드·무대·PTZ·카메라·로닌·시선 설정을 이 이름으로 저장합니다. 같은 Apple 계정 기기의 iCloud로 맞춥니다. 비밀번호는 넣지 않습니다.")
         }
         .alert("장소 이름 바꾸기", isPresented: Binding(
             get: { askVenueRename != nil },
@@ -406,11 +428,16 @@ struct StudioControlScreen: View {
         return "올리멕스 온라인"
     }
 
-    /// 왼쪽: 탭 3개 + 탭별 기기 등록·목록. 보드는 등록된 것만 보이고, 이후엔 온라인/오프라인만 갱신합니다.
+    /// 왼쪽: 탭 + 장치 선택·온라인 점(다이어트). IP·MAC·로그는 「세부」로.
     private var tabRail: some View {
         VStack(alignment: .leading, spacing: 10) {
             StudioTabBar(tab: $sideTab)
-            tabRegisterRow
+            if !volunteerLock {
+                tabRegisterRow
+            }
+            Toggle(showTabDetails ? "세부 숨기기" : "세부(IP·MAC)", isOn: $showTabDetails)
+                .toggleStyle(.button)
+                .font(.caption2.weight(.semibold))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     switch sideTab {
@@ -446,10 +473,12 @@ struct StudioControlScreen: View {
                     }
                     .buttonStyle(DeskButtonStyle(selected: true, expand: true))
                     .disabled(studio.profile.olimexRegistered)
-                    Text("고프로(5 블랙 포함)·액션5는 카메라 자체 와이파이가 아니라 올리멕스 블루투스로 붙습니다.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if showTabDetails {
+                        Text("고프로(5 블랙 포함)·액션5는 카메라 자체 와이파이가 아니라 올리멕스 블루투스로 붙습니다.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             case .ronin:
                 Button("로닌 보드 등록") { askC3Job = true }
@@ -477,16 +506,24 @@ struct StudioControlScreen: View {
             ForEach(studio.profile.ptzCameras) { camera in
                 DeviceThumbCard(
                     title: camera.name,
-                    subtitle: camera.host,
-                    detail: "ONVIF \(camera.onvifPort) · Visca \(camera.viscaPort) · HDMI 모름",
+                    subtitle: showTabDetails ? camera.host : "PTZ",
+                    detail: showTabDetails
+                        ? "ONVIF \(camera.onvifPort) · Visca \(camera.viscaPort)"
+                        : (ptzOnline.contains(camera.id) ? "준비됨" : "응답 없음"),
                     symbol: "arrow.up.and.down.and.arrow.left.and.right",
                     online: ptzOnline.contains(camera.id),
-                    selected: pick == .ptz(camera.id)
+                    selected: pick == .ptz(camera.id),
+                    moving: padMoving && pick == .ptz(camera.id),
+                    failed: padFailed && pick == .ptz(camera.id),
+                    role: "PTZ",
+                    roleTone: .ptz
                 ) {
                     pick = .ptz(camera.id)
                 }
                 .contextMenu {
-                    Button("삭제", role: .destructive) { studio.deletePtz(camera.id) }
+                    if !volunteerLock {
+                        Button("삭제", role: .destructive) { studio.deletePtz(camera.id) }
+                    }
                 }
             }
         }
@@ -506,24 +543,30 @@ struct StudioControlScreen: View {
         } else {
             DeviceThumbCard(
                 title: studio.olimexTitle,
-                subtitle: "보드 · 고프로·액션5 · BLE",
-                detail: "\(link.lane.title) · \(shownOlimexAddress) · 녹화 \(link.reportedRecording == nil ? "모름" : "\(link.reportedRecording!)대")",
+                subtitle: "액션캠 허브",
+                detail: showTabDetails
+                    ? "\(link.lane.title) · \(shownOlimexAddress) · 녹화 \(link.reportedRecording == nil ? "모름" : "\(link.reportedRecording!)대")"
+                    : "녹화 \(link.reportedRecording == nil ? "모름" : "\(link.reportedRecording!)대")",
                 symbol: "server.rack",
                 online: link.state == .online,
                 selected: pick == .olimex,
-                recording: (link.reportedRecording ?? 0) > 0
+                recording: (link.reportedRecording ?? 0) > 0,
+                role: "액션캠",
+                roleTone: .actionCam
             ) {
                 pick = .olimex
             }
-            Text("카메라 자체 와이파이 X · 올리멕스 블루투스(고프로 FEA6 / 액션5 FFF0)")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            if showTabDetails {
+                Text("카메라 자체 와이파이 X · 올리멕스 블루투스(고프로 FEA6 / 액션5 FFF0)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
             if link.state != .online {
                 Text("보드가 오프라인이면 카메라 이름이 비습니다.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else if link.cameras.isEmpty {
-                Text("붙어 있는 고프로·액션5가 아직 없습니다. 카메라 와이파이가 아니라 올리멕스 BLE를 확인하세요.")
+                Text("붙어 있는 고프로·액션5가 아직 없습니다. 올리멕스 BLE를 확인하세요.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else {
@@ -532,11 +575,17 @@ struct StudioControlScreen: View {
                         DeviceThumbCard(
                             title: camera.name,
                             subtitle: camera.kind.isEmpty ? "고정캠" : camera.kind,
-                            detail: camRecordDetail(camera),
+                            detail: camRecording.contains(camera.id)
+                                ? "녹화 중"
+                                : (camRecordFailed.contains(camera.id) ? "명령 실패" : "대기"),
                             symbol: cameraSymbol(camera),
                             online: true,
                             selected: pick == .camera(camera.id),
-                            recording: camRecording.contains(camera.id)
+                            recording: camRecording.contains(camera.id),
+                            failed: camRecordFailed.contains(camera.id),
+                            role: camera.kind.localizedCaseInsensitiveContains("osmo") || camera.kind.localizedCaseInsensitiveContains("action")
+                                ? "액션5" : "고프로",
+                            roleTone: .actionCam
                         ) {
                             pick = .camera(camera.id)
                         }
@@ -545,15 +594,15 @@ struct StudioControlScreen: View {
                                 Task { await setCamRecording(camera, start: true) }
                             }
                             .buttonStyle(DeskButtonStyle(tone: .record))
-                            .disabled(camRecordPending.contains(camera.id))
                             Button("정지") {
                                 Task { await setCamRecording(camera, start: false) }
                             }
                             .buttonStyle(DeskButtonStyle(tone: .stop))
-                            .disabled(camRecordPending.contains(camera.id))
-                            ForEach(["A", "B", "C"], id: \.self) { name in
-                                Button(name) { studio.toggleCameraGroup(name, camera.id) }
-                                    .buttonStyle(DeskButtonStyle(selected: studio.cameraInGroup(name, camera.id)))
+                            if !volunteerLock {
+                                ForEach(["A", "B", "C"], id: \.self) { name in
+                                    Button(name) { studio.toggleCameraGroup(name, camera.id) }
+                                        .buttonStyle(DeskButtonStyle(selected: studio.cameraInGroup(name, camera.id)))
+                                }
                             }
                         }
                     }
@@ -562,74 +611,60 @@ struct StudioControlScreen: View {
         }
     }
 
-    private func camRecordDetail(_ camera: BoardCamera) -> String {
-        if camRecordPending.contains(camera.id) { return "BLE 대기" }
-        if camRecording.contains(camera.id) { return "녹화 중" }
-        return "대기"
-    }
-
     private func setCamRecording(_ camera: BoardCamera, start: Bool) async {
-        camRecordPending.insert(camera.id)
-        camRecordWantStart[camera.id] = start
         let ok = await studio.olimexCamera(camera, start: start)
-        camRecordPending.remove(camera.id)
-        camRecordWantStart.removeValue(forKey: camera.id)
         if ok {
+            camRecordFailed.remove(camera.id)
             if start {
                 camRecording.insert(camera.id)
             } else {
                 camRecording.remove(camera.id)
             }
+        } else {
+            camRecordFailed.insert(camera.id)
         }
-        // 실패면 빨간 테두리를 바꾸지 않습니다(이전 실기 상태 유지).
     }
 
-    /// 기판 cameras[].recording 또는 tally.note 로 빨간 테두리를 맞춥니다. 소켓 send 만으로는 바꾸지 않습니다.
-    private func applyCamRecordingFromBoard(note: String? = nil) {
-        for camera in link.cameras {
-            if let reported = camera.recording {
-                if reported {
-                    camRecording.insert(camera.id)
-                } else {
-                    camRecording.remove(camera.id)
-                }
-                camRecordPending.remove(camera.id)
-                camRecordWantStart.removeValue(forKey: camera.id)
+    /// 일괄 녹화: 묶음은 대별로 보내 부분 실패를 이름까지 표시합니다. 「모두」는 기판 묶음 명령 후 점등만 맞춥니다.
+    private func batchRecord(group: String, start: Bool) async {
+        let ids = group == "all" ? link.cameras.map(\.id) : (studio.profile.cameraGroups[group] ?? [])
+        guard link.state == .online else {
+            for id in ids { camRecordFailed.insert(id) }
+            await studio.fieldRecord(group: group, start: start)
+            return
+        }
+        guard !ids.isEmpty else {
+            await studio.fieldRecord(group: group, start: start)
+            return
+        }
+        if group == "all" {
+            await studio.fieldRecord(group: group, start: start)
+            for id in ids {
+                camRecordFailed.remove(id)
+                if start { camRecording.insert(id) } else { camRecording.remove(id) }
+            }
+            return
+        }
+        var failNames: [String] = []
+        var okCount = 0
+        for id in ids {
+            guard let camera = link.cameras.first(where: { $0.id == id }) else {
+                camRecordFailed.insert(id)
+                failNames.append(id)
                 continue
             }
-            guard let note, !note.isEmpty, note.contains(camera.name) else { continue }
-            switch BoardSocket.tallyOutcome(note) {
-            case .success:
-                if let wantStart = camRecordWantStart[camera.id] {
-                    if wantStart {
-                        camRecording.insert(camera.id)
-                    } else {
-                        camRecording.remove(camera.id)
-                    }
-                }
-                camRecordPending.remove(camera.id)
-                camRecordWantStart.removeValue(forKey: camera.id)
-            case .failure:
-                camRecordPending.remove(camera.id)
-                camRecordWantStart.removeValue(forKey: camera.id)
-            case .unknown:
-                break
+            let ok = await studio.olimexCamera(camera, start: start)
+            if ok {
+                camRecordFailed.remove(id)
+                okCount += 1
+                if start { camRecording.insert(id) } else { camRecording.remove(id) }
+            } else {
+                camRecordFailed.insert(id)
+                failNames.append(camera.name)
             }
         }
-    }
-
-    private func markGroupRecordPending(group: String, start: Bool) {
-        let ids = group == "all" ? link.cameras.map(\.id) : (studio.profile.cameraGroups[group] ?? [])
-        for id in ids {
-            camRecordPending.insert(id)
-            camRecordWantStart[id] = start
-        }
-        // 답이 안 오는 대는 20초 뒤 대기 표시만 해제합니다. 빨간 테두리는 바꾸지 않습니다.
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 20_000_000_000)
-            for id in ids where camRecordPending.contains(id) {
-                camRecordPending.remove(id)
-            }
+        if !failNames.isEmpty {
+            studio.note("\(group) 묶음 부분 실패 \(failNames.count)대: \(failNames.joined(separator: ", ")) · 성공 \(okCount)")
         }
     }
 
@@ -644,18 +679,27 @@ struct StudioControlScreen: View {
         } else {
             ForEach(boards) { board in
                 let status = c3OnlineText(for: board)
+                let isRS2 = board.boardSlot == .oled
                 DeviceThumbCard(
                     title: board.listTitle,
-                    subtitle: "\(board.roleTitle) · \(status.label)",
-                    detail: "\(board.socketHost) · \(board.wifiMac.isEmpty ? "MAC 없음" : board.wifiMac)\(board.gimbalName.isEmpty ? "" : " · \(board.gimbalName)")",
+                    subtitle: status.label,
+                    detail: showTabDetails
+                        ? "\(board.socketHost) · \(board.wifiMac.isEmpty ? "MAC 없음" : board.wifiMac)\(board.gimbalName.isEmpty ? "" : " · \(board.gimbalName)")"
+                        : (board.gimbalName.isEmpty ? board.roleTitle : board.gimbalName),
                     symbol: "rotate.3d",
                     online: status.online,
-                    selected: pick == .c3(board.id)
+                    selected: pick == .c3(board.id),
+                    moving: padMoving && pick == .c3(board.id),
+                    failed: padFailed && pick == .c3(board.id),
+                    role: isRS2 ? "RS2" : "SC",
+                    roleTone: isRS2 ? .rs2 : .sc
                 ) {
                     pick = .c3(board.id)
                 }
                 .contextMenu {
-                    Button("삭제", role: .destructive) { studio.deleteC3(board.id) }
+                    if !volunteerLock {
+                        Button("삭제", role: .destructive) { studio.deleteC3(board.id) }
+                    }
                 }
             }
         }
@@ -674,16 +718,22 @@ struct StudioControlScreen: View {
                 let status = c3OnlineText(for: board)
                 DeviceThumbCard(
                     title: board.listTitle,
-                    subtitle: "\(board.roleTitle) · \(status.label)",
-                    detail: "\(board.socketHost) · \(board.wifiMac.isEmpty ? "MAC 없음" : board.wifiMac)",
+                    subtitle: status.label,
+                    detail: showTabDetails
+                        ? "\(board.socketHost) · \(board.wifiMac.isEmpty ? "MAC 없음" : board.wifiMac)"
+                        : "울란지",
                     symbol: "lightbulb.fill",
                     online: status.online,
-                    selected: pick == .c3(board.id)
+                    selected: pick == .c3(board.id),
+                    role: "울란지",
+                    roleTone: .light
                 ) {
                     pick = .c3(board.id)
                 }
                 .contextMenu {
-                    Button("삭제", role: .destructive) { studio.deleteC3(board.id) }
+                    if !volunteerLock {
+                        Button("삭제", role: .destructive) { studio.deleteC3(board.id) }
+                    }
                 }
             }
         }
@@ -696,36 +746,40 @@ struct StudioControlScreen: View {
             case .fixedCam:
                 liveStrip
             case .ptz:
-                VStack(alignment: .leading, spacing: 8) {
+                Group {
                     if case .ptz(let id) = pick,
                        let camera = studio.profile.ptzCameras.first(where: { $0.id == id }) {
                         ptzControlStage(camera)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         Text("왼쪽에서 PTZ를 고르면 아래에 조종판이 열립니다.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(panel)
                 .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
                 .clipped()
             case .ronin:
-                VStack(alignment: .leading, spacing: 8) {
+                Group {
                     if case .c3(let id) = pick,
                        let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
                         roninControlStage(board)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         Text("왼쪽에서 로닌 보드를 고르면 아래에 조종판이 열립니다.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(panel)
                 .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
                 .clipped()
@@ -750,17 +804,23 @@ struct StudioControlScreen: View {
         }
     }
 
+    private func padStatus(forOnline online: Bool) -> (String, PadStatusKind) {
+        if padMoving { return ("이동 중", .moving) }
+        if padFailed { return ("실패", .failed) }
+        if online { return ("연결됨", .connected) }
+        return ("오프라인", .idle)
+    }
+
     private func ptzControlStage(_ camera: PtzRecord) -> some View {
         let pose = ptzPose[camera.id] ?? PtzPose()
+        let online = ptzOnline.contains(camera.id)
+        let status = padStatus(forOnline: online)
         return PtzControlPad(
             title: "PTZ · \(camera.name)",
-            speed: $stickSpeed,
+            speedTier: $ptzSpeedTier,
             zoom: Binding(
                 get: { ptzPose[camera.id]?.zoom ?? 0 },
-                set: {
-                    setPose(camera.id, zoom: $0)
-                    sendAbsolute(camera)
-                }
+                set: { setPose(camera.id, zoom: $0) }
             ),
             focus: Binding(
                 get: { ptzFocus[camera.id] ?? 0.5 },
@@ -770,19 +830,44 @@ struct StudioControlScreen: View {
                 get: { ptzIris[camera.id] ?? 0.5 },
                 set: { ptzIris[camera.id] = $0 }
             ),
-            showFocus: false,
+            statusText: status.0,
+            statusKind: status.1,
+            heldDirection: padHeldDirection,
             scenes: Array(PtzScene.ten(camera.scenes).prefix(9)),
             selectedScene: ptzSelectedScene[camera.id],
             twoStep: $ptzTwoStep,
-            onNudge: { pan, tilt in steer(camera, pan: pan * stickSpeed, tilt: tilt * stickSpeed, zoom: 0) },
-            onStop: { halt(camera) },
+            onNudge: { pan, tilt, speed in
+                padHeldDirection = PadDir.allCases.first { $0.pan == pan && $0.tilt == tilt }?.rawValue
+                padMoving = true
+                padFailed = false
+                steer(camera, pan: pan * speed, tilt: tilt * speed, zoom: 0)
+            },
+            onStop: {
+                padHeldDirection = nil
+                padMoving = false
+                halt(camera)
+            },
             onHome: {
+                padMoving = true
                 setPose(camera.id, yaw: 0, pitch: 0)
                 sendAbsolute(camera)
+                padMoving = false
             },
             onZoomChanged: { value in
+                // 줌만 — 팬/틸트 절대각(홈)을 같이 보내지 않습니다.
                 setPose(camera.id, zoom: value)
-                sendAbsolute(camera)
+                sendZoomOnly(camera)
+            },
+            onZoomHold: { dir in
+                // 지금 각도에서 줌만 연속 구동(+인/−아웃). 팬·틸트는 0.
+                padMoving = true
+                padFailed = false
+                let amount = (SpeedTier(rawValue: ptzSpeedTier) ?? .normal).amount
+                steer(camera, pan: 0, tilt: 0, zoom: Double(dir) * amount)
+            },
+            onZoomStop: {
+                padMoving = false
+                halt(camera)
             },
             onFocusHold: { dir in
                 Task { _ = await Visca.focus(host: camera.host, port: UInt16(camera.viscaPort), direction: dir) }
@@ -811,23 +896,29 @@ struct StudioControlScreen: View {
             },
             onStopPreset: {
                 ptzSequenceTask?.cancel()
+                recallingPathId = nil
                 halt(camera)
             },
             movePaths: camera.movePaths,
+            recallingPathId: recallingPathId,
             onRecallPath: { path in
                 ptzSequenceTask?.cancel()
+                recallingPathId = path.id
                 ptzSequenceTask = Task {
                     await studio.recallPtzMovePath(camera.id, path: path)
+                    recallingPathId = nil
                 }
             },
-            onAddPathStep: { number in
+            onAddPathStep: volunteerLock ? nil : { number in
                 studio.appendPtzMoveStep(camera.id, sceneNumber: number)
             },
-            onClearPath: {
+            onClearPath: volunteerLock ? nil : {
                 studio.clearPtzMovePath(camera.id)
-            }
+            },
+            volunteerLock: volunteerLock,
+            bankMode: $ptzBankMode
         )
-        .onChange(of: studio.ptzRecallTick) { _, _ in
+        .onChange(of: studio.ptzRecallTick) { _ in
             guard let aim = studio.ptzLive[camera.id] else { return }
             setPose(camera.id, yaw: aim.pan, pitch: aim.tilt, zoom: aim.zoom)
         }
@@ -836,29 +927,56 @@ struct StudioControlScreen: View {
     }
 
     private func roninControlStage(_ board: C3BoardRecord) -> some View {
-        PtzControlPad(
+        let online = c3Link.boardId == board.id && c3Link.state == .online
+        let status = padStatus(forOnline: online)
+        return PtzControlPad(
             title: "로닌 · \(board.listTitle)",
-            speed: $stickSpeed,
+            speedTier: $roninSpeedTier,
             zoom: $roninZoomSlider,
             focus: $roninFocus,
             iris: $roninIris,
             showFocus: false,
             showIris: false,
-            showZoom: board.boardSlot == .oled,
+            showZoom: board.boardSlot == .oled && !volunteerLock,
+            statusText: status.0,
+            statusKind: status.1,
+            heldDirection: padHeldDirection,
             scenes: roninScenes,
             selectedScene: roninSelectedScene,
             twoStep: $roninTwoStep,
-            onNudge: { pan, tilt in steerRonin(pan: pan * stickSpeed, tilt: tilt * stickSpeed) },
-            onStop: {},
+            onNudge: { pan, tilt, speed in
+                padHeldDirection = PadDir.allCases.first { $0.pan == pan && $0.tilt == tilt }?.rawValue
+                padMoving = true
+                padFailed = false
+                steerRonin(pan: pan * speed, tilt: tilt * speed)
+            },
+            onStop: {
+                padHeldDirection = nil
+                padMoving = false
+            },
             onHome: {
                 yaw = 0
                 pitch = 0
+                padMoving = true
                 queueRonin(yaw: 0, pitch: 0, home: true)
+                padMoving = false
             },
             onZoomChanged: { value in
                 guard board.boardSlot == .oled else { return }
                 let speed = Int(((value - 0.5) * 1600).rounded())
                 Task { await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true) }
+            },
+            onZoomHold: { dir in
+                guard board.boardSlot == .oled else { return }
+                padMoving = true
+                let amount = (SpeedTier(rawValue: roninSpeedTier) ?? .normal).amount
+                let speed = Int((Double(dir) * 400 * amount).rounded())
+                Task { await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true) }
+            },
+            onZoomStop: {
+                padMoving = false
+                guard board.boardSlot == .oled else { return }
+                Task { await studio.zoomRonin(speed: 0, boardId: board.id, quiet: true) }
             },
             onFocusHold: { _ in },
             onFocusStop: {},
@@ -879,13 +997,16 @@ struct StudioControlScreen: View {
             },
             onStopPreset: {
                 ptzSequenceTask?.cancel()
+                recallingPathId = nil
                 yaw = 0
                 pitch = 0
                 queueRonin(yaw: 0, pitch: 0, home: true)
             },
             movePaths: roninMovePath.steps.isEmpty ? [] : [roninMovePath],
+            recallingPathId: recallingPathId,
             onRecallPath: { path in
                 ptzSequenceTask?.cancel()
+                recallingPathId = path.id
                 ptzSequenceTask = Task {
                     for step in path.steps {
                         if Task.isCancelled { break }
@@ -896,9 +1017,10 @@ struct StudioControlScreen: View {
                         }
                         try? await Task.sleep(nanoseconds: UInt64(max(0.3, step.dwellSeconds) * 1_000_000_000))
                     }
+                    recallingPathId = nil
                 }
             },
-            onAddPathStep: { number in
+            onAddPathStep: volunteerLock ? nil : { number in
                 if let idx = roninScenes.firstIndex(where: { $0.number == number }) {
                     roninScenes[idx].pan = yaw
                     roninScenes[idx].tilt = pitch
@@ -909,10 +1031,12 @@ struct StudioControlScreen: View {
                 roninMovePath.steps.append(PtzMoveStep(sceneNumber: number, dwellSeconds: 2))
                 studio.note("로닌 경로에 장면 \(number) 을 넣었습니다.")
             },
-            onClearPath: {
+            onClearPath: volunteerLock ? nil : {
                 roninMovePath.steps = []
                 studio.note("로닌 이동 경로를 비웠습니다.")
-            }
+            },
+            volunteerLock: volunteerLock,
+            bankMode: $roninBankMode
         )
     }
 
@@ -929,9 +1053,9 @@ struct StudioControlScreen: View {
                     Task { await studio.scanUlanziLights(board.id) }
                 }
                 .buttonStyle(DeskButtonStyle())
-                if c3(board).savedLights.count > 1 {
+                if c3Link.savedLights.count > 1 {
                     Button("묶음") {
-                        let first = c3(board).savedLights[0]
+                        let first = c3Link.savedLights[0]
                         let key = lightKey(board.id, first.index)
                         Task {
                             await studio.setAllLights(
@@ -945,23 +1069,23 @@ struct StudioControlScreen: View {
                     .buttonStyle(DeskButtonStyle())
                 }
             }
-            if !c3(board).gimbals.isEmpty {
+            if !c3Link.gimbals.isEmpty {
                 HStack(spacing: 6) {
-                    ForEach(c3(board).gimbals) { light in
+                    ForEach(c3Link.gimbals) { light in
                         Button("붙이기 · \(light.name)") {
                             Task { await studio.pairUlanziLight(board.id, name: light.name, id: light.id) }
                         }
-                        .buttonStyle(DeskButtonStyle(selected: c3(board).savedLights.contains(where: { $0.name == light.name })))
+                        .buttonStyle(DeskButtonStyle(selected: c3Link.savedLights.contains(where: { $0.name == light.name })))
                     }
                 }
             }
-            if c3(board).savedLights.isEmpty {
+            if c3Link.savedLights.isEmpty {
                 Text("저장된 울란지가 없습니다. 스캔 후 붙이거나 보드가 예전에 저장한 2대를 기다리세요.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else {
                 HStack(alignment: .top, spacing: 10) {
-                    ForEach(c3(board).savedLights) { light in
+                    ForEach(c3Link.savedLights) { light in
                         lightUnitPane(board.id, light)
                     }
                 }
@@ -1026,8 +1150,8 @@ struct StudioControlScreen: View {
         var rows: [(id: String, name: String, boardId: UUID, index: Int)] = []
         for board in studio.profile.c3Boards where board.duty == .light {
             let lights: [SavedLight]
-            if c3Bag.state(for: board.id) == .online, !c3(board).savedLights.isEmpty {
-                lights = c3(board).savedLights
+            if c3Link.boardId == board.id, !c3Link.savedLights.isEmpty {
+                lights = c3Link.savedLights
             } else {
                 lights = []
             }
@@ -1044,7 +1168,7 @@ struct StudioControlScreen: View {
 
     private var floor: some View {
         FloorPlan(
-            roninBoards: studio.profile.c3Boards.filter { $0.duty == .ronin },
+            gimbal: studio.roninC3,
             cameras: link.cameras,
             meters: cameraMeters,
             selected: selectedMark,
@@ -1052,8 +1176,8 @@ struct StudioControlScreen: View {
             liveYaw: yaw,
             livePitch: pitch,
             tool: floorTool,
-            camerasOnline: Set(link.state == .online ? link.cameras.map(\.id) : []),
-            onlineC3: Set(studio.profile.c3Boards.filter { c3Bag.state(for: $0.id) == .online }.map(\.id)),
+            camerasOnline: link.state == .online,
+            liveC3: c3Link.state == .online ? c3Link.boardId : nil,
             onTool: { floorTool = $0 },
             onMoveCamera: { id, x, y in cameraMeters[id] = CGPoint(x: x, y: y) },
             onMoveGimbal: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
@@ -1063,26 +1187,52 @@ struct StudioControlScreen: View {
             onMovePtz: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
             onAim: { id, heading in aimOnStage(id, heading: heading) },
             camRecording: camRecording,
-            lightUnits: stageLightUnits
+            lightUnits: stageLightUnits,
+            showLayoutReset: !volunteerLock,
+            onResetPlacement: { studio.resetStagePlacement() }
         )
-        .onChange(of: link.tallyNote) { _, note in
+        .onChange(of: link.tallyNote) { note in
             if !note.isEmpty { studio.note(note) }
-            applyCamRecordingFromBoard(note: note)
-        }
-        .onChange(of: link.cameras) { _, _ in
-            applyCamRecordingFromBoard()
         }
         .background(canvas)
     }
 
     private var liveStrip: some View {
+        // 선택 장치 1대 우선. 소스 없으면 정직하게 「없음」.
+        let selectedId: String? = {
+            if case .camera(let id) = pick { return id }
+            return nil
+        }()
+        let focusCam = selectedId.flatMap { id in link.cameras.first(where: { $0.id == id }) }
         let playing = link.cameras.filter { liveReady[$0.id] != nil }
         return VStack(alignment: .leading, spacing: 8) {
-            if playing.isEmpty {
-                Text(link.state == .online ? "실시간 그림 없음" : "올리멕스 미연결 · 미리보기 없음")
+            if link.state != .online {
+                Text("올리멕스 미연결 · 미리보기 없음")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let focusCam {
+                if let url = liveReady[focusCam.id] {
+                    LivePicture(title: focusCam.name, url: url, recording: camRecording.contains(focusCam.id))
+                } else {
+                    Text("\(focusCam.name) · 소스 없음(오프라인/미리보기 없음)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
+                }
+                if playing.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(playing.filter { $0.id != focusCam.id }) { camera in
+                                if let url = liveReady[camera.id] {
+                                    LivePicture(title: camera.name, url: url, recording: camRecording.contains(camera.id))
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if playing.isEmpty {
+                Text("실시간 그림 없음 · 선택 장치 미리보기 대기")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
@@ -1097,7 +1247,12 @@ struct StudioControlScreen: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity)
-        .frame(height: playing.isEmpty ? 44 : 360)
+        .frame(height: {
+            if link.state != .online { return 44.0 }
+            if let focusCam, liveReady[focusCam.id] != nil { return 360.0 }
+            if focusCam != nil { return 56.0 }
+            return playing.isEmpty ? 44.0 : 360.0
+        }())
         .background(panel)
         .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
         .task(id: link.cameras.map(\.id).joined(separator: ",")) { await probeLive() }
@@ -1129,22 +1284,19 @@ struct StudioControlScreen: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                // UI3: 오른쪽 = 이동형 프리셋만(최대 20). 설정·장면 중복 제거.
-                Text("이동형 프리셋")
+                Text("설정 · 프리셋")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 switch sideTab {
                 case .ptz:
                     if case .ptz(let id) = pick,
                        let camera = studio.profile.ptzCameras.first(where: { $0.id == id }) {
-                        travelPresetBank(camera: camera)
+                        ptzInspector(camera)
                     } else {
-                        Text("왼쪽 PTZ를 고르면 경로 프리셋이 열립니다.")
+                        Text("왼쪽 PTZ 목록에서 카메라를 고르세요.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                case .ronin:
-                    roninTravelPresetBank
                 case .fixedCam:
                     switch pick {
                     case .olimex:
@@ -1155,6 +1307,15 @@ struct StudioControlScreen: View {
                         }
                     default:
                         olimexInspector
+                    }
+                case .ronin:
+                    if case .c3(let id) = pick,
+                       let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
+                        c3Inspector(board)
+                    } else {
+                        Text("왼쪽 로닌 목록에서 보드를 고르세요.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 case .light:
                     if case .c3(let id) = pick,
@@ -1173,113 +1334,6 @@ struct StudioControlScreen: View {
         }
         .background(panel)
         .overlay(alignment: .leading) { Rectangle().fill(line).frame(width: 1) }
-    }
-
-    /// 뮤직뱅크형 PTZ 이동 경로(최대 20).
-    private func travelPresetBank(camera: PtzRecord) -> some View {
-        let paths = Array(camera.movePaths.prefix(Studio.maxTravelPresets))
-        let scenes = Array(PtzScene.ten(camera.scenes).prefix(9))
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("\(camera.name) · \(paths.count)/\(Studio.maxTravelPresets)")
-                .font(.headline)
-            Text("정지 장면을 순서대로 넣어 카메라 워킹을 만듭니다. Recall=재생, Stop=중단.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Button("경로 추가") {
-                _ = studio.addPtzMovePath(camera.id)
-            }
-            .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-            .disabled(camera.movePaths.count >= Studio.maxTravelPresets)
-            ForEach(paths) { path in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(path.name).font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Button("Recall") {
-                            ptzSequenceTask?.cancel()
-                            ptzSequenceTask = Task { await studio.recallPtzMovePath(camera.id, path: path) }
-                        }
-                        .buttonStyle(DeskButtonStyle(selected: true))
-                        Button("Stop") {
-                            ptzSequenceTask?.cancel()
-                            halt(camera)
-                        }
-                        .buttonStyle(DeskButtonStyle())
-                        Button("삭제") { studio.deletePtzMovePath(camera.id, pathId: path.id) }
-                            .buttonStyle(DeskButtonStyle())
-                    }
-                    Text(path.steps.isEmpty ? "빈 경로" : path.steps.map { "\($0.sceneNumber)" }.joined(separator: " → "))
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                    HStack {
-                        ForEach(scenes.filter(\.saved).prefix(6)) { scene in
-                            Button("+\(scene.number)") {
-                                studio.appendPtzMoveStep(camera.id, sceneNumber: scene.number, pathId: path.id)
-                            }
-                            .buttonStyle(DeskButtonStyle())
-                        }
-                        Button("비우기") { studio.clearPtzMovePath(camera.id, pathId: path.id) }
-                            .buttonStyle(DeskButtonStyle())
-                    }
-                }
-                .padding(8)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-            }
-            Text("장면 저장·기본 시선은 아래 조종판 Recall/저장에서 합니다.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var roninTravelPresetBank: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("로닌 워킹 · \(roninMovePath.steps.count)칸")
-                .font(.headline)
-            Text(roninMovePath.steps.isEmpty
-                  ? "아래 조종판에서 장면 번호를 경로에 넣으세요."
-                  : roninMovePath.steps.map { "\($0.sceneNumber)" }.joined(separator: " → "))
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-            HStack {
-                Button("Recall") {
-                    guard let board = selectedRoninBoard else { return }
-                    ptzSequenceTask?.cancel()
-                    ptzSequenceTask = Task {
-                        for step in roninMovePath.steps {
-                            if Task.isCancelled { break }
-                            let scene = roninScenes.first { $0.number == step.sceneNumber }
-                            guard let scene, scene.saved else { continue }
-                            await studio.nudgeRonin(yaw: scene.pan, pitch: scene.tilt, quiet: true, boardId: board.id)
-                            try? await Task.sleep(nanoseconds: UInt64(max(0.3, step.dwellSeconds) * 1_000_000_000))
-                        }
-                    }
-                }
-                .buttonStyle(DeskButtonStyle(selected: true))
-                Button("Stop") { ptzSequenceTask?.cancel() }
-                    .buttonStyle(DeskButtonStyle())
-                Button("비우기") {
-                    roninMovePath.steps = []
-                    studio.note("로닌 이동 경로를 비웠습니다.")
-                }
-                .buttonStyle(DeskButtonStyle())
-            }
-            if let board = selectedRoninBoard {
-                Text(c3OnlineText(for: board).label)
-                    .font(.caption.weight(.semibold))
-                Button("지금 연결 · \(board.listTitle)") { studio.reconnectC3(board.id) }
-                    .buttonStyle(DeskButtonStyle(expand: true))
-                Button("로닌 보드 전부 연결") { studio.reconnectAllC3() }
-                    .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-            }
-        }
-    }
-
-    private var selectedRoninBoard: C3BoardRecord? {
-        if case .c3(let id) = pick,
-           let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
-            return board
-        }
-        return studio.profile.c3Boards.first(where: { $0.duty == .ronin })
     }
 
     private var olimexInspector: some View {
@@ -1357,15 +1411,11 @@ struct StudioControlScreen: View {
                     Text(lane.title).tag(lane)
                 }
             }
-            Button(c3Bag.state(for: board.id) == .connecting ? "연결 중" : "지금 연결") {
+            Button(c3Link.boardId == board.id && c3Link.state == .connecting ? "연결 중" : "지금 연결") {
                 studio.reconnectC3(board.id)
             }
-            .buttonStyle(DeskButtonStyle(selected: c3Bag.state(for: board.id) == .online, expand: true))
-            .disabled(c3Bag.state(for: board.id) == .connecting || !board.link.shoots)
-            Button("망 다시 확인 (.152/.154)") {
-                studio.recheckC3Lan()
-            }
-            .buttonStyle(DeskButtonStyle(expand: true))
+            .buttonStyle(DeskButtonStyle(selected: c3Link.boardId == board.id && c3Link.state == .online, expand: true))
+            .disabled(c3Link.state == .connecting || !board.link.shoots)
             if board.duty == .ronin {
                 let spot = studio.stageSpot(for: board.id)
                 Text("로닌 설정 · 프리셋")
@@ -1374,23 +1424,23 @@ struct StudioControlScreen: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(board.gimbalName.isEmpty
-                     ? (c3(board).pairedName.isEmpty ? "아직 붙인 로닌 이름이 없습니다." : "붙음 \(c3(board).pairedName)")
-                     : "붙일 이름 \(board.gimbalName)\(c3(board).pairedName.isEmpty ? "" : " · 지금 \(c3(board).pairedName)")")
+                     ? (c3Link.pairedName.isEmpty ? "아직 붙인 로닌 이름이 없습니다." : "붙음 \(c3Link.pairedName)")
+                     : "붙일 이름 \(board.gimbalName)\(c3Link.pairedName.isEmpty ? "" : " · 지금 \(c3Link.pairedName)")")
                     .font(.caption.weight(.semibold))
                 Button("로닌 블루투스 스캔") {
                     Task { await studio.scanRoninGimbals(board.id) }
                 }
                 .buttonStyle(DeskButtonStyle(expand: true))
-                if c3(board).gimbals.isEmpty {
+                if c3Link.gimbals.isEmpty {
                     Text("스캔하면 RS·SC 등 로닌 이름이 나옵니다. 오프라인이면 붙인 뒤 바로 스캔합니다.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(c3(board).gimbals) { gimbal in
+                    ForEach(c3Link.gimbals) { gimbal in
                         Button("붙이기 · \(gimbal.name)") {
                             Task { await studio.pairRoninGimbal(name: gimbal.name, id: gimbal.id, boardId: board.id) }
                         }
-                        .buttonStyle(DeskButtonStyle(selected: board.gimbalName == gimbal.name || c3(board).pairedName == gimbal.name, expand: true))
+                        .buttonStyle(DeskButtonStyle(selected: board.gimbalName == gimbal.name || c3Link.pairedName == gimbal.name, expand: true))
                     }
                 }
                 if !board.gimbalName.isEmpty {
@@ -1476,16 +1526,16 @@ struct StudioControlScreen: View {
                     Text(lane.title).tag(lane)
                 }
             }
-            Button(c3Bag.state(for: board.id) == .connecting ? "연결 중" : "지금 연결") {
+            Button(c3Link.boardId == board.id && c3Link.state == .connecting ? "연결 중" : "지금 연결") {
                 studio.reconnectC3(board.id)
             }
-            .buttonStyle(DeskButtonStyle(selected: c3Bag.state(for: board.id) == .online, expand: true))
-            .disabled(c3Bag.state(for: board.id) == .connecting || !board.link.shoots)
+            .buttonStyle(DeskButtonStyle(selected: c3Link.boardId == board.id && c3Link.state == .online, expand: true))
+            .disabled(c3Link.state == .connecting || !board.link.shoots)
             Text("울란지 VL120BI·VL200BI 입니다. 밝기·색온도·켜기/끄기는 아래 칸에서 조작합니다. ack true 일 때만 성공입니다.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if !c3(board).savedLights.isEmpty {
-                Text("저장 \(c3(board).savedLights.count)대 · \(c3(board).savedLights.map(\.name).joined(separator: ", "))")
+            if !c3Link.savedLights.isEmpty {
+                Text("저장 \(c3Link.savedLights.count)대 · \(c3Link.savedLights.map(\.name).joined(separator: ", "))")
                     .font(.caption.weight(.semibold))
             }
         }
@@ -1544,17 +1594,11 @@ struct StudioControlScreen: View {
             HStack {
                 Button("녹화") { Task { await setCamRecording(camera, start: true) } }
                     .buttonStyle(DeskButtonStyle(tone: .record))
-                    .disabled(camRecordPending.contains(camera.id))
                 Button("정지") { Task { await setCamRecording(camera, start: false) } }
                     .buttonStyle(DeskButtonStyle(tone: .stop))
-                    .disabled(camRecordPending.contains(camera.id))
             }
-            if camRecordPending.contains(camera.id) {
-                Text("올리멕스 BLE 답 대기 · 아직 녹화로 두지 않음")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            } else if camRecording.contains(camera.id) {
-                Text("녹화 중 · 빨간 테두리(기판 BLE 확인)")
+            if camRecording.contains(camera.id) {
+                Text("녹화 중 · 빨간 테두리")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(record)
             }
@@ -1696,11 +1740,44 @@ struct StudioControlScreen: View {
                     ptzOnline.remove(next.0.id)
                     studio.note(result.0)
                 }
-                try? await Task.sleep(nanoseconds: 40_000_000)
+                try? await Task.sleep(nanoseconds: 220_000_000)
             }
             absoluteTask = nil
             if absolutePending != nil, let pending = absolutePending {
                 sendAbsolute(pending.0)
+            }
+        }
+    }
+
+    /// 지금 팬·틸트 각을 유지한 채 줌만 보냅니다.
+    private func sendZoomOnly(_ camera: PtzRecord) {
+        let pose = ptzPose[camera.id] ?? PtzPose()
+        zoomOnlyPending = (camera, pose.zoom)
+        guard zoomOnlyTask == nil else { return }
+        zoomOnlyTask = Task {
+            while let next = zoomOnlyPending {
+                zoomOnlyPending = nil
+                let password = FieldSecret.load(account: next.0.id.uuidString)
+                let result = await Onvif.zoomOnly(
+                    host: next.0.host,
+                    endpoint: next.0.endpoint,
+                    user: next.0.username,
+                    password: password,
+                    zoom: next.1,
+                    viscaPort: next.0.viscaPort
+                )
+                if !result.1.isEmpty { studio.rememberPtzEndpoint(next.0.id, result.1) }
+                if result.0.contains("받았습니다") {
+                    ptzOnline.insert(next.0.id)
+                } else {
+                    ptzOnline.remove(next.0.id)
+                    studio.note(result.0)
+                }
+                try? await Task.sleep(nanoseconds: 180_000_000)
+            }
+            zoomOnlyTask = nil
+            if let pending = zoomOnlyPending {
+                sendZoomOnly(pending.0)
             }
         }
     }
@@ -1718,8 +1795,10 @@ struct StudioControlScreen: View {
             yaw = pan
             pitch = tilt
         } else {
+            // 첫 입력은 즉시, 이후만 짧게 합칩니다(체감 지연 최소화).
+            // pan/tilt 에는 이미 방향×속도단 배율이 들어 있습니다.
             let now = Date()
-            if now.timeIntervalSince(ptzSent) < 0.05 { return }
+            if now.timeIntervalSince(ptzSent) < 0.05 && roninPending != nil { return }
             ptzSent = now
             yaw = wrapDegrees(yaw + pan * 8)
             pitch = min(90, max(-56, pitch + tilt * 4))
@@ -1755,8 +1834,8 @@ struct StudioControlScreen: View {
             while let next = roninPending {
                 roninPending = nil
                 await studio.nudgeRonin(yaw: next.0, pitch: next.1, quiet: true, home: sendHome && next.0 == 0 && next.1 == 0, boardId: boardId)
-                // 펌웨어가 빠르게 ack 하면 큐 간격도 짧게(체감 <0.5s).
-                try? await Task.sleep(nanoseconds: 20_000_000)
+                // 최신값 덮어쓰기와 맞춤 — 큐 대기 최소화.
+                try? await Task.sleep(nanoseconds: 8_000_000)
             }
             roninTask = nil
             if let pending = roninPending {
@@ -1785,8 +1864,20 @@ struct StudioControlScreen: View {
 
     private func steer(_ camera: PtzRecord, pan: Double, tilt: Double, zoom: Double) {
         let now = Date()
-        if now.timeIntervalSince(ptzSent) < 0.05 { return }
+        // 연속 홀드는 짧게 합치고, 첫 입력은 바로 나갑니다.
+        if now.timeIntervalSince(ptzSent) < 0.06 { return }
         ptzSent = now
+        // 무대 화각이 따라가도록 앱 쪽 추정 각·줌을 갱신합니다(연속 구동은 절대각을 안 줍니다).
+        var pose = ptzPose[camera.id] ?? PtzPose()
+        if abs(pan) > 0.01 || abs(tilt) > 0.01 {
+            pose.yaw = wrapDegrees(pose.yaw + pan * 8)
+            pose.pitch = min(90, max(-90, pose.pitch + tilt * 4))
+        }
+        if abs(zoom) > 0.01 {
+            pose.zoom = min(1, max(0, pose.zoom + zoom * 0.04))
+        }
+        ptzPose[camera.id] = pose
+        studio.rememberPtzAim(camera.id, pan: pose.yaw, tilt: pose.pitch, zoom: pose.zoom)
         ptzDrive?.cancel()
         ptzDrive = Task {
             let password = FieldSecret.load(account: camera.id.uuidString)
@@ -1804,8 +1895,10 @@ struct StudioControlScreen: View {
             if !result.1.isEmpty { studio.rememberPtzEndpoint(camera.id, result.1) }
             if result.0.contains("받았습니다") {
                 ptzOnline.insert(camera.id)
+                padFailed = false
             } else {
                 ptzOnline.remove(camera.id)
+                padFailed = true
                 studio.note(result.0)
             }
         }
@@ -1830,7 +1923,7 @@ struct StudioControlScreen: View {
     }
 
     private var ptzSheet: some View {
-        NavigationStack {
+        CompatibleNavigation {
             Form {
                 Section("바로 등록") {
                     Text("찾기 없이 적힌 값으로 바로 넣습니다. 기본값은 이 카메라 화면의 주소입니다.")
@@ -2000,8 +2093,7 @@ private struct LensLook {
 /// 가로 14m, 깊이 18m 무대를 미터로만 그립니다. 0°는 객석(+Y)입니다.
 private struct FloorPlan: View {
     @EnvironmentObject private var studio: Studio
-    /// 로닌 보드별 분리 표시(OLED·RMSID 각각).
-    var roninBoards: [C3BoardRecord]
+    var gimbal: C3BoardRecord?
     var cameras: [BoardCamera]
     var meters: [String: CGPoint]
     var selected: String?
@@ -2009,10 +2101,8 @@ private struct FloorPlan: View {
     var liveYaw: Double
     var livePitch: Double
     var tool: FloorTool
-    /// 카메라별 온라인(올리멕스 연결 시 전부, 아니면 비움).
-    var camerasOnline: Set<String>
-    /// C3 보드별 온라인.
-    var onlineC3: Set<UUID>
+    var camerasOnline: Bool
+    var liveC3: UUID?
     var onTool: (FloorTool) -> Void
     var onMoveCamera: (String, Double, Double) -> Void
     var onMoveGimbal: (UUID, Double, Double) -> Void
@@ -2024,6 +2114,9 @@ private struct FloorPlan: View {
     var camRecording: Set<String> = []
     /// 울란지 대별 표시. 2대면 무대에 2개.
     var lightUnits: [(id: String, name: String, boardId: UUID, index: Int)] = []
+    /// 무대 배치 제자리(기본 자리 리셋). 짐벌 홈(패드 중앙)과 다릅니다.
+    var showLayoutReset = true
+    var onResetPlacement: (() -> Void)? = nil
     @State private var drag: String?
     @State private var dragAim = false
     @State private var draft: FloorMark?
@@ -2050,25 +2143,25 @@ private struct FloorPlan: View {
                 let fohDraw = tool == .foh ? sized(fohMark) : fohMark
                 paintZone(context: context, size: size, mark: stageDraw, title: "무대", fill: Color(red: 0.45, green: 0.62, blue: 0.78).opacity(0.28), stroke: Color(red: 0.62, green: 0.78, blue: 0.9))
                 paintZone(context: context, size: size, mark: fohDraw, title: "FOH", fill: Color(red: 0.54, green: 0.42, blue: 0.20).opacity(0.28), stroke: Color(red: 0.93, green: 0.78, blue: 0.42))
-                context.draw(Text("객석").font(.caption2).foregroundStyle(.white.opacity(0.7)), at: CGPoint(x: size.width / 2, y: 14), anchor: .center)
-                for (ri, gimbal) in roninBoards.enumerated() {
+                context.draw(Text("객석").font(.caption2).foregroundColor(.white.opacity(0.7)), at: CGPoint(x: size.width / 2, y: 14), anchor: .center)
+                if let gimbal {
                     let spot = studio.stageSpot(for: gimbal.id)
                     let chosen = selected == gimbal.id.uuidString
-                    let aim = spot.homeYaw + (chosen ? liveYaw : 0)
-                    let pitch = spot.homePitch + (chosen ? livePitch : 0)
-                    let spread = roninBoards.count <= 1 ? 0.0 : (Double(ri) - Double(roninBoards.count - 1) / 2.0) * 1.6
+                    let aim = spot.homeYaw + liveYaw
+                    let pitch = spot.homePitch + livePitch
                     paint(
                         context: context,
                         size: size,
-                        x: spot.x + spread,
+                        x: spot.x,
                         y: spot.y,
                         aim: aim,
                         pitch: pitch,
-                        title: gimbal.listTitle,
+                        title: gimbal.name,
                         mark: "rotate.3d",
                         chosen: chosen,
                         useLens: chosen,
-                        online: onlineC3.contains(gimbal.id)
+                        toRoomEdge: chosen,
+                        online: liveC3 == gimbal.id
                     )
                 }
                 let lightRows = lightUnits.isEmpty
@@ -2091,7 +2184,7 @@ private struct FloorPlan: View {
                             mark: "lightbulb.fill",
                             chosen: selected == boardId.uuidString,
                             useLens: false,
-                            online: onlineC3.contains(boardId)
+                            online: liveC3 == boardId
                         )
                     }
                 }
@@ -2099,6 +2192,8 @@ private struct FloorPlan: View {
                     let spot = studio.stageSpot(for: camera.id)
                     let pose = ptzPose[camera.id] ?? PtzPose()
                     let chosen = selected == camera.id.uuidString
+                    // 줌 0=넓음(~70°), 줌 1=좁음(~12°). 사거리는 방 끝까지.
+                    let fovDeg = max(12, 70 - pose.zoom * 58)
                     paint(
                         context: context,
                         size: size,
@@ -2110,8 +2205,9 @@ private struct FloorPlan: View {
                         mark: "arrow.up.and.down.and.arrow.left.and.right",
                         chosen: chosen,
                         useLens: chosen,
-                        degrees: chosen ? max(12, 60 - pose.zoom * 45) : 0,
-                        throwMeters: chosen ? 8 : 1.8,
+                        degrees: chosen ? fovDeg : nil,
+                        throwMeters: nil,
+                        toRoomEdge: chosen,
                         online: ptzOnline.contains(camera.id)
                     )
                 }
@@ -2129,7 +2225,7 @@ private struct FloorPlan: View {
                         mark: symbolName(camera),
                         chosen: chosen,
                         useLens: chosen,
-                        online: camerasOnline.contains(camera.id),
+                        online: camerasOnline,
                         recording: camRecording.contains(camera.id)
                     )
                 }
@@ -2172,9 +2268,7 @@ private struct FloorPlan: View {
                             onAim(drag, heading)
                             return
                         }
-                        if let id = UUID(uuidString: drag),
-                           roninBoards.contains(where: { $0.id == id })
-                            || studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .light }) {
+                        if let id = UUID(uuidString: drag), gimbal?.id == id || studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .light }) {
                             onMoveGimbal(id, room.x, room.y)
                         } else if let id = UUID(uuidString: drag), ptz.contains(where: { $0.id == id }) {
                             onMovePtz(id, room.x, room.y)
@@ -2189,7 +2283,7 @@ private struct FloorPlan: View {
                     }
             )
             .onAppear { fillSizes(tool) }
-            .onChange(of: tool) { _, new in
+            .onChange(of: tool) { new in
                 draft = nil
                 fillSizes(new)
             }
@@ -2199,6 +2293,16 @@ private struct FloorPlan: View {
                         ForEach(FloorTool.allCases) { item in
                             Button(item.title) { onTool(item) }
                                 .buttonStyle(DeskButtonStyle(selected: tool == item))
+                        }
+                        if showLayoutReset, let onResetPlacement {
+                            Button("제자리") {
+                                draft = nil
+                                onResetPlacement()
+                                fillSizes(tool)
+                            }
+                            .buttonStyle(DeskButtonStyle(selected: true))
+                            .accessibilityLabel("무대 배치 제자리 리셋")
+                            .help("장치 자리·무대/FOH 칸을 기본값으로 되돌립니다. 짐벌 홈과 다릅니다.")
                         }
                     }
                     if tool != .look {
@@ -2253,38 +2357,69 @@ private struct FloorPlan: View {
         let box = rect(x0: mark.x, y0: mark.y, x1: mark.x + mark.w, y1: mark.y + mark.d, size: size)
         context.fill(Path(box), with: .color(fill))
         context.stroke(Path(box), with: .color(stroke), lineWidth: 2)
-        context.draw(Text(title).font(.caption.weight(.bold)).foregroundStyle(.white), at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
+        context.draw(Text(title).font(.caption.weight(.bold)).foregroundColor(.white), at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
         if title == "FOH" {
-            context.draw(Text("객석 앞").font(.caption2).foregroundStyle(.white.opacity(0.8)), at: CGPoint(x: box.midX, y: box.midY + 14), anchor: .center)
+            context.draw(Text("객석 앞").font(.caption2).foregroundColor(.white.opacity(0.8)), at: CGPoint(x: box.midX, y: box.midY + 14), anchor: .center)
         }
     }
 
     private let pad: CGFloat = 28
     private let brass = Color(red: 0.54, green: 0.42, blue: 0.20)
 
-    private func paint(context: GraphicsContext, size: CGSize, x: Double, y: Double, aim: Double, pitch: Double, title: String, mark: String, chosen: Bool, useLens: Bool, degrees: Double? = nil, throwMeters: Double? = nil, online: Bool = true, recording: Bool = false) {
+    private func paint(
+        context: GraphicsContext,
+        size: CGSize,
+        x: Double,
+        y: Double,
+        aim: Double,
+        pitch: Double,
+        title: String,
+        mark: String,
+        chosen: Bool,
+        useLens: Bool,
+        degrees: Double? = nil,
+        throwMeters: Double? = nil,
+        toRoomEdge: Bool = false,
+        online: Bool = true,
+        recording: Bool = false
+    ) {
         let at = plan(x: x, y: y, size: size)
         let fov = degrees ?? lens.degrees
-        let reachBase = throwMeters ?? lens.throwMeters
-        let reach = useLens ? reachBase * max(0.2, cos(pitch * .pi / 180)) : 1.8
+        let pitchScale = max(0.2, cos(pitch * .pi / 180))
+        let centerReach: Double = {
+            if !useLens { return 1.8 }
+            if toRoomEdge { return roomReach(x: x, y: y, degrees: aim) }
+            let base = throwMeters ?? lens.throwMeters
+            return base * pitchScale
+        }()
         let recordRed = Color(red: 0.86, green: 0.28, blue: 0.28)
         if useLens {
             var path = Path()
             path.move(to: at)
             let half = fov / 2
-            for step in 0...12 {
-                let deg = aim - half + (half * 2) * Double(step) / 12
-                let end = offset(x: x, y: y, degrees: deg, meters: reach)
+            for step in 0...16 {
+                let deg = aim - half + (half * 2) * Double(step) / 16
+                let meters = toRoomEdge
+                    ? roomReach(x: x, y: y, degrees: deg)
+                    : centerReach
+                let end = offset(x: x, y: y, degrees: deg, meters: meters)
                 path.addLine(to: plan(x: end.x, y: end.y, size: size))
             }
             path.closeSubpath()
             context.fill(path, with: .color(Color(red: 0.55, green: 0.22, blue: 0.24).opacity(0.28)))
-            let tip = offset(x: x, y: y, degrees: aim, meters: reach)
+            context.stroke(path, with: .color(Color(red: 0.85, green: 0.45, blue: 0.42).opacity(0.55)), lineWidth: 1)
+            let tip = offset(x: x, y: y, degrees: aim, meters: centerReach)
             let tipPt = plan(x: tip.x, y: tip.y, size: size)
-            context.draw(Text(String(format: "%.1f m", reach)).font(.caption2).foregroundStyle(brass), at: tipPt, anchor: .bottom)
+            context.draw(
+                Text(String(format: "%.0f° · %.1f m", fov, centerReach))
+                    .font(.caption2)
+                    .foregroundColor(brass),
+                at: tipPt,
+                anchor: .bottom
+            )
         }
         var aimLine = Path()
-        let tip = offset(x: x, y: y, degrees: aim, meters: useLens ? reach : 1.8)
+        let tip = offset(x: x, y: y, degrees: aim, meters: useLens ? centerReach : 1.8)
         aimLine.move(to: at)
         aimLine.addLine(to: plan(x: tip.x, y: tip.y, size: size))
         context.stroke(aimLine, with: .color(brass), style: StrokeStyle(lineWidth: chosen ? 2.5 : 1.2, dash: useLens ? [] : [4, 3]))
@@ -2300,8 +2435,32 @@ private struct FloorPlan: View {
         context.draw(icon, in: CGRect(x: at.x - side / 2, y: at.y - side / 2 - 4, width: side, height: side))
         let state = recording ? "녹화" : (online ? "온라인" : "오프라인")
         let stateColor: Color = recording ? recordRed : (online ? Color(red: 0.55, green: 0.85, blue: 0.55) : Color.white.opacity(0.55))
-        context.draw(Text(state).font(.caption2.weight(.bold)).foregroundStyle(stateColor), at: CGPoint(x: at.x, y: box.maxY - 2), anchor: .bottom)
-        context.draw(Text(title).font(.caption2.weight(chosen ? .bold : .regular)).foregroundStyle(.white), at: CGPoint(x: at.x, y: box.minY - 4), anchor: .bottom)
+        context.draw(Text(state).font(.caption2.weight(.bold)).foregroundColor(stateColor), at: CGPoint(x: at.x, y: box.maxY - 2), anchor: .bottom)
+        context.draw(Text(title).font(.caption2.weight(chosen ? .bold : .regular)).foregroundColor(.white), at: CGPoint(x: at.x, y: box.minY - 4), anchor: .bottom)
+    }
+
+    /// 평면 방 경계까지 광선 거리(미터). 화각 부채가 무대 끝까지 닿게 합니다.
+    private func roomReach(x: Double, y: Double, degrees: Double) -> Double {
+        let r = degrees * .pi / 180
+        let dx = sin(r)
+        let dy = cos(r)
+        let halfW = StageRoom.width * 0.5
+        var tMin = 0.0
+        var tMax = Double.infinity
+        func slab(_ origin: Double, _ dir: Double, _ minB: Double, _ maxB: Double) -> Bool {
+            if abs(dir) < 1e-9 {
+                return origin >= minB - 1e-6 && origin <= maxB + 1e-6
+            }
+            var t1 = (minB - origin) / dir
+            var t2 = (maxB - origin) / dir
+            if t1 > t2 { swap(&t1, &t2) }
+            tMin = max(tMin, t1)
+            tMax = min(tMax, t2)
+            return tMax >= tMin
+        }
+        guard slab(x, dx, -halfW, halfW), slab(y, dy, 0, StageRoom.length) else { return 0 }
+        if !tMax.isFinite || tMax <= 0.02 { return 0 }
+        return min(tMax, hypot(StageRoom.width, StageRoom.length))
     }
 
     private func plan(x: Double, y: Double, size: CGSize) -> CGPoint {
@@ -2356,7 +2515,7 @@ private struct FloorPlan: View {
 
     private func canAim(_ id: String) -> Bool {
         guard let uuid = UUID(uuidString: id) else { return false }
-        if roninBoards.contains(where: { $0.id == uuid }) { return true }
+        if gimbal?.id == uuid { return true }
         return ptz.contains { $0.id == uuid }
     }
 
@@ -2367,7 +2526,7 @@ private struct FloorPlan: View {
     }
 
     private func hit(_ point: CGPoint, size: CGSize) -> String? {
-        for gimbal in roninBoards {
+        if let gimbal {
             let spot = studio.stageSpot(for: gimbal.id)
             let at = plan(x: spot.x, y: spot.y, size: size)
             if hypot(at.x - point.x, at.y - point.y) < 28 { return gimbal.id.uuidString }

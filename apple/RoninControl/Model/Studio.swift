@@ -96,6 +96,8 @@ final class Studio: ObservableObject {
     @Published var venues: VenueBook {
         didSet { saveVenues() }
     }
+    /// iCloud 맞춤 안내입니다. 비밀값은 넣지 않습니다.
+    @Published var cloudSyncNote: String = ""
     @Published var log: [String] = []
     @Published var shotNames: [String] = RoninCatalog.shots
     @Published var roninLive: [UUID: RoninStatus] = [:]
@@ -121,6 +123,12 @@ final class Studio: ObservableObject {
     let radio = OsmoRadio()
     private let c3 = C3Link()
     let frameOK = DjiRFrame.selfCheck()
+    /// 구름 맞춤이 다시 저장을 부를 때 올리지 않도록 막습니다.
+    private var suppressCloudPush = false
+    private var profileUpdatedAt: Date = VenueCloudSync.loadLocalProfileStamp()
+    private var venueTombstones: [VenueCloudSync.Tombstone] = VenueCloudSync.loadLocalTombstones()
+    private var cloudObserver: NSObjectProtocol?
+    private var cloudPushTask: Task<Void, Never>?
 
     private static let stamp: DateFormatter = {
         let formatter = DateFormatter()
@@ -141,6 +149,10 @@ final class Studio: ObservableObject {
         } else {
             venues = .empty()
         }
+        if profileUpdatedAt == .distantPast {
+            profileUpdatedAt = Date()
+            VenueCloudSync.saveLocalProfileStamp(profileUpdatedAt)
+        }
         if !frameOK {
             note("프레임 검사가 실패했습니다. 오즈모 명령 형식이 공식 예시와 다릅니다.")
         }
@@ -151,6 +163,7 @@ final class Studio: ObservableObject {
             boardSocket.reportedHost = profile.olimexLanHost
             boardSocket.reportedPort = 81
         }
+        startCloudSync()
         Task { await bootBoards() }
         Task { await maintainGoProSessions() }
         sceneDoor.onRequest = { [weak self] method, target, body in
@@ -852,6 +865,35 @@ final class Studio: ObservableObject {
         }
     }
 
+    /// 무대 배치 제자리 — 장치 자리·무대/FOH 칸을 기본값으로 되돌립니다. 짐벌 홈(패드 중앙)과 다릅니다.
+    func resetStagePlacement() {
+        let deviceIds = profile.devices.map(\.id)
+            + profile.c3Boards.map(\.id)
+            + profile.ptzCameras.map(\.id)
+        let unique = Array(Set(deviceIds))
+        let count = max(unique.count, 1)
+        var spots: [StageSpot] = []
+        for (index, id) in unique.enumerated() {
+            let placed = StageRoom.place(index: index, count: count)
+            let old = profile.stageSpots.first(where: { $0.deviceId == id })
+            spots.append(
+                StageSpot(
+                    deviceId: id,
+                    x: placed.x,
+                    y: placed.y,
+                    z: placed.z,
+                    aimYaw: 0,
+                    homeYaw: old?.homeYaw ?? 0,
+                    homePitch: old?.homePitch ?? 0
+                )
+            )
+        }
+        profile.stageSpots = spots
+        profile.stageMark = FloorMark(x: -StageRoom.width * 0.35, y: 0.2, w: StageRoom.width * 0.7, d: 2)
+        profile.fohMark = FloorMark(x: -2.4, y: 11.5, w: 4.8, d: 3.2)
+        note("무대 배치를 제자리(기본 자리)로 되돌렸습니다. 짐벌 홈은 그대로입니다.")
+    }
+
     func stageSpot(for deviceId: UUID) -> StageSpot {
         if let found = profile.stageSpots.first(where: { $0.deviceId == deviceId }) {
             return found
@@ -904,6 +946,7 @@ final class Studio: ObservableObject {
     }
 
     func refresh() async {
+        syncVenuesFromCloud(forceNote: false)
         guard !profile.practice else { return }
         for device in profile.devices where device.enabled {
             switch device.kind {
@@ -1587,17 +1630,20 @@ final class Studio: ObservableObject {
             return
         }
         if let index = venues.places.firstIndex(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            let id = venues.places[index].id
+            venueTombstones.removeAll { $0.id == id }
+            VenueCloudSync.saveLocalTombstones(venueTombstones)
             venues.places[index].profile = profile
             venues.places[index].updatedAt = Date()
             venues.places[index].name = name
             venues.currentId = venues.places[index].id
-            note("장소 \(name) 설정을 덮어 저장했습니다.")
+            note("장소 \(name) 설정을 덮어 저장했습니다. 시선·배치 포함, 같은 Apple 계정 기기로 맞춥니다.")
             return
         }
         let place = VenuePlace(id: UUID(), name: name, updatedAt: Date(), profile: profile)
         venues.places.insert(place, at: 0)
         venues.currentId = place.id
-        note("장소 \(name) 을 새로 저장했습니다.")
+        note("장소 \(name) 을 새로 저장했습니다. 시선·배치 포함, 같은 Apple 계정 기기로 맞춥니다.")
     }
 
     /// 고른 장소의 현재 설정을 같은 이름으로 다시 저장합니다.
@@ -1607,9 +1653,11 @@ final class Studio: ObservableObject {
             note("먼저 장소 이름으로 저장하세요.")
             return
         }
+        venueTombstones.removeAll { $0.id == id }
+        VenueCloudSync.saveLocalTombstones(venueTombstones)
         venues.places[index].profile = profile
         venues.places[index].updatedAt = Date()
-        note("장소 \(venues.places[index].name) 을 다시 저장했습니다.")
+        note("장소 \(venues.places[index].name) 을 다시 저장했습니다. 시선·배치 포함.")
     }
 
     /// 목록에서 장소를 골라 불러옵니다. 보드 소켓은 다시 엽니다.
@@ -1621,12 +1669,7 @@ final class Studio: ObservableObject {
         boardSocket.disconnect(quiet: true)
         c3Bag.disconnectAll()
         venues.currentId = place.id
-        profile = place.profile
-        let lane = BoardLane(stored: profile.boardLane)
-        boardSocket.lane = lane
-        dropSeparateRoninBoards()
-        reconnectOlimex(quiet: true)
-        reconnectC3()
+        applyCloudProfile(place.profile, stamp: place.updatedAt, reconnect: true)
         note("장소 \(place.name) 을 불러왔습니다. 올리멕스 \(profile.olimexRegistered ? "등록" : "없음"), C3 \(profile.c3Boards.count)대, PTZ \(profile.ptzCameras.count)대.")
     }
 
@@ -1634,6 +1677,7 @@ final class Studio: ObservableObject {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let index = venues.places.firstIndex(where: { $0.id == id }) else { return }
         venues.places[index].name = name
+        venues.places[index].updatedAt = Date()
         note("장소 이름을 \(name) 으로 바꿨습니다.")
     }
 
@@ -1642,7 +1686,18 @@ final class Studio: ObservableObject {
         let name = venues.places[index].name
         venues.places.remove(at: index)
         if venues.currentId == id { venues.currentId = nil }
-        note("장소 \(name) 을 목록에서 지웠습니다.")
+        if let existing = venueTombstones.firstIndex(where: { $0.id == id }) {
+            venueTombstones[existing].deletedAt = Date()
+        } else {
+            venueTombstones.append(.init(id: id, deletedAt: Date()))
+        }
+        VenueCloudSync.saveLocalTombstones(venueTombstones)
+        note("장소 \(name) 을 목록에서 지웠습니다. 같은 Apple 계정 기기에서도 지워집니다.")
+    }
+
+    /// 다른 기기에서 맞춘 장소를 지금 바로 가져옵니다.
+    func syncVenuesFromCloud(forceNote: Bool = true) {
+        mergeCloudPack(pushAfter: true, forceNote: forceNote)
     }
 
     private func shotList(_ device: DeviceRecord) async throws -> [String] {
@@ -1995,11 +2050,107 @@ final class Studio: ObservableObject {
         if let data = try? JSONEncoder().encode(profile) {
             UserDefaults.standard.set(data, forKey: StudioProfile.storageKey)
         }
+        guard !suppressCloudPush else { return }
+        profileUpdatedAt = Date()
+        VenueCloudSync.saveLocalProfileStamp(profileUpdatedAt)
+        scheduleCloudPush()
     }
 
     private func saveVenues() {
         if let data = try? JSONEncoder().encode(venues) {
             UserDefaults.standard.set(data, forKey: VenueBook.storageKey)
+        }
+        guard !suppressCloudPush else { return }
+        scheduleCloudPush()
+    }
+
+    private func startCloudSync() {
+        mergeCloudPack(pushAfter: true, forceNote: false)
+        cloudObserver = NotificationCenter.default.addObserver(
+            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+            object: VenueCloudSync.store,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.mergeCloudPack(pushAfter: true, forceNote: true)
+            }
+        }
+    }
+
+    private func mergeCloudPack(pushAfter: Bool, forceNote: Bool) {
+        let local = VenueCloudSync.makeLocalPack(
+            venues: venues,
+            profile: profile,
+            profileUpdatedAt: profileUpdatedAt,
+            tombstones: venueTombstones
+        )
+        let remote = VenueCloudSync.pullRemotePack()
+        let merged = VenueCloudSync.merge(local: local, remote: remote)
+        cloudSyncNote = merged.note
+        if merged.changed {
+            suppressCloudPush = true
+            venues = merged.venues
+            venueTombstones = merged.tombstones
+            VenueCloudSync.saveLocalTombstones(venueTombstones)
+            if let remoteProfile = merged.profile,
+               let stamp = merged.profileUpdatedAt,
+               stamp > profileUpdatedAt,
+               remoteProfile != profile {
+                applyCloudProfile(remoteProfile, stamp: stamp, reconnect: false)
+            } else if let stamp = merged.profileUpdatedAt {
+                profileUpdatedAt = max(profileUpdatedAt, stamp)
+                VenueCloudSync.saveLocalProfileStamp(profileUpdatedAt)
+            }
+            suppressCloudPush = false
+            note(merged.note)
+        } else if forceNote {
+            note(merged.note)
+        }
+        if pushAfter {
+            scheduleCloudPush(immediate: true)
+        }
+    }
+
+    private func scheduleCloudPush(immediate: Bool = false) {
+        cloudPushTask?.cancel()
+        cloudPushTask = Task { @MainActor [weak self] in
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            self?.pushCloudPack()
+        }
+    }
+
+    private func pushCloudPack() {
+        let pack = VenueCloudSync.makeLocalPack(
+            venues: venues,
+            profile: profile,
+            profileUpdatedAt: profileUpdatedAt,
+            tombstones: venueTombstones
+        )
+        if VenueCloudSync.pushPack(pack) {
+            if cloudSyncNote.isEmpty {
+                cloudSyncNote = "장소 묶음을 iCloud에 올렸습니다."
+            }
+        } else {
+            cloudSyncNote = "iCloud 올림 실패(용량·계정). 비밀번호는 올리지 않습니다."
+            note(cloudSyncNote)
+        }
+    }
+
+    private func applyCloudProfile(_ next: StudioProfile, stamp: Date, reconnect: Bool) {
+        suppressCloudPush = true
+        profile = next
+        profileUpdatedAt = stamp
+        VenueCloudSync.saveLocalProfileStamp(profileUpdatedAt)
+        let lane = BoardLane(stored: profile.boardLane)
+        boardSocket.lane = lane
+        dropSeparateRoninBoards()
+        suppressCloudPush = false
+        if reconnect {
+            reconnectOlimex(quiet: true)
+            reconnectC3()
         }
     }
 }
