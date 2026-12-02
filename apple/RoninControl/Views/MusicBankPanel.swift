@@ -1,35 +1,35 @@
 import SwiftUI
 
-/// Music Bank 탭: 스킬(카메라 워킹) · 고정 장면 · 이동 프리셋.
+/// 오른쪽 패널 탭. 기본=고정 9칸, 촬영기법은 이동·뮤뱅(PTZ/로닌 각각 화려한 기법).
 enum MusicBankMode: String, CaseIterable, Identifiable {
-    case skill
     case fixed
     case move
+    case music
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .skill: return "스킬"
         case .fixed: return "고정"
         case .move: return "이동"
+        case .music: return "뮤뱅"
         }
     }
     var symbol: String {
         switch self {
-        case .skill: return "film"
         case .fixed: return "lock.fill"
         case .move: return "arrow.left.and.right"
+        case .music: return "film"
         }
     }
 }
 
-/// Music Bank 스킬 한 줄(표시용). PTZ·로닌이 서로 다른 목록을 넣습니다.
+/// 뮤뱅 화려한 기법 한 줄(표시용). PTZ·로닌이 서로 다른 목록을 넣습니다.
 struct BankSkillRow: Identifiable, Equatable {
     var id: Int
     var title: String
     var blurb: String
 }
 
-/// PTZ 스킬 10개 — 한계 안쪽·부드러운 워킹(휩/크래시 없음).
+/// PTZ 뮤뱅 10개 — 한계 안쪽·부드러운 화려한 워킹(휩/크래시 없음).
 enum PtzWalkSkill: Int, CaseIterable, Identifiable {
     case softPanLR = 1
     case softPanRL
@@ -113,7 +113,7 @@ enum PtzWalkSkill: Int, CaseIterable, Identifiable {
     static let pitchLimit = 35.0
 }
 
-/// 로닌 스킬 10개 — 빠른 뮤직비디오식(휩·오빗·크래시 등).
+/// 로닌 뮤뱅 10개 — 빠른 뮤직비디오식 화려한 기법(휩·오빗·크래시 등).
 enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     case whipPanLR = 1
     case whipPanRL
@@ -264,13 +264,13 @@ enum StageMovePreset: Int, CaseIterable, Identifiable {
     var isArc: Bool { self == .arcPan }
 }
 
-/// 오른쪽 Music Bank. 큰 터치 타깃 + 2단 조작(고른 뒤 다시 눌러 실행).
+/// 오른쪽 패널. 2단 설명 → 고정/이동/뮤뱅. 뮤뱅은 PTZ·로닌별 화려한 기법.
 struct MusicBankPanel: View {
     @Binding var mode: MusicBankMode
     @Binding var twoStep: Bool
-    /// 탭별 스킬 목록(PTZ=소프트, 로닌=뮤비).
+    /// 뮤뱅 화려한 기법(PTZ=소프트, 로닌=뮤비).
     var skills: [BankSkillRow]
-    var skillCaption: String = "스킬"
+    var skillCaption: String = "뮤뱅"
     var scenes: [PtzScene]
     var selectedScene: Int?
     var selectedSkill: Int?
@@ -296,52 +296,64 @@ struct MusicBankPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Music Bank")
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(ink)
+            // 2단 조작을 맨 위에 둡니다(준 요청).
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Toggle(isOn: $twoStep) {
+                        Text("2단 조작")
+                            .font(.subheadline.weight(.bold))
+                    }
+                    .toggleStyle(.switch)
+                    .disabled(volunteerLock)
+                    Spacer(minLength: 0)
+                    Button(action: onStop) {
+                        Text("정지")
+                            .font(.caption.weight(.bold))
+                            .frame(minWidth: 56, minHeight: 36)
+                    }
+                    .buttonStyle(DeskButtonStyle(tone: .stop))
+                }
+                Text(twoStep
+                     ? "한 번 눌러 고르고, 같은 버튼을 다시 눌러 실행합니다."
+                     : "한 번 누르면 바로 실행합니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+
+            HStack(spacing: 6) {
+                Text("촬영기법")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(ink)
+                if mode == .music {
                     Text(skillCaption)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else if mode == .fixed {
+                    Text("고정 프리셋 9")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("이동 프리셋 9")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Button(action: onStop) {
-                    Text("정지")
-                        .font(.caption.weight(.bold))
-                        .frame(minWidth: 56, minHeight: 36)
-                }
-                .buttonStyle(DeskButtonStyle(tone: .stop))
             }
-
-            // 2단 조작 짧은 설명
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(isOn: $twoStep) {
-                    Text("2단 조작")
-                        .font(.caption.weight(.semibold))
-                }
-                .toggleStyle(.switch)
-                .disabled(volunteerLock)
-                Text(twoStep
-                     ? "한 번 눌러 고르고, 같은 버튼을 다시 눌러 실행합니다."
-                     : "한 번 누르면 바로 실행합니다.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(8)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
 
             HStack(spacing: 4) {
                 ForEach(MusicBankMode.allCases) { item in
                     modeButton(item)
                 }
             }
-            .frame(height: 44)
+            .frame(height: 48)
 
             Group {
                 switch mode {
-                case .skill:
+                case .music:
                     skillList
                 case .fixed:
                     fixedGrid
@@ -377,7 +389,7 @@ struct MusicBankPanel: View {
         let selected = mode == item
         let tone: Color = {
             switch item {
-            case .skill: return skillTone
+            case .music: return skillTone
             case .fixed: return fixedTeal
             case .move: return pathAmber
             }
@@ -389,7 +401,7 @@ struct MusicBankPanel: View {
                 Image(systemName: item.symbol)
                 Text(item.title)
             }
-            .font(.caption.weight(.bold))
+            .font(.subheadline.weight(.bold))
             .foregroundStyle(selected ? ink : ink.opacity(0.8))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(

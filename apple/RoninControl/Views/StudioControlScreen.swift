@@ -42,8 +42,8 @@ struct StudioControlScreen: View {
     /// 공용 속도 단(0느림·1보통·2빠름). 방향마다 두지 않고 한 줄 뱅크입니다.
     @State private var ptzSpeedTier = SpeedTier.normal.rawValue
     @State private var roninSpeedTier = SpeedTier.normal.rawValue
-    @State private var ptzBankMode: MusicBankMode = .skill
-    @State private var roninBankMode: MusicBankMode = .skill
+    @State private var ptzBankMode: MusicBankMode = .fixed
+    @State private var roninBankMode: MusicBankMode = .fixed
     @State private var goproChoice: [Int: Int] = [:]
     @State private var osmoMode = 0x01
     @State private var liveReady: [String: URL] = [:]
@@ -793,12 +793,14 @@ struct StudioControlScreen: View {
                 Button("상태") { Task { await refreshPtz(camera) } }
                     .buttonStyle(DeskButtonStyle())
                 if !volunteerLock {
-                    Button("시선고정") {
+                    // 시선고정=리셋(지금 각을 기본 0으로). 이후 제자리는 그 위치로 복귀.
+                    Button("시선고정·리셋") {
                         let current = ptzPose[camera.id] ?? PtzPose()
                         studio.setHomeAim(camera.id, yaw: wrapDegrees(spot.homeYaw + current.yaw), pitch: spot.homePitch + current.pitch)
                         setPose(camera.id, yaw: 0, pitch: 0)
                     }
                     .buttonStyle(DeskButtonStyle(selected: true))
+                    .accessibilityLabel("시선고정 리셋. 지금 각을 기본으로 두고 제자리 복귀 기준으로 삼습니다.")
                 }
             }
         }
@@ -876,12 +878,14 @@ struct StudioControlScreen: View {
                     }
                     .buttonStyle(DeskButtonStyle(selected: board.gimbalName == gimbal.name, expand: true))
                 }
-                Button("시선고정") {
+                // 시선고정=리셋(지금 각을 기본 0으로). 제자리는 그 위치 복귀.
+                Button("시선고정·리셋") {
                     studio.setHomeAim(board.id, yaw: wrapDegrees(spot.homeYaw + yaw), pitch: spot.homePitch + pitch)
                     yaw = 0
                     pitch = 0
                 }
                 .buttonStyle(DeskButtonStyle(selected: true, expand: true))
+                .accessibilityLabel("시선고정 리셋. 지금 각을 기본으로 두고 제자리 복귀 기준으로 삼습니다.")
             }
             Text("요 \(Int(rollYaw))°")
                 .font(.caption2)
@@ -1025,10 +1029,12 @@ struct StudioControlScreen: View {
                 halt(camera)
             },
             onHome: {
+                // 제자리=시선고정으로 둔 기본 위치 복귀(상대 0). 기계 홈/리셋 아님.
                 padMoving = true
                 setPose(camera.id, yaw: 0, pitch: 0)
                 sendAbsolute(camera)
                 padMoving = false
+                studio.note("제자리 · 기본 시선으로 복귀")
             },
             onZoomChanged: { value in
                 // 줌만 — 팬/틸트 절대각(홈)을 같이 보내지 않습니다.
@@ -1095,11 +1101,13 @@ struct StudioControlScreen: View {
                 stopBankMotion()
             },
             onHome: {
+                // 제자리=시선고정으로 둔 기본 위치 복귀. 기계 home 리셋(home:true) 쓰지 않음.
                 yaw = 0
                 pitch = 0
                 padMoving = true
-                queueRonin(yaw: 0, pitch: 0, home: true)
+                queueRonin(yaw: 0, pitch: 0, home: false)
                 padMoving = false
+                studio.note("제자리 · 기본 시선으로 복귀")
             },
             onZoomChanged: { value in
                 guard board.boardSlot == .oled else { return }
@@ -1358,7 +1366,7 @@ struct StudioControlScreen: View {
         liveReady = next
     }
 
-    /// 오른쪽: Music Bank(스킬10·고정9·이동9). 설정 상세는 왼쪽 기기 박스.
+    /// 오른쪽: 촬영기법(고정9·이동9·뮤뱅10). 설정 상세는 왼쪽 기기 박스.
     private var inspector: some View {
         VStack(spacing: 0) {
             switch sideTab {
@@ -1381,7 +1389,7 @@ struct StudioControlScreen: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(sideTab == .fixedCam ? "고정캠" : "조명")
                             .font(.headline.weight(.bold))
-                        Text("설정은 왼쪽 기기 박스 안입니다. Music Bank는 PTZ·로닌 탭에서 씁니다.")
+                        Text("설정은 왼쪽 기기 박스 안입니다. 촬영기법(고정·이동·뮤뱅)은 PTZ·로닌 탭에서 씁니다.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1421,8 +1429,11 @@ struct StudioControlScreen: View {
 
     private func bankPlaceholder(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Music Bank")
+            Text("촬영기법")
                 .font(.headline.weight(.bold))
+            Text("고정 9 · 이동 9 · 뮤뱅(화려한 기법)")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
             Text(text)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -1440,7 +1451,7 @@ struct StudioControlScreen: View {
                 mode: $ptzBankMode,
                 twoStep: $ptzTwoStep,
                 skills: PtzWalkSkill.allCases.map(\.row),
-                skillCaption: "PTZ · 한계 안 부드러운 스킬",
+                skillCaption: "PTZ · 한계 안 화려한 기법",
                 scenes: scenes,
                 selectedScene: ptzSelectedScene[camera.id],
                 selectedSkill: ptzSelectedSkill[camera.id],
@@ -1482,7 +1493,7 @@ struct StudioControlScreen: View {
                 mode: $roninBankMode,
                 twoStep: $roninTwoStep,
                 skills: RoninWalkSkill.allCases.map(\.row),
-                skillCaption: "로닌 · 빠른 뮤직비디오 스킬",
+                skillCaption: "로닌 · 빠른 뮤비 화려한 기법",
                 scenes: roninScenes,
                 selectedScene: roninSelectedScene,
                 selectedSkill: roninSelectedSkill,
@@ -1500,7 +1511,8 @@ struct StudioControlScreen: View {
                     stopBankMotion()
                     yaw = 0
                     pitch = 0
-                    queueRonin(yaw: 0, pitch: 0, home: true)
+                    // 정지=기본 시선 복귀. 기계 home 리셋은 쓰지 않음.
+                    queueRonin(yaw: 0, pitch: 0, home: false)
                 },
                 onSaveScene: volunteerLock ? nil : {
                     if let idx = roninScenes.firstIndex(where: { $0.number == roninSelectedScene }) {
@@ -1850,7 +1862,7 @@ struct StudioControlScreen: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Button("기본 시선 고정") {
+                Button("시선고정·리셋") {
                     studio.setHomeAim(board.id, yaw: wrapDegrees(spot.homeYaw + yaw), pitch: spot.homePitch + pitch)
                     yaw = 0
                     pitch = 0
@@ -2036,7 +2048,7 @@ struct StudioControlScreen: View {
                 Task { await studio.savePtzScene(camera.id, number: number, pan: current.yaw, tilt: current.pitch, zoom: current.zoom) }
             }
             .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-            Button("기본 시선 고정") {
+            Button("시선고정·리셋") {
                 let current = ptzPose[camera.id] ?? PtzPose()
                 studio.setHomeAim(camera.id, yaw: wrapDegrees(spot.homeYaw + current.yaw), pitch: spot.homePitch + current.pitch)
                 setPose(camera.id, yaw: 0, pitch: 0)

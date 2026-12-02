@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 원형 4방향 패드 + 모서리 줌/포커스 + 공용 느림|보통|빠름 + 정지.
-/// Music Bank(스킬·고정·이동)는 오른쪽 패널로 옮겼습니다.
+/// 원형 4방향 패드에 속도(느림|보통|빠름)·정지를 한 덩어리로 붙입니다.
+/// 촬영기법(이동·뮤뱅)·고정 프리셋은 오른쪽 패널입니다.
 struct PtzControlPad: View {
     var title: String = "PTZ"
     /// 공용 속도 단(0=느림·미세, 1=보통, 2=빠름).
@@ -58,43 +58,43 @@ struct PtzControlPad: View {
                         .background(Color.white.opacity(0.12), in: Capsule())
                 }
                 Spacer(minLength: 0)
-                Text("제자리·리셋은 가운데 홈")
+                Text("제자리=기본 복귀 · 시선고정=리셋")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
 
-            // 패드를 크게 — Music Bank는 오른쪽. 왼쪽 속도·정지 + 큰 원형 패드.
+            // 속도·정지를 원형 패드와 같은 카드에 완전 부착(틈·다른 배경 없음).
             GeometryReader { geo in
-                let gap: CGFloat = 8
-                let minLeft: CGFloat = 96
-                let maxPad = max(140, geo.size.width - minLeft - gap)
-                let padSide = max(140, min(geo.size.height, maxPad))
-                let leftW = max(minLeft, min(128, geo.size.width - padSide - gap))
-                HStack(alignment: .center, spacing: gap) {
+                let railW: CGFloat = max(88, min(112, geo.size.width * 0.22))
+                let padSide = max(140, min(geo.size.height - 8, geo.size.width - railW - 10))
+                HStack(alignment: .center, spacing: 0) {
                     leftButtonRail
-                        .frame(width: leftW, height: geo.size.height)
-                        .background(pad, in: RoundedRectangle(cornerRadius: 10))
-
+                        .frame(width: railW, height: padSide)
                     eightWayPad
                         .frame(width: padSide, height: padSide)
                         .clipped()
-                        .background(pad, in: RoundedRectangle(cornerRadius: 10))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .padding(4)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+                .background(pad, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    /// 왼쪽은 속도·정지만. 줌·포커스·조리개는 원형 패드 모서리·아래에 둡니다.
+    /// 패드에 붙은 속도·정지 레일. 줌·포커스·조리개는 원형 모서리·아래.
     private var leftButtonRail: some View {
         GeometryReader { geo in
-            let innerW = geo.size.width - 4
-            let gaps: CGFloat = 3 * 2
-            let each = max(44, (geo.size.height - gaps - 4) / 4)
-            VStack(spacing: 4) {
+            let innerW = geo.size.width - 6
+            let gaps: CGFloat = 3 * 3
+            let each = max(40, (geo.size.height - gaps - 6) / 4)
+            VStack(spacing: 3) {
                 ForEach(SpeedTier.allCases) { item in
                     speedTierButton(item)
                         .frame(width: innerW, height: each)
@@ -104,8 +104,9 @@ struct PtzControlPad: View {
                 }
                 .frame(width: innerW, height: each)
             }
-            .padding(2)
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            .padding(.leading, 2)
+            .padding(.vertical, 2)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
             .clipped()
         }
     }
@@ -333,8 +334,8 @@ struct PtzControlPad: View {
                     }
                 }
         )
-        .accessibilityLabel("짐벌 제자리 · 끌면 조이스틱")
-        .help("짧게 누르면 짐벌 제자리/리셋, 누른 채 끌면 조이스틱입니다.")
+        .accessibilityLabel("제자리 복귀 · 끌면 조이스틱")
+        .help("짧게 누르면 시선고정으로 둔 기본 위치로 복귀합니다. 리셋(영점)은 시선고정입니다. 누른 채 끌면 조이스틱입니다.")
     }
 
     private func padWedge(_ dir: PadDir, ring: CGFloat, button: CGFloat) -> some View {

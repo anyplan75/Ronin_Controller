@@ -1553,9 +1553,10 @@ final class Studio: ObservableObject {
         }
     }
 
+    /// 시선고정=리셋(영점). 지금 각을 기본(0)으로 두고, 이후 제자리는 이 위치로 복귀합니다.
     func setHomeAim(_ id: UUID, yaw: Double, pitch: Double) {
         moveStage(deviceId: id, homeYaw: yaw, homePitch: pitch)
-        note("기본 시선을 팬 \(Int(yaw))°, 틸트 \(Int(pitch))° 에 고정했습니다. 이후 시선은 이 방향에서의 절대각입니다.")
+        note("시선고정·리셋 · 기본 \(Int(yaw))°/\(Int(pitch))°. 움직이다 끝나면 여기가 기본, 제자리는 이 위치로 복귀합니다.")
     }
 
     func toggleShootGroup(_ name: String, deviceId: UUID) {
