@@ -281,17 +281,15 @@ struct StudioControlScreen: View {
     }
 
     private var transport: some View {
-        // 한 줄 헤더: 모두·그룹 녹화 버튼이 헤더 전체 높이를 채웁니다.
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("로닌 컨트롤")
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(ink)
-                if link.state == .online {
-                    Text(recordCount)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(record)
-                }
+        // 헤더는 낮게. 녹화 버튼만 그 안에서 세로로 채움.
+        HStack(alignment: .center, spacing: 6) {
+            Text("로닌 컨트롤")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(ink)
+            if link.state == .online {
+                Text(recordCount)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(record)
             }
             Button("모두 녹화") { Task { await batchRecord(group: "all", start: true) } }
                 .buttonStyle(DeskButtonStyle(tone: .record, fillHeader: true))
@@ -323,8 +321,7 @@ struct StudioControlScreen: View {
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
             }
-            Spacer(minLength: 8)
-            // 오른쪽도 한 줄 — 헤더 높이가 녹화 버튼과 같아지게.
+            Spacer(minLength: 6)
             if !volunteerLock {
                 Menu {
                     Text("지금 · \(studio.venues.currentName)")
@@ -364,12 +361,12 @@ struct StudioControlScreen: View {
                     }
                 } label: {
                     Text("장소 · \(studio.venues.currentName)")
-                        .font(.caption.weight(.semibold))
+                        .font(.caption2.weight(.semibold))
                         .lineLimit(1)
-                        .frame(maxHeight: .infinity)
-                        .padding(.horizontal, 10)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.45), lineWidth: 1))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
                 }
                 Menu {
                     Button("올리멕스 · 고프로·액션5") {
@@ -384,27 +381,27 @@ struct StudioControlScreen: View {
                     }
                 } label: {
                     Text("기판 등록")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxHeight: .infinity)
-                        .padding(.horizontal, 10)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.45), lineWidth: 1))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
                 }
                 Button("처음 연결") { showJoin = true }
-                    .buttonStyle(DeskButtonStyle(fillHeader: true))
-                    .frame(maxHeight: .infinity)
+                    .buttonStyle(DeskButtonStyle())
             }
             Toggle("잠금", isOn: $volunteerLock)
                 .toggleStyle(.switch)
+                .controlSize(.mini)
                 .labelsHidden()
                 .accessibilityLabel("자원봉사자 잠금")
             Text("잠금")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(height: 92)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .frame(height: 44)
         .background(panel)
         .overlay(alignment: .bottom) { Rectangle().fill(line).frame(height: 1) }
         .alert("장소 이름", isPresented: $askVenueSave) {
