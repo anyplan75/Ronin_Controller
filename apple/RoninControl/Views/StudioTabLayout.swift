@@ -155,10 +155,11 @@ struct DeviceThumbCard: View {
 
 /// 서류철 판·탭이 같은 색으로 이어지게 합니다.
 enum StudioFolderChrome {
-    static let board = Color(red: 0.16, green: 0.18, blue: 0.22)
-    static let idleTab = Color(red: 0.10, green: 0.11, blue: 0.13)
-    static let stroke = Color(red: 0.78, green: 0.82, blue: 0.90)
-    static let idleStroke = Color.white.opacity(0.22)
+    /// 바깥 캔버스보다 밝게 — 왼·중·오가 한 서류철 판으로 보이게.
+    static let board = Color(red: 0.20, green: 0.22, blue: 0.27)
+    static let idleTab = Color(red: 0.11, green: 0.12, blue: 0.14)
+    static let stroke = Color(red: 0.86, green: 0.89, blue: 0.95)
+    static let idleStroke = Color.white.opacity(0.28)
 }
 
 /// 서류철 탭 한 장. 왼쪽 위에 짧은 귀(이어)가 있는 폴더 모양입니다.
