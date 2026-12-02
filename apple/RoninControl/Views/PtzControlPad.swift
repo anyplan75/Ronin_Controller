@@ -1,28 +1,25 @@
 import SwiftUI
 
-/// 방향마다 느림·보통·빠름 3단이 있는 PTZ·로닌 조작판입니다. 속도 슬라이더는 쓰지 않습니다.
+/// 큰 8방향 패드 + 공용 느림|보통|빠름 + 제자리/정지. Music Bank 고정/이동 유지.
 struct PtzControlPad: View {
     var title: String = "PTZ"
-    /// 방향별 속도 단(0=느림·미세, 1=보통, 2=빠름). 키는 PadDir.rawValue.
-    @Binding var directionSpeeds: [Int: Int]
+    /// 공용 속도 단(0=느림·미세, 1=보통, 2=빠름).
+    @Binding var speedTier: Int
     @Binding var zoom: Double
     @Binding var focus: Double
     @Binding var iris: Double
     var showFocus: Bool = true
     var showIris: Bool = true
     var showZoom: Bool = true
-    /// 연결됨 / 이동 중 / 실패 / 대기 등 눈확인 상태.
     var statusText: String = "대기"
     var statusKind: PadStatusKind = .idle
-    /// 지금 누르고 있는 방향(하이라이트).
     var heldDirection: Int? = nil
     var scenes: [PtzScene]
     var selectedScene: Int?
     var twoStep: Binding<Bool>
-    /// pan/tilt 는 -1…1 방향, speed 는 0…1 배율.
+    /// pan/tilt 는 -1…1, speed 는 공용 단 배율.
     var onNudge: (_ pan: Double, _ tilt: Double, _ speed: Double) -> Void
     var onStop: () -> Void
-    /// 가운데 버튼: 제자리(홈).
     var onHome: (() -> Void)? = nil
     var onZoomChanged: (Double) -> Void
     var onFocusHold: (Int) -> Void
@@ -37,8 +34,9 @@ struct PtzControlPad: View {
     var onRecallPath: ((PtzMovePath) -> Void)?
     var onAddPathStep: ((Int) -> Void)?
     var onClearPath: (() -> Void)?
-    /// 자원봉사자 잠금: 프리셋 저장·경로 편집 숨김, 호출·패드만.
     var volunteerLock: Bool = false
+    /// Music Bank: 고정 장면 / 이동 경로.
+    @Binding var bankMode: MusicBankMode
 
     private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
     private let pad = Color(red: 0.16, green: 0.17, blue: 0.19)
@@ -49,8 +47,10 @@ struct PtzControlPad: View {
     private let fixedTeal = Color(red: 0.30, green: 0.72, blue: 0.78)
     private let pathAmber = Color(red: 0.92, green: 0.62, blue: 0.22)
 
+    private var tier: SpeedTier { SpeedTier(rawValue: speedTier) ?? .normal }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
@@ -64,58 +64,48 @@ struct PtzControlPad: View {
                         .background(Color.white.opacity(0.12), in: Capsule())
                 }
                 Spacer(minLength: 0)
-                // Home / Stop 자리는 탭이 바뀌어도 같은 위치(P1).
-                Button("제자리") { onHome?() ?? onStop() }
-                    .buttonStyle(DeskButtonStyle(selected: true))
-                Button("정지") { onStop(); onStopPreset() }
-                    .buttonStyle(DeskButtonStyle())
             }
 
-            HStack(alignment: .top, spacing: 10) {
-                HStack(alignment: .center, spacing: 8) {
-                    directionBankPad
-                        .frame(minWidth: 200, minHeight: 168)
-                    HStack(alignment: .bottom, spacing: 8) {
-                        if showZoom {
-                            verticalSlider(
-                                top: "Tele",
-                                bottom: "Wide",
-                                label: "Zoom",
-                                value: Binding(
-                                    get: { zoom },
-                                    set: { zoom = $0; onZoomChanged($0) }
-                                ),
-                                range: 0...1
-                            )
-                        }
-                        if showFocus {
-                            focusHoldColumn
+            HStack(alignment: .top, spacing: 12) {
+                // 왼쪽: 큰 패드 + 공용 속도뱅크 + 제자리/정지
+                VStack(spacing: 10) {
+                    eightWayPad
+                        .frame(width: 168, height: 168)
+                    sharedSpeedBank
+                    homeStopRow
+                    if showZoom || showFocus {
+                        HStack(alignment: .bottom, spacing: 8) {
+                            if showZoom {
+                                verticalSlider(
+                                    top: "Tele",
+                                    bottom: "Wide",
+                                    label: "Zoom",
+                                    value: Binding(
+                                        get: { zoom },
+                                        set: { zoom = $0; onZoomChanged($0) }
+                                    ),
+                                    range: 0...1
+                                )
+                            }
+                            if showFocus {
+                                focusHoldColumn
+                            }
                         }
                     }
                 }
-                .padding(8)
-                .background(pad, in: RoundedRectangle(cornerRadius: 10))
+                .padding(10)
+                .background(pad, in: RoundedRectangle(cornerRadius: 12))
 
-                HStack(alignment: .top, spacing: 8) {
+                // 오른쪽: Music Bank 고정/이동
+                VStack(alignment: .leading, spacing: 8) {
                     if showIris && !volunteerLock {
                         irisColumn
                     }
-                    presetBlock
+                    musicBankBlock
                 }
-                .padding(8)
-                .background(pad, in: RoundedRectangle(cornerRadius: 10))
+                .padding(10)
+                .background(pad, in: RoundedRectangle(cornerRadius: 12))
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if (!movePaths.isEmpty || onAddPathStep != nil) && !volunteerLock {
-                movePathBlock
-                    .padding(8)
-                    .background(pad, in: RoundedRectangle(cornerRadius: 10))
-            } else if !movePaths.isEmpty {
-                // 잠금 모드: 이동 경로 호출만.
-                movePathBlock
-                    .padding(8)
-                    .background(pad, in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }
@@ -145,100 +135,309 @@ struct PtzControlPad: View {
         }
     }
 
-    /// 방향마다 느림/보통/빠름 버튼을 둡니다. 누르는 동안만 이동, 떼면 정지.
-    private var directionBankPad: some View {
-        VStack(spacing: 6) {
-            // 위
-            speedTrio(.up)
-            HStack(spacing: 6) {
-                speedTrio(.upLeft, compact: true)
-                Spacer(minLength: 0)
-                speedTrio(.upRight, compact: true)
+    private var eightWayPad: some View {
+        ZStack {
+            Circle()
+                .fill(Color.black.opacity(0.55))
+                .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1.5))
+            ForEach(PadDir.allCases) { dir in
+                padWedge(dir)
             }
-            HStack(alignment: .center, spacing: 8) {
-                // 왼쪽 세로 3단
-                VStack(spacing: 3) {
-                    ForEach(SpeedTier.allCases) { tier in
-                        speedMoveButton(dir: .left, tier: tier, compact: true)
+            VStack(spacing: 2) {
+                Image(systemName: "house.fill")
+                    .font(.caption.weight(.bold))
+                Text("홈")
+                    .font(.caption2.weight(.bold))
+            }
+            .foregroundStyle(ink)
+            .frame(width: 56, height: 56)
+            .background(Color(red: 0.28, green: 0.29, blue: 0.32), in: Circle())
+            .overlay(Circle().stroke(Color.white.opacity(0.45), lineWidth: 1.5))
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onEnded { _ in
+                        if let onHome { onHome() } else { onStop() }
                     }
-                }
-                // 홈
-                VStack(spacing: 0) {
-                    Text("홈")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(ink)
-                }
-                .frame(width: 44, height: 44)
-                .background(Color(red: 0.28, green: 0.29, blue: 0.32), in: Circle())
-                .overlay(Circle().stroke(Color.white.opacity(0.45), lineWidth: 1.5))
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onEnded { _ in
-                            if let onHome { onHome() } else { onStop() }
+            )
+            .accessibilityLabel("홈")
+        }
+    }
+
+    private func padWedge(_ dir: PadDir) -> some View {
+        let rad = dir.degrees * .pi / 180
+        let held = heldDirection == dir.rawValue
+        return Text(dir.symbol)
+            .font(.system(size: 22, weight: .bold))
+            .foregroundStyle(held ? Color.black : ink)
+            .frame(width: 46, height: 46)
+            .background(
+                Circle().fill(held ? moveAmber : Color.white.opacity(0.10))
+            )
+            .overlay(
+                Circle().stroke(held ? moveAmber : Color.white.opacity(0.28), lineWidth: held ? 2 : 1)
+            )
+            .offset(x: CGFloat(sin(rad) * 56), y: CGFloat(-cos(rad) * 56))
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in onNudge(dir.pan, dir.tilt, tier.amount) }
+                    .onEnded { _ in onStop() }
+            )
+            .accessibilityLabel(dir.label)
+    }
+
+    /// 공용 속도뱅크 한 줄: 느림·보통·빠름 = 달리는 사람 1·2·3 겹침.
+    private var sharedSpeedBank: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("속도 (공용)")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(SpeedTier.allCases) { item in
+                    let selected = speedTier == item.rawValue
+                    Button {
+                        speedTier = item.rawValue
+                    } label: {
+                        VStack(spacing: 4) {
+                            runnerStack(count: item.runnerCount, selected: selected)
+                            Text(item.title)
+                                .font(.caption2.weight(.bold))
                         }
-                )
-                .accessibilityLabel("제자리")
-                // 오른쪽 세로 3단
-                VStack(spacing: 3) {
-                    ForEach(SpeedTier.allCases) { tier in
-                        speedMoveButton(dir: .right, tier: tier, compact: true)
+                        .foregroundStyle(selected ? ink : ink.opacity(0.85))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(selected ? accent.opacity(0.45) : Color.white.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(selected ? accent : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
+                        )
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("속도 \(item.title)")
                 }
             }
-            HStack(spacing: 6) {
-                speedTrio(.downLeft, compact: true)
-                Spacer(minLength: 0)
-                speedTrio(.downRight, compact: true)
+        }
+    }
+
+    /// 달리는 사람 아이콘을 count개 살짝 겹쳐 그립니다(1=느림, 2=보통, 3=빠름).
+    private func runnerStack(count: Int, selected: Bool) -> some View {
+        let n = max(1, min(3, count))
+        let step: CGFloat = 9
+        let width = 18 + CGFloat(n - 1) * step
+        return ZStack(alignment: .leading) {
+            ForEach(0..<n, id: \.self) { i in
+                Image(systemName: "figure.run")
+                    .font(.system(size: 16, weight: .bold))
+                    .opacity(selected ? 1.0 : 0.75 - Double(n - 1 - i) * 0.08)
+                    .offset(x: CGFloat(i) * step)
             }
-            speedTrio(.down)
-            Text("방향마다 느림=미세 · 보통 · 빠름")
+        }
+        .frame(width: width, height: 20, alignment: .leading)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var homeStopRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                if let onHome { onHome() } else { onStop() }
+            } label: {
+                Label("제자리", systemImage: "scope")
+                    .font(.caption.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(DeskButtonStyle(selected: true, expand: true))
+            Button {
+                onStop()
+                onStopPreset()
+            } label: {
+                Label("정지", systemImage: "stop.fill")
+                    .font(.caption.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(DeskButtonStyle(expand: true))
+        }
+    }
+
+    private var musicBankBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Music Bank")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ink)
+                Spacer(minLength: 0)
+                if !volunteerLock {
+                    Toggle("2 Step", isOn: twoStep)
+                        .toggleStyle(.checkbox)
+                        .font(.caption2)
+                }
+            }
+
+            // 고정 | 이동 전환 (BPM 장식은 쓰지 않음).
+            HStack(spacing: 6) {
+                bankModeButton(.fixed, title: "고정", symbol: "lock.fill", tone: fixedTeal)
+                bankModeButton(.move, title: "이동", symbol: "arrow.left.and.right", tone: pathAmber)
+            }
+
+            HStack(spacing: 8) {
+                Button("Recall") {
+                    if bankMode == .fixed {
+                        onRecall()
+                    } else if let path = movePaths.first {
+                        onRecallPath?(path)
+                    }
+                }
+                .buttonStyle(DeskButtonStyle(selected: true))
+                Button("Stop") { onStopPreset() }
+                    .buttonStyle(DeskButtonStyle())
+            }
+
+            if bankMode == .fixed {
+                fixedPresetGrid
+            } else {
+                movePathList
+            }
+
+            Text(bankMode == .fixed
+                 ? "고정: 저장한 장면으로 바로 갑니다."
+                 : "이동: 장면을 순서대로 불러 경로를 탑니다.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
-        .padding(6)
-        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func speedTrio(_ dir: PadDir, compact: Bool = false) -> some View {
-        HStack(spacing: 3) {
-            ForEach(SpeedTier.allCases) { tier in
-                speedMoveButton(dir: dir, tier: tier, compact: compact)
+    private func bankModeButton(_ mode: MusicBankMode, title: String, symbol: String, tone: Color) -> some View {
+        let selected = bankMode == mode
+        return Button {
+            bankMode = mode
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                Text(title)
+            }
+            .font(.caption.weight(.bold))
+            .foregroundStyle(selected ? ink : ink.opacity(0.8))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(selected ? tone.opacity(0.35) : Color.white.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(selected ? tone : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var fixedPresetGrid: some View {
+        let pathSceneNumbers = Set(movePaths.flatMap { $0.steps.map(\.sceneNumber) })
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+            ForEach(Array(scenes.prefix(9))) { scene in
+                let isMove = pathSceneNumbers.contains(scene.number)
+                Button {
+                    onSelectScene(scene.number)
+                    if !twoStep.wrappedValue {
+                        onRecall()
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text("\(scene.number)")
+                                .font(.caption2.weight(.bold))
+                            Text(isMove ? "이동" : "고정")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(isMove ? pathAmber : fixedTeal)
+                            Spacer(minLength: 0)
+                        }
+                        Text(scene.name)
+                            .font(.caption2)
+                            .lineLimit(1)
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Color.black.opacity(0.55))
+                            .frame(height: 22)
+                            .overlay(
+                                Text(scene.saved ? "저장" : "빈칸")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            )
+                    }
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(selectedScene == scene.number ? accent.opacity(0.25) : Color.white.opacity(0.06))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(
+                                selectedScene == scene.number
+                                ? accent
+                                : (isMove ? pathAmber.opacity(0.7) : Color.white.opacity(0.2)),
+                                lineWidth: selectedScene == scene.number ? 2 : 1
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!scene.saved && twoStep.wrappedValue == false)
             }
         }
     }
 
-    private func speedMoveButton(dir: PadDir, tier: SpeedTier, compact: Bool) -> some View {
-        let selected = (directionSpeeds[dir.rawValue] ?? SpeedTier.normal.rawValue) == tier.rawValue
-        let held = heldDirection == dir.rawValue && selected
-        let label = compact ? "\(dir.symbol)\(tier.short)" : "\(dir.symbol) \(tier.title)"
-        return Text(label)
-            .font(compact ? .system(size: 11, weight: .bold) : .caption2.weight(.bold))
-            .foregroundStyle(held ? Color.black : ink)
-            .frame(minWidth: compact ? 28 : 44, minHeight: compact ? 24 : 28)
-            .padding(.horizontal, compact ? 2 : 4)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(held ? moveAmber : (selected ? accent.opacity(0.35) : Color.white.opacity(0.08)))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(held ? moveAmber : (selected ? accent : Color.white.opacity(0.2)), lineWidth: held ? 2 : 1)
-            )
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        setTier(dir, tier)
-                        onNudge(dir.pan, dir.tilt, tier.amount)
+    private var movePathList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let onAddPathStep, !volunteerLock {
+                HStack {
+                    ForEach([1, 2, 3, 4, 5], id: \.self) { n in
+                        Button("+\(n)") { onAddPathStep(n) }
+                            .buttonStyle(DeskButtonStyle())
                     }
-                    .onEnded { _ in
-                        onStop()
+                    if let onClearPath {
+                        Button("경로 비우기") { onClearPath() }
+                            .buttonStyle(DeskButtonStyle())
                     }
-            )
-            .accessibilityLabel("\(dir.label) \(tier.title)")
-    }
-
-    private func setTier(_ dir: PadDir, _ tier: SpeedTier) {
-        directionSpeeds[dir.rawValue] = tier.rawValue
+                }
+            }
+            if movePaths.isEmpty {
+                Text("이동 경로가 없습니다. 고정 장면을 순서대로 넣으세요.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(movePaths) { path in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(path.name).font(.caption.weight(.semibold))
+                            Text("이동")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(pathAmber)
+                            if recallingPathId == path.id {
+                                Text("호출 중")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(moveAmber)
+                            }
+                        }
+                        Text(path.steps.map { "\($0.sceneNumber)" }.joined(separator: " → "))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Recall") { onRecallPath?(path) }
+                        .buttonStyle(DeskButtonStyle(selected: true))
+                    Button("Stop") { onStopPreset() }
+                        .buttonStyle(DeskButtonStyle())
+                }
+                .padding(4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(recallingPathId == path.id ? pathAmber.opacity(0.15) : Color.clear)
+                )
+            }
+        }
     }
 
     private func verticalSlider(top: String, bottom: String, label: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
@@ -306,138 +505,14 @@ struct PtzControlPad: View {
         }
         .frame(width: 48)
     }
-
-    private var presetBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                if !volunteerLock {
-                    Toggle("2 Step", isOn: twoStep)
-                        .toggleStyle(.checkbox)
-                        .font(.caption2)
-                }
-                Spacer(minLength: 0)
-                Button("Recall") { onRecall() }
-                    .buttonStyle(DeskButtonStyle(selected: true))
-                Button("Stop") { onStopPreset() }
-                    .buttonStyle(DeskButtonStyle())
-            }
-            // 고정 프리셋 = 청록, 이동 경로에 쓰인 번호 = 호박.
-            let pathSceneNumbers = Set(movePaths.flatMap { $0.steps.map(\.sceneNumber) })
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                ForEach(Array(scenes.prefix(9))) { scene in
-                    let isMove = pathSceneNumbers.contains(scene.number)
-                    Button {
-                        onSelectScene(scene.number)
-                        if !twoStep.wrappedValue {
-                            onRecall()
-                        }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 4) {
-                                Text("\(scene.number)")
-                                    .font(.caption2.weight(.bold))
-                                Text(isMove ? "이동" : "고정")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(isMove ? pathAmber : fixedTeal)
-                                Spacer(minLength: 0)
-                            }
-                            Text(scene.name)
-                                .font(.caption2)
-                                .lineLimit(1)
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(Color.black.opacity(0.55))
-                                .frame(height: 22)
-                                .overlay(
-                                    Text(scene.saved ? "저장" : "빈칸")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                )
-                        }
-                        .padding(6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(selectedScene == scene.number ? accent.opacity(0.25) : Color.white.opacity(0.06))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(
-                                    selectedScene == scene.number
-                                    ? accent
-                                    : (isMove ? pathAmber.opacity(0.7) : Color.white.opacity(0.2)),
-                                    lineWidth: selectedScene == scene.number ? 2 : 1
-                                )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!scene.saved && twoStep.wrappedValue == false)
-                }
-            }
-        }
-    }
-
-    private var movePathBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("이동형 프리셋")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(ink)
-                Text("뮤비·생방 경로")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(pathAmber)
-            }
-            if !volunteerLock {
-                Text("정지 장면을 순서대로 불러 경로를 만듭니다. Recall 은 시퀀스, Stop 은 중단입니다.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            if let onAddPathStep, !volunteerLock {
-                HStack {
-                    ForEach([1, 2, 3, 4, 5], id: \.self) { n in
-                        Button("+\(n)") { onAddPathStep(n) }
-                            .buttonStyle(DeskButtonStyle())
-                    }
-                    if let onClearPath {
-                        Button("경로 비우기") { onClearPath() }
-                            .buttonStyle(DeskButtonStyle())
-                    }
-                }
-            }
-            ForEach(movePaths) { path in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text(path.name).font(.caption.weight(.semibold))
-                            Text("이동")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(pathAmber)
-                            if recallingPathId == path.id {
-                                Text("호출 중")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(moveAmber)
-                            }
-                        }
-                        Text(path.steps.map { "\($0.sceneNumber)" }.joined(separator: " → "))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Recall") { onRecallPath?(path) }
-                        .buttonStyle(DeskButtonStyle(selected: true))
-                    Button("Stop") { onStopPreset() }
-                        .buttonStyle(DeskButtonStyle())
-                }
-                .padding(4)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(recallingPathId == path.id ? pathAmber.opacity(0.15) : Color.clear)
-                )
-            }
-        }
-    }
 }
 
-/// 패드 상태 색(Companion·ATEM식 눈확인).
+enum MusicBankMode: String, CaseIterable, Identifiable {
+    case fixed
+    case move
+    var id: String { rawValue }
+}
+
 enum PadStatusKind {
     case idle
     case connected
@@ -446,7 +521,6 @@ enum PadStatusKind {
     case failed
 }
 
-/// 느림(미세)·보통·빠름. 배율은 명령에 바로 곱합니다.
 enum SpeedTier: Int, CaseIterable, Identifiable {
     case slow = 0
     case normal = 1
@@ -459,14 +533,15 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return "빠름"
         }
     }
-    var short: String {
+    /// 러너 겹침 개수: 느림1 · 보통2 · 빠름3.
+    var runnerCount: Int {
         switch self {
-        case .slow: return "느"
-        case .normal: return "보"
-        case .fast: return "빠"
+        case .slow: return 1
+        case .normal: return 2
+        case .fast: return 3
         }
     }
-    /// 느림=미세 조종(0.18), 보통(0.5), 빠름(1.0).
+    /// 느림=미세(0.18), 보통(0.5), 빠름(1.0).
     var amount: Double {
         switch self {
         case .slow: return 0.18

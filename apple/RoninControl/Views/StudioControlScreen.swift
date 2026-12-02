@@ -36,9 +36,11 @@ struct StudioControlScreen: View {
     @State private var floorTool: FloorTool = .look
     @State private var ptzDrive: Task<Void, Never>?
     @State private var ptzSent = Date.distantPast
-    /// 방향별 속도 단(0느림·1보통·2빠름). 전역 속도 슬라이더는 쓰지 않습니다.
-    @State private var ptzDirectionSpeeds: [Int: Int] = Dictionary(uniqueKeysWithValues: PadDir.allCases.map { ($0.rawValue, SpeedTier.normal.rawValue) })
-    @State private var roninDirectionSpeeds: [Int: Int] = Dictionary(uniqueKeysWithValues: PadDir.allCases.map { ($0.rawValue, SpeedTier.normal.rawValue) })
+    /// 공용 속도 단(0느림·1보통·2빠름). 방향마다 두지 않고 한 줄 뱅크입니다.
+    @State private var ptzSpeedTier = SpeedTier.normal.rawValue
+    @State private var roninSpeedTier = SpeedTier.normal.rawValue
+    @State private var ptzBankMode: MusicBankMode = .fixed
+    @State private var roninBankMode: MusicBankMode = .fixed
     @State private var goproChoice: [Int: Int] = [:]
     @State private var osmoMode = 0x01
     @State private var liveReady: [String: URL] = [:]
@@ -804,7 +806,7 @@ struct StudioControlScreen: View {
         let status = padStatus(forOnline: online)
         return PtzControlPad(
             title: "PTZ · \(camera.name)",
-            directionSpeeds: $ptzDirectionSpeeds,
+            speedTier: $ptzSpeedTier,
             zoom: Binding(
                 get: { ptzPose[camera.id]?.zoom ?? 0 },
                 set: {
@@ -893,7 +895,8 @@ struct StudioControlScreen: View {
             onClearPath: volunteerLock ? nil : {
                 studio.clearPtzMovePath(camera.id)
             },
-            volunteerLock: volunteerLock
+            volunteerLock: volunteerLock,
+            bankMode: $ptzBankMode
         )
         .onChange(of: studio.ptzRecallTick) { _, _ in
             guard let aim = studio.ptzLive[camera.id] else { return }
@@ -908,7 +911,7 @@ struct StudioControlScreen: View {
         let status = padStatus(forOnline: online)
         return PtzControlPad(
             title: "로닌 · \(board.listTitle)",
-            directionSpeeds: $roninDirectionSpeeds,
+            speedTier: $roninSpeedTier,
             zoom: $roninZoomSlider,
             focus: $roninFocus,
             iris: $roninIris,
@@ -1000,7 +1003,8 @@ struct StudioControlScreen: View {
                 roninMovePath.steps = []
                 studio.note("로닌 이동 경로를 비웠습니다.")
             },
-            volunteerLock: volunteerLock
+            volunteerLock: volunteerLock,
+            bankMode: $roninBankMode
         )
     }
 
