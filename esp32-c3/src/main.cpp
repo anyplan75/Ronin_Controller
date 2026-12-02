@@ -506,8 +506,15 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     size_t count = roninBleScan(rows, 8);
     JsonDocument doc;
     doc["ack"] = true;
-    char reason[96];
-    snprintf(reason, sizeof(reason), "로닌 후보 %u 대를 블루투스에서 찾았습니다.", (unsigned)count);
+    char reason[192];
+    RoninScanDiag d = roninBleLastScanDiag();
+    if (count == 0) {
+      snprintf(reason, sizeof(reason),
+               "로닌 후보 0. adsRaw=%u fff0=%u dji=%u looksDrop=%u targetDrop=%u (raw0=광고없음, drop>0=필터)",
+               d.adsRaw, d.adsFff0, d.adsDjiMfg, d.adsLooksDrop, d.adsTargetDrop);
+    } else {
+      snprintf(reason, sizeof(reason), "로닌 후보 %u 대를 블루투스에서 찾았습니다.", (unsigned)count);
+    }
     doc["reason"] = reason;
     roninBleFillList(doc);
     replyDoc(num, doc);
@@ -540,8 +547,15 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       size_t count = roninBleScan(rows, 8);
       JsonDocument out;
       out["ack"] = true;
-      char reason[96];
-      snprintf(reason, sizeof(reason), "로닌 후보 %u 대를 블루투스에서 찾았습니다.", (unsigned)count);
+      char reason[192];
+      RoninScanDiag d = roninBleLastScanDiag();
+      if (count == 0) {
+        snprintf(reason, sizeof(reason),
+                 "로닌 후보 0. adsRaw=%u fff0=%u dji=%u looksDrop=%u targetDrop=%u (raw0=광고없음, drop>0=필터)",
+                 d.adsRaw, d.adsFff0, d.adsDjiMfg, d.adsLooksDrop, d.adsTargetDrop);
+      } else {
+        snprintf(reason, sizeof(reason), "로닌 후보 %u 대를 블루투스에서 찾았습니다.", (unsigned)count);
+      }
       out["reason"] = reason;
       roninBleFillList(out);
       replyDoc(num, out);

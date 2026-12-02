@@ -11,6 +11,17 @@ struct RoninFound {
   uint8_t addrType;
 };
 
+/// 스캔 직후 「라디오 광고 0」 vs 「필터에 걸러짐」 구분용.
+struct RoninScanDiag {
+  uint16_t adsRaw;        // NimBLE 이 받은 광고 수(이름 무관)
+  uint16_t adsFff0;       // 서비스 FFF0 광고
+  uint16_t adsDjiMfg;     // 제조사 0x08AA
+  uint16_t adsOurBoard;   // Ronin-OLED/RMSID 등 우리 보드
+  uint16_t adsLooksDrop;  // looksLikeRonin 탈락
+  uint16_t adsTargetDrop; // RS2/SC 슬롯 필터 탈락
+  uint16_t adsMatched;    // 후보로 남긴 수
+};
+
 enum class RoninTarget : uint8_t { Any = 0, Rs2Only = 1, ScOnly = 2 };
 
 void roninBleBegin();
@@ -21,6 +32,9 @@ void roninBleDrop();
 bool roninBleBusy();
 bool roninBleLinked();
 const char* roninBleName();
+const char* roninBleSavedId();
+uint8_t roninBleSavedAddrType();
+RoninScanDiag roninBleLastScanDiag();
 size_t roninBleScan(RoninFound* out, size_t cap, bool manageBusy = true);
 bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonCap);
 bool roninBleAutoPair(char* reason, size_t reasonCap);

@@ -23,11 +23,14 @@ static bool followModeSet = false;   // 페어 뒤 follow 모드 한 번만
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
 static char linkedId[24] = {};
+// SC 과거 성공은 random(1). NVS 없으면 random 을 먼저 시도합니다.
+static uint8_t linkedAddrType = BLE_ADDR_RANDOM;
 static char writeUuid[8] = {};
 static uint16_t seq = 1;
 static uint16_t dumlSeq = 0x0100;
 static Preferences store;
 static RoninTarget targetFilter = RoninTarget::Any;
+static RoninScanDiag lastScanDiag = {};
 
 // 최신 목표만 남김(큐 적체 방지). 루프가 40ms 간격으로 writeWithoutResponse 한 번.
 static constexpr uint32_t kMinSendGapMs = 40;
@@ -194,15 +197,18 @@ static void clearLink(bool keepPrefs) {
   if (!keepPrefs) {
     linkedName[0] = 0;
     linkedId[0] = 0;
+    linkedAddrType = BLE_ADDR_RANDOM;
     store.begin("ronin-c3", false);
     store.remove("gimbalName");
     store.remove("gimbalId");
+    store.remove("gimbalAddrType");
     store.end();
   } else if (!linkedName[0]) {
     // 끊김·페어 실패 뒤에도 저장 이름으로 자동 재연결되게 이름을 유지/복구합니다.
     store.begin("ronin-c3", true);
     String savedName = store.getString("gimbalName", "");
     String savedId = store.getString("gimbalId", "");
+    linkedAddrType = store.getUChar("gimbalAddrType", BLE_ADDR_RANDOM);
     store.end();
     if (!savedName.isEmpty()) strncpy(linkedName, savedName.c_str(), sizeof(linkedName) - 1);
     if (!savedId.isEmpty()) strncpy(linkedId, savedId.c_str(), sizeof(linkedId) - 1);
@@ -214,6 +220,7 @@ void roninBleBegin() {
   store.begin("ronin-c3", false);
   String savedName = store.getString("gimbalName", "");
   String savedId = store.getString("gimbalId", "");
+  linkedAddrType = store.getUChar("gimbalAddrType", BLE_ADDR_RANDOM);
   store.end();
   if (!savedName.isEmpty()) {
     strncpy(linkedName, savedName.c_str(), sizeof(linkedName) - 1);
@@ -349,21 +356,44 @@ bool roninBleLinked() { return linked && client != nullptr && client->isConnecte
 
 const char* roninBleName() { return linkedName[0] ? linkedName : ""; }
 
+const char* roninBleSavedId() { return linkedId[0] ? linkedId : ""; }
+
+uint8_t roninBleSavedAddrType() { return linkedAddrType; }
+
+RoninScanDiag roninBleLastScanDiag() { return lastScanDiag; }
+
 static void absorbScanResults(NimBLEScanResults& results) {
-  for (int i = 0; i < results.getCount() && foundCount < kMaxFound; i++) {
+  for (int i = 0; i < results.getCount(); i++) {
     NimBLEAdvertisedDevice device = results.getDevice(i);
-    if (!looksLikeRonin(device)) continue;
+    lastScanDiag.adsRaw++;
+    if (device.isAdvertisingService(NimBLEUUID((uint16_t)0xFFF0))) lastScanDiag.adsFff0++;
+    if (hasDjiManufacturer(device)) lastScanDiag.adsDjiMfg++;
+
     std::string name = device.getName();
+    char lower[64];
+    lowerCopy(lower, sizeof(lower), name.c_str());
+    if (isOurBoardBleName(lower)) {
+      lastScanDiag.adsOurBoard++;
+      continue;
+    }
+    if (!looksLikeRonin(device)) {
+      lastScanDiag.adsLooksDrop++;
+      continue;
+    }
     if (name.empty()) {
       name = std::string("DJI-FFF0-") + device.getAddress().toString();
     }
-    char lower[64];
     lowerCopy(lower, sizeof(lower), name.c_str());
     if (textHas(lower, "dji-fff0-")) {
-      if (targetFilter != RoninTarget::ScOnly && targetFilter != RoninTarget::Any) continue;
+      if (targetFilter != RoninTarget::ScOnly && targetFilter != RoninTarget::Any) {
+        lastScanDiag.adsTargetDrop++;
+        continue;
+      }
     } else if (!passesTarget(lower)) {
+      lastScanDiag.adsTargetDrop++;
       continue;
     }
+    if (foundCount >= kMaxFound) continue;
     RoninFound row = {};
     strncpy(row.name, name.c_str(), sizeof(row.name) - 1);
     strncpy(row.id, device.getAddress().toString().c_str(), sizeof(row.id) - 1);
@@ -377,6 +407,7 @@ static void absorbScanResults(NimBLEScanResults& results) {
     }
     if (dup) continue;
     found[foundCount++] = row;
+    lastScanDiag.adsMatched++;
     Serial.print("로닌 후보 ");
     Serial.print(row.name);
     Serial.print(" ");
@@ -398,6 +429,7 @@ size_t roninBleScan(RoninFound* out, size_t cap, bool manageBusy) {
   scan->setWindow(48);
   scan->setDuplicateFilter(false);
   foundCount = 0;
+  lastScanDiag = {};
   // SC 약전계(-100 근처)는 짧으면 놓칩니다. SC 전용은 2초×8=16초.
   const int rounds = (targetFilter == RoninTarget::ScOnly) ? 8 : 5;
   // SC 는 윈도우를 조금 넓혀 약한 광고를 더 받습니다(와이파이와 타협).
@@ -416,6 +448,10 @@ size_t roninBleScan(RoninFound* out, size_t cap, bool manageBusy) {
   if (manageBusy) busy = false;
   size_t n = foundCount < cap ? foundCount : cap;
   for (size_t i = 0; i < n; i++) out[i] = found[i];
+  Serial.printf("스캔진단 raw=%u fff0=%u dji=%u board=%u looksDrop=%u targetDrop=%u match=%u\n",
+                lastScanDiag.adsRaw, lastScanDiag.adsFff0, lastScanDiag.adsDjiMfg,
+                lastScanDiag.adsOurBoard, lastScanDiag.adsLooksDrop, lastScanDiag.adsTargetDrop,
+                lastScanDiag.adsMatched);
   return n;
 }
 
@@ -433,6 +469,17 @@ void roninBleFillList(JsonDocument& doc) {
   } else if (linkedName[0]) {
     doc["saved"] = linkedName;
   }
+  if (linkedId[0]) {
+    doc["savedId"] = linkedId;
+    doc["savedAddrType"] = linkedAddrType;
+  }
+  doc["adsRaw"] = lastScanDiag.adsRaw;
+  doc["adsFff0"] = lastScanDiag.adsFff0;
+  doc["adsDjiMfg"] = lastScanDiag.adsDjiMfg;
+  doc["adsOurBoard"] = lastScanDiag.adsOurBoard;
+  doc["adsLooksDrop"] = lastScanDiag.adsLooksDrop;
+  doc["adsTargetDrop"] = lastScanDiag.adsTargetDrop;
+  doc["adsMatched"] = lastScanDiag.adsMatched;
 }
 
 static bool bleWrite(const uint8_t* frame, size_t len) {
@@ -529,8 +576,16 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
   char wantId[24] = {};
   if (name != nullptr) strncpy(wantName, name, sizeof(wantName) - 1);
   if (id != nullptr) strncpy(wantId, id, sizeof(wantId) - 1);
+  // 이름만 오고 id 가 비면 NVS 저장 MAC 을 씁니다(광고 sleep·스캔0 대비).
+  if (!wantId[0] && linkedId[0]) {
+    strncpy(wantId, linkedId, sizeof(wantId) - 1);
+  }
+  if (!wantName[0] && linkedName[0]) {
+    strncpy(wantName, linkedName, sizeof(wantName) - 1);
+  }
 
-  if (foundCount == 0) {
+  // MAC 이 있으면 긴 스캔 없이 바로 붙입니다. MAC 없을 때만 스캔.
+  if (foundCount == 0 && !wantId[0]) {
     RoninFound scratch[kMaxFound];
     roninBleScan(scratch, kMaxFound, false);
   }
@@ -565,7 +620,7 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
 
   // 스캔에 없어도 저장·요청 MAC 으로 바로 붙습니다(광고 sleep 대비).
   char connectId[24] = {};
-  uint8_t connectType = BLE_ADDR_PUBLIC;
+  uint8_t connectType = linkedAddrType;
   char connectName[40] = {};
   if (hit != nullptr) {
     strncpy(connectId, hit->id, sizeof(connectId) - 1);
@@ -574,10 +629,19 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
   } else if (wantId[0]) {
     strncpy(connectId, wantId, sizeof(connectId) - 1);
     strncpy(connectName, wantName[0] ? wantName : wantId, sizeof(connectName) - 1);
+    // 저장 MAC 과 같으면 저장 addrType, 아니면 SC 실측 기본(random).
+    if (linkedId[0] && strcasecmp(wantId, linkedId) == 0) {
+      connectType = linkedAddrType;
+    } else {
+      connectType = BLE_ADDR_RANDOM;
+    }
   } else {
     busy = false;
     resumeProvision();
-    snprintf(reason, reasonCap, "주변에서 그 로닌 이름을 찾지 못했습니다. 먼저 스캔하세요.");
+    snprintf(reason, reasonCap,
+             "주변에서 그 로닌 이름을 찾지 못했습니다. adsRaw=%u fff0=%u filterDrop=%u",
+             lastScanDiag.adsRaw, lastScanDiag.adsFff0,
+             (unsigned)(lastScanDiag.adsLooksDrop + lastScanDiag.adsTargetDrop));
     return false;
   }
 
@@ -593,23 +657,19 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
   boardNetPump();
   if (!next->connect(address)) {
     boardNetPump();
-    // public 실패 시 random 주소로 한 번 더(SC 일부).
-    if (hit == nullptr) {
-      NimBLEAddress alt(std::string(connectId), BLE_ADDR_RANDOM);
-      if (!next->connect(alt)) {
-        NimBLEDevice::deleteClient(next);
-        busy = false;
-        resumeProvision();
-        snprintf(reason, reasonCap, "로닌 블루투스에 붙지 못했습니다. 짐벌 화면에서 블루투스를 켠 뒤 다시 누르세요.");
-        return false;
-      }
-    } else {
+    // 반대 주소 타입으로 한 번 더(스캔 hit 여부와 무관 — addrType 오판·미저장 대비).
+    uint8_t altType = (connectType == BLE_ADDR_PUBLIC) ? BLE_ADDR_RANDOM : BLE_ADDR_PUBLIC;
+    NimBLEAddress alt(std::string(connectId), altType);
+    if (!next->connect(alt)) {
       NimBLEDevice::deleteClient(next);
       busy = false;
       resumeProvision();
-      snprintf(reason, reasonCap, "로닌 블루투스에 붙지 못했습니다. 짐벌 화면에서 블루투스를 켠 뒤 다시 누르세요.");
+      snprintf(reason, reasonCap,
+               "로닌 블루투스에 붙지 못했습니다(id=%s type=%u/%u). 짐벌 BT·페어링 화면 확인.",
+               connectId, (unsigned)connectType, (unsigned)altType);
       return false;
     }
+    connectType = altType;
   }
   boardNetPump();
   if (!openServices(next, reason, reasonCap)) {
@@ -628,9 +688,11 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
   NimBLEDevice::getScan()->clearResults();
   strncpy(linkedName, connectName, sizeof(linkedName) - 1);
   strncpy(linkedId, connectId, sizeof(linkedId) - 1);
+  linkedAddrType = connectType;
   store.begin("ronin-c3", false);
   store.putString("gimbalName", linkedName);
   store.putString("gimbalId", linkedId);
+  store.putUChar("gimbalAddrType", linkedAddrType);
   store.end();
   busy = false;
   snprintf(reason, reasonCap, "로닌 %s 에 블루투스로 붙었습니다.", linkedName);
