@@ -71,12 +71,13 @@ struct PtzControlPad: View {
                 leftButtonRail
                     .frame(width: 84)
                     .padding(6)
-                    .frame(maxHeight: .infinity)
+                    .frame(maxHeight: .infinity, alignment: .top)
                     .background(pad, in: RoundedRectangle(cornerRadius: 12))
 
                 eightWayPad
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(6)
+                    .clipped()
                     .background(pad, in: RoundedRectangle(cornerRadius: 12))
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -110,7 +111,6 @@ struct PtzControlPad: View {
                 onStop()
                 onStopPreset()
             }
-            Spacer(minLength: 4)
             if showZoom {
                 verticalSlider(
                     top: "T",
@@ -126,7 +126,9 @@ struct PtzControlPad: View {
             if showFocus {
                 focusHoldColumn
             }
+            Spacer(minLength: 0)
         }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func speedTierButton(_ item: SpeedTier) -> some View {

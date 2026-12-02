@@ -194,8 +194,8 @@ struct StudioControlScreen: View {
         case .fixedCam:
             return liveReady.isEmpty ? 64 : min(220, max(140, total * 0.24))
         case .ptz, .ronin:
-            // 가운데 큰 패드용 — 하단을 키워 컨트롤 높이를 확보(잘림 방지)
-            return min(400, max(300, total * 0.44))
+            // 가운데 큰 패드용 — 키우되 창 밖으로 넘치지 않게
+            return min(340, max(250, total * 0.36))
         case .light:
             return min(220, max(160, total * 0.26))
         }
