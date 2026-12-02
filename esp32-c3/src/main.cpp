@@ -578,6 +578,15 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       reply(num, true, "로닌 블루투스를 끊었습니다.");
       return;
     }
+    if (strcmp(action, "wake") == 0 || strcmp(action, "follow") == 0 ||
+        strcmp(action, "unlock") == 0) {
+      // RS2 소프트웨어 잠금/유휴 슬립 해제. 물리 축 잠금 레버는 손으로.
+      char reason[180];
+      bool ok = roninBleWake(reason, sizeof(reason));
+      refreshOled(true);
+      reply(num, ok, reason);
+      return;
+    }
     if (strcmp(action, "zoom") == 0 || strcmp(action, "zoomIn") == 0 ||
         strcmp(action, "zoomOut") == 0 || strcmp(action, "zoomStop") == 0) {
       int speed = doc["speed"] | 0;

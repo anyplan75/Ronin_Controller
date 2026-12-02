@@ -19,7 +19,10 @@ static NimBLERemoteCharacteristic* notifyChar = nullptr;
 static bool linked = false;
 static bool busy = false;
 static bool authed = false;
-static bool followModeSet = false;   // 페어 뒤 follow 모드 한 번만
+static bool followModeSet = false;   // follow(1) 을 넣은 적 있는지
+static uint32_t lastFollowMs = 0;    // RS2 가 잠금으로 돌아가면 주기적으로 다시 넣음
+static constexpr uint32_t kFollowRefreshMs = 2500;
+static constexpr uint32_t kFollowKeepaliveMs = 8000;
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
 static char linkedId[24] = {};
@@ -184,6 +187,7 @@ static void clearLink(bool keepPrefs) {
   linked = false;
   authed = false;
   followModeSet = false;
+  lastFollowMs = 0;
   dumlPathOk = false;
   offerMovePending = false;
   offerZoomPending = false;
@@ -234,12 +238,45 @@ static uint32_t nextAutoPairMs = 0;
 
 static bool bleWrite(const uint8_t* frame, size_t len);  // 아래 정의
 
-static bool ensureFollowOnce() {
-  if (followModeSet) return true;
+/// follow(1)=잠금 해제. RS2 는 유휴 후 lock(0)으로 돌아가 움직여도 다시 굳습니다.
+static bool ensureFollow(bool force) {
+  uint32_t now = millis();
+  if (!force && followModeSet && lastFollowMs != 0 && (now - lastFollowMs) < kFollowRefreshMs) {
+    return true;
+  }
   uint8_t mode[40];
   size_t modeLen = dumlSetMode(mode, sizeof(mode), dumlSeq++, 1);
   if (modeLen == 0 || !bleWrite(mode, modeLen)) return false;
   followModeSet = true;
+  lastFollowMs = now;
+  return true;
+}
+
+bool roninBleWake(char* reason, size_t reasonCap) {
+  if (reason == nullptr || reasonCap == 0) return false;
+  reason[0] = 0;
+  if (!roninBleLinked()) {
+    snprintf(reason, reasonCap, "붙은 로닌이 없습니다. 먼저 페어하세요.");
+    return false;
+  }
+  followModeSet = false;
+  lastFollowMs = 0;
+  if (!ensureFollow(true)) {
+    snprintf(reason, reasonCap, "follow(잠금 해제) 명령을 보내지 못했습니다.");
+    return false;
+  }
+  // 슬립 깨우기 겸 제자리 절대각 한 번(짧게). notify 대기는 아래에서 짧게만.
+  uint8_t frame[48];
+  size_t len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, 0, 0, 0.30f, 0);
+  clearRx();
+  if (len > 0) bleWrite(frame, len);
+  uint32_t start = millis();
+  while (millis() - start < 180) {
+    boardNetPump();
+    if (lastDumlSeen) break;
+    delay(5);
+  }
+  snprintf(reason, reasonCap, "%s follow(unlock) 재적용. 모터가 풀리는지 봐 주세요.", linkedName);
   return true;
 }
 
@@ -254,7 +291,7 @@ static bool streamAbsNow(float panDeg, float pitchDeg, float rollDeg, bool home)
 #if defined(BOARD_SLOT_RMSID)
   rollDeg = -rollDeg;
 #endif
-  if (!ensureFollowOnce()) return false;
+  if (!ensureFollow(false)) return false;
   uint8_t frame[48];
   size_t len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, home ? 0.45f : 0.30f, rollDeg);
   if (len == 0) return false;
@@ -333,6 +370,11 @@ void roninBleLoop() {
   }
   // 붙어 있으면 추가 스캔 없음. 최신 목표만 40ms 간격으로 비움.
   drainLatestOffers();
+  // RS2 유휴 잠금 방지: 붙어 있는 동안 follow 를 주기적으로 다시 넣습니다(WS ping 과 별개).
+  if (!busy && roninBleLinked() && lastFollowMs != 0 &&
+      (millis() - lastFollowMs) >= kFollowKeepaliveMs) {
+    ensureFollow(true);
+  }
   // OTA·재부팅 뒤 저장 이름으로 다시 붙습니다. 실패 시 간격을 늘려 스캔 폭주를 막습니다.
   // 연결 중에는 절대 스캔·재페어하지 않습니다(BLE 라디오 부하 분리).
   if (!busy && !roninBleLinked() && linkedName[0] && millis() >= nextAutoPairMs) {
@@ -766,13 +808,8 @@ bool roninBleMove(float panDeg, float pitchDeg, bool home, char* reason, size_t 
   // 절대각 이동 시간도 짧게(예전 2.0s 는 느리게 보였음).
   const float durationSec = home ? 0.45f : 0.30f;
 
-  // follow 모드는 페어 뒤 한 번만. 매 명령 delay(40) 제거.
-  if (!followModeSet) {
-    uint8_t mode[40];
-    size_t modeLen = dumlSetMode(mode, sizeof(mode), dumlSeq++, 1);
-    if (modeLen > 0) bleWrite(mode, modeLen);
-    followModeSet = true;
-  }
+  // follow 는 유휴 후 잠금으로 돌아가므로 주기적으로 재적용(매 명령 delay 없음).
+  ensureFollow(false);
 
   // 1) DUML 절대각 — 즉시 write, 짧은 notify
   {
@@ -924,7 +961,7 @@ bool roninBleProbePayload(int axisSlot, float deg, int rawByte, int rawValue, ch
     snprintf(reason, reasonCap, "붙은 로닌이 없습니다. 프로브 전에 페어하세요.");
     return false;
   }
-  ensureFollowOnce();
+  ensureFollow(false);
 
   uint8_t payload[8] = {};
   char label[48] = {};
