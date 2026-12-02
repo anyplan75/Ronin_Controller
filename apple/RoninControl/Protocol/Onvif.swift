@@ -129,6 +129,24 @@ enum Onvif {
         return ("\(host) 가 그 절대각을 받지 않았습니다. 움직이지 않은 것으로 둡니다.", "")
     }
 
+    /// 줌만 보냅니다. 팬·틸트 절대각을 같이 보내지 않아 지금 자리에서 줌만 바꿉니다.
+    static func zoomOnly(host: String, endpoint: String, user: String, password: String, zoom: Double, viscaPort: Int = 1259) async -> (String, String) {
+        let z = max(0, min(1, zoom))
+        if let token = await profileToken(host: host, endpoint: endpoint, user: user, password: password) {
+            let body = """
+            <tptz:AbsoluteMove xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><tptz:ProfileToken>\(xml(token.token))</tptz:ProfileToken><tptz:Position><tt:Zoom x="\(z)" xmlns:tt="http://www.onvif.org/ver10/schema"/></tptz:Position></tptz:AbsoluteMove>
+            """
+            let reply = await post(url: token.ptz, user: user, password: password, body: body)
+            if reply.ok && !reply.fault {
+                return ("\(host) 가 줌 \(Int(z * 100))% 만 받았습니다. 팬·틸트는 그대로입니다.", token.device)
+            }
+        }
+        if await Visca.zoomAbsolute(host: host, port: UInt16(viscaPort), zoom: z) {
+            return ("\(host) Visca \(viscaPort)가 줌 \(Int(z * 100))% 만 받았습니다.", endpoint)
+        }
+        return ("\(host) 가 줌만 받지 않았습니다. 움직이지 않은 것으로 둡니다.", "")
+    }
+
     private struct Profile {
         var token: String
         var ptz: URL

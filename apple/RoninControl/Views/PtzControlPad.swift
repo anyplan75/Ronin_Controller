@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 큰 8방향 패드 + 공용 느림|보통|빠름 + 정지. 홈은 패드 중앙만. Music Bank 고정/이동 유지.
+/// 원형 4방향 패드 + 모서리 줌/포커스 + 공용 느림|보통|빠름 + 정지.
+/// 왼쪽 위=줌아웃, 오른쪽 위=줌인, 아래 왼쪽·오른쪽=포커스. 조리개(밝기)=iris.
 struct PtzControlPad: View {
     var title: String = "PTZ"
     /// 공용 속도 단(0=느림·미세, 1=보통, 2=빠름).
@@ -21,7 +22,11 @@ struct PtzControlPad: View {
     var onNudge: (_ pan: Double, _ tilt: Double, _ speed: Double) -> Void
     var onStop: () -> Void
     var onHome: (() -> Void)? = nil
+    /// 절대 줌(0…1). 홀드 버튼이 주 조작이고, 장면 저장 등과 맞출 때 씁니다.
     var onZoomChanged: (Double) -> Void
+    /// 줌 홀드: +1 줌인, −1 줌아웃, 떼면 onZoomStop.
+    var onZoomHold: (Int) -> Void = { _ in }
+    var onZoomStop: () -> Void = {}
     var onFocusHold: (Int) -> Void
     var onFocusStop: () -> Void
     var onIrisStep: (Int) -> Void
@@ -39,6 +44,7 @@ struct PtzControlPad: View {
     @Binding var bankMode: MusicBankMode
     /// 중앙 홈을 눌러 드래그 중이면 조이스틱 모드.
     @State private var homeStickActive = false
+    @State private var heldCorner: String? = nil
 
     private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
     private let pad = Color(red: 0.16, green: 0.17, blue: 0.19)
@@ -99,80 +105,27 @@ struct PtzControlPad: View {
         }
     }
 
-    /// 속도·정지·줌을 왼쪽에 세우고 남는 높이를 버튼이 나눠 먹습니다. 홈은 패드 중앙.
+    /// 왼쪽은 속도·정지만. 줌·포커스·조리개는 원형 패드 모서리·아래에 둡니다.
     private var leftButtonRail: some View {
         GeometryReader { geo in
-            let sizes = leftRailSizes(height: geo.size.height)
             let innerW = geo.size.width - 4
+            let gaps: CGFloat = 3 * 2
+            let each = max(36, (geo.size.height - gaps - 4) / 4)
             VStack(spacing: 2) {
                 ForEach(SpeedTier.allCases) { item in
                     speedTierButton(item)
-                        .frame(width: innerW, height: sizes.each)
+                        .frame(width: innerW, height: each)
                 }
-                // 제자리(=홈)는 패드 중앙 홈과 중복 → 왼쪽에서는 정지만 둡니다.
                 railActionButton(title: "정지", symbol: "stop.fill", selected: false) {
                     onStop()
                     onStopPreset()
                 }
-                .frame(width: innerW, height: sizes.each)
-                if showZoom {
-                    verticalSlider(
-                        top: "T",
-                        bottom: "W",
-                        label: "Zoom",
-                        value: Binding(
-                            get: { zoom },
-                            set: { zoom = $0; onZoomChanged($0) }
-                        ),
-                        range: 0...1
-                    )
-                    .frame(width: innerW, height: sizes.zoom)
-                }
-                if showFocus {
-                    focusHoldColumn
-                        .frame(width: innerW, height: sizes.focus)
-                        .clipped()
-                }
-                if showIris && !volunteerLock {
-                    irisColumn
-                        .frame(width: innerW, height: sizes.iris)
-                        .clipped()
-                }
+                .frame(width: innerW, height: each)
             }
             .padding(2)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             .clipped()
         }
-    }
-
-    /// 왼쪽 레일 높이 배분 — 느림·보통·빠름·정지 4개를 우선하고, 줌/포커스/아이리스는 남은 칸만.
-    private func leftRailSizes(height: CGFloat) -> (each: CGFloat, zoom: CGFloat, focus: CGFloat, iris: CGFloat) {
-        let showIrisCol = showIris && !volunteerLock
-        let mainCount: CGFloat = 4 // 느림·보통·빠름·정지 (제자리=패드 홈과 통합)
-        let extras = (showZoom ? 1 : 0) + (showFocus ? 1 : 0) + (showIrisCol ? 1 : 0)
-        let gaps = CGFloat(3 + max(0, extras)) * 2
-        let inset: CGFloat = 4
-        // 줌만 있으면 메인 버튼 72%, 포커스·아이리스까지면 55% — 합이 높이를 넘지 않게.
-        let buttonRatio: CGFloat = extras == 0 ? 0.96 : (extras == 1 ? 0.72 : 0.55)
-        let buttonBudget = max(100, height * buttonRatio - inset)
-        let each = buttonBudget / mainCount
-        var left = max(0, height - buttonBudget - gaps - inset)
-        let zoom: CGFloat
-        if showZoom {
-            zoom = min(84, max(40, extras <= 1 ? left : left * 0.42))
-            left = max(0, left - zoom)
-        } else {
-            zoom = 0
-        }
-        let focus: CGFloat
-        if showFocus {
-            focus = min(60, max(32, showIrisCol ? left * 0.5 : left))
-            left = max(0, left - focus)
-        } else {
-            focus = 0
-        }
-        let iris: CGFloat = showIrisCol ? min(60, max(32, left)) : 0
-        return (each, zoom, focus, iris)
     }
 
     private func speedTierButton(_ item: SpeedTier) -> some View {
@@ -247,31 +200,113 @@ struct PtzControlPad: View {
         }
     }
 
-    /// 가운데 영역 높이에 맞춰 커지는 8방향 패드입니다.
+    /// 원형 4방향 + 모서리 줌/포커스. 아래에 조리개(밝기).
     private var eightWayPad: some View {
         GeometryReader { geo in
-            // 정사각 칸을 원으로 거의 채움(옆 회색 최소화)
-            let side = max(120, min(geo.size.width, geo.size.height) - 1)
-            padDisk(side: side)
-                .frame(width: geo.size.width, height: geo.size.height)
+            let showIrisRow = showIris && !volunteerLock
+            let irisH: CGFloat = showIrisRow ? max(36, min(48, geo.size.height * 0.14)) : 0
+            let side = max(110, min(geo.size.width, geo.size.height - irisH - (showIrisRow ? 4 : 0)) - 1)
+            VStack(spacing: 2) {
+                padDisk(side: side)
+                    .frame(width: geo.size.width, height: side)
+                if showIrisRow {
+                    irisBrightnessRow
+                        .frame(width: max(0, geo.size.width - 8), height: irisH)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
         }
     }
 
     private func padDisk(side: CGFloat) -> some View {
-        let btn = max(42, side * 0.21)
-        // 링 반지름 = (지름/2) - (버튼/2) → 화살표가 원 가장자리까지
-        let ring = max(36, side * 0.5 - btn * 0.5)
-        let home = max(56, side * 0.28)
+        let btn = max(40, side * 0.20)
+        let ring = max(34, side * 0.5 - btn * 0.5)
+        let home = max(52, side * 0.27)
+        let corner = max(38, side * 0.19)
         return ZStack {
             Circle()
                 .fill(Color.black.opacity(0.55))
                 .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1.5))
                 .frame(width: side, height: side)
-            ForEach(PadDir.allCases) { dir in
+            // 상하좌우만 — 대각은 줌·포커스 자리.
+            ForEach([PadDir.up, .right, .down, .left]) { dir in
                 padWedge(dir, ring: ring, button: btn)
+            }
+            if showZoom {
+                cornerHold(id: "zoomOut", title: "W", subtitle: "줌아웃", size: corner) {
+                    onZoomHold(-1)
+                } onEnd: {
+                    onZoomStop()
+                }
+                .offset(cornerOffset(degrees: 315, ring: ring))
+                cornerHold(id: "zoomIn", title: "T", subtitle: "줌인", size: corner) {
+                    onZoomHold(1)
+                } onEnd: {
+                    onZoomStop()
+                }
+                .offset(cornerOffset(degrees: 45, ring: ring))
+            }
+            if showFocus {
+                cornerHold(id: "focusNear", title: "F−", subtitle: "포커스", size: corner) {
+                    onFocusHold(-1)
+                } onEnd: {
+                    onFocusStop()
+                }
+                .offset(cornerOffset(degrees: 225, ring: ring))
+                cornerHold(id: "focusFar", title: "F+", subtitle: "포커스", size: corner) {
+                    onFocusHold(1)
+                } onEnd: {
+                    onFocusStop()
+                }
+                .offset(cornerOffset(degrees: 135, ring: ring))
             }
             homeButton(size: home)
         }
+        .frame(width: side, height: side)
+    }
+
+    private func cornerOffset(degrees: Double, ring: CGFloat) -> CGSize {
+        let rad = degrees * .pi / 180
+        return CGSize(width: sin(rad) * Double(ring), height: -cos(rad) * Double(ring))
+    }
+
+    private func cornerHold(
+        id: String,
+        title: String,
+        subtitle: String,
+        size: CGFloat,
+        onBegin: @escaping () -> Void,
+        onEnd: @escaping () -> Void
+    ) -> some View {
+        let held = heldCorner == id
+        let fontSize = max(11, size * 0.32)
+        return VStack(spacing: 0) {
+            Text(title)
+                .font(.system(size: fontSize, weight: .bold))
+            Text(subtitle)
+                .font(.system(size: max(8, size * 0.18), weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .foregroundStyle(held ? Color.black : ink)
+        .frame(width: size, height: size)
+        .background(Circle().fill(held ? moveAmber : Color.white.opacity(0.12)))
+        .overlay(Circle().stroke(held ? moveAmber : Color.white.opacity(0.35), lineWidth: held ? 2 : 1))
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    if heldCorner != id {
+                        heldCorner = id
+                    }
+                    onBegin()
+                }
+                .onEnded { _ in
+                    heldCorner = nil
+                    onEnd()
+                }
+        )
+        .accessibilityLabel("\(subtitle) \(title)")
+        .help(subtitle)
     }
 
     private func homeButton(size: CGFloat) -> some View {
@@ -561,77 +596,44 @@ struct PtzControlPad: View {
         }
     }
 
-    private func verticalSlider(top: String, bottom: String, label: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        GeometryReader { geo in
-            let track = max(28, geo.size.height - 36)
-            VStack(spacing: 1) {
-                Text(top).font(.system(size: 9)).foregroundStyle(.secondary)
-                Slider(value: value, in: range)
-                    .rotationEffect(.degrees(-90))
-                    .frame(width: track, height: 18)
-                    .frame(width: 22, height: track)
-                    .tint(accent)
-                Text(bottom).font(.system(size: 9)).foregroundStyle(.secondary)
-                Text(label).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    private var focusHoldColumn: some View {
-        GeometryReader { geo in
-            HStack(spacing: 4) {
-                Text("Focus").font(.system(size: 9, weight: .semibold)).foregroundStyle(ink)
-                Text("▲")
+    /// iris = 조리개(밝기). 원형 패드 바로 아래에 둡니다.
+    private var irisBrightnessRow: some View {
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("조리개")
                     .font(.system(size: 10, weight: .bold))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in onFocusHold(1) }
-                            .onEnded { _ in onFocusStop() }
-                    )
-                Text("▼")
-                    .font(.system(size: 10, weight: .bold))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in onFocusHold(-1) }
-                            .onEnded { _ in onFocusStop() }
-                    )
+                    .foregroundStyle(ink)
+                Text("밝기")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(ink.opacity(0.7))
             }
-            .padding(2)
-            .frame(width: geo.size.width, height: geo.size.height)
+            .frame(minWidth: 36)
+            Button("+") { onIrisStep(1) }
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(ink)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+                .buttonStyle(.plain)
+                .accessibilityLabel("조리개 열기 밝게")
+            Button("−") { onIrisStep(-1) }
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(ink)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+                .buttonStyle(.plain)
+                .accessibilityLabel("조리개 닫기 어둡게")
+            Button("자동") { onIrisAuto() }
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(ink)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(red: 0.36, green: 0.28, blue: 0.12), in: RoundedRectangle(cornerRadius: 5))
+                .buttonStyle(.plain)
+                .accessibilityLabel("조리개 자동")
         }
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    private var irisColumn: some View {
-        GeometryReader { geo in
-            HStack(spacing: 3) {
-                Text("Iris").font(.system(size: 9, weight: .semibold)).foregroundStyle(ink)
-                Button("+") { onIrisStep(1) }
-                    .font(.system(size: 11, weight: .bold))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                    .buttonStyle(.plain)
-                Button("−") { onIrisStep(-1) }
-                    .font(.system(size: 11, weight: .bold))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                    .buttonStyle(.plain)
-                Button("A") { onIrisAuto() }
-                    .font(.system(size: 10, weight: .bold))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(red: 0.36, green: 0.28, blue: 0.12), in: RoundedRectangle(cornerRadius: 4))
-                    .buttonStyle(.plain)
-            }
-            .padding(2)
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+        .help("조리개(Iris)는 렌즈 구멍 크기로 화면 밝기를 바꿉니다.")
     }
 }
 

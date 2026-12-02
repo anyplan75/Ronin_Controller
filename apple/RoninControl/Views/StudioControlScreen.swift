@@ -46,6 +46,9 @@ struct StudioControlScreen: View {
     @State private var liveReady: [String: URL] = [:]
     @State private var absoluteTask: Task<Void, Never>?
     @State private var absolutePending: (PtzRecord, Double, Double, Double)?
+    /// 줌만 보낼 때 팬·틸트 절대각과 섞지 않습니다.
+    @State private var zoomOnlyTask: Task<Void, Never>?
+    @State private var zoomOnlyPending: (PtzRecord, Double)?
     @State private var roninTask: Task<Void, Never>?
     @State private var roninPending: (Double, Double)?
     @State private var askVenueSave = false
@@ -813,10 +816,7 @@ struct StudioControlScreen: View {
             speedTier: $ptzSpeedTier,
             zoom: Binding(
                 get: { ptzPose[camera.id]?.zoom ?? 0 },
-                set: {
-                    setPose(camera.id, zoom: $0)
-                    sendAbsolute(camera)
-                }
+                set: { setPose(camera.id, zoom: $0) }
             ),
             focus: Binding(
                 get: { ptzFocus[camera.id] ?? 0.5 },
@@ -850,8 +850,20 @@ struct StudioControlScreen: View {
                 padMoving = false
             },
             onZoomChanged: { value in
+                // 줌만 — 팬/틸트 절대각(홈)을 같이 보내지 않습니다.
                 setPose(camera.id, zoom: value)
-                sendAbsolute(camera)
+                sendZoomOnly(camera)
+            },
+            onZoomHold: { dir in
+                // 지금 각도에서 줌만 연속 구동(+인/−아웃). 팬·틸트는 0.
+                padMoving = true
+                padFailed = false
+                let amount = (SpeedTier(rawValue: ptzSpeedTier) ?? .normal).amount
+                steer(camera, pan: 0, tilt: 0, zoom: Double(dir) * amount)
+            },
+            onZoomStop: {
+                padMoving = false
+                halt(camera)
             },
             onFocusHold: { dir in
                 Task { _ = await Visca.focus(host: camera.host, port: UInt16(camera.viscaPort), direction: dir) }
@@ -949,6 +961,18 @@ struct StudioControlScreen: View {
                 guard board.boardSlot == .oled else { return }
                 let speed = Int(((value - 0.5) * 1600).rounded())
                 Task { await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true) }
+            },
+            onZoomHold: { dir in
+                guard board.boardSlot == .oled else { return }
+                padMoving = true
+                let amount = (SpeedTier(rawValue: roninSpeedTier) ?? .normal).amount
+                let speed = Int((Double(dir) * 400 * amount).rounded())
+                Task { await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true) }
+            },
+            onZoomStop: {
+                padMoving = false
+                guard board.boardSlot == .oled else { return }
+                Task { await studio.zoomRonin(speed: 0, boardId: board.id, quiet: true) }
             },
             onFocusHold: { _ in },
             onFocusStop: {},
@@ -1721,6 +1745,39 @@ struct StudioControlScreen: View {
         }
     }
 
+    /// 지금 팬·틸트 각을 유지한 채 줌만 보냅니다.
+    private func sendZoomOnly(_ camera: PtzRecord) {
+        let pose = ptzPose[camera.id] ?? PtzPose()
+        zoomOnlyPending = (camera, pose.zoom)
+        guard zoomOnlyTask == nil else { return }
+        zoomOnlyTask = Task {
+            while let next = zoomOnlyPending {
+                zoomOnlyPending = nil
+                let password = FieldSecret.load(account: next.0.id.uuidString)
+                let result = await Onvif.zoomOnly(
+                    host: next.0.host,
+                    endpoint: next.0.endpoint,
+                    user: next.0.username,
+                    password: password,
+                    zoom: next.1,
+                    viscaPort: next.0.viscaPort
+                )
+                if !result.1.isEmpty { studio.rememberPtzEndpoint(next.0.id, result.1) }
+                if result.0.contains("받았습니다") {
+                    ptzOnline.insert(next.0.id)
+                } else {
+                    ptzOnline.remove(next.0.id)
+                    studio.note(result.0)
+                }
+                try? await Task.sleep(nanoseconds: 180_000_000)
+            }
+            zoomOnlyTask = nil
+            if let pending = zoomOnlyPending {
+                sendZoomOnly(pending.0)
+            }
+        }
+    }
+
     private var selectedRoninId: UUID? {
         if case .c3(let id) = pick,
            let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
@@ -1806,6 +1863,17 @@ struct StudioControlScreen: View {
         // 연속 홀드는 짧게 합치고, 첫 입력은 바로 나갑니다.
         if now.timeIntervalSince(ptzSent) < 0.06 { return }
         ptzSent = now
+        // 무대 화각이 따라가도록 앱 쪽 추정 각·줌을 갱신합니다(연속 구동은 절대각을 안 줍니다).
+        var pose = ptzPose[camera.id] ?? PtzPose()
+        if abs(pan) > 0.01 || abs(tilt) > 0.01 {
+            pose.yaw = wrapDegrees(pose.yaw + pan * 8)
+            pose.pitch = min(90, max(-90, pose.pitch + tilt * 4))
+        }
+        if abs(zoom) > 0.01 {
+            pose.zoom = min(1, max(0, pose.zoom + zoom * 0.04))
+        }
+        ptzPose[camera.id] = pose
+        studio.rememberPtzAim(camera.id, pan: pose.yaw, tilt: pose.pitch, zoom: pose.zoom)
         ptzDrive?.cancel()
         ptzDrive = Task {
             let password = FieldSecret.load(account: camera.id.uuidString)
@@ -2088,6 +2156,7 @@ private struct FloorPlan: View {
                         mark: "rotate.3d",
                         chosen: chosen,
                         useLens: chosen,
+                        toRoomEdge: chosen,
                         online: liveC3 == gimbal.id
                     )
                 }
@@ -2119,6 +2188,8 @@ private struct FloorPlan: View {
                     let spot = studio.stageSpot(for: camera.id)
                     let pose = ptzPose[camera.id] ?? PtzPose()
                     let chosen = selected == camera.id.uuidString
+                    // 줌 0=넓음(~70°), 줌 1=좁음(~12°). 사거리는 방 끝까지.
+                    let fovDeg = max(12, 70 - pose.zoom * 58)
                     paint(
                         context: context,
                         size: size,
@@ -2130,8 +2201,9 @@ private struct FloorPlan: View {
                         mark: "arrow.up.and.down.and.arrow.left.and.right",
                         chosen: chosen,
                         useLens: chosen,
-                        degrees: chosen ? max(12, 60 - pose.zoom * 45) : 0,
-                        throwMeters: chosen ? 8 : 1.8,
+                        degrees: chosen ? fovDeg : nil,
+                        throwMeters: nil,
+                        toRoomEdge: chosen,
                         online: ptzOnline.contains(camera.id)
                     )
                 }
@@ -2290,29 +2362,60 @@ private struct FloorPlan: View {
     private let pad: CGFloat = 28
     private let brass = Color(red: 0.54, green: 0.42, blue: 0.20)
 
-    private func paint(context: GraphicsContext, size: CGSize, x: Double, y: Double, aim: Double, pitch: Double, title: String, mark: String, chosen: Bool, useLens: Bool, degrees: Double? = nil, throwMeters: Double? = nil, online: Bool = true, recording: Bool = false) {
+    private func paint(
+        context: GraphicsContext,
+        size: CGSize,
+        x: Double,
+        y: Double,
+        aim: Double,
+        pitch: Double,
+        title: String,
+        mark: String,
+        chosen: Bool,
+        useLens: Bool,
+        degrees: Double? = nil,
+        throwMeters: Double? = nil,
+        toRoomEdge: Bool = false,
+        online: Bool = true,
+        recording: Bool = false
+    ) {
         let at = plan(x: x, y: y, size: size)
         let fov = degrees ?? lens.degrees
-        let reachBase = throwMeters ?? lens.throwMeters
-        let reach = useLens ? reachBase * max(0.2, cos(pitch * .pi / 180)) : 1.8
+        let pitchScale = max(0.2, cos(pitch * .pi / 180))
+        let centerReach: Double = {
+            if !useLens { return 1.8 }
+            if toRoomEdge { return roomReach(x: x, y: y, degrees: aim) }
+            let base = throwMeters ?? lens.throwMeters
+            return base * pitchScale
+        }()
         let recordRed = Color(red: 0.86, green: 0.28, blue: 0.28)
         if useLens {
             var path = Path()
             path.move(to: at)
             let half = fov / 2
-            for step in 0...12 {
-                let deg = aim - half + (half * 2) * Double(step) / 12
-                let end = offset(x: x, y: y, degrees: deg, meters: reach)
+            for step in 0...16 {
+                let deg = aim - half + (half * 2) * Double(step) / 16
+                let meters = toRoomEdge
+                    ? roomReach(x: x, y: y, degrees: deg)
+                    : centerReach
+                let end = offset(x: x, y: y, degrees: deg, meters: meters)
                 path.addLine(to: plan(x: end.x, y: end.y, size: size))
             }
             path.closeSubpath()
             context.fill(path, with: .color(Color(red: 0.55, green: 0.22, blue: 0.24).opacity(0.28)))
-            let tip = offset(x: x, y: y, degrees: aim, meters: reach)
+            context.stroke(path, with: .color(Color(red: 0.85, green: 0.45, blue: 0.42).opacity(0.55)), lineWidth: 1)
+            let tip = offset(x: x, y: y, degrees: aim, meters: centerReach)
             let tipPt = plan(x: tip.x, y: tip.y, size: size)
-            context.draw(Text(String(format: "%.1f m", reach)).font(.caption2).foregroundColor(brass), at: tipPt, anchor: .bottom)
+            context.draw(
+                Text(String(format: "%.0f° · %.1f m", fov, centerReach))
+                    .font(.caption2)
+                    .foregroundColor(brass),
+                at: tipPt,
+                anchor: .bottom
+            )
         }
         var aimLine = Path()
-        let tip = offset(x: x, y: y, degrees: aim, meters: useLens ? reach : 1.8)
+        let tip = offset(x: x, y: y, degrees: aim, meters: useLens ? centerReach : 1.8)
         aimLine.move(to: at)
         aimLine.addLine(to: plan(x: tip.x, y: tip.y, size: size))
         context.stroke(aimLine, with: .color(brass), style: StrokeStyle(lineWidth: chosen ? 2.5 : 1.2, dash: useLens ? [] : [4, 3]))
@@ -2330,6 +2433,30 @@ private struct FloorPlan: View {
         let stateColor: Color = recording ? recordRed : (online ? Color(red: 0.55, green: 0.85, blue: 0.55) : Color.white.opacity(0.55))
         context.draw(Text(state).font(.caption2.weight(.bold)).foregroundColor(stateColor), at: CGPoint(x: at.x, y: box.maxY - 2), anchor: .bottom)
         context.draw(Text(title).font(.caption2.weight(chosen ? .bold : .regular)).foregroundColor(.white), at: CGPoint(x: at.x, y: box.minY - 4), anchor: .bottom)
+    }
+
+    /// 평면 방 경계까지 광선 거리(미터). 화각 부채가 무대 끝까지 닿게 합니다.
+    private func roomReach(x: Double, y: Double, degrees: Double) -> Double {
+        let r = degrees * .pi / 180
+        let dx = sin(r)
+        let dy = cos(r)
+        let halfW = StageRoom.width * 0.5
+        var tMin = 0.0
+        var tMax = Double.infinity
+        func slab(_ origin: Double, _ dir: Double, _ minB: Double, _ maxB: Double) -> Bool {
+            if abs(dir) < 1e-9 {
+                return origin >= minB - 1e-6 && origin <= maxB + 1e-6
+            }
+            var t1 = (minB - origin) / dir
+            var t2 = (maxB - origin) / dir
+            if t1 > t2 { swap(&t1, &t2) }
+            tMin = max(tMin, t1)
+            tMax = min(tMax, t2)
+            return tMax >= tMin
+        }
+        guard slab(x, dx, -halfW, halfW), slab(y, dy, 0, StageRoom.length) else { return 0 }
+        if !tMax.isFinite || tMax <= 0.02 { return 0 }
+        return min(tMax, hypot(StageRoom.width, StageRoom.length))
     }
 
     private func plan(x: Double, y: Double, size: CGSize) -> CGPoint {
