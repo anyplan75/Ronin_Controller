@@ -780,9 +780,21 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
       NimBLEDevice::deleteClient(next);
       busy = false;
       resumeProvision();
-      snprintf(reason, reasonCap,
-               "로닌 블루투스에 붙지 못했습니다(id=%s type=%u/%u). 짐벌 BT·페어링 화면 확인.",
-               connectId, (unsigned)connectType, (unsigned)altType);
+      // 원인 힌트: 광고 FFF0/이름 0 + GATT 실패 → 다른 중앙(맥북·아이패드·폰·DJI앱) 선점
+      // 또는 짐벌 슬립/비페어. C3 는 상대 선점을 끊을 수 없음.
+      if (lastScanDiag.adsFff0 == 0 && lastScanDiag.adsMatched == 0) {
+        // reasonCap≈180: 원인 한 줄(스캔0+GATT=선점·비광고 힌트).
+        snprintf(reason, reasonCap,
+                 "GATT실패 id=%s t=%u/%u fff0=0 raw=%u. "
+                 "광고없음/선점(맥북·패드·폰·DJI앱). BT끄고 짐벌페어 재시도.",
+                 connectId, (unsigned)connectType, (unsigned)altType,
+                 lastScanDiag.adsRaw);
+      } else {
+        snprintf(reason, reasonCap,
+                 "GATT실패 id=%s t=%u/%u raw=%u fff0=%u. 페어화면·타기기선점 확인.",
+                 connectId, (unsigned)connectType, (unsigned)altType,
+                 lastScanDiag.adsRaw, lastScanDiag.adsFff0);
+      }
       return false;
     }
     connectType = altType;

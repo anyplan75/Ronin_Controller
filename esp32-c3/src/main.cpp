@@ -545,7 +545,7 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     }
     const char* name = doc["name"] | "";
     const char* id = doc["id"] | "";
-    char reason[180];
+    char reason[220];
     bool ok = roninBlePair(name, id, reason, sizeof(reason));
     JsonDocument out;
     out["ack"] = ok;
@@ -582,7 +582,7 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     if (strcmp(action, "pair") == 0) {
       const char* name = doc["name"] | "";
       const char* id = doc["id"] | "";
-      char reason[180];
+      char reason[220];
       bool ok = roninBlePair(name, id, reason, sizeof(reason));
       JsonDocument out;
       out["ack"] = ok;
