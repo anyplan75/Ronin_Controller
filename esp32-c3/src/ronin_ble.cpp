@@ -36,7 +36,8 @@ static RoninTarget targetFilter = RoninTarget::Any;
 static RoninScanDiag lastScanDiag = {};
 
 // 최신 목표만 남김(큐 적체 방지). 루프가 40ms 간격으로 writeWithoutResponse 한 번.
-static constexpr uint32_t kMinSendGapMs = 40;
+// RS3 권장 조이스틱 ~5Hz. BLE 연결 interval≈500ms 라 너무 촘촘해도 한 번에 하나씩만 나감.
+static constexpr uint32_t kMinSendGapMs = 80;
 static bool offerMovePending = false;
 static bool offerRatePending = false;
 static bool offerZoomPending = false;
@@ -130,6 +131,29 @@ static void ingestNotify(const uint8_t* data, size_t len) {
       telemRoll = (int16_t)(p[2] | ((uint16_t)p[3] << 8));
       telemYaw = (int16_t)(p[4] | ((uint16_t)p[5] << 8));
       telemOk = true;
+    }
+    // RS3: 0x04/0x66 TLV — tag 0x22 tilt, 0x23 roll, 0x24 pan (tenths deg).
+    if (rxBuf[i + 9] == 0x04 && rxBuf[i + 10] == 0x66 && total > 13) {
+      const uint8_t* p = rxBuf + i + 11;
+      size_t plen = total - 13;
+      if (plen >= 1) {
+        size_t off = 1;
+        bool got = false;
+        while (off + 2 <= plen) {
+          uint8_t tag = p[off];
+          uint8_t tlen = p[off + 1];
+          off += 2;
+          if (off + tlen > plen) break;
+          if (tlen == 2) {
+            int16_t v = (int16_t)(p[off] | ((uint16_t)p[off + 1] << 8));
+            if (tag == 0x22) { telemPitch = v; got = true; }
+            else if (tag == 0x23) { telemRoll = v; got = true; }
+            else if (tag == 0x24) { telemYaw = v; got = true; }
+          }
+          off += tlen;
+        }
+        if (got) telemOk = true;
+      }
     }
   }
 }
@@ -321,9 +345,28 @@ bool roninBlePrepare(char* reason, size_t reasonCap) {
       delay(40);
     }
   }
+  // 깨우기 0x04/0x0F + 제어 keepalive 0x04/0x10 + 중립 스틱 몇 장(RS3 권장).
+  {
+    uint8_t buf[48];
+    size_t n = dumlSleepWake(buf, sizeof(buf), dumlSeq++, true);
+    if (n > 0 && bleWrite(buf, n)) {
+      lastBleSendMs = millis();
+      delay(40);
+    }
+    n = dumlControlKeepalive(buf, sizeof(buf), dumlSeq++);
+    if (n > 0 && bleWrite(buf, n)) {
+      lastBleSendMs = millis();
+      delay(40);
+    }
+    for (int i = 0; i < 3; i++) {
+      n = dumlRoninStick(buf, sizeof(buf), dumlSeq++, 0, 0, 0);
+      if (n > 0 && bleWrite(buf, n)) lastBleSendMs = millis();
+      delay(50);
+    }
+  }
   // 절대 0° 는 보내지 않음 — 제자리는 action:home 만.
   snprintf(reason, reasonCap,
-           "%s 준비: follow·resume·목표리셋. 상태 follow=%u cmd=0/0/0",
+           "%s 준비: follow·resume·wake·keepalive·중립스틱. follow=%u",
            linkedName, followModeSet ? 1u : 0u);
   return true;
 }
@@ -343,13 +386,13 @@ bool roninBleStop(char* reason, size_t reasonCap) {
   clearRx();
   bool ok = false;
   uint8_t frame[48];
-  // 스틱 idle(enable 유지·축0) + 속도0.
-  size_t len = dumlHandheldStick(frame, sizeof(frame), dumlSeq++, 0, 0, 0, 0x58, 0x40);
+  // Ronin 앱 스틱 center(1024) + 속도 takeover 해제.
+  size_t len = dumlRoninStick(frame, sizeof(frame), dumlSeq++, 0, 0, 0);
   if (len > 0 && bleWrite(frame, len)) ok = true;
   len = dumlSpeed(frame, sizeof(frame), dumlSeq++, 0, 0, 0, 0x40);
   if (len > 0 && bleWrite(frame, len)) ok = true;
   lastBleSendMs = millis();
-  snprintf(reason, reasonCap, ok ? "%s 정지(스틱idle·속도0)·대기열 비움." : "%s 정지 write 실패.", linkedName);
+  snprintf(reason, reasonCap, ok ? "%s 정지(스틱center·속도0)·대기열 비움." : "%s 정지 write 실패.", linkedName);
   return ok;
 }
 
@@ -399,8 +442,13 @@ static bool streamAbsNow(float panDeg, float pitchDeg, float rollDeg, bool home)
   // 이미 follow 면 재전송 없음(이동 중 끼어듦 방지). 미설정일 때만 1회.
   if (!followModeSet && !ensureFollow(true)) return false;
   uint8_t frame[48];
-  // 스트림도 눈확인 가능한 시간(≥0.8s). 너무 짧으면 웹캠에서 안 보임.
-  size_t len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, home ? 0.9f : 0.8f, rollDeg);
+  size_t len = 0;
+  if (home) {
+    len = dumlRecenter(frame, sizeof(frame), dumlSeq++);
+  } else {
+    // 스트림도 눈확인 가능한 시간(≥0.8s). 너무 짧으면 웹캠에서 안 보임.
+    len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, 0.8f, rollDeg);
+  }
   if (len == 0) return false;
   clearRx();
   bool ok = bleWrite(frame, len);
@@ -438,7 +486,7 @@ static bool streamZoomNow(int16_t speed) {
 }
 
 /// 패드용 속도(°/s). 절대각 누적·겹침 없이 누르는 동안만 회전.
-/// 우선 PWM(0x01) 스틱, 이어서 Ext Accel(0x0C). 둘 다 write.
+/// RS3 HCI 실기: 우선 0x0C pan-first+0x80, 이어서 0x04/0x01 스틱(sender 0x02·type 0x40).
 static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   if (!roninBleLinked()) return false;
 #if defined(BOARD_SLOT_RMSID)
@@ -446,16 +494,13 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
 #endif
   if (!followModeSet && !ensureFollow(true)) return false;
   uint8_t frame[48];
-  // Force Mobile 스틱: 검증된 0x57 페이로드 포맷을 0x58(Control Set)로 전송.
-  // (0x57 은 보통 핸들→앱 푸시. 제어는 0x58.)
-  size_t len = dumlHandheldStick(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps, 0x58, 0x40);
-  if (len == 0) return false;
-  bool ok = bleWrite(frame, len);
-  // 요(롤)만: 스틱 X/Y 밖 → 0x0C 속도.
-  if (ok && rollDps != 0.0f && panDps == 0.0f && pitchDps == 0.0f) {
-    size_t n = dumlSpeed(frame, sizeof(frame), dumlSeq++, 0, 0, rollDps, 0x40);
-    if (n > 0) bleWrite(frame, n);
-  }
+  bool ok = false;
+  // 1) native rate — RS3에서 pan ± 실측됨.
+  size_t n = dumlSpeed(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps, 0x40);
+  if (n > 0 && bleWrite(frame, n)) ok = true;
+  // 2) joystick — HCI 페이로드 tilt/roll/pan + 00 00 02.
+  n = dumlRoninStick(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps);
+  if (n > 0 && bleWrite(frame, n)) ok = true;
   lastBleSendMs = millis();
   if (ok) {
     dumlPathOk = true;
@@ -1038,10 +1083,15 @@ bool roninBleMove(float panDeg, float pitchDeg, bool home, char* reason, size_t 
   cmdPitch = pitchDeg;
   cmdRoll = reportRoll;
 
-  // 1) DUML 절대각 0x14 — 해부 문서: No ACK. write 후 눈확인. (가짜 04/14 응답 기다리지 않음)
+  // 1) home → Ronin 앱 recenter(0x4C FE 01). 그 외 절대각 0x14. No ACK·눈확인.
   {
     uint8_t frame[48];
-    size_t len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, durationSec, rollDeg, 0x40);
+    size_t len = 0;
+    if (home) {
+      len = dumlRecenter(frame, sizeof(frame), dumlSeq++);
+    } else {
+      len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, durationSec, rollDeg, 0x40);
+    }
     clearRx();
     hexShort(txHex, sizeof(txHex), frame, len);
     if (len > 0 && bleWrite(frame, len)) {
@@ -1050,7 +1100,7 @@ bool roninBleMove(float panDeg, float pitchDeg, bool home, char* reason, size_t 
       waitAnyNotify(80);
       moved = true;  // write 성공. 실제 동작은 웹캠 눈확인.
       dumlPathOk = true;
-      snprintf(path, sizeof(path), "DUML-abs wr");
+      snprintf(path, sizeof(path), home ? "DUML-recenter wr" : "DUML-abs wr");
     }
   }
 
