@@ -869,7 +869,7 @@ final class Studio: ObservableObject {
         }
     }
 
-    /// 무대 배치 제자리 — 장치 자리·무대/FOH 칸을 기본값으로 되돌립니다. 짐벌 홈(패드 중앙)과 다릅니다.
+    /// 무대 배치 제자리 — 장치 자리·무대 칸을 기본값으로 되돌립니다. 짐벌 홈(패드 중앙)과 다릅니다.
     func resetStagePlacement() {
         let deviceIds = profile.devices.map(\.id)
             + profile.c3Boards.map(\.id)
@@ -893,8 +893,8 @@ final class Studio: ObservableObject {
             )
         }
         profile.stageSpots = spots
-        profile.stageMark = FloorMark(x: -StageRoom.width * 0.35, y: 0.2, w: StageRoom.width * 0.7, d: 2)
-        profile.fohMark = FloorMark(x: -2.4, y: 11.5, w: 4.8, d: 3.2)
+        profile.stageMark = FloorMark(x: -StageRoom.width * 0.4, y: 1.4, w: StageRoom.width * 0.8, d: 3.2)
+        profile.fohMark = nil
         note("무대 배치를 제자리(기본 자리)로 되돌렸습니다. 짐벌 홈은 그대로입니다.")
     }
 
@@ -1361,8 +1361,17 @@ final class Studio: ObservableObject {
         note(result.sent ? result.reason : "울란지 붙이기를 보내지 못했습니다. \(result.reason)")
     }
 
-    /// 울란지 한 대(칸 index). 묶음이 아닙니다. 오프라인이면 붙인 뒤 바로 보냅니다.
-    func setLight(_ id: UUID, index: Int, brightness: Int, kelvin: Int, on: Bool, quiet: Bool = false) async {
+    /// 울란지 한 대(칸 index + BLE id). 묶음이 아닙니다. 오프라인이면 붙인 뒤 바로 보냅니다.
+    func setLight(
+        _ id: UUID,
+        index: Int,
+        lightId: String = "",
+        name: String = "",
+        brightness: Int,
+        kelvin: Int,
+        on: Bool,
+        quiet: Bool = false
+    ) async {
         guard let board = profile.c3Boards.first(where: { $0.id == id && $0.duty == .light }) else {
             if !quiet { note("조명 담당 S3 를 찾지 못했습니다.") }
             return
@@ -1375,13 +1384,19 @@ final class Studio: ObservableObject {
             if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
             return
         }
-        let payload: [String: Any] = [
+        // id를 함께 보내 칸 번호가 꼬여도 다른 대가 같이 움직이지 않게 합니다.
+        var payload: [String: Any] = [
             "op": "light",
+            "action": "set",
             "index": index,
             "brightness": brightness,
             "kelvin": kelvin,
             "on": on,
         ]
+        let trimmedId = lightId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedId.isEmpty { payload["id"] = trimmedId }
+        if !trimmedName.isEmpty { payload["name"] = trimmedName }
         // 슬라이더(quiet)는 ack 대기 없이 바로 보냅니다. 펌웨어가 최신값만 남깁니다.
         if quiet {
             _ = await c3Socket(for: board).fire(payload)
@@ -1538,9 +1553,10 @@ final class Studio: ObservableObject {
         }
     }
 
+    /// 시선고정=리셋(영점). 지금 각을 기본(0)으로 두고, 이후 제자리는 이 위치로 복귀합니다.
     func setHomeAim(_ id: UUID, yaw: Double, pitch: Double) {
         moveStage(deviceId: id, homeYaw: yaw, homePitch: pitch)
-        note("기본 시선을 팬 \(Int(yaw))°, 틸트 \(Int(pitch))° 에 고정했습니다. 이후 시선은 이 방향에서의 절대각입니다.")
+        note("시선고정·리셋 · 기본 \(Int(yaw))°/\(Int(pitch))°. 움직이다 끝나면 여기가 기본, 제자리는 이 위치로 복귀합니다.")
     }
 
     func toggleShootGroup(_ name: String, deviceId: UUID) {

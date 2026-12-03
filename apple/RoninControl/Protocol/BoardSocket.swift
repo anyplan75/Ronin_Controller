@@ -807,6 +807,14 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         }
     }
 
+    private func jsonInt(_ value: Any?) -> Int? {
+        if let value = value as? Int { return value }
+        if let value = value as? NSNumber { return value.intValue }
+        if let value = value as? Double { return Int(value) }
+        if let value = value as? String { return Int(value) }
+        return nil
+    }
+
     private func ingest(_ text: String) {
         guard let data = text.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
@@ -836,7 +844,7 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             savedLights = saved.compactMap { row in
                 let name = (row["name"] as? String) ?? ""
                 guard !name.isEmpty else { return nil }
-                let index = (row["index"] as? Int) ?? 0
+                let index = jsonInt(row["index"]) ?? 0
                 let id = (row["id"] as? String) ?? "\(index)"
                 return SavedLight(id: id.isEmpty ? "\(index)-\(name)" : id, name: name, index: index)
             }

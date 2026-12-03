@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// 왼쪽 메뉴 네 칸입니다. PTZ · 고정캠 · 로닌 · 조명.
+/// 왼쪽 큰 탭 네 칸입니다. 순서: PTZ · 로닌 · 고정 · 조명. 아래 기기 목록이 탭에 맞춰집니다.
 enum StudioSideTab: String, CaseIterable, Identifiable {
     case ptz
-    case fixedCam
     case ronin
+    case fixedCam
     case light
 
     var id: String { rawValue }
@@ -12,8 +12,8 @@ enum StudioSideTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .ptz: return "PTZ"
-        case .fixedCam: return "고정캠"
         case .ronin: return "로닌"
+        case .fixedCam: return "고정"
         case .light: return "조명"
         }
     }
@@ -153,17 +153,86 @@ struct DeviceThumbCard: View {
     }
 }
 
-/// 왼쪽 탭 버튼 줄입니다. 네 칸이 한 줄에 들어갑니다.
+/// 서류철 판·탭이 같은 색으로 이어지게 합니다.
+enum StudioFolderChrome {
+    /// 고른 탭·아래 판(한 몸). 비선택 탭보다 확실히 밝게.
+    static let board = Color(red: 0.30, green: 0.33, blue: 0.40)
+    /// 비선택 탭(로닌·고정·조명 등). 판보다 훨씬 어둡게.
+    static let idleTab = Color(red: 0.08, green: 0.09, blue: 0.11)
+    static let selectedInk = Color.white
+    static let idleInk = Color.white.opacity(0.42)
+    static let stroke = Color(red: 0.86, green: 0.89, blue: 0.95)
+}
+
+/// 직사각 탭. 고른 탭은 아래가 열려 판과 붙고, 안 고른 탭만 떠 보이지 않게 판에 붙입니다.
+private struct RectFolderTabShape: Shape {
+    var selected: Bool
+    var corner: CGFloat = 8
+
+    func path(in rect: CGRect) -> Path {
+        // 고른 탭: 위·좌·우만 둥글고 아래는 판에 붙은 직선.
+        // 안 고른 탭: 조금 낮은 직사각(위만 둥글게).
+        let topInset: CGFloat = selected ? 0 : 6
+        var p = Path()
+        let r = min(corner, (rect.height - topInset) * 0.35, rect.width * 0.2)
+        let minY = rect.minY + topInset
+        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: minY + r))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX + r, y: minY),
+            control: CGPoint(x: rect.minX, y: minY)
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: minY))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: minY + r),
+            control: CGPoint(x: rect.maxX, y: minY)
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        if !selected {
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        }
+        // selected: 아래를 닫지 않아 스트로크가 판과 끊기지 않게 함(채우기는 닫힌 것처럼 동작).
+        if selected {
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// 직사각 서류철 탭. 떠 있지 않고 아래 판에 붙습니다. 흰 테두리 없음.
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .bottom, spacing: 3) {
             ForEach(StudioSideTab.allCases) { item in
-                Button(item.title) { tab = item }
-                    .font(.caption2.weight(.semibold))
-                    .buttonStyle(DeskButtonStyle(selected: tab == item, expand: true))
+                let on = tab == item
+                Button {
+                    tab = item
+                } label: {
+                    Text(item.title)
+                        .font(.system(size: on ? 16 : 13, weight: .bold))
+                        .foregroundStyle(on ? StudioFolderChrome.selectedInk : StudioFolderChrome.idleInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.horizontal, 4)
+                        .background(
+                            RectFolderTabShape(selected: on)
+                                .fill(on ? StudioFolderChrome.board : StudioFolderChrome.idleTab)
+                        )
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .frame(height: on ? 42 : 30)
+                .zIndex(on ? 2 : 0)
+                .accessibilityLabel("\(item.title) 탭")
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .frame(height: 42, alignment: .bottom)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("장치 서류철 탭")
     }
 }

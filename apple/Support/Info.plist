@@ -22,5 +22,18 @@
 	<string>9C:CC:01:7B:CC:A4</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- 세로 금지. iPad·iPhone 가로(landscape)만. -->
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
 </dict>
 </plist>
