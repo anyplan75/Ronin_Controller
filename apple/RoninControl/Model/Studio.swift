@@ -1077,6 +1077,35 @@ final class Studio: ObservableObject {
         }
     }
 
+    /// 패드 누름 유지: 절대각이 아니라 속도(°/s). 손 떼면 stopRonin.
+    func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {
+        guard let board = roninBoard(boardId) else { return }
+        guard board.link.shoots else { return }
+        if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        var payload: [String: Any] = [
+            "op": "ronin",
+            "action": "rate",
+            "pan": panDps,
+            "pitch": pitchDps,
+        ]
+        if rollDps != 0 { payload["roll"] = rollDps }
+        _ = await c3Socket(for: board).fire(payload)
+    }
+
+    /// 패드에서 손 뗄 때: 대기열 비움 + 속도 0.
+    func stopRonin(boardId: UUID? = nil, quiet: Bool = true) async {
+        guard let board = roninBoard(boardId) else { return }
+        guard board.link.shoots else { return }
+        if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        let payload: [String: Any] = ["op": "ronin", "action": "stop"]
+        if quiet {
+            _ = await c3Socket(for: board).fire(payload)
+            return
+        }
+        let result = await c3Socket(for: board).command(payload, timeout: 2)
+        if !result.ack { note(result.sent ? result.reason : "로닌 정지를 보내지 못했습니다.") }
+    }
+
     /// 요(롤 모터)만 보냅니다. 팬·틸트와 다른 축입니다.
     func nudgeRoninYaw(roll: Double, boardId: UUID? = nil, quiet: Bool = false) async {
         guard let board = roninBoard(boardId) else {

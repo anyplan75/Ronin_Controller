@@ -856,7 +856,11 @@ struct StudioControlScreen: View {
             selectedScene: roninSelectedScene,
             twoStep: $roninTwoStep,
             onNudge: { pan, tilt in steerRonin(pan: pan * stickSpeed, tilt: tilt * stickSpeed) },
-            onStop: {},
+            onStop: {
+                // 예전엔 빈 클로저 → 손 떼도 마지막 절대각이 남아 「이상 반응」.
+                let boardId = selectedRoninId
+                Task { await studio.stopRonin(boardId: boardId, quiet: true) }
+            },
             onHome: {
                 yaw = 0
                 pitch = 0
@@ -1724,14 +1728,19 @@ struct StudioControlScreen: View {
         if absolute {
             yaw = pan
             pitch = tilt
-        } else {
-            let now = Date()
-            if now.timeIntervalSince(ptzSent) < 0.05 { return }
-            ptzSent = now
-            yaw = wrapDegrees(yaw + pan * 8)
-            pitch = min(90, max(-56, pitch + tilt * 4))
+            queueRonin(yaw: yaw, pitch: pitch)
+            return
         }
-        queueRonin(yaw: yaw, pitch: pitch)
+        // 패드 상대 입력 → 속도(°/s). 절대각 누적(예전)은 좌/우 튀김·한쪽만 같은 느낌의 원인.
+        let now = Date()
+        if now.timeIntervalSince(ptzSent) < 0.05 { return }
+        ptzSent = now
+        let panDps = pan * 40
+        let pitchDps = tilt * 28
+        yaw = wrapDegrees(yaw + pan * 8)
+        pitch = min(90, max(-56, pitch + tilt * 4))
+        let boardId = selectedRoninId
+        Task { await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId) }
     }
 
     private func holdZoom(speed: Int, boardId: UUID) -> some Gesture {

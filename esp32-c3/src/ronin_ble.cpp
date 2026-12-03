@@ -38,10 +38,14 @@ static RoninScanDiag lastScanDiag = {};
 // 최신 목표만 남김(큐 적체 방지). 루프가 40ms 간격으로 writeWithoutResponse 한 번.
 static constexpr uint32_t kMinSendGapMs = 40;
 static bool offerMovePending = false;
+static bool offerRatePending = false;
 static bool offerZoomPending = false;
 static float offerPan = 0;
 static float offerPitch = 0;
 static float offerRoll = 0;
+static float offerRatePan = 0;
+static float offerRatePitch = 0;
+static float offerRateRoll = 0;
 static bool offerHome = false;
 static int16_t offerZoomSpeed = 0;
 static uint32_t lastBleSendMs = 0;
@@ -260,10 +264,14 @@ static bool ensureFollow(bool force) {
 
 static void clearOffersAndCmd() {
   offerMovePending = false;
+  offerRatePending = false;
   offerZoomPending = false;
   offerPan = 0;
   offerPitch = 0;
   offerRoll = 0;
+  offerRatePan = 0;
+  offerRatePitch = 0;
+  offerRateRoll = 0;
   offerHome = false;
   offerZoomSpeed = 0;
   cmdPan = 0;
@@ -321,6 +329,7 @@ void roninBleFillStatus(JsonDocument& doc) {
   doc["follow"] = followModeSet ? 1 : 0;
   doc["authed"] = authed ? 1 : 0;
   doc["offerMove"] = offerMovePending ? 1 : 0;
+  doc["offerRate"] = offerRatePending ? 1 : 0;
   doc["offerZoom"] = offerZoomPending ? 1 : 0;
   doc["cmdPan"] = (int)lroundf(cmdPan);
   doc["cmdPitch"] = (int)lroundf(cmdPitch);
@@ -386,9 +395,31 @@ static bool streamZoomNow(int16_t speed) {
 #endif
 }
 
+/// 패드용 속도(°/s). 절대각 누적·겹침 없이 누르는 동안만 회전.
+static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
+  if (!roninBleLinked()) return false;
+#if defined(BOARD_SLOT_RMSID)
+  rollDps = -rollDps;
+#endif
+  if (!followModeSet && !ensureFollow(true)) return false;
+  uint8_t frame[48];
+  size_t len = dumlSpeed(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps);
+  if (len == 0) return false;
+  clearRx();
+  bool ok = bleWrite(frame, len);
+  lastBleSendMs = millis();
+  if (ok) {
+    dumlPathOk = true;
+    cmdPan = panDps;
+    cmdPitch = pitchDps;
+    cmdRoll = rollDps;
+  }
+  return ok;
+}
+
 static void drainLatestOffers() {
   if (busy) return;
-  if (!offerMovePending && !offerZoomPending) return;
+  if (!offerMovePending && !offerRatePending && !offerZoomPending) return;
   if (!roninBleLinked()) return;
   uint32_t now = millis();
   if (lastBleSendMs != 0 && (now - lastBleSendMs) < kMinSendGapMs) return;
@@ -398,6 +429,15 @@ static void drainLatestOffers() {
     int16_t speed = offerZoomSpeed;
     offerZoomPending = false;
     streamZoomNow(speed);
+    return;
+  }
+  // 패드 속도가 절대각보다 우선(겹친 절대각 튀김 방지).
+  if (offerRatePending) {
+    float pan = offerRatePan;
+    float pitch = offerRatePitch;
+    float roll = offerRateRoll;
+    offerRatePending = false;
+    streamRateNow(pan, pitch, roll);
     return;
   }
   if (offerMovePending) {
@@ -416,6 +456,7 @@ void roninBleOfferMove(float panDeg, float pitchDeg, float rollDeg, bool home) {
   offerRoll = rollDeg;
   offerHome = home;
   offerMovePending = true;
+  offerRatePending = false;
   if (!home) {
     cmdPan = panDeg;
     cmdPitch = pitchDeg;
@@ -425,6 +466,17 @@ void roninBleOfferMove(float panDeg, float pitchDeg, float rollDeg, bool home) {
     cmdPitch = 0;
     cmdRoll = 0;
   }
+}
+
+void roninBleOfferRate(float panDps, float pitchDps, float rollDps) {
+  offerRatePan = panDps;
+  offerRatePitch = pitchDps;
+  offerRateRoll = rollDps;
+  offerRatePending = true;
+  offerMovePending = false;
+  cmdPan = panDps;
+  cmdPitch = pitchDps;
+  cmdRoll = rollDps;
 }
 
 void roninBleOfferZoom(int16_t speed) {

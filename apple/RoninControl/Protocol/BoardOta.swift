@@ -3,7 +3,7 @@ import Foundation
 /// C3·S3 보드 와이파이 OTA. USB는 비상만. 연결되면 `/version` 을 보고 다르면 `/update` 로 올립니다.
 enum BoardOta {
     /// 앱에 묶인 펌웨어 판본. 보드 `fw` 와 같으면 올리지 않습니다.
-    static let expectedFw = "1.0.69"
+    static let expectedFw = "1.0.70"
 
     enum Outcome: Equatable {
         case skipped(String)
@@ -93,13 +93,35 @@ enum BoardOta {
         }
     }
 
-    /// 연결 직후 호출. 판본이 같으면 건너뛰고, 다르면 슬롯 bin 을 올립니다.
+    /// "1.0.70" → (1,0,70). 파싱 실패면 nil.
+    private static func parseFw(_ raw: String) -> (Int, Int, Int)? {
+        let parts = raw.split(separator: ".").compactMap { Int($0) }
+        guard parts.count >= 2 else { return nil }
+        let patch = parts.count >= 3 ? parts[2] : 0
+        return (parts[0], parts[1], patch)
+    }
+
+    /// 보드가 앱 expected 보다 같거나 더 새면 true(다운그레이드 금지).
+    private static func boardIsCurrentOrNewer(_ boardFw: String) -> Bool {
+        if boardFw == expectedFw { return true }
+        guard let board = parseFw(boardFw), let want = parseFw(expectedFw) else {
+            return boardFw == expectedFw
+        }
+        if board.0 != want.0 { return board.0 > want.0 }
+        if board.1 != want.1 { return board.1 > want.1 }
+        return board.2 >= want.2
+    }
+
+    /// 연결 직후 호출. 판본이 같거나 보드가 더 새면 건너뛰고, **낮을 때만** 올립니다(다운그레이드 금지).
     static func ensureOnConnect(host: String, slot: String, reportedFw: String) async -> Outcome {
         let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanHost.isEmpty else { return .failed("보드 주소가 없습니다.") }
         let current = reportedFw.isEmpty ? await readVersion(host: cleanHost) : reportedFw
-        if let current, current == expectedFw {
-            return .skipped("펌웨어 \(current) 이미 최신입니다.")
+        if let current, boardIsCurrentOrNewer(current) {
+            if current == expectedFw {
+                return .skipped("펌웨어 \(current) 이미 최신입니다.")
+            }
+            return .skipped("펌웨어 \(current) ≥ 앱 \(expectedFw) — 내리지 않습니다.")
         }
         guard let file = firmwareURL(slot: slot) else {
             return .failed("슬롯 \(slot) 용 펌웨어 bin 이 앱에 없습니다.")

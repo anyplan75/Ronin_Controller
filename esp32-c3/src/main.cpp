@@ -613,6 +613,25 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       reply(num, ok, reason);
       return;
     }
+    if (strcmp(action, "rate") == 0 || strcmp(action, "hold") == 0) {
+      // 패드 누름 유지: pan/pitch/roll = °/s (절대각 아님). 손 떼면 stop.
+      float pan = doc["pan"] | 0.0f;
+      float pitch = doc["pitch"] | 0.0f;
+      float roll = doc["roll"] | 0.0f;
+      if (!roninBleLinked()) {
+        reply(num, false, "붙은 로닌이 없습니다. 먼저 페어하세요.");
+        return;
+      }
+      roninBleOfferRate(pan, pitch, roll);
+      roninBleLoop();
+      char reason[160];
+      snprintf(reason, sizeof(reason),
+               "속도 팬 %d°/s 틸트 %d°/s 요 %d°/s 덮어씀. 손 떼면 정지.",
+               (int)lroundf(pan), (int)lroundf(pitch), (int)lroundf(roll));
+      refreshOled(false);
+      reply(num, true, reason);
+      return;
+    }
     if (strcmp(action, "status") == 0 || strcmp(action, "diag") == 0) {
       JsonDocument out;
       out["ack"] = true;

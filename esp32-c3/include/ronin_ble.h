@@ -52,6 +52,8 @@ bool roninBleMove(float panDeg, float pitchDeg, bool home, char* reason, size_t 
 bool roninBleZoom(int16_t speed, char* reason, size_t reasonCap);
 /// 최신 목표만 덮어씀. 루프가 30~50ms 간격으로 한 번에 하나씩 보냄.
 void roninBleOfferMove(float panDeg, float pitchDeg, float rollDeg, bool home);
+/// 패드 누름 유지: 절대각이 아니라 속도(°/s). 손 떼면 stop.
+void roninBleOfferRate(float panDps, float pitchDps, float rollDps);
 void roninBleOfferZoom(int16_t speed);
 /// 팬·틸트 DUML 페이로드 바이트/축 분리 시험. axisSlot 0=팬 1=롤(요) 2=틸트. rawByte>=0 이면 그 칸(0~7)만 씀.
 bool roninBleProbePayload(int axisSlot, float deg, int rawByte, int rawValue, char* reason, size_t reasonCap);
