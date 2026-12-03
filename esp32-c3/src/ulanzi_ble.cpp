@@ -394,6 +394,11 @@ const char* ulanziBleName() {
 size_t ulanziBleScan(UlanziFound* out, size_t cap, bool manageBusy) {
   if (out == nullptr || cap == 0) return 0;
   if (manageBusy) busy = true;
+  // 스캔 전에 붙어 있던 칸을 기억합니다. NimBLE 스캔이 붙임을 떨어뜨릴 수 있습니다.
+  bool wantRestore[2] = {linkAlive(0), linkAlive(1)};
+  for (uint8_t i = 0; i < 2; i++) {
+    if (!wantRestore[i] && savedNames[i][0]) wantRestore[i] = true;
+  }
   pauseProvision();
   if (NimBLEDevice::getScan()->isScanning()) {
     NimBLEDevice::getScan()->stop();
@@ -433,6 +438,19 @@ size_t ulanziBleScan(UlanziFound* out, size_t cap, bool manageBusy) {
     boardNetPump();
   }
   scan->clearResults();
+  // 스캔으로 떨어진 저장 칸을 바로 다시 붙입니다(루프 대기 없이).
+  if (manageBusy) {
+    for (uint8_t i = 0; i < 2; i++) {
+      if (!wantRestore[i] || linkAlive(i) || !savedNames[i][0]) continue;
+      char reason[160];
+      connectSlot(i, savedNames[i], savedIds[i], reason, sizeof(reason));
+      Serial.print("스캔 후 복구 칸 ");
+      Serial.print(i);
+      Serial.print(": ");
+      Serial.println(reason);
+      boardNetPump();
+    }
+  }
   if (!anyLinked()) resumeProvision();
   if (manageBusy) busy = false;
   size_t n = foundCount < cap ? foundCount : cap;
