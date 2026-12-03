@@ -623,12 +623,13 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
         return;
       }
       roninBleOfferRate(pan, pitch, roll);
-      roninBleLoop();
+      roninBleLoop();  // 간격 되면 즉시 1회 송신 시도
       char reason[160];
       snprintf(reason, sizeof(reason),
-               "속도 팬 %d°/s 틸트 %d°/s 요 %d°/s 덮어씀. 손 떼면 정지.",
+               "속도 팬 %d°/s 틸트 %d°/s 요 %d°/s 덮어씀(hold). 손 떼면 정지. 움직임은 눈확인.",
                (int)lroundf(pan), (int)lroundf(pitch), (int)lroundf(roll));
       refreshOled(false);
+      // ack=연결·목표 접수만. 모터 동작 여부는 웹캠 눈확인(가짜 「된다」 금지).
       reply(num, true, reason);
       return;
     }

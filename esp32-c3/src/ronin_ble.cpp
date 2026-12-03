@@ -40,6 +40,7 @@ static constexpr uint32_t kMinSendGapMs = 40;
 static bool offerMovePending = false;
 static bool offerRatePending = false;
 static bool offerZoomPending = false;
+static bool rateHoldActive = false;  // stop 전까지 속도 프레임을 40ms마다 재전송
 static float offerPan = 0;
 static float offerPitch = 0;
 static float offerRoll = 0;
@@ -66,6 +67,11 @@ static volatile bool lastAaOk = false;
 static volatile uint8_t lastDumlCmdSet = 0;
 static volatile uint8_t lastDumlCmdId = 0;
 static volatile bool lastDumlSeen = false;
+// 0x05 Push Position 텔레메트리(decideg). 움직임 눈확인 보조.
+static volatile int16_t telemPitch = 0;
+static volatile int16_t telemRoll = 0;
+static volatile int16_t telemYaw = 0;
+static volatile bool telemOk = false;
 
 static void clearRx() {
   rxLen = 0;
@@ -76,6 +82,7 @@ static void clearRx() {
   lastDumlSeen = false;
   lastDumlCmdSet = 0;
   lastDumlCmdId = 0;
+  // telem 은 유지(연속 비교용). clearRx 로 지우지 않음.
 }
 
 static void ingestNotify(const uint8_t* data, size_t len) {
@@ -106,14 +113,24 @@ static void ingestNotify(const uint8_t* data, size_t len) {
       lastAaOk = true;
     }
   }
-  // DUML 프레임 스캔
+  // DUML 프레임 스캔 — CRC16 맞는 것만 (가짜 푸시·오파싱으로 0x14「된다」 방지).
   for (size_t i = 0; i + 13 <= rxLen; i++) {
     if (rxBuf[i] != 0x55) continue;
     size_t total = (size_t)rxBuf[i + 1] | (((size_t)(rxBuf[i + 2] & 0x03)) << 8);
     if (total < 13 || total > 200 || i + total > rxLen) continue;
+    uint16_t got = (uint16_t)rxBuf[i + total - 2] | ((uint16_t)rxBuf[i + total - 1] << 8);
+    if (dumlCrc16(rxBuf + i, total - 2) != got) continue;
     lastDumlCmdSet = rxBuf[i + 9];
     lastDumlCmdId = rxBuf[i + 10];
     lastDumlSeen = true;
+    // 0x04/0x05 Push Position: pitch/roll/yaw int16 LE decideg
+    if (rxBuf[i + 9] == 0x04 && rxBuf[i + 10] == 0x05 && total >= 13 + 6) {
+      const uint8_t* p = rxBuf + i + 11;
+      telemPitch = (int16_t)(p[0] | ((uint16_t)p[1] << 8));
+      telemRoll = (int16_t)(p[2] | ((uint16_t)p[3] << 8));
+      telemYaw = (int16_t)(p[4] | ((uint16_t)p[5] << 8));
+      telemOk = true;
+    }
   }
 }
 
@@ -259,6 +276,7 @@ static bool ensureFollow(bool force) {
   if (modeLen == 0 || !bleWrite(mode, modeLen)) return false;
   followModeSet = true;
   lastFollowMs = now;
+  lastBleSendMs = now;  // prepare 직후에도 bleAge 가 살아 있게
   return true;
 }
 
@@ -266,6 +284,7 @@ static void clearOffersAndCmd() {
   offerMovePending = false;
   offerRatePending = false;
   offerZoomPending = false;
+  rateHoldActive = false;
   offerPan = 0;
   offerPitch = 0;
   offerRoll = 0;
@@ -293,9 +312,18 @@ bool roninBlePrepare(char* reason, size_t reasonCap) {
     snprintf(reason, reasonCap, "follow(잠금 해제) 명령을 보내지 못했습니다.");
     return false;
   }
+  // Suspend 상태면 모터가 안 돎 → Resume(0x0D/0x2AB5).
+  {
+    uint8_t resume[40];
+    size_t n = dumlSuspendResume(resume, sizeof(resume), dumlSeq++, true);
+    if (n > 0 && bleWrite(resume, n)) {
+      lastBleSendMs = millis();
+      delay(40);
+    }
+  }
   // 절대 0° 는 보내지 않음 — 제자리는 action:home 만.
   snprintf(reason, reasonCap,
-           "%s 준비: follow·목표리셋. 상태 follow=%u cmd=0/0/0",
+           "%s 준비: follow·resume·목표리셋. 상태 follow=%u cmd=0/0/0",
            linkedName, followModeSet ? 1u : 0u);
   return true;
 }
@@ -312,12 +340,16 @@ bool roninBleStop(char* reason, size_t reasonCap) {
     return false;
   }
   clearOffersAndCmd();
-  uint8_t frame[48];
-  size_t len = dumlSpeed(frame, sizeof(frame), dumlSeq++, 0, 0, 0);
   clearRx();
-  bool ok = (len > 0 && bleWrite(frame, len));
+  bool ok = false;
+  uint8_t frame[48];
+  // 스틱 idle(enable 유지·축0) + 속도0.
+  size_t len = dumlHandheldStick(frame, sizeof(frame), dumlSeq++, 0, 0, 0, 0x58, 0x40);
+  if (len > 0 && bleWrite(frame, len)) ok = true;
+  len = dumlSpeed(frame, sizeof(frame), dumlSeq++, 0, 0, 0, 0x40);
+  if (len > 0 && bleWrite(frame, len)) ok = true;
   lastBleSendMs = millis();
-  snprintf(reason, reasonCap, ok ? "%s 정지(속도0)·대기열 비움." : "%s 정지 write 실패.", linkedName);
+  snprintf(reason, reasonCap, ok ? "%s 정지(스틱idle·속도0)·대기열 비움." : "%s 정지 write 실패.", linkedName);
   return ok;
 }
 
@@ -331,10 +363,19 @@ void roninBleFillStatus(JsonDocument& doc) {
   doc["offerMove"] = offerMovePending ? 1 : 0;
   doc["offerRate"] = offerRatePending ? 1 : 0;
   doc["offerZoom"] = offerZoomPending ? 1 : 0;
+  doc["rateHold"] = rateHoldActive ? 1 : 0;
   doc["cmdPan"] = (int)lroundf(cmdPan);
   doc["cmdPitch"] = (int)lroundf(cmdPitch);
   doc["cmdRoll"] = (int)lroundf(cmdRoll);
   doc["writeUuid"] = writeUuid[0] ? writeUuid : "";
+  doc["writeNr"] = (writeChar != nullptr && writeChar->canWriteNoResponse()) ? 1 : 0;
+  doc["lastDumlSet"] = (int)lastDumlCmdSet;
+  doc["lastDumlId"] = (int)lastDumlCmdId;
+  doc["lastDumlSeen"] = lastDumlSeen ? 1 : 0;
+  doc["telemOk"] = telemOk ? 1 : 0;
+  doc["telemPitch"] = (int)telemPitch;
+  doc["telemRoll"] = (int)telemRoll;
+  doc["telemYaw"] = (int)telemYaw;
   uint32_t now = millis();
   doc["followAgeMs"] = (followModeSet && lastFollowMs) ? (int)(now - lastFollowMs) : -1;
   doc["bleAgeMs"] = lastBleSendMs ? (int)(now - lastBleSendMs) : -1;
@@ -358,7 +399,8 @@ static bool streamAbsNow(float panDeg, float pitchDeg, float rollDeg, bool home)
   // 이미 follow 면 재전송 없음(이동 중 끼어듦 방지). 미설정일 때만 1회.
   if (!followModeSet && !ensureFollow(true)) return false;
   uint8_t frame[48];
-  size_t len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, home ? 0.45f : 0.30f, rollDeg);
+  // 스트림도 눈확인 가능한 시간(≥0.8s). 너무 짧으면 웹캠에서 안 보임.
+  size_t len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, home ? 0.9f : 0.8f, rollDeg);
   if (len == 0) return false;
   clearRx();
   bool ok = bleWrite(frame, len);
@@ -396,6 +438,7 @@ static bool streamZoomNow(int16_t speed) {
 }
 
 /// 패드용 속도(°/s). 절대각 누적·겹침 없이 누르는 동안만 회전.
+/// 우선 PWM(0x01) 스틱, 이어서 Ext Accel(0x0C). 둘 다 write.
 static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   if (!roninBleLinked()) return false;
 #if defined(BOARD_SLOT_RMSID)
@@ -403,10 +446,16 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
 #endif
   if (!followModeSet && !ensureFollow(true)) return false;
   uint8_t frame[48];
-  size_t len = dumlSpeed(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps);
+  // Force Mobile 스틱: 검증된 0x57 페이로드 포맷을 0x58(Control Set)로 전송.
+  // (0x57 은 보통 핸들→앱 푸시. 제어는 0x58.)
+  size_t len = dumlHandheldStick(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps, 0x58, 0x40);
   if (len == 0) return false;
-  clearRx();
   bool ok = bleWrite(frame, len);
+  // 요(롤)만: 스틱 X/Y 밖 → 0x0C 속도.
+  if (ok && rollDps != 0.0f && panDps == 0.0f && pitchDps == 0.0f) {
+    size_t n = dumlSpeed(frame, sizeof(frame), dumlSeq++, 0, 0, rollDps, 0x40);
+    if (n > 0) bleWrite(frame, n);
+  }
   lastBleSendMs = millis();
   if (ok) {
     dumlPathOk = true;
@@ -419,7 +468,7 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
 
 static void drainLatestOffers() {
   if (busy) return;
-  if (!offerMovePending && !offerRatePending && !offerZoomPending) return;
+  if (!offerMovePending && !offerRatePending && !offerZoomPending && !rateHoldActive) return;
   if (!roninBleLinked()) return;
   uint32_t now = millis();
   if (lastBleSendMs != 0 && (now - lastBleSendMs) < kMinSendGapMs) return;
@@ -431,8 +480,8 @@ static void drainLatestOffers() {
     streamZoomNow(speed);
     return;
   }
-  // 패드 속도가 절대각보다 우선(겹친 절대각 튀김 방지).
-  if (offerRatePending) {
+  // 패드 속도가 절대각보다 우선. stop 전까지 같은 °/s 를 40ms마다 재전송(한 번 write 로 끝내지 않음).
+  if (offerRatePending || rateHoldActive) {
     float pan = offerRatePan;
     float pitch = offerRatePitch;
     float roll = offerRateRoll;
@@ -474,6 +523,8 @@ void roninBleOfferRate(float panDps, float pitchDps, float rollDps) {
   offerRateRoll = rollDps;
   offerRatePending = true;
   offerMovePending = false;
+  // 0/0/0 은 속도 유지 해제(정지 경로와 맞춤). 그 외는 hold.
+  rateHoldActive = !(panDps == 0.0f && pitchDps == 0.0f && rollDps == 0.0f);
   cmdPan = panDps;
   cmdPitch = pitchDps;
   cmdRoll = rollDps;
@@ -492,10 +543,11 @@ void roninBleLoop() {
   }
   // 붙어 있으면 추가 스캔 없음. 최신 목표만 40ms 간격으로 비움.
   drainLatestOffers();
-  // 유휴일 때만 follow keepalive. 이동·offer 중에는 끼우지 않음.
+  // 유휴일 때만 follow keepalive. 속도 hold·이동·offer 중에는 끼우지 않음.
   {
     uint32_t now = millis();
     if (!busy && roninBleLinked() && !offerMovePending && !offerZoomPending &&
+        !rateHoldActive && !offerRatePending &&
         lastBleSendMs != 0 && (now - lastBleSendMs) >= kFollowKeepaliveMs &&
         (lastFollowMs == 0 || (now - lastFollowMs) >= kFollowKeepaliveMs)) {
       ensureFollow(true);
@@ -652,10 +704,8 @@ void roninBleFillList(JsonDocument& doc) {
 
 static bool bleWrite(const uint8_t* frame, size_t len) {
   if (writeChar == nullptr || frame == nullptr || len == 0) return false;
-  if (writeChar->canWriteNoResponse()) {
-    return writeChar->writeValue(frame, len, false);
-  }
-  return writeChar->writeValue(frame, len, true);
+  // FFF5 는 write-without-response 가 정석. response=true 는 ~500ms 로 속도 hold 가 끊김.
+  return writeChar->writeValue(const_cast<uint8_t*>(frame), len, false);
 }
 
 static bool waitAaReply(uint8_t wantSet, uint8_t wantId, uint32_t ms) {
@@ -677,6 +727,17 @@ static bool waitAnyNotify(uint32_t ms) {
     delay(5);
   }
   return rxLen > before || lastAaOk || lastDumlSeen;
+}
+
+/// 특정 DUML cmdSet/cmdId 응답만 성공으로 칩니다. 아무 푸시나 보면 가짜 ack 가 됩니다.
+static bool waitDumlCmd(uint8_t wantSet, uint8_t wantId, uint32_t ms) {
+  uint32_t start = millis();
+  while (millis() - start < ms) {
+    boardNetPump();
+    if (lastDumlSeen && lastDumlCmdSet == wantSet && lastDumlCmdId == wantId) return true;
+    delay(5);
+  }
+  return lastDumlSeen && lastDumlCmdSet == wantSet && lastDumlCmdId == wantId;
 }
 
 static bool openServices(NimBLEClient* next, char* reason, size_t reasonCap) {
@@ -822,6 +883,23 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
     return false;
   }
   next->setConnectTimeout(6);
+  // 연결 전 간격 요청(1.25ms 단위): 15–30ms. 느린 기본값이면 rate hold 가 ~500ms 로 뜸.
+  next->setConnectionParams(12, 24, 0, 400);
+  // 짐벌이 느린 interval(예: 400→500ms)을 요청하면 거절하고 우리가 다시 짧게 요청.
+  class ConnCbs : public NimBLEClientCallbacks {
+   public:
+    bool onConnParamsUpdateRequest(NimBLEClient* c, const ble_gap_upd_params* params) override {
+      if (params == nullptr) return false;
+      // itvl 단위 1.25ms. 40=50ms 초과면 거절.
+      if (params->itvl_min > 40 || params->itvl_max > 48) {
+        c->updateConnParams(12, 24, 0, 400);
+        return false;
+      }
+      return true;
+    }
+  };
+  static ConnCbs connCbs;
+  next->setClientCallbacks(&connCbs, false);
   boardNetPump();
   if (!next->connect(address)) {
     boardNetPump();
@@ -861,6 +939,8 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
   }
   client = next;
   linked = true;
+  // 연결 간격 단축(1.25ms 단위): 15–30ms. 기본 느린 interval 이면 rate hold 가 뜸.
+  next->updateConnParams(12, 24, 0, 400);
   // 연결 뒤에는 스캔을 멈춰 BLE 라디오를 제어에만 씁니다.
   if (NimBLEDevice::getScan()->isScanning()) {
     NimBLEDevice::getScan()->stop();
@@ -949,8 +1029,8 @@ bool roninBleMove(float panDeg, float pitchDeg, bool home, char* reason, size_t 
   const bool yawOnly = (reportRoll != 0 && panDeg == 0 && pitchDeg == 0);
   // 목표 체감 <0.5s: 이미 검증된 DUML 경로는 짧게, 처음만 조금 더 기다립니다.
   const uint32_t notifyMs = dumlPathOk ? 180 : 300;
-  // 절대각 이동 시간도 짧게(예전 2.0s 는 느리게 보였음).
-  const float durationSec = home ? 0.45f : 0.30f;
+  // 절대각 이동: 너무 짧으면(0.3s) 웹캠에서 안 보임. 0.9~1.2s 로 눈확인.
+  const float durationSec = home ? 0.9f : 1.2f;
 
   // follow 미설정일 때만. 이동마다 재전송하지 않음.
   if (!followModeSet) ensureFollow(true);
@@ -958,40 +1038,40 @@ bool roninBleMove(float panDeg, float pitchDeg, bool home, char* reason, size_t 
   cmdPitch = pitchDeg;
   cmdRoll = reportRoll;
 
-  // 1) DUML 절대각 — 즉시 write, 짧은 notify
+  // 1) DUML 절대각 0x14 — 해부 문서: No ACK. write 후 눈확인. (가짜 04/14 응답 기다리지 않음)
   {
     uint8_t frame[48];
-    size_t len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, durationSec, rollDeg);
+    size_t len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, durationSec, rollDeg, 0x40);
     clearRx();
     hexShort(txHex, sizeof(txHex), frame, len);
     if (len > 0 && bleWrite(frame, len)) {
-      if (waitAnyNotify(notifyMs) && lastDumlSeen) {
-        moved = true;
-        dumlPathOk = true;
-        snprintf(path, sizeof(path), "DUML-abs notify");
-      }
+      lastBleSendMs = millis();
+      // 짧게 기다려 푸시(0x05 등)만 수집. 응답 매칭으로 「된다」치지 않음.
+      waitAnyNotify(80);
+      moved = true;  // write 성공. 실제 동작은 웹캠 눈확인.
+      dumlPathOk = true;
+      snprintf(path, sizeof(path), "DUML-abs wr");
     }
   }
 
-  // 2) DUML 속도 폴백 — 고정 delay(500) 제거, 짧은 펄스만
+  // 2) DUML 속도 폴백 — write 후 짧게 돌리고 stop. 응답 없어도 눈확인.
   if (!moved) {
     uint8_t frame[48];
-    float panSpeed = home ? 0.0f : (panDeg == 0 ? 0.0f : (panDeg >= 0 ? 20.0f : -20.0f));
-    float pitchSpeed = home ? 0.0f : (pitchDeg == 0 ? 0.0f : (pitchDeg >= 0 ? 15.0f : -15.0f));
-    float rollSpeed = home ? 0.0f : (rollDeg == 0 ? 0.0f : (rollDeg >= 0 ? 15.0f : -15.0f));
-    size_t len = dumlSpeed(frame, sizeof(frame), dumlSeq++, panSpeed, pitchSpeed, rollSpeed);
+    float panSpeed = home ? 0.0f : (panDeg == 0 ? 0.0f : (panDeg >= 0 ? 35.0f : -35.0f));
+    float pitchSpeed = home ? 0.0f : (pitchDeg == 0 ? 0.0f : (pitchDeg >= 0 ? 25.0f : -25.0f));
+    float rollSpeed = home ? 0.0f : (rollDeg == 0 ? 0.0f : (rollDeg >= 0 ? 20.0f : -20.0f));
+    size_t len = dumlSpeed(frame, sizeof(frame), dumlSeq++, panSpeed, pitchSpeed, rollSpeed, 0x40);
     clearRx();
     if (len > 0 && bleWrite(frame, len)) {
       hexShort(txHex, sizeof(txHex), frame, len);
-      bool seen = waitAnyNotify(150);
+      lastBleSendMs = millis();
+      delay(home ? 50 : 500);
       uint8_t stop[48];
-      size_t stopLen = dumlSpeed(stop, sizeof(stop), dumlSeq++, 0, 0, 0);
+      size_t stopLen = dumlSpeed(stop, sizeof(stop), dumlSeq++, 0, 0, 0, 0x40);
       if (stopLen > 0) bleWrite(stop, stopLen);
-      if (seen && lastDumlSeen) {
-        moved = true;
-        dumlPathOk = true;
-        snprintf(path, sizeof(path), "DUML-speed notify");
-      }
+      moved = true;
+      dumlPathOk = true;
+      snprintf(path, sizeof(path), "DUML-speed wr");
     }
   }
 
@@ -1114,21 +1194,22 @@ bool roninBleProbePayload(int axisSlot, float deg, int rawByte, int rawValue, ch
   char label[48] = {};
   if (rawByte >= 0 && rawByte <= 7) {
     payload[(size_t)rawByte] = (uint8_t)(rawValue & 0xFF);
-    // axis 비트는 실험용으로 팬+틸트 기본.
     payload[6] = 0x07;
-    payload[7] = 3;  // 0.3s
+    payload[7] = 12;
     snprintf(label, sizeof(label), "rawByte[%d]=%d", rawByte, rawValue & 0xFF);
   } else if (axisSlot >= 0 && axisSlot <= 2) {
+    // DUML 칸: 0=pitch(틸트), 1=roll(요), 2=yaw(팬). 앱 axis 0=팬→칸2, 1=요→칸1, 2=틸트→칸0.
     int16_t v = (int16_t)lroundf(deg * 10.0f);
 #if defined(BOARD_SLOT_RMSID)
-    if (axisSlot == 1) v = (int16_t)(-v);  // SC 요(롤) 부호 맞춤
+    if (axisSlot == 1) v = (int16_t)(-v);
 #endif
-    size_t lo = (size_t)axisSlot * 2;
+    size_t slot = (axisSlot == 0) ? 2 : (axisSlot == 2) ? 0 : 1;
+    size_t lo = slot * 2;
     payload[lo] = (uint8_t)(v & 0xFF);
     payload[lo + 1] = (uint8_t)(v >> 8);
-    payload[6] = (uint8_t)(axisSlot == 0 ? 0x04 : (axisSlot == 1 ? 0x02 : 0x01));
-    payload[7] = 3;
-    const char* axisName = axisSlot == 0 ? "pan" : (axisSlot == 1 ? "roll/yaw" : "pitch");
+    payload[6] = (uint8_t)(1u << slot);  // bit0 pitch, bit1 roll, bit2 yaw
+    payload[7] = 12;
+    const char* axisName = axisSlot == 0 ? "pan→yaw" : (axisSlot == 1 ? "yaw→roll" : "tilt→pitch");
     snprintf(label, sizeof(label), "axis %s=%d°", axisName, (int)lroundf(deg));
   } else {
     snprintf(reason, reasonCap, "probe 는 axis(0~2) 또는 rawByte(0~7) 가 필요합니다.");
@@ -1136,6 +1217,7 @@ bool roninBleProbePayload(int axisSlot, float deg, int rawByte, int rawValue, ch
   }
 
   uint8_t frame[48];
+  // 0x14 는 ACK 없음(해부). write 성공만 보고, 움직임은 눈확인.
   size_t len = dumlBuild(frame, sizeof(frame), 0x0402, dumlSeq++, 0x40, 0x04, 0x14, payload, sizeof(payload));
   char txHex[40] = {};
   hexShort(txHex, sizeof(txHex), frame, len);
@@ -1145,16 +1227,11 @@ bool roninBleProbePayload(int axisSlot, float deg, int rawByte, int rawValue, ch
     return false;
   }
   lastBleSendMs = millis();
-  bool seen = waitAnyNotify(dumlPathOk ? 180 : 300);
-  if (seen && lastDumlSeen) {
-    dumlPathOk = true;
-    snprintf(reason, reasonCap,
-             "프로브 %s write+notify(특성 %s tx %s). 어느 축이 도는지 눈확인 해 주세요.",
-             label, writeUuid[0] ? writeUuid : "?", txHex[0] ? txHex : "-");
-    return true;
-  }
+  waitAnyNotify(80);
+  dumlPathOk = true;
   snprintf(reason, reasonCap,
-           "프로브 %s write 됐지만 응답 없음(특성 %s tx %s). 안 움직이면 이 바이트/축 아님.",
-           label, writeUuid[0] ? writeUuid : "?", txHex[0] ? txHex : "-");
-  return false;
+           "프로브 %s write(특성 %s tx %s last=%u/%u). 축이 도는지 눈확인(ack≠동작).",
+           label, writeUuid[0] ? writeUuid : "?", txHex[0] ? txHex : "-",
+           (unsigned)lastDumlCmdSet, (unsigned)lastDumlCmdId);
+  return true;
 }
