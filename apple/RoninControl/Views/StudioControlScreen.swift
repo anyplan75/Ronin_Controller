@@ -1521,7 +1521,7 @@ struct StudioControlScreen: View {
                 mode: $ptzBankMode,
                 twoStep: $ptzTwoStep,
                 skills: PtzWalkSkill.allCases.map(\.row),
-                skillCaption: "PTZ · 한계 안 화려한 기법",
+                skillCaption: "PTZ · 소프트 워킹 10",
                 selectedSkill: ptzSelectedSkill[camera.id],
                 selectedMove: ptzSelectedMove[camera.id],
                 recalling: bankRunning,
@@ -1549,7 +1549,7 @@ struct StudioControlScreen: View {
                 mode: $roninBankMode,
                 twoStep: $roninTwoStep,
                 skills: RoninWalkSkill.allCases.map(\.row),
-                skillCaption: "로닌 · 빠른 뮤비 화려한 기법",
+                skillCaption: "로닌 · MV 12 · 24–70 포커스휠 줌",
                 selectedSkill: roninSelectedSkill,
                 selectedMove: roninSelectedMove,
                 recalling: bankRunning,
@@ -1674,21 +1674,9 @@ struct StudioControlScreen: View {
     private func runRoninSkill(_ board: C3BoardRecord, skillId: Int) {
         guard let skill = RoninWalkSkill(rawValue: skillId) else { return }
         stopBankMotion()
-        if skill.isHomeWide {
-            yaw = 0
-            pitch = 0
-            queueRonin(yaw: 0, pitch: 0, home: true)
-            studio.note("로닌 스킬 · \(skill.title)")
-            return
-        }
-        if skill.isCloseLock {
-            guard board.boardSlot == .oled else {
-                studio.note("스냅 클로즈 줌은 RS2(OLED)만 지원합니다.")
-                return
-            }
-            Task { await studio.zoomRonin(speed: 700, boardId: board.id, quiet: true) }
-            studio.note("로닌 스킬 · \(skill.title)")
-            return
+        let canZoom = board.boardSlot == .oled
+        if skill.needsFocusWheelZoom, !canZoom {
+            studio.note("\(skill.title): SC 줌은 자리만 있습니다. 팬·틸트만 실행합니다.")
         }
         bankRunning = true
         padMoving = true
@@ -1697,20 +1685,55 @@ struct StudioControlScreen: View {
             let mid = Date().addingTimeInterval(skill.duration * 0.5)
             var flip = false
             let tickNs = UInt64(max(0.03, skill.tick) * 1_000_000_000)
-            // 줌 스킬은 줌을 먼저 세게 걸고 팬·틸트와 같이 갑니다.
-            if skill.zoom != 0, board.boardSlot == .oled {
-                let speed = Int((skill.zoom * 900).rounded())
-                await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true)
+            // 포커스휠 줌은 패드와 같이 ~0.45초마다 다시 걸어 끊기지 않게 합니다.
+            var zoomSentAt = Date.distantPast
+            let zoomKeepalive: TimeInterval = 0.40
+
+            func zoomSpeedNow() -> Int {
+                let factor: Double
+                if let pulsed = skill.zoomAfterHalf, Date() >= mid {
+                    factor = pulsed
+                } else if skill.isHomeWide {
+                    factor = -1.0
+                } else if skill.isCloseLock {
+                    factor = 1.0
+                } else {
+                    factor = skill.zoom
+                }
+                return Int((factor * 900).rounded())
             }
+
+            func keepZoom(force: Bool = false) async {
+                guard canZoom else { return }
+                let speed = zoomSpeedNow()
+                guard speed != 0 else { return }
+                let now = Date()
+                if force || now.timeIntervalSince(zoomSentAt) >= zoomKeepalive {
+                    zoomSentAt = now
+                    await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true)
+                }
+            }
+
+            if skill.isHomeWide {
+                yaw = 0
+                pitch = 0
+                queueRonin(yaw: 0, pitch: 0, home: true)
+            }
+
+            await keepZoom(force: true)
+            studio.note("로닌 스킬 · \(skill.title)\(canZoom && skill.needsFocusWheelZoom ? " · 포커스휠 줌" : "")")
+
             while Date() < end && !Task.isCancelled {
                 if skill.isOrbit, Date() >= mid { flip = true }
                 let tilt = skill.isOrbit && flip ? -skill.tilt : skill.tilt
-                if abs(skill.pan) > 0.01 || abs(tilt) > 0.01 {
+                if !skill.isHomeWide, !skill.isCloseLock,
+                   abs(skill.pan) > 0.01 || abs(tilt) > 0.01 {
                     steerRonin(pan: skill.pan, tilt: tilt)
                 }
+                await keepZoom()
                 try? await Task.sleep(nanoseconds: tickNs)
             }
-            if skill.zoom != 0, board.boardSlot == .oled {
+            if canZoom, skill.needsFocusWheelZoom {
                 await studio.zoomRonin(speed: 0, boardId: board.id, quiet: true)
             }
             bankRunning = false
