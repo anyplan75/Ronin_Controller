@@ -31,7 +31,9 @@ static constexpr uint32_t kControlKeepaliveMs = 10000;
 // Assist 스틱 hold 중앙값 ≈200ms. 줌 04/2f ≈50ms. (우리가 20ms로 과밀→WiFi+BLE 기아)
 static constexpr uint32_t kStickHoldGapMs = 200;
 static constexpr uint32_t kZoomHoldGapMs = 50;
-static constexpr uint32_t kHoldWatchdogMs = 280;  // 앱 stop 지연 시 자동 중립
+// 패드가 「첫 누름만」내면 FW rateHold 가 Assist처럼 재전송.
+// 280ms 워치독은 hold 를 스스로 죽여 TF96 끊김 회귀 → 이탈 안전만(수 초).
+static constexpr uint32_t kHoldWatchdogMs = 3000;
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
 static char linkedId[24] = {};
@@ -70,6 +72,10 @@ static uint32_t lastZoomOfferMs = 0;
 static float cmdPan = 0;
 static float cmdPitch = 0;
 static float cmdRoll = 0;
+// 연속 속도 가감속 출력(°/s). stop 시 0.
+static float rampOutPan = 0;
+static float rampOutPitch = 0;
+static float rampOutRoll = 0;
 static void clearOffersAndCmd();
 
 // FFF4 알림을 모아 응답 코드를 봅니다. write 성공만으로 움직였다고 치지 않습니다.
@@ -88,6 +94,7 @@ static volatile int16_t telemPitch = 0;
 static volatile int16_t telemRoll = 0;
 static volatile int16_t telemYaw = 0;
 static volatile bool telemOk = false;
+static volatile uint32_t lastTelemMs = 0;
 
 static void clearRx() {
   rxLen = 0;
@@ -146,6 +153,7 @@ static void ingestNotify(const uint8_t* data, size_t len) {
       telemRoll = (int16_t)(p[2] | ((uint16_t)p[3] << 8));
       telemYaw = (int16_t)(p[4] | ((uint16_t)p[5] << 8));
       telemOk = true;
+      lastTelemMs = millis();
     }
     // RS3: 0x04/0x66 TLV — tag 0x22 tilt, 0x23 roll, 0x24 pan (tenths deg).
     if (rxBuf[i + 9] == 0x04 && rxBuf[i + 10] == 0x66 && total > 13) {
@@ -167,7 +175,10 @@ static void ingestNotify(const uint8_t* data, size_t len) {
           }
           off += tlen;
         }
-        if (got) telemOk = true;
+        if (got) {
+          telemOk = true;
+          lastTelemMs = millis();
+        }
       }
     }
   }
@@ -296,6 +307,8 @@ void roninBleBegin() {
   if (!savedId.isEmpty()) {
     strncpy(linkedId, savedId.c_str(), sizeof(linkedId) - 1);
   }
+  // 준 표: MTU ≥185. 연결 시 협상(NimBLE 1.4 에 exchangeMTU API 없음).
+  NimBLEDevice::setMTU(185);
 }
 
 static uint32_t nextAutoPairMs = 0;
@@ -319,8 +332,11 @@ static float clampAxisRate(float dps, float cap) {
   return dps;
 }
 /// 한계 쪽으로 밀어붙이면 그 축 rate=0 (끝단 삑·잠김 방지).
+/// 텔레메트리가 오래되면(>1.5s) soft stop 안 함 → 죽은 telem 이 틸트·요를 0으로 고정하는 회귀 방지.
 static float softStopAxis(float dps, int16_t telem, int16_t lo, int16_t hi) {
   if (!softLimOk || !telemOk) return dps;
+  uint32_t age = millis() - lastTelemMs;
+  if (lastTelemMs == 0 || age > 1500) return dps;
   if (dps > 0 && telem >= (hi - kSoftMargin)) return 0;
   if (dps < 0 && telem <= (lo + kSoftMargin)) return 0;
   return dps;
@@ -380,6 +396,7 @@ static void clearOffersAndCmd() {
   cmdPan = 0;
   cmdPitch = 0;
   cmdRoll = 0;
+  rampOutPan = rampOutPitch = rampOutRoll = 0;
 }
 
 bool roninBlePrepare(char* reason, size_t reasonCap) {
@@ -578,6 +595,16 @@ static bool streamZoomNow(int16_t speed) {
 #endif
 }
 
+/// 연속 속도 가감속(HCI 체감). 목표 °/s 로 한 틱에 최대 step 만 이동.
+/// stop(0) 은 즉시 0 — 준 표 stop 우선.
+static constexpr float kRateAccelStep = 5.0f;  // ≈20ms 틱 기준 가속
+static float approachRate(float cur, float tgt, float step) {
+  float d = tgt - cur;
+  if (d > step) return cur + step;
+  if (d < -step) return cur - step;
+  return tgt;
+}
+
 /// 패드용 속도(°/s). 절대각 누적·겹침 없이 누르는 동안만 회전.
 /// RS2 Assist/Force Mobile 실 HCI(2026-12-04): FFF5에 스틱 0x04/0x01만(요=roll축).
 /// 0x0C 속도 프레임은 해당 캡처에 TX 0건 → RS2 rate 경로에서 보내지 않음.
@@ -590,6 +617,18 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   panDps = softStopAxis(panDps, telemYaw, softPanMin, softPanMax);
   pitchDps = softStopAxis(pitchDps, telemPitch, softPitchMin, softPitchMax);
   rollDps = softStopAxis(rollDps, telemRoll, softRollMin, softRollMax);
+  // 가감속: stop 은 즉시, 그 외는 목표로 램프.
+  const bool stopAll = (panDps == 0.0f && pitchDps == 0.0f && rollDps == 0.0f);
+  if (stopAll) {
+    rampOutPan = rampOutPitch = rampOutRoll = 0;
+  } else {
+    rampOutPan = approachRate(rampOutPan, panDps, kRateAccelStep);
+    rampOutPitch = approachRate(rampOutPitch, pitchDps, kRateAccelStep);
+    rampOutRoll = approachRate(rampOutRoll, rollDps, kRateAccelStep);
+    panDps = rampOutPan;
+    pitchDps = rampOutPitch;
+    rollDps = rampOutRoll;
+  }
 #if defined(BOARD_SLOT_RMSID)
   rollDps = -rollDps;
 #endif
@@ -617,11 +656,28 @@ static void drainLatestOffers() {
   uint32_t now = millis();
   if (lastBleSendMs != 0 && (now - lastBleSendMs) < kMinSendGapMs) return;
 
-  // Assist: 줌 프레임 ~50ms. 새 offer 는 즉시.
+  // 1) stop 최우선(줌 hold 보다 앞). rate 0 offer.
+  if (offerRatePending &&
+      offerRatePan == 0.0f && offerRatePitch == 0.0f && offerRateRoll == 0.0f) {
+    offerRatePending = false;
+    rateHoldActive = false;
+    if (streamRateNow(0, 0, 0)) lastStickMs = millis();
+    return;
+  }
+  // 2) 새 rate offer(연속 속도) — 줌보다 앞(최신값 덮어쓰기·즉각감).
+  if (offerRatePending) {
+    float pan = offerRatePan;
+    float pitch = offerRatePitch;
+    float roll = offerRateRoll;
+    offerRatePending = false;
+    if (streamRateNow(pan, pitch, roll)) lastStickMs = millis();
+    return;
+  }
+  // 3) Assist: 줌 프레임 ~50ms.
   if (offerZoomPending || zoomHoldActive) {
     const bool fresh = offerZoomPending;
     if (!fresh && lastZoomMs != 0 && (now - lastZoomMs) < kZoomHoldGapMs) {
-      // 줌 hold 대기 중에도 스틱이 급하면 아래로 넘어감
+      // 줌 hold 대기 → rate hold 로
     } else {
       int16_t speed = offerZoomSpeed;
       offerZoomPending = false;
@@ -630,15 +686,10 @@ static void drainLatestOffers() {
       return;
     }
   }
-  // Assist: 스틱 hold ~200ms. 새 rate offer 는 즉시(시작 지연 최소화).
-  if (offerRatePending || rateHoldActive) {
-    const bool fresh = offerRatePending;
-    if (!fresh && lastStickMs != 0 && (now - lastStickMs) < kStickHoldGapMs) return;
-    float pan = offerRatePan;
-    float pitch = offerRatePitch;
-    float roll = offerRateRoll;
-    offerRatePending = false;
-    if (streamRateNow(pan, pitch, roll)) lastStickMs = millis();
+  // 4) Assist: 스틱 hold ~200ms(앱 20ms 갱신 백업).
+  if (rateHoldActive) {
+    if (lastStickMs != 0 && (now - lastStickMs) < kStickHoldGapMs) return;
+    if (streamRateNow(offerRatePan, offerRatePitch, offerRateRoll)) lastStickMs = millis();
     return;
   }
   if (offerMovePending) {
@@ -1097,16 +1148,16 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
     return false;
   }
   next->setConnectTimeout(6);
-  // 연결 전 간격 요청(1.25ms 단위): 15–30ms. 느린 기본값이면 rate hold 가 ~500ms 로 뜸.
-  next->setConnectionParams(12, 24, 0, 400);
-  // 짐벌이 느린 interval(예: 400→500ms)을 요청하면 거절하고 우리가 다시 짧게 요청.
+  // 준 표: conn interval 짧게. 1.25ms 단위 6–12 = 7.5–15ms (Assist급 스트림).
+  next->setConnectionParams(6, 12, 0, 400);
+  // 짐벌이 느린 interval 을 요청하면 거절하고 다시 짧게.
   class ConnCbs : public NimBLEClientCallbacks {
    public:
     bool onConnParamsUpdateRequest(NimBLEClient* c, const ble_gap_upd_params* params) override {
       if (params == nullptr) return false;
-      // itvl 단위 1.25ms. 40=50ms 초과면 거절.
-      if (params->itvl_min > 40 || params->itvl_max > 48) {
-        c->updateConnParams(12, 24, 0, 400);
+      // 24=30ms 초과면 거절.
+      if (params->itvl_min > 24 || params->itvl_max > 32) {
+        c->updateConnParams(6, 12, 0, 400);
         return false;
       }
       return true;
@@ -1153,8 +1204,9 @@ bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonC
   }
   client = next;
   linked = true;
-  // 연결 간격 단축(1.25ms 단위): 15–30ms. 기본 느린 interval 이면 rate hold 가 뜸.
-  next->updateConnParams(12, 24, 0, 400);
+  // 연결 간격 7.5–15ms · latency0 · DLE(준 표 write-no-resp·interval·MTU185+).
+  next->updateConnParams(6, 12, 0, 400);
+  next->setDataLen(251);
   // 연결 뒤에는 스캔을 멈춰 BLE 라디오를 제어에만 씁니다.
   if (NimBLEDevice::getScan()->isScanning()) {
     NimBLEDevice::getScan()->stop();

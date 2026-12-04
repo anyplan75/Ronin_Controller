@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <esp_netif.h>
 #include <esp_wifi.h>
+#include <esp_coexist.h>
 #include <math.h>
 
 #include "board_net.h"
@@ -337,10 +338,14 @@ static bool beginStation(const String& ssid, const String& pass, const String& i
   if (ok) {
     // 랜 성공 뒤에는 핫스팟을 끄고 STA만 유지합니다(HTTP/WS 안정).
     stopHotspotKeepStation();
+    // 준 표 C3 단일RF: WiFi 필수 → 절전 최소 + BLE 우선.
+    // WIFI_PS_NONE 은 BLE 공존 시 abort(1.0.91 첫 OTA 회귀) → MIN_MODEM 유지.
+    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    esp_coex_preference_set(ESP_COEX_PREFER_BT);
     if (fixedLan(useIp, &wanted)) pinAddress(wanted);
     Serial.print("같은 와이파이 주소 ");
     Serial.println(WiFi.localIP());
-    Serial.println("핫스팟 끔(랜 전용).");
+    Serial.println("핫스팟 끔(랜 전용). WiFi MIN_MODEM·BLE우선.");
   } else if (WiFi.status() == WL_CONNECT_FAILED) {
     startHotspot(bestChannel);
     Serial.println("2.4GHz에 비밀번호가 맞지 않습니다. 처음 연결에서 다시 넣으세요.");
@@ -413,6 +418,15 @@ static void applyMode(const char* mode) {
     WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
     WiFi.softAP("Ronin-C3");
     Serial.println("핫스팟 Ronin-C3 로 바꿨습니다.");
+    return;
+  }
+  // 준 표: USB 제어 가능 시 WiFi 끄고 BLE 전담(유선 RC 프레임 → 즉시 배출).
+  if (mode != nullptr && strcmp(mode, "usb") == 0) {
+    staWanted = false;
+    prefs.putString("mode", "usb");
+    WiFi.disconnect(true, true);
+    WiFi.mode(WIFI_OFF);
+    Serial.println("USB제어 모드: WiFi 끔 · BLE 전담. rate/zoom/stop 은 USB RC 프레임.");
     return;
   }
   prefs.putString("mode", "lan");
