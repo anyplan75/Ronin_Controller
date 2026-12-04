@@ -14,6 +14,7 @@
 #include "board_slot.h"
 #if defined(BOARD_HAS_RONIN)
 #include "ronin_ble.h"
+#include "ronin_udp.h"
 #endif
 #if defined(BOARD_HAS_LIGHT)
 #include "ulanzi_ble.h"
@@ -108,6 +109,7 @@ static void replyDoc(uint8_t num, JsonDocument& doc) {
   if (slot == BoardSlot::OledRs2) doc["oledReady"] = boardOledReady() ? 1 : 0;
   if (job == "ronin") {
 #if defined(BOARD_HAS_RONIN)
+    doc["udpPort"] = roninUdpPort();
     roninBleFillStatus(doc);
 #endif
   } else if (job == "light") {
@@ -387,7 +389,7 @@ static void banner() {
   Serial.println("핫스팟 Ronin-C3 192.168.4.1 웹소켓 82 · OTA http://ip/update");
   Serial.print("같은 와이파이 기본 ");
   Serial.print(slotDefaultIp(slot));
-  Serial.println(":82. CAN 아님. 조명은 탈리와 별개.");
+  Serial.println(":82 · rate/zoom/stop UDP 8282. CAN 아님. 조명은 탈리와 별개.");
 #if defined(BOARD_HAS_RONIN)
   if (job == "ronin" && roninBleName()[0]) {
     Serial.print("저장된 로닌 이름: ");
@@ -842,6 +844,9 @@ void setup() {
   // 앱 keepalive 와 맞춥니다. 스캔 라운드(2초)보다 여유 있게.
   socket.enableHeartbeat(20000, 8000, 3);
   Serial.println("웹소켓 82번을 열었습니다.");
+#if defined(BOARD_HAS_RONIN)
+  if (job == "ronin") roninUdpBegin();
+#endif
   nextAutoPairAt = millis() + 12000;
   refreshOled();
 }
@@ -858,6 +863,8 @@ void loop() {
 #endif
 #if defined(BOARD_HAS_RONIN)
   if (job != "light") {
+    // UDP rate/zoom/stop 먼저(최신값) → BLE drain.
+    roninUdpLoop();
     // 로닌 자동 재페어는 roninBleLoop 한곳만. 여기서 또 스캔하면 WS 가 깜빡입니다.
     roninBleLoop();
   }
