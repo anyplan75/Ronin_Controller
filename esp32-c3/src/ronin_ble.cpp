@@ -24,8 +24,8 @@ static uint32_t lastFollowMs = 0;    // follow 마지막 송신(호스트비트�
 static uint32_t lastCtrlKeepMs = 0;  // 04/10 제어 keepalive
 // followAge 는 lastFollowMs 기준. Assist 호스트비트가 lastBleSendMs 를 갱신해도 막히지 않음.
 static constexpr uint32_t kFollowKeepaliveMs = 5000;
-static constexpr uint32_t kAssistHostIdleMs = 2000;  // 유휴만(제어 직후엔 끔)
-static constexpr uint32_t kControlQuietMs = 1500;    // 최근 스틱/줌 후 host beat 금지
+static constexpr uint32_t kAssistHostIdleMs = 2000;  // 유휴
+static constexpr uint32_t kAssistHostHoldMs = 600;   // hold 중에도 Assist에 가끔 비트(끊김 방지)
 static constexpr uint32_t kControlKeepaliveMs = 10000;
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
@@ -49,7 +49,6 @@ static bool rateHoldActive = false;  // stop 전까지 스틱 프레임을 20ms�
 static bool zoomHoldActive = false;  // stop/0 전까지 04/2f 를 20ms마다 재전송
 static uint16_t assistZoomPos = 20;  // Assist 04/2f 절대줌(실HCI ~20..4100)
 static constexpr int16_t kZoomStepCap = 120;  // hold 틱당 pos 가산 상한
-static uint32_t lastCtrlOfferMs = 0;  // 최근 rate/zoom offer(host beat 억제)
 static float offerPan = 0;
 static float offerPitch = 0;
 static float offerRoll = 0;
@@ -563,7 +562,8 @@ static bool streamZoomNow(int16_t speed) {
   size_t len = dumlAssistZoomPos(frame, sizeof(frame), dumlSeq++, assistZoomPos);
   if (len == 0) return false;
   bool ok = bleWrite(frame, len);
-  lastBleSendMs = millis();
+  // 실패 시 갭을 먹지 않음 → 다음 루프 즉시 재시도(끊김 완화).
+  if (ok) lastBleSendMs = millis();
   return ok;
 #endif
 }
@@ -587,8 +587,8 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   uint8_t frame[48];
   size_t n = dumlRoninStick(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps);
   bool ok = (n > 0 && bleWrite(frame, n));
-  lastBleSendMs = millis();
   if (ok) {
+    lastBleSendMs = millis();
     dumlPathOk = true;
     cmdPan = panDps;
     cmdPitch = pitchDps;
@@ -607,7 +607,7 @@ static void drainLatestOffers() {
   uint32_t now = millis();
   if (lastBleSendMs != 0 && (now - lastBleSendMs) < kMinSendGapMs) return;
 
-  // 줌·이동이 같이 오면 최신 줌을 먼저(한 번에 하나). hold 면 40ms마다 재전송.
+  // 줌·이동이 같이 오면 최신 줌을 먼저. hold 면 20ms마다 재전송.
   if (offerZoomPending || zoomHoldActive) {
     int16_t speed = offerZoomSpeed;
     offerZoomPending = false;
@@ -615,7 +615,7 @@ static void drainLatestOffers() {
     streamZoomNow(speed);
     return;
   }
-  // 패드 속도가 절대각보다 우선. stop 전까지 같은 °/s 스틱을 40ms마다 재전송.
+  // 패드 속도가 절대각보다 우선. stop 전까지 같은 °/s 스틱을 20ms마다 재전송.
   if (offerRatePending || rateHoldActive) {
     float pan = offerRatePan;
     float pitch = offerRatePitch;
@@ -663,7 +663,6 @@ void roninBleOfferRate(float panDps, float pitchDps, float rollDps) {
   cmdPan = panDps;
   cmdPitch = pitchDps;
   cmdRoll = rollDps;
-  lastCtrlOfferMs = millis();
 }
 
 void roninBleOfferZoom(int16_t speed) {
@@ -671,7 +670,6 @@ void roninBleOfferZoom(int16_t speed) {
   offerZoomPending = true;
   // 0=홀드 해제(같은 pos 1회). 그 외=20ms 스트림 유지.
   zoomHoldActive = (speed != 0);
-  lastCtrlOfferMs = millis();
 }
 
 void roninBleLoop() {
@@ -682,20 +680,20 @@ void roninBleLoop() {
   }
   // 붙어 있으면 추가 스캔 없음. 최신 목표(스틱/줌)만 20ms 간격으로 비움 — 최우선.
   drainLatestOffers();
-  // Assist HCI: 04/12→E5. hold·최근 제어 중엔 완전 금지(레이턴시).
+  // Assist HCI: 04/12→E5. hold 중에도 ~600ms 간격으로 넣어 스트림 끊김 방지(실HCI 패턴).
+  // 스틱/줌 drain 이 같은 틱에 우선. 여기는 drain 직후·갭이 있을 때만.
   {
     uint32_t now = millis();
     static uint32_t lastAssistHostMs = 0;
-    const bool ctrlHold = rateHoldActive || zoomHoldActive || offerRatePending ||
-                          offerZoomPending || offerMovePending;
-    const bool ctrlRecent =
-        lastCtrlOfferMs != 0 && (now - lastCtrlOfferMs) < kControlQuietMs;
-    // follow keepalive 가 밀렸으면 이번 틱은 호스트비트 양보.
+    const bool ctrlHold = rateHoldActive || zoomHoldActive;
+    const uint32_t hostGap = ctrlHold ? kAssistHostHoldMs : kAssistHostIdleMs;
     const bool followDue = followModeSet &&
         (lastFollowMs == 0 || (now - lastFollowMs) >= kFollowKeepaliveMs);
-    if (!busy && roninBleLinked() && !ctrlHold && !ctrlRecent && !followDue &&
+    // pending 이 있으면 다음 drain 에 양보.
+    const bool offerBusy = offerRatePending || offerZoomPending || offerMovePending;
+    if (!busy && roninBleLinked() && !offerBusy && !followDue &&
         (now - lastBleSendMs) >= kMinSendGapMs &&
-        (lastAssistHostMs == 0 || (now - lastAssistHostMs) >= kAssistHostIdleMs)) {
+        (lastAssistHostMs == 0 || (now - lastAssistHostMs) >= hostGap)) {
       uint8_t buf[48];
       size_t n = dumlAssistHostBeat(buf, sizeof(buf), dumlSeq++);
       if (n > 0 && bleWrite(buf, n)) {
