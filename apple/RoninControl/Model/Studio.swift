@@ -1047,8 +1047,15 @@ final class Studio: ObservableObject {
         return roninC3
     }
 
+    /// 패드 rate/zoom/stop 세대. stop·줌0 때 +1 → 늦은 Task 폐기.
+    private var roninRateEpoch: UInt64 = 0
+    private var roninZoomEpoch: UInt64 = 0
+
     /// RS2 줌(다이얼). speed +줌인 / -줌아웃 / 0멈춤. SC 보드는 자리만(거부 안내).
     func zoomRonin(speed: Int, boardId: UUID? = nil, quiet: Bool = false) async {
+        // 0=홀드 해제·세대 먼저 올림 → 진행 중 ±zoom Task 무효화.
+        if speed == 0 { roninZoomEpoch &+= 1 }
+        let epoch = roninZoomEpoch
         guard let board = roninBoard(boardId) else {
             noteOffline("줌은 로닌용 OLED C3(RS2) 가 블루투스로 보냅니다. 보드 자리를 먼저 맞추세요.")
             return
@@ -1067,6 +1074,7 @@ final class Studio: ObservableObject {
             if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
             return
         }
+        guard epoch == roninZoomEpoch else { return }
         let payload: [String: Any] = ["op": "ronin", "action": "zoom", "speed": speed]
         if quiet {
             _ = await c3Socket(for: board).fire(payload)
@@ -1076,11 +1084,37 @@ final class Studio: ObservableObject {
         note(result.sent ? result.reason : "\(board.listTitle) 에 줌을 보내지 않았습니다. \(result.reason)")
     }
 
+    /// 시작 초기화: stop → prepare(follow·한계 soft 저장). 잠김 해제.
+    func prepareRonin(boardId: UUID? = nil, quiet: Bool = false) async {
+        guard let board = roninBoard(boardId) else {
+            if !quiet { noteOffline("로닌용 OLED/RMSID C3 를 먼저 등록하세요.") }
+            return
+        }
+        guard board.link.shoots else {
+            if !quiet { noteOffline("\(board.listTitle) 은 USB 점검입니다.") }
+            return
+        }
+        if !(await c3Socket(for: board).ensureOnline(board)) {
+            if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
+            return
+        }
+        roninRateEpoch &+= 1
+        roninZoomEpoch &+= 1
+        _ = await c3Socket(for: board).fire(["op": "ronin", "action": "stop"])
+        let result = await c3Socket(for: board).command(["op": "ronin", "action": "prepare"], timeout: 4)
+        if !quiet {
+            note(result.sent ? result.reason : "\(board.listTitle) 준비를 보내지 못했습니다. \(result.reason)")
+        }
+    }
+
     /// 패드 누름 유지: 절대각이 아니라 속도(°/s). 손 떼면 stopRonin.
     func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {
+        let epoch = roninRateEpoch
         guard let board = roninBoard(boardId) else { return }
         guard board.link.shoots else { return }
         if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        // ensureOnline await 사이에 stop 이 오면 이 rate 는 폐기.
+        guard epoch == roninRateEpoch else { return }
         var payload: [String: Any] = [
             "op": "ronin",
             "action": "rate",
@@ -1088,11 +1122,14 @@ final class Studio: ObservableObject {
             "pitch": pitchDps,
         ]
         if rollDps != 0 { payload["roll"] = rollDps }
+        guard epoch == roninRateEpoch else { return }
         _ = await c3Socket(for: board).fire(payload)
     }
 
-    /// 패드에서 손 뗄 때: 대기열 비움 + 속도 0.
+    /// 패드에서 손 뗄 때: 세대 올려 늦은 rate/zoom 무효화 + 속도 0.
     func stopRonin(boardId: UUID? = nil, quiet: Bool = true) async {
+        roninRateEpoch &+= 1
+        roninZoomEpoch &+= 1
         guard let board = roninBoard(boardId) else { return }
         guard board.link.shoots else { return }
         if !(await c3Socket(for: board).ensureOnline(board)) { return }

@@ -1157,7 +1157,8 @@ struct StudioControlScreen: View {
             zoom: $roninZoomSlider,
             focus: $roninFocus,
             iris: $roninIris,
-            showFocus: false,
+            // 오른쪽 대각=줌, 왼쪽=포커스(자리). RS2 휠=줌은 오른쪽.
+            showFocus: board.boardSlot == .oled && !volunteerLock,
             showIris: false,
             showZoom: board.boardSlot == .oled && !volunteerLock,
             statusText: status.0,
@@ -1195,23 +1196,33 @@ struct StudioControlScreen: View {
             },
             onZoomHold: { dir in
                 guard board.boardSlot == .oled else { return }
+                // rate 와 같은 40ms 스로틀. 펌 zoomHold 가 공백을 메움.
+                let now = Date()
+                if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
+                ptzSent = now
                 padMoving = true
                 let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
-                // 줌도 3단 배율. 빠름이어도 과도 연속은 피함.
-                let speed = Int((Double(dir) * 280 * tier.amount / 0.5).rounded())
-                Task { await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true) }
+                // 틱당 스텝(펌 kZoomStepCap=80). 느림28·보통48·빠름72.
+                let step = Int((Double(dir) * 48 * tier.amount / 0.5).rounded())
+                Task { await studio.zoomRonin(speed: step, boardId: board.id, quiet: true) }
             },
             onZoomStop: {
                 padMoving = false
                 guard board.boardSlot == .oled else { return }
                 Task { await studio.zoomRonin(speed: 0, boardId: board.id, quiet: true) }
             },
-            onFocusHold: { _ in },
+            onFocusHold: { _ in
+                // RS2 포커스휠=줌은 오른쪽. 왼쪽 포커스 자리는 UI만(렌즈 AF 경로 없음).
+            },
             onFocusStop: {},
             onIrisStep: { _ in },
             onIrisAuto: {},
             volunteerLock: volunteerLock
         )
+        .task(id: board.id) {
+            // 로닌 패드 진입 시 초기화 + 축 한계 soft 저장(펌 prepare).
+            await studio.prepareRonin(boardId: board.id, quiet: true)
+        }
     }
 
     /// 하단 조명 조종: 울란지 2대면 옆으로 나란히.

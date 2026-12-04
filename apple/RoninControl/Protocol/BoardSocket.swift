@@ -94,6 +94,17 @@ struct BoardCamera: Identifiable, Equatable {
 }
 
 /// 기판 웹소켓입니다. 열림 알림이 오기 전에는 온라인으로 두지 않습니다.
+/// WS 콜백·send 를 메인과 분리(패드 레이턴시). @Published 갱신은 main 으로 hop.
+private enum C3SocketQueue {
+    static let io: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "ronin.c3.ws"
+        q.maxConcurrentOperationCount = 1
+        q.qualityOfService = .userInitiated
+        return q
+    }()
+}
+
 final class BoardSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     @Published private(set) var state: BoardLinkState = .offline
     @Published var lane: BoardLane = .lan
@@ -162,7 +173,7 @@ final class BoardSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         detail = "\(endpoint) 에 붙는 중"
         toldOffline = false
         let socket = endpointURL()
-        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: .main)
+        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: C3SocketQueue.io)
         self.session = session
         let task = session.webSocketTask(with: socket)
         self.task = task
@@ -269,13 +280,16 @@ final class BoardSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         didOpenWithProtocol protocol: String?
     ) {
         guard webSocketTask === task else { return }
-        offlineWork?.cancel()
-        reconnectDelay = 1
-        state = .online
-        detail = "연결됨 \(endpoint)"
-        toldOffline = false
-        startKeepAlive()
-        listen()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, webSocketTask === self.task else { return }
+            self.offlineWork?.cancel()
+            self.reconnectDelay = 1
+            self.state = .online
+            self.detail = "연결됨 \(self.endpoint)"
+            self.toldOffline = false
+            self.startKeepAlive()
+            self.listen()
+        }
     }
 
     func urlSession(
@@ -285,13 +299,18 @@ final class BoardSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         reason: Data?
     ) {
         guard webSocketTask === task else { return }
-        softDrop("기판 연결이 끊겼습니다.")
+        DispatchQueue.main.async { [weak self] in
+            self?.softDrop("기판 연결이 끊겼습니다.")
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard task === self.task else { return }
-        if state == .connecting || error != nil || wantConnected {
-            softDrop("기판에 닿지 못했습니다.")
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.state == .connecting || error != nil || self.wantConnected {
+                self.softDrop("기판에 닿지 못했습니다.")
+            }
         }
     }
 
@@ -660,7 +679,7 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         let host = board.socketHost
         detail = "\(host):\(board.link.c3Port) 에 붙는 중"
         let url = URL(string: "ws://\(host):\(board.link.c3Port)")!
-        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: .main)
+        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: C3SocketQueue.io)
         self.session = session
         let task = session.webSocketTask(with: url)
         self.task = task
@@ -760,12 +779,15 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         didOpenWithProtocol protocol: String?
     ) {
         guard webSocketTask === task else { return }
-        offlineWork?.cancel()
-        reconnectDelay = 1
-        state = .online
-        detail = lastHost.isEmpty ? "연결됨" : "연결됨 \(lastHost)"
-        startKeepAlive()
-        listen()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, webSocketTask === self.task else { return }
+            self.offlineWork?.cancel()
+            self.reconnectDelay = 1
+            self.state = .online
+            self.detail = self.lastHost.isEmpty ? "연결됨" : "연결됨 \(self.lastHost)"
+            self.startKeepAlive()
+            self.listen()
+        }
     }
 
     func urlSession(
@@ -775,13 +797,18 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         reason: Data?
     ) {
         guard webSocketTask === task else { return }
-        softDrop("C3 연결이 끊겼습니다.")
+        DispatchQueue.main.async { [weak self] in
+            self?.softDrop("C3 연결이 끊겼습니다.")
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard task === self.task else { return }
-        if state != .offline || wantConnected {
-            softDrop("C3 에 닿지 못했습니다.")
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.state != .offline || self.wantConnected {
+                self.softDrop("C3 에 닿지 못했습니다.")
+            }
         }
     }
 

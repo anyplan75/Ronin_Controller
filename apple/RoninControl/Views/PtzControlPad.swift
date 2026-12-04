@@ -215,33 +215,34 @@ struct PtzControlPad: View {
             ForEach([PadDir.up, .right, .down, .left]) { dir in
                 padWedge(dir, ring: ring, button: btn)
             }
+            // 오른쪽: 대각 위=줌인 · 대각 아래=줌아웃. 왼쪽: 포커스.
             if showZoom {
-                cornerHold(id: "zoomOut", title: "W", subtitle: "줌아웃", size: corner) {
-                    onZoomHold(-1)
-                } onEnd: {
-                    onZoomStop()
-                }
-                .offset(cornerOffset(degrees: 315, ring: ring))
                 cornerHold(id: "zoomIn", title: "T", subtitle: "줌인", size: corner) {
                     onZoomHold(1)
                 } onEnd: {
                     onZoomStop()
                 }
                 .offset(cornerOffset(degrees: 45, ring: ring))
+                cornerHold(id: "zoomOut", title: "W", subtitle: "줌아웃", size: corner) {
+                    onZoomHold(-1)
+                } onEnd: {
+                    onZoomStop()
+                }
+                .offset(cornerOffset(degrees: 135, ring: ring))
             }
             if showFocus {
+                cornerHold(id: "focusFar", title: "F+", subtitle: "포커스", size: corner) {
+                    onFocusHold(1)
+                } onEnd: {
+                    onFocusStop()
+                }
+                .offset(cornerOffset(degrees: 315, ring: ring))
                 cornerHold(id: "focusNear", title: "F−", subtitle: "포커스", size: corner) {
                     onFocusHold(-1)
                 } onEnd: {
                     onFocusStop()
                 }
                 .offset(cornerOffset(degrees: 225, ring: ring))
-                cornerHold(id: "focusFar", title: "F+", subtitle: "포커스", size: corner) {
-                    onFocusHold(1)
-                } onEnd: {
-                    onFocusStop()
-                }
-                .offset(cornerOffset(degrees: 135, ring: ring))
             }
             homeButton(size: home)
         }
