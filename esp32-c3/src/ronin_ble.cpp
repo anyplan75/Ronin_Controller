@@ -20,10 +20,13 @@ static bool linked = false;
 static bool busy = false;
 static bool authed = false;
 static bool followModeSet = false;   // follow(1) 을 넣은 적 있는지
-static uint32_t lastFollowMs = 0;    // 유휴일 때만 keepalive
-// 이동 중 follow 재전송 금지. 마지막 BLE 송신 후 이 시간이 지나야 keepalive.
-static constexpr uint32_t kFollowKeepaliveMs = 8000;
-static constexpr uint32_t kAssistHostBeatMs = 120;  // Assist HCI 04/12→E5 주기(완만)
+static uint32_t lastFollowMs = 0;    // follow 마지막 송신(호스트비트와 분리)
+static uint32_t lastCtrlKeepMs = 0;  // 04/10 제어 keepalive
+// followAge 는 lastFollowMs 기준. Assist 호스트비트가 lastBleSendMs 를 갱신해도 막히지 않음.
+static constexpr uint32_t kFollowKeepaliveMs = 5000;
+static constexpr uint32_t kAssistHostIdleMs = 250;   // 유휴 호스트비트
+static constexpr uint32_t kAssistHostHoldMs = 500;   // rate hold 중엔 드물게(스틱 우선)
+static constexpr uint32_t kControlKeepaliveMs = 10000;
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
 static char linkedId[24] = {};
@@ -43,7 +46,9 @@ static bool offerMovePending = false;
 static bool offerRatePending = false;
 static bool offerZoomPending = false;
 static bool rateHoldActive = false;  // stop 전까지 스틱 프레임을 40ms마다 재전송
+static bool zoomHoldActive = false;  // stop/0 전까지 04/2f 를 40ms마다 재전송
 static uint16_t assistZoomPos = 20;  // Assist 04/2f 절대줌(실HCI ~20..4100)
+static constexpr int16_t kZoomStepCap = 80;  // hold 틱당 pos 가산 상한(끊김·점프 완화)
 static float offerPan = 0;
 static float offerPitch = 0;
 static float offerRoll = 0;
@@ -289,13 +294,55 @@ static uint32_t nextAutoPairMs = 0;
 
 static bool bleWrite(const uint8_t* frame, size_t len);  // 아래 정의
 
+/// 끝단 삑·잠김 방지: 과도 °/s 하드캡. 패드≤15, 뮤뱅 짧은 버스트≤22.
+static constexpr float kRateCapPan = 22.0f;
+static constexpr float kRateCapPitch = 18.0f;
+static constexpr float kRateCapRoll = 18.0f;
+/// telem(decideg) soft limit. prepare 때 홈±여유로 저장. 끝단 전 rate=0.
+static bool softLimOk = false;
+static int16_t softHomeYaw = 0, softHomePitch = 0, softHomeRoll = 0;
+static int16_t softPanMin = -900, softPanMax = 900;      // ±90°
+static int16_t softPitchMin = -450, softPitchMax = 450;  // ±45°
+static int16_t softRollMin = -600, softRollMax = 600;    // ±60°
+static constexpr int16_t kSoftMargin = 30;  // 3° 여유에서 soft stop
+static float clampAxisRate(float dps, float cap) {
+  if (dps > cap) return cap;
+  if (dps < -cap) return -cap;
+  return dps;
+}
+/// 한계 쪽으로 밀어붙이면 그 축 rate=0 (끝단 삑·잠김 방지).
+static float softStopAxis(float dps, int16_t telem, int16_t lo, int16_t hi) {
+  if (!softLimOk || !telemOk) return dps;
+  if (dps > 0 && telem >= (hi - kSoftMargin)) return 0;
+  if (dps < 0 && telem <= (lo + kSoftMargin)) return 0;
+  return dps;
+}
+static void captureSoftLimitsFromTelem() {
+  if (!telemOk) {
+    softLimOk = false;
+    return;
+  }
+  // 앱 매핑: 팬↔telemYaw, 틸트↔telemPitch, 요↔telemRoll
+  softHomeYaw = telemYaw;
+  softHomePitch = telemPitch;
+  softHomeRoll = telemRoll;
+  softPanMin = (int16_t)(softHomeYaw - 900);
+  softPanMax = (int16_t)(softHomeYaw + 900);
+  softPitchMin = (int16_t)(softHomePitch - 450);
+  softPitchMax = (int16_t)(softHomePitch + 450);
+  softRollMin = (int16_t)(softHomeRoll - 600);
+  softRollMax = (int16_t)(softHomeRoll + 600);
+  softLimOk = true;
+}
+
 /// follow(1)=잠금 해제. 이동 중엔 force 아니면 재전송하지 않습니다(끼어듦·튀김 방지).
 static bool ensureFollow(bool force) {
   uint32_t now = millis();
   if (!force && followModeSet) return true;
-  // 최근 이동 write 직후엔 force 도 생략(페어 직후 prepare 는 lastBleSendMs==0).
-  if (force && lastBleSendMs != 0 && (now - lastBleSendMs) < 500 && followModeSet) {
-    return true;
+  // 직전 write 직후면 스킵(kMinSendGap). lastFollowMs 는 갱신하지 않음 → 다음 루프에서 재시도.
+  // ※ 500ms 조용함 요구는 Assist 호스트비트(250ms)에 영원히 막혀 keepalive 가 죽으므로 쓰지 않음.
+  if (force && lastBleSendMs != 0 && (now - lastBleSendMs) < kMinSendGapMs && followModeSet) {
+    return false;
   }
   uint8_t mode[40];
   size_t modeLen = dumlSetMode(mode, sizeof(mode), dumlSeq++, 1);
@@ -311,6 +358,7 @@ static void clearOffersAndCmd() {
   offerRatePending = false;
   offerZoomPending = false;
   rateHoldActive = false;
+  zoomHoldActive = false;
   offerPan = 0;
   offerPitch = 0;
   offerRoll = 0;
@@ -380,10 +428,13 @@ bool roninBlePrepare(char* reason, size_t reasonCap) {
       delay(50);
     }
   }
+  // 시작 초기화: telem 홈 기준으로 축 한계 저장(soft stop).
+  delay(80);
+  captureSoftLimitsFromTelem();
   // 절대 0° 는 보내지 않음 — 제자리는 action:home 만.
   snprintf(reason, reasonCap,
-           "%s 준비: follow·resume·Assist04/12·중립스틱. follow=%u auth=%u",
-           linkedName, followModeSet ? 1u : 0u, authed ? 1u : 0u);
+           "%s 준비: follow·resume·Assist04/12·한계저장 soft=%u. follow=%u auth=%u",
+           linkedName, softLimOk ? 1u : 0u, followModeSet ? 1u : 0u, authed ? 1u : 0u);
   return true;
 }
 
@@ -421,6 +472,16 @@ void roninBleFillStatus(JsonDocument& doc) {
   doc["offerRate"] = offerRatePending ? 1 : 0;
   doc["offerZoom"] = offerZoomPending ? 1 : 0;
   doc["rateHold"] = rateHoldActive ? 1 : 0;
+  doc["zoomHold"] = zoomHoldActive ? 1 : 0;
+  doc["zoomPos"] = (int)assistZoomPos;
+  doc["zoomSpd"] = (int)offerZoomSpeed;
+  doc["softLim"] = softLimOk ? 1 : 0;
+  doc["softPanMin"] = softPanMin;
+  doc["softPanMax"] = softPanMax;
+  doc["softPitchMin"] = softPitchMin;
+  doc["softPitchMax"] = softPitchMax;
+  doc["softRollMin"] = softRollMin;
+  doc["softRollMax"] = softRollMax;
   doc["cmdPan"] = (int)lroundf(cmdPan);
   doc["cmdPitch"] = (int)lroundf(cmdPitch);
   doc["cmdRoll"] = (int)lroundf(cmdRoll);
@@ -487,9 +548,12 @@ static bool streamZoomNow(int16_t speed) {
     lowerCopy(lower, sizeof(lower), linkedName);
     if (nameMatchesSc(lower) && !nameMatchesRs2(lower)) return false;
   }
-  // Assist HCI: 절대 pos 스트림. 패드 speed → pos 가감(40ms hold).
+  // Assist HCI: 절대 pos 스트림. 패드 speed → 틱당 가산(상한 kZoomStepCap).
   if (speed != 0) {
-    int32_t next = (int32_t)assistZoomPos + (int32_t)speed;
+    int16_t step = speed;
+    if (step > kZoomStepCap) step = kZoomStepCap;
+    if (step < -kZoomStepCap) step = -kZoomStepCap;
+    int32_t next = (int32_t)assistZoomPos + (int32_t)step;
     if (next < 20) next = 20;
     if (next > 4100) next = 4100;
     assistZoomPos = (uint16_t)next;
@@ -503,16 +567,6 @@ static bool streamZoomNow(int16_t speed) {
 #endif
 }
 
-/// 끝단 삑·잠김 방지: 과도 °/s 하드캡. 패드≤15, 뮤뱅 짧은 버스트≤22.
-static constexpr float kRateCapPan = 22.0f;
-static constexpr float kRateCapPitch = 18.0f;
-static constexpr float kRateCapRoll = 18.0f;
-static float clampAxisRate(float dps, float cap) {
-  if (dps > cap) return cap;
-  if (dps < -cap) return -cap;
-  return dps;
-}
-
 /// 패드용 속도(°/s). 절대각 누적·겹침 없이 누르는 동안만 회전.
 /// RS2 Assist/Force Mobile 실 HCI(2026-12-04): FFF5에 스틱 0x04/0x01만(요=roll축).
 /// 0x0C 속도 프레임은 해당 캡처에 TX 0건 → RS2 rate 경로에서 보내지 않음.
@@ -521,6 +575,10 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   panDps = clampAxisRate(panDps, kRateCapPan);
   pitchDps = clampAxisRate(pitchDps, kRateCapPitch);
   rollDps = clampAxisRate(rollDps, kRateCapRoll);
+  // soft stop: 저장된 한계 근처에서 해당 축만 정지.
+  panDps = softStopAxis(panDps, telemYaw, softPanMin, softPanMax);
+  pitchDps = softStopAxis(pitchDps, telemPitch, softPitchMin, softPitchMax);
+  rollDps = softStopAxis(rollDps, telemRoll, softRollMin, softRollMax);
 #if defined(BOARD_SLOT_RMSID)
   rollDps = -rollDps;
 #endif
@@ -540,15 +598,19 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
 
 static void drainLatestOffers() {
   if (busy) return;
-  if (!offerMovePending && !offerRatePending && !offerZoomPending && !rateHoldActive) return;
+  if (!offerMovePending && !offerRatePending && !offerZoomPending &&
+      !rateHoldActive && !zoomHoldActive) {
+    return;
+  }
   if (!roninBleLinked()) return;
   uint32_t now = millis();
   if (lastBleSendMs != 0 && (now - lastBleSendMs) < kMinSendGapMs) return;
 
-  // 줌·이동이 같이 오면 최신 줌을 먼저(한 번에 하나).
-  if (offerZoomPending) {
+  // 줌·이동이 같이 오면 최신 줌을 먼저(한 번에 하나). hold 면 40ms마다 재전송.
+  if (offerZoomPending || zoomHoldActive) {
     int16_t speed = offerZoomSpeed;
     offerZoomPending = false;
+    if (speed == 0) zoomHoldActive = false;
     streamZoomNow(speed);
     return;
   }
@@ -605,6 +667,8 @@ void roninBleOfferRate(float panDps, float pitchDps, float rollDps) {
 void roninBleOfferZoom(int16_t speed) {
   offerZoomSpeed = speed;
   offerZoomPending = true;
+  // 0=홀드 해제(같은 pos 1회). 그 외=40ms 스트림 유지.
+  zoomHoldActive = (speed != 0);
 }
 
 void roninBleLoop() {
@@ -613,15 +677,21 @@ void roninBleLoop() {
     clearLink(true);
     nextAutoPairMs = millis() + 2000;
   }
-  // 붙어 있으면 추가 스캔 없음. 최신 목표만 40ms 간격으로 비움.
+  // 붙어 있으면 추가 스캔 없음. 최신 목표(스틱)만 40ms 간격으로 비움 — 최우선.
   drainLatestOffers();
-  // Assist HCI: 04/12→E5 호스트비트를 유휴·hold 모두에서 주기 송신(스틱 우선 후 갭).
+  // Assist HCI: 04/12→E5. hold 중엔 간격을 늘려 스틱을 굶기지 않음(끊김·잠김 완화).
   {
     uint32_t now = millis();
     static uint32_t lastAssistHostMs = 0;
-    if (!busy && roninBleLinked() &&
+    // rate/zoom hold 중엔 호스트비트 희석(스틱·04/2f 우선).
+    const bool ctrlHold = rateHoldActive || zoomHoldActive;
+    const uint32_t hostGap = ctrlHold ? kAssistHostHoldMs : kAssistHostIdleMs;
+    // follow keepalive 가 밀렸으면 이번 틱은 호스트비트 양보(잠김 방지 우선).
+    const bool followDue = followModeSet &&
+        (lastFollowMs == 0 || (now - lastFollowMs) >= kFollowKeepaliveMs);
+    if (!busy && roninBleLinked() && !followDue &&
         (now - lastBleSendMs) >= kMinSendGapMs &&
-        (lastAssistHostMs == 0 || (now - lastAssistHostMs) >= kAssistHostBeatMs)) {
+        (lastAssistHostMs == 0 || (now - lastAssistHostMs) >= hostGap)) {
       uint8_t buf[48];
       size_t n = dumlAssistHostBeat(buf, sizeof(buf), dumlSeq++);
       if (n > 0 && bleWrite(buf, n)) {
@@ -630,15 +700,29 @@ void roninBleLoop() {
       }
     }
   }
-  // 유휴일 때만 follow keepalive. 속도 hold·이동·offer 중에는 끼우지 않음.
-  // 참고: Assist 캡처의 04/4C 는 FE 01(recenter)만 — mode{1,0} follow 는 앱 측 보조.
+  // follow keepalive: lastFollowMs 기준. 최소 BLE 갭만 지키면 호스트비트와 교대 가능.
   {
     uint32_t now = millis();
     if (!busy && roninBleLinked() && !offerMovePending && !offerZoomPending &&
-        !rateHoldActive && !offerRatePending &&
-        lastBleSendMs != 0 && (now - lastBleSendMs) >= kFollowKeepaliveMs &&
-        (lastFollowMs == 0 || (now - lastFollowMs) >= kFollowKeepaliveMs)) {
+        !rateHoldActive && !zoomHoldActive && !offerRatePending &&
+        (lastFollowMs == 0 || (now - lastFollowMs) >= kFollowKeepaliveMs) &&
+        (lastBleSendMs == 0 || (now - lastBleSendMs) >= kMinSendGapMs)) {
       ensureFollow(true);
+    }
+  }
+  // 유휴 시 04/10 제어 keepalive(잠자기 완화). hold 중 금지.
+  {
+    uint32_t now = millis();
+    if (!busy && roninBleLinked() && !rateHoldActive && !zoomHoldActive &&
+        !offerRatePending && !offerMovePending && !offerZoomPending &&
+        (now - lastBleSendMs) >= kMinSendGapMs &&
+        (lastCtrlKeepMs == 0 || (now - lastCtrlKeepMs) >= kControlKeepaliveMs)) {
+      uint8_t buf[48];
+      size_t n = dumlControlKeepalive(buf, sizeof(buf), dumlSeq++);
+      if (n > 0 && bleWrite(buf, n)) {
+        lastBleSendMs = now;
+        lastCtrlKeepMs = now;
+      }
     }
   }
   // OTA·재부팅 뒤 저장 이름으로 다시 붙습니다. 실패 시 간격을 늘려 스캔 폭주를 막습니다.
@@ -1218,7 +1302,10 @@ bool roninBleZoom(int16_t speed, char* reason, size_t reasonCap) {
 
   // Assist HCI: 04/2f → 0xDF 절대 pos. dial 0x0E/0x0A 응답 대기 없음(캡처에 없음).
   if (speed != 0) {
-    int32_t next = (int32_t)assistZoomPos + (int32_t)speed;
+    int16_t step = speed;
+    if (step > kZoomStepCap) step = kZoomStepCap;
+    if (step < -kZoomStepCap) step = -kZoomStepCap;
+    int32_t next = (int32_t)assistZoomPos + (int32_t)step;
     if (next < 20) next = 20;
     if (next > 4100) next = 4100;
     assistZoomPos = (uint16_t)next;
