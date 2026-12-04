@@ -101,7 +101,8 @@ enum PtzWalkSkill: Int, CaseIterable, Identifiable {
         default: return 3.8
         }
     }
-    var tick: Double { 0.08 }
+    /// 준 표 App↔C3 UDP 20ms.
+    var tick: Double { 0.02 }
     var isHomeWide: Bool { self == .softReveal }
     var isCloseLock: Bool { self == .softClose }
     var isOrbit: Bool { self == .softArc }
@@ -212,7 +213,8 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
         case .revealWide, .snapClose: return 1.00
         }
     }
-    var tick: Double { 0.04 }
+    /// 준 표 App↔C3 UDP 20ms.
+    var tick: Double { 0.02 }
     /// 오빗: 중반에 틸트 반전.
     var isOrbit: Bool { self == .orbitSweep }
     /// 오빗만 중반 이후 줌을 세게(펄스).

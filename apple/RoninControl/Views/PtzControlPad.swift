@@ -32,10 +32,17 @@ struct PtzControlPad: View {
     /// 중앙 홈을 눌러 드래그 중이면 조이스틱 모드.
     @State private var homeStickActive = false
     @State private var heldCorner: String? = nil
-    /// 8방향 쐐기: 누른 방향이 바뀔 때만 송신(홀드는 펌 rateHold).
+    /// 8방향 쐐기: 누른 동안 20ms UDP 재송신(준 표 App↔C3).
     @State private var heldPadDir: PadDir? = nil
+    @State private var holdPan: Double = 0
+    @State private var holdTilt: Double = 0
+    @State private var holdRefresh: Timer? = nil
+    /// 모서리(줌 등) 홀드 틱. nil 이면 패드의 onNudge(holdPan/Tilt).
+    @State private var holdCornerTick: (() -> Void)? = nil
 
     private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
+    /// 준 표: App↔C3 UDP 20ms 고정.
+    private let holdRefreshSec: TimeInterval = 0.02
     private let pad = Color(red: 0.16, green: 0.17, blue: 0.19)
     private let ink = Color.white.opacity(0.92)
     private let moveAmber = Color(red: 0.95, green: 0.72, blue: 0.28)
@@ -281,14 +288,16 @@ struct PtzControlPad: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in
-                    // 첫 누름만 송신. 이후는 펌 zoomHold/rateHold 가 유지(앱 폭주·지연 방지).
+                    // 첫 누름 + 20ms 재송신(모서리 rate/zoom). 손가락 정지 시에도 Timer.
                     if heldCorner != id {
                         heldCorner = id
                         onBegin()
+                        startHoldRefresh(pan: 0, tilt: 0, cornerTick: onBegin)
                     }
                 }
                 .onEnded { _ in
                     heldCorner = nil
+                    stopHoldRefresh()
                     onEnd()
                 }
         )
@@ -324,11 +333,13 @@ struct PtzControlPad: View {
                         let pan = Double(min(1, max(-1, dx / stickRadius)))
                         let tilt = Double(min(1, max(-1, -dy / stickRadius)))
                         onNudge(pan, tilt, tier.amount)
+                        startHoldRefresh(pan: pan, tilt: tilt)
                     }
                 }
                 .onEnded { value in
                     let wasStick = homeStickActive
                     homeStickActive = false
+                    stopHoldRefresh()
                     if wasStick || hypot(value.translation.width, value.translation.height) >= stickThreshold {
                         onStop()
                     } else if let onHome {
@@ -358,14 +369,16 @@ struct PtzControlPad: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
-                        // 첫 누름·방향 변경만. 꾹 누른 채 미세 이동으로 Task 폭주·끊김 방지.
+                        // 방향 변경 즉시 + 누른 동안 20ms 재송신(손가락 정지해도 UDP 유지).
                         if heldPadDir != dir {
                             heldPadDir = dir
                             onNudge(dir.pan, dir.tilt, tier.amount)
+                            startHoldRefresh(pan: dir.pan, tilt: dir.tilt)
                         }
                     }
                     .onEnded { _ in
                         heldPadDir = nil
+                        stopHoldRefresh()
                         onStop()
                     }
             )
@@ -427,6 +440,29 @@ struct PtzControlPad: View {
         .padding(.vertical, 2)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
         .help("조리개(Iris)는 렌즈 구멍 크기로 화면 밝기를 바꿉니다.")
+    }
+
+    /// 누른 동안 20ms마다 재송신. 값은 갱신만 하고 타이머는 재시작하지 않음.
+    private func startHoldRefresh(pan: Double, tilt: Double, cornerTick: (() -> Void)? = nil) {
+        holdPan = pan
+        holdTilt = tilt
+        holdCornerTick = cornerTick
+        if holdRefresh != nil { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: holdRefreshSec, repeats: true) { _ in
+            if let tick = holdCornerTick {
+                tick()
+            } else {
+                onNudge(holdPan, holdTilt, tier.amount)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        holdRefresh = timer
+    }
+
+    private func stopHoldRefresh() {
+        holdRefresh?.invalidate()
+        holdRefresh = nil
+        holdCornerTick = nil
     }
 }
 

@@ -2262,15 +2262,15 @@ struct StudioControlScreen: View {
         return studio.roninC3?.id
     }
 
-    /// Assist HCI: 스틱 hold ≈200ms. 앱 refresh <280ms(펌 watchdog) · 첫 터치는 distantPast.
-    private let roninPadThrottle: TimeInterval = 0.18
+    /// 준 표 App↔C3 UDP 20ms 고정. 첫 터치는 distantPast(스로틀 안 막힘).
+    private let roninPadThrottle: TimeInterval = 0.02
     /// Assist 줌 04/2f ≈50ms.
     private let roninZoomThrottle: TimeInterval = 0.05
 
     /// 패드 상대 입력 → 속도(°/s). 손 떼면 stopRonin. 절대각 누적은 끝단·튀김 원인.
     private func steerRoninPad(pan: Double, tilt: Double) {
         let now = Date()
-        // 방향 쐐기는 보통 1회. 연속 스틱은 Assist(~200ms)에 맞춤.
+        // 20ms UDP 고정 주기(연속 속도). FW rateHold 는 백업.
         if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
         ptzSent = now
         let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
