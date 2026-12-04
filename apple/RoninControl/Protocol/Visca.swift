@@ -10,12 +10,13 @@ enum Visca {
         let panDir: UInt8 = pan > 0.08 ? 0x02 : (pan < -0.08 ? 0x01 : 0x03)
         let tiltDir: UInt8 = tilt > 0.08 ? 0x01 : (tilt < -0.08 ? 0x02 : 0x03)
         var ok = true
+        // 패드 연속: TCP 열고 ack 기다리면 체감이 느려짐 → fire(짧게 보내고 바로 끊기).
         if panDir != 0x03 || tiltDir != 0x03 {
-            ok = await send(host: host, port: port, bytes: [0x81, 0x01, 0x06, 0x01, panSpeed, tiltSpeed, panDir, tiltDir, 0xFF])
+            ok = await send(host: host, port: port, bytes: [0x81, 0x01, 0x06, 0x01, panSpeed, tiltSpeed, panDir, tiltDir, 0xFF], waitReply: false)
         }
         if abs(zoom) > 0.08 {
             let zoomByte: UInt8 = zoom > 0 ? 0x02 : 0x03
-            ok = await send(host: host, port: port, bytes: [0x81, 0x01, 0x04, 0x07, zoomByte, 0xFF]) && ok
+            ok = await send(host: host, port: port, bytes: [0x81, 0x01, 0x04, 0x07, zoomByte, 0xFF], waitReply: false) && ok
         }
         return ok
     }
@@ -82,19 +83,21 @@ enum Visca {
     }
 
     /// 카메라가 90 41(받음) 또는 90 50(완료)으로 답할 때만 성공입니다.
-    private static func send(host: String, port: UInt16, bytes: [UInt8]) async -> Bool {
+    /// waitReply=false 는 패드 연속용(보내기만, ~1ms). 장면/제자리는 true.
+    private static func send(host: String, port: UInt16, bytes: [UInt8], waitReply: Bool = true) async -> Bool {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: exchange(host: host, port: port, bytes: bytes))
+                continuation.resume(returning: exchange(host: host, port: port, bytes: bytes, waitReply: waitReply))
             }
         }
     }
 
-    private static func exchange(host: String, port: UInt16, bytes: [UInt8]) -> Bool {
+    private static func exchange(host: String, port: UInt16, bytes: [UInt8], waitReply: Bool) -> Bool {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         if fd < 0 { return false }
         defer { close(fd) }
-        var wait = timeval(tv_sec: 1, tv_usec: 0)
+        // 패드 연속은 짧은 타임아웃. 예전 1초 대기가 체감 지연의 큰 원인.
+        var wait = waitReply ? timeval(tv_sec: 0, tv_usec: 300_000) : timeval(tv_sec: 0, tv_usec: 80_000)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
         var dest = sockaddr_in()
@@ -111,6 +114,7 @@ enum Visca {
             Darwin.send(fd, buffer.baseAddress, buffer.count, 0)
         }
         if sent < 0 { return false }
+        if !waitReply { return true }
         var storage = [UInt8](repeating: 0, count: 64)
         let count = recv(fd, &storage, storage.count, 0)
         if count < 3 { return false }

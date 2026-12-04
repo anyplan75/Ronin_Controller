@@ -22,8 +22,20 @@ static void handleUpdate() {
   }
 }
 
+/// 랜(STA)뿐 아니라 SoftAP만 떠 있어도 /version·/update 를 엽니다.
+/// SoftAP만 살아 있는 보드를 랜으로 되돌리거나 비상 OTA 할 때 필요합니다.
+static bool otaNetReady() {
+  if (WiFi.status() == WL_CONNECTED) return true;
+  const wifi_mode_t mode = WiFi.getMode();
+  if (mode == WIFI_AP || mode == WIFI_AP_STA) {
+    const IPAddress ap = WiFi.softAPIP();
+    if (ap != IPAddress((uint32_t)0)) return true;
+  }
+  return false;
+}
+
 void boardOtaBegin(const char* /*hostname*/) {
-  if (WiFi.status() != WL_CONNECTED) return;
+  if (!otaNetReady()) return;
   if (started) return;
 
   http.on("/version", HTTP_GET, []() {
@@ -52,7 +64,7 @@ void boardOtaBegin(const char* /*hostname*/) {
 
 void boardOtaLoop() {
   if (!started) {
-    if (WiFi.status() == WL_CONNECTED) boardOtaBegin("Ronin-Board");
+    if (otaNetReady()) boardOtaBegin("Ronin-Board");
     return;
   }
   http.handleClient();

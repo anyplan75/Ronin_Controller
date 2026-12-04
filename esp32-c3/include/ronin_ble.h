@@ -35,6 +35,14 @@ const char* roninBleName();
 const char* roninBleSavedId();
 uint8_t roninBleSavedAddrType();
 RoninScanDiag roninBleLastScanDiag();
+/// 연결 직후·유휴 복귀: follow 만 넣고 목표각·대기열을 리셋합니다. 절대 0°(제자리)는 보내지 않습니다.
+bool roninBlePrepare(char* reason, size_t reasonCap);
+/// prepare 와 동일(호환). 예전 wake 의 절대 0° 끼움은 제거했습니다.
+bool roninBleWake(char* reason, size_t reasonCap);
+/// 대기 이동·줌을 비우고 속도 0 을 보냅니다.
+bool roninBleStop(char* reason, size_t reasonCap);
+/// hello·진단용: paired/follow/cmd/offer/bleAge 등.
+void roninBleFillStatus(JsonDocument& doc);
 size_t roninBleScan(RoninFound* out, size_t cap, bool manageBusy = true);
 bool roninBlePair(const char* name, const char* id, char* reason, size_t reasonCap);
 bool roninBleAutoPair(char* reason, size_t reasonCap);
@@ -44,6 +52,8 @@ bool roninBleMove(float panDeg, float pitchDeg, bool home, char* reason, size_t 
 bool roninBleZoom(int16_t speed, char* reason, size_t reasonCap);
 /// 최신 목표만 덮어씀. 루프가 30~50ms 간격으로 한 번에 하나씩 보냄.
 void roninBleOfferMove(float panDeg, float pitchDeg, float rollDeg, bool home);
+/// 패드 누름 유지: 절대각이 아니라 속도(°/s). 손 떼면 stop.
+void roninBleOfferRate(float panDps, float pitchDps, float rollDps);
 void roninBleOfferZoom(int16_t speed);
 /// 팬·틸트 DUML 페이로드 바이트/축 분리 시험. axisSlot 0=팬 1=롤(요) 2=틸트. rawByte>=0 이면 그 칸(0~7)만 씀.
 bool roninBleProbePayload(int axisSlot, float deg, int rawByte, int rawValue, char* reason, size_t reasonCap);

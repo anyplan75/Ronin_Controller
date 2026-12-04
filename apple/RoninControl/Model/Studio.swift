@@ -1045,9 +1045,10 @@ final class Studio: ObservableObject {
             if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
             return
         }
-        var payload: [String: Any] = ["op": "ronin", "pan": yaw, "yaw": yaw, "pitch": pitch]
+        // 팬≠요. pan 만 팬으로 보냄(yaw 키 중복 금지 — C3·진단 혼선).
+        var payload: [String: Any] = ["op": "ronin", "pan": yaw, "pitch": pitch]
         if roll != 0 { payload["roll"] = roll }
-        if home { payload["home"] = true }
+        if home { payload["home"] = true; payload["action"] = "home" }
         // 연속 팬·틸트(quiet): ack 대기 없이 fire — 체감 <0.5s. 제자리·일반은 command.
         if quiet && !home {
             let sent = await c3Socket(for: board).fire(payload)
@@ -1076,6 +1077,35 @@ final class Studio: ObservableObject {
         }
     }
 
+    /// 패드 누름 유지: 절대각이 아니라 속도(°/s). 손 떼면 stopRonin.
+    func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {
+        guard let board = roninBoard(boardId) else { return }
+        guard board.link.shoots else { return }
+        if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        var payload: [String: Any] = [
+            "op": "ronin",
+            "action": "rate",
+            "pan": panDps,
+            "pitch": pitchDps,
+        ]
+        if rollDps != 0 { payload["roll"] = rollDps }
+        _ = await c3Socket(for: board).fire(payload)
+    }
+
+    /// 패드에서 손 뗄 때: 대기열 비움 + 속도 0.
+    func stopRonin(boardId: UUID? = nil, quiet: Bool = true) async {
+        guard let board = roninBoard(boardId) else { return }
+        guard board.link.shoots else { return }
+        if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        let payload: [String: Any] = ["op": "ronin", "action": "stop"]
+        if quiet {
+            _ = await c3Socket(for: board).fire(payload)
+            return
+        }
+        let result = await c3Socket(for: board).command(payload, timeout: 2)
+        if !result.ack { note(result.sent ? result.reason : "로닌 정지를 보내지 못했습니다.") }
+    }
+
     /// 요(롤 모터)만 보냅니다. 팬·틸트와 다른 축입니다.
     func nudgeRoninYaw(roll: Double, boardId: UUID? = nil, quiet: Bool = false) async {
         guard let board = roninBoard(boardId) else {
@@ -1090,7 +1120,8 @@ final class Studio: ObservableObject {
             if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
             return
         }
-        let payload: [String: Any] = ["op": "ronin", "action": "yaw", "roll": roll, "yaw": roll]
+        // 요=롤. pan 키는 넣지 않음.
+        let payload: [String: Any] = ["op": "ronin", "action": "yaw", "roll": roll]
         let result = await c3Socket(for: board).command(payload, timeout: quiet ? 1.5 : 4)
         if quiet && result.ack { return }
         note(result.sent ? result.reason : "\(board.listTitle) 에 요를 보내지 않았습니다. \(result.reason)")
@@ -1125,8 +1156,22 @@ final class Studio: ObservableObject {
         let result = await c3Socket(for: board).command(payload, timeout: 15)
         if result.ack {
             rememberGimbalName(board.id, c3Socket(for: board).pairedName.isEmpty ? name : c3Socket(for: board).pairedName)
+            // 보드가 페어 직후 prepare 함. 앱도 상태 한 번 읽고 UI 리셋 신호.
+            _ = await c3Socket(for: board).command(["op": "ronin", "action": "status"], timeout: 2)
+            NotificationCenter.default.post(name: .roninGimbalPrepared, object: board.id)
         }
         note(result.sent ? result.reason : "로닌 붙이기를 보내지 못했습니다. \(result.reason)")
+    }
+
+    /// 패드 누적각·대기 이동 리셋 + 보드 prepare/stop.
+    func resetRoninMotion(boardId: UUID? = nil, stop: Bool = true) async {
+        guard let board = roninBoard(boardId) else { return }
+        if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        if stop {
+            _ = await c3Socket(for: board).command(["op": "ronin", "action": "stop"], timeout: 2)
+        }
+        _ = await c3Socket(for: board).command(["op": "ronin", "action": "prepare"], timeout: 2)
+        NotificationCenter.default.post(name: .roninGimbalPrepared, object: board.id)
     }
 
     func rememberGimbalName(_ id: UUID, _ name: String) {
@@ -2065,4 +2110,9 @@ extension GroupFire {
             return ""
         }
     }
+}
+
+extension Notification.Name {
+    /// 로닌 페어·prepare 직후 UI 누적각 리셋용.
+    static let roninGimbalPrepared = Notification.Name("roninGimbalPrepared")
 }
