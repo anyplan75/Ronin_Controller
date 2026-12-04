@@ -24,8 +24,8 @@ static uint32_t lastFollowMs = 0;    // follow 마지막 송신(호스트비트�
 static uint32_t lastCtrlKeepMs = 0;  // 04/10 제어 keepalive
 // followAge 는 lastFollowMs 기준. Assist 호스트비트가 lastBleSendMs 를 갱신해도 막히지 않음.
 static constexpr uint32_t kFollowKeepaliveMs = 5000;
-static constexpr uint32_t kAssistHostIdleMs = 250;   // 유휴 호스트비트
-static constexpr uint32_t kAssistHostHoldMs = 500;   // rate hold 중엔 드물게(스틱 우선)
+static constexpr uint32_t kAssistHostIdleMs = 2000;  // 유휴만(제어 직후엔 끔)
+static constexpr uint32_t kControlQuietMs = 1500;    // 최근 스틱/줌 후 host beat 금지
 static constexpr uint32_t kControlKeepaliveMs = 10000;
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
@@ -40,15 +40,16 @@ static RoninTarget targetFilter = RoninTarget::Any;
 static RoninScanDiag lastScanDiag = {};
 
 // 최신 목표만 남김(큐 적체 방지). writeWithoutResponse 한 번에 하나씩.
-// Assist/Force Mobile 실 HCI(2026-12-04): 스틱 0x04/0x01 만 ~200ms. 우린 40ms(25Hz) hold.
-static constexpr uint32_t kMinSendGapMs = 40;
+// 레이턴시: 20ms(50Hz) hold. 뮤뱅·패드 반응용.
+static constexpr uint32_t kMinSendGapMs = 20;
 static bool offerMovePending = false;
 static bool offerRatePending = false;
 static bool offerZoomPending = false;
-static bool rateHoldActive = false;  // stop 전까지 스틱 프레임을 40ms마다 재전송
-static bool zoomHoldActive = false;  // stop/0 전까지 04/2f 를 40ms마다 재전송
+static bool rateHoldActive = false;  // stop 전까지 스틱 프레임을 20ms마다 재전송
+static bool zoomHoldActive = false;  // stop/0 전까지 04/2f 를 20ms마다 재전송
 static uint16_t assistZoomPos = 20;  // Assist 04/2f 절대줌(실HCI ~20..4100)
-static constexpr int16_t kZoomStepCap = 80;  // hold 틱당 pos 가산 상한(끊김·점프 완화)
+static constexpr int16_t kZoomStepCap = 120;  // hold 틱당 pos 가산 상한
+static uint32_t lastCtrlOfferMs = 0;  // 최근 rate/zoom offer(host beat 억제)
 static float offerPan = 0;
 static float offerPitch = 0;
 static float offerRoll = 0;
@@ -662,13 +663,15 @@ void roninBleOfferRate(float panDps, float pitchDps, float rollDps) {
   cmdPan = panDps;
   cmdPitch = pitchDps;
   cmdRoll = rollDps;
+  lastCtrlOfferMs = millis();
 }
 
 void roninBleOfferZoom(int16_t speed) {
   offerZoomSpeed = speed;
   offerZoomPending = true;
-  // 0=홀드 해제(같은 pos 1회). 그 외=40ms 스트림 유지.
+  // 0=홀드 해제(같은 pos 1회). 그 외=20ms 스트림 유지.
   zoomHoldActive = (speed != 0);
+  lastCtrlOfferMs = millis();
 }
 
 void roninBleLoop() {
@@ -677,21 +680,22 @@ void roninBleLoop() {
     clearLink(true);
     nextAutoPairMs = millis() + 2000;
   }
-  // 붙어 있으면 추가 스캔 없음. 최신 목표(스틱)만 40ms 간격으로 비움 — 최우선.
+  // 붙어 있으면 추가 스캔 없음. 최신 목표(스틱/줌)만 20ms 간격으로 비움 — 최우선.
   drainLatestOffers();
-  // Assist HCI: 04/12→E5. hold 중엔 간격을 늘려 스틱을 굶기지 않음(끊김·잠김 완화).
+  // Assist HCI: 04/12→E5. hold·최근 제어 중엔 완전 금지(레이턴시).
   {
     uint32_t now = millis();
     static uint32_t lastAssistHostMs = 0;
-    // rate/zoom hold 중엔 호스트비트 희석(스틱·04/2f 우선).
-    const bool ctrlHold = rateHoldActive || zoomHoldActive;
-    const uint32_t hostGap = ctrlHold ? kAssistHostHoldMs : kAssistHostIdleMs;
-    // follow keepalive 가 밀렸으면 이번 틱은 호스트비트 양보(잠김 방지 우선).
+    const bool ctrlHold = rateHoldActive || zoomHoldActive || offerRatePending ||
+                          offerZoomPending || offerMovePending;
+    const bool ctrlRecent =
+        lastCtrlOfferMs != 0 && (now - lastCtrlOfferMs) < kControlQuietMs;
+    // follow keepalive 가 밀렸으면 이번 틱은 호스트비트 양보.
     const bool followDue = followModeSet &&
         (lastFollowMs == 0 || (now - lastFollowMs) >= kFollowKeepaliveMs);
-    if (!busy && roninBleLinked() && !followDue &&
+    if (!busy && roninBleLinked() && !ctrlHold && !ctrlRecent && !followDue &&
         (now - lastBleSendMs) >= kMinSendGapMs &&
-        (lastAssistHostMs == 0 || (now - lastAssistHostMs) >= hostGap)) {
+        (lastAssistHostMs == 0 || (now - lastAssistHostMs) >= kAssistHostIdleMs)) {
       uint8_t buf[48];
       size_t n = dumlAssistHostBeat(buf, sizeof(buf), dumlSeq++);
       if (n > 0 && bleWrite(buf, n)) {
