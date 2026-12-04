@@ -70,6 +70,8 @@ inline size_t dumlBuild(uint8_t* out, size_t cap, uint16_t target, uint16_t seq,
 static constexpr uint8_t kDumlSenderApp = 0x02;
 static constexpr uint8_t kDumlRecvGimbal = 0x04;
 static constexpr uint8_t kDumlRecvZoom = 0xDF;  // Assist HCI: 줌 04/2f 수신측
+static constexpr uint8_t kDumlRecvAssistHost = 0xE5;  // Assist HCI: 04/12 호스트 비트
+static constexpr uint8_t kDumlRecvAssistBf = 0xBF;    // Assist HCI: 00/01 핑
 static constexpr uint16_t kDumlGimbalFromApp = 0x0402;  // sender 0x02 | receiver 0x04
 
 /// 절대각 0x14. RS3 검증: pan·roll·tilt + ctrl(절대 bit0, 축무효 bit1/2/3) + duration 0.1s.
@@ -205,6 +207,20 @@ inline size_t dumlAssistZoomPos(uint8_t* out, size_t cap, uint16_t seq, uint16_t
   uint8_t payload[5] = {0x01, 0x00, 0x02, (uint8_t)(pos & 0xFF), (uint8_t)(pos >> 8)};
   return dumlBuildSR(out, cap, kDumlSenderApp, kDumlRecvZoom, seq, 0x00, 0x04, 0x2F, payload,
                      sizeof(payload));
+}
+
+/// Assist 호스트 비트 0x04/0x12 → recv 0xE5, flags 0x00.
+/// 실HCI: 스틱보다 앞·사이에 연속 TX(고정 페이로드 다수). 우리 prepare/유휴에 재현.
+inline size_t dumlAssistHostBeat(uint8_t* out, size_t cap, uint16_t seq) {
+  static const uint8_t kPayload[] = {0x66, 0x24, 0xC0, 0x1D, 0x00, 0x00, 0x1C, 0x10, 0x51, 0x01,
+                                     0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x50, 0x00, 0xF1, 0x03};
+  return dumlBuildSR(out, cap, kDumlSenderApp, kDumlRecvAssistHost, seq, 0x00, 0x04, 0x12, kPayload,
+                     sizeof(kPayload));
+}
+
+/// Assist 빈 핑 0x00/0x01 → recv DF 또는 BF (페이로드 없음).
+inline size_t dumlAssistEmptyPing(uint8_t* out, size_t cap, uint16_t seq, uint8_t recv) {
+  return dumlBuildSR(out, cap, kDumlSenderApp, recv, seq, 0x00, 0x00, 0x01, nullptr, 0);
 }
 
 inline size_t dumlSetMode(uint8_t* out, size_t cap, uint16_t seq, uint8_t mode) {

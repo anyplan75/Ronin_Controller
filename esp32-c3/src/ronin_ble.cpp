@@ -23,6 +23,7 @@ static bool followModeSet = false;   // follow(1) 을 넣은 적 있는지
 static uint32_t lastFollowMs = 0;    // 유휴일 때만 keepalive
 // 이동 중 follow 재전송 금지. 마지막 BLE 송신 후 이 시간이 지나야 keepalive.
 static constexpr uint32_t kFollowKeepaliveMs = 8000;
+static constexpr uint32_t kAssistHostBeatMs = 120;  // Assist HCI 04/12→E5 주기(완만)
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
 static char linkedId[24] = {};
@@ -346,7 +347,8 @@ bool roninBlePrepare(char* reason, size_t reasonCap) {
       delay(40);
     }
   }
-  // 깨우기 0x04/0x0F + 제어 keepalive 0x04/0x10 + 중립 스틱 몇 장(RS3 권장).
+  // Assist 실HCI: 04/12→E5 호스트비트 + 00/01→DF/BF 핑이 스틱보다 앞·사이에 연속.
+  // RS3 wake(0x0F)/keepalive(0x10) 은 해당 캡처 TX 0건 → 보조로만 유지.
   {
     uint8_t buf[48];
     size_t n = dumlSleepWake(buf, sizeof(buf), dumlSeq++, true);
@@ -359,6 +361,19 @@ bool roninBlePrepare(char* reason, size_t reasonCap) {
       lastBleSendMs = millis();
       delay(40);
     }
+    for (int i = 0; i < 5; i++) {
+      n = dumlAssistHostBeat(buf, sizeof(buf), dumlSeq++);
+      if (n > 0 && bleWrite(buf, n)) lastBleSendMs = millis();
+      delay(40);
+      if ((i % 2) == 0) {
+        n = dumlAssistEmptyPing(buf, sizeof(buf), dumlSeq++, kDumlRecvZoom);
+        if (n > 0 && bleWrite(buf, n)) lastBleSendMs = millis();
+        delay(20);
+        n = dumlAssistEmptyPing(buf, sizeof(buf), dumlSeq++, kDumlRecvAssistBf);
+        if (n > 0 && bleWrite(buf, n)) lastBleSendMs = millis();
+        delay(20);
+      }
+    }
     for (int i = 0; i < 3; i++) {
       n = dumlRoninStick(buf, sizeof(buf), dumlSeq++, 0, 0, 0);
       if (n > 0 && bleWrite(buf, n)) lastBleSendMs = millis();
@@ -367,8 +382,8 @@ bool roninBlePrepare(char* reason, size_t reasonCap) {
   }
   // 절대 0° 는 보내지 않음 — 제자리는 action:home 만.
   snprintf(reason, reasonCap,
-           "%s 준비: follow·resume·wake·keepalive·중립스틱. follow=%u",
-           linkedName, followModeSet ? 1u : 0u);
+           "%s 준비: follow·resume·Assist04/12·중립스틱. follow=%u auth=%u",
+           linkedName, followModeSet ? 1u : 0u, authed ? 1u : 0u);
   return true;
 }
 
@@ -587,7 +602,23 @@ void roninBleLoop() {
   }
   // 붙어 있으면 추가 스캔 없음. 최신 목표만 40ms 간격으로 비움.
   drainLatestOffers();
+  // Assist HCI: 04/12→E5 호스트비트를 유휴·hold 모두에서 주기 송신(스틱 우선 후 갭).
+  {
+    uint32_t now = millis();
+    static uint32_t lastAssistHostMs = 0;
+    if (!busy && roninBleLinked() &&
+        (now - lastBleSendMs) >= kMinSendGapMs &&
+        (lastAssistHostMs == 0 || (now - lastAssistHostMs) >= kAssistHostBeatMs)) {
+      uint8_t buf[48];
+      size_t n = dumlAssistHostBeat(buf, sizeof(buf), dumlSeq++);
+      if (n > 0 && bleWrite(buf, n)) {
+        lastBleSendMs = now;
+        lastAssistHostMs = now;
+      }
+    }
+  }
   // 유휴일 때만 follow keepalive. 속도 hold·이동·offer 중에는 끼우지 않음.
+  // 참고: Assist 캡처의 04/4C 는 FE 01(recenter)만 — mode{1,0} follow 는 앱 측 보조.
   {
     uint32_t now = millis();
     if (!busy && roninBleLinked() && !offerMovePending && !offerZoomPending &&
