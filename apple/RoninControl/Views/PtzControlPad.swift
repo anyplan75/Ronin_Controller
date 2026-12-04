@@ -279,10 +279,11 @@ struct PtzControlPad: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in
+                    // 첫 누름만 송신. 이후는 펌 zoomHold/rateHold 가 유지(앱 폭주·지연 방지).
                     if heldCorner != id {
                         heldCorner = id
+                        onBegin()
                     }
-                    onBegin()
                 }
                 .onEnded { _ in
                     heldCorner = nil

@@ -38,6 +38,8 @@ struct StudioControlScreen: View {
     @State private var ptzOnline: Set<UUID> = []
     @State private var ptzDrive: Task<Void, Never>?
     @State private var ptzSent = Date.distantPast
+    /// 줌 전용 스로틀(팬과 공유하지 않음 — 교차 대기로 첫 반응 늦어짐 방지).
+    @State private var roninZoomSent = Date.distantPast
     /// 공용 속도 단(0느림·1보통·2빠름). 방향마다 두지 않고 한 줄 뱅크입니다.
     @State private var ptzSpeedTier = SpeedTier.normal.rawValue
     @State private var roninSpeedTier = SpeedTier.normal.rawValue
@@ -1196,20 +1198,25 @@ struct StudioControlScreen: View {
             },
             onZoomHold: { dir in
                 guard board.boardSlot == .oled else { return }
-                // rate 와 같은 40ms 스로틀. 펌 zoomHold 가 공백을 메움.
+                // 첫 터치는 즉시, 이후 20ms. 펌 zoomHold 가 공백을 메움.
                 let now = Date()
-                if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
-                ptzSent = now
+                if now.timeIntervalSince(roninZoomSent) < roninPadThrottle { return }
+                roninZoomSent = now
                 padMoving = true
                 let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
-                // 틱당 스텝(펌 kZoomStepCap=80). 느림28·보통48·빠름72.
-                let step = Int((Double(dir) * 48 * tier.amount / 0.5).rounded())
-                Task { await studio.zoomRonin(speed: step, boardId: board.id, quiet: true) }
+                // 틱당 스텝(펌 kZoomStepCap=120). 느림40·보통70·빠름100.
+                let step = Int((Double(dir) * 70 * tier.amount / 0.5).rounded())
+                Task(priority: .userInitiated) {
+                    await studio.zoomRonin(speed: step, boardId: board.id, quiet: true)
+                }
             },
             onZoomStop: {
                 padMoving = false
                 guard board.boardSlot == .oled else { return }
-                Task { await studio.zoomRonin(speed: 0, boardId: board.id, quiet: true) }
+                roninZoomSent = .distantPast
+                Task(priority: .userInitiated) {
+                    await studio.zoomRonin(speed: 0, boardId: board.id, quiet: true)
+                }
             },
             onFocusHold: { _ in
                 // RS2 포커스휠=줌은 오른쪽. 왼쪽 포커스 자리는 UI만(렌즈 AF 경로 없음).
@@ -2252,8 +2259,8 @@ struct StudioControlScreen: View {
         return studio.roninC3?.id
     }
 
-    /// 로닌 패드 홀드 스로틀(30–50ms). 펌 rateHold 40ms 와 맞춤.
-    private let roninPadThrottle: TimeInterval = 0.04
+    /// 로닌 패드 홀드 스로틀. 펌 BLE 갭 20ms 와 맞춤(첫 터치는 distantPast라 즉시).
+    private let roninPadThrottle: TimeInterval = 0.02
 
     /// 패드 상대 입력 → 속도(°/s). 손 떼면 stopRonin. 절대각 누적은 끝단·튀김 원인.
     private func steerRoninPad(pan: Double, tilt: Double) {
@@ -2266,7 +2273,9 @@ struct StudioControlScreen: View {
         yaw = wrapDegrees(yaw + panDps * roninPadThrottle)
         pitch = min(90, max(-56, pitch + pitchDps * roninPadThrottle))
         let boardId = selectedRoninId
-        Task { await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId) }
+        Task(priority: .userInitiated) {
+            await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId)
+        }
     }
 
     /// 뮤뱅·이동 프리셋용 rate. 끝단 방지 상한(°/s).
@@ -2278,7 +2287,9 @@ struct StudioControlScreen: View {
         let pitch = max(-18, min(18, pitchDps))
         yaw = wrapDegrees(yaw + pan * roninPadThrottle)
         self.pitch = min(90, max(-56, self.pitch + pitch * roninPadThrottle))
-        Task { await studio.holdRoninRate(panDps: pan, pitchDps: pitch, boardId: boardId) }
+        Task(priority: .userInitiated) {
+            await studio.holdRoninRate(panDps: pan, pitchDps: pitch, boardId: boardId)
+        }
     }
 
     /// 절대각(제자리·장면 호출). 패드 홀드와 섞지 않음.

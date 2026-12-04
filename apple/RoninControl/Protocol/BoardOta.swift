@@ -4,7 +4,7 @@ import Foundation
 enum BoardOta {
     /// 앱에 묶인 펌웨어 판본. 보드 `fw` 와 같으면 올리지 않습니다.
     /// 1.0.82+ Assist HCI. 보드가 더 새면 내리지 않음.
-    static let expectedFw = "1.0.86"
+    static let expectedFw = "1.0.87"
 
     enum Outcome: Equatable {
         case skipped(String)

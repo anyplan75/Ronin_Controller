@@ -1070,17 +1070,20 @@ final class Studio: ObservableObject {
             noteOffline("\(board.listTitle) 은 USB 점검입니다. 줌을 보내지 않았습니다.")
             return
         }
-        if !(await c3Socket(for: board).ensureOnline(board)) {
-            if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
-            return
+        let sock = c3Socket(for: board)
+        if sock.state != .online {
+            if !(await sock.ensureOnline(board)) {
+                if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
+                return
+            }
         }
         guard epoch == roninZoomEpoch else { return }
         let payload: [String: Any] = ["op": "ronin", "action": "zoom", "speed": speed]
         if quiet {
-            _ = await c3Socket(for: board).fire(payload)
+            _ = await sock.fire(payload)
             return
         }
-        let result = await c3Socket(for: board).command(payload, timeout: 2)
+        let result = await sock.command(payload, timeout: 2)
         note(result.sent ? result.reason : "\(board.listTitle) 에 줌을 보내지 않았습니다. \(result.reason)")
     }
 
@@ -1112,8 +1115,11 @@ final class Studio: ObservableObject {
         let epoch = roninRateEpoch
         guard let board = roninBoard(boardId) else { return }
         guard board.link.shoots else { return }
-        if !(await c3Socket(for: board).ensureOnline(board)) { return }
-        // ensureOnline await 사이에 stop 이 오면 이 rate 는 폐기.
+        let sock = c3Socket(for: board)
+        // 이미 온라인이면 ensureOnline await 생략(한 틱 지연 제거).
+        if sock.state != .online {
+            if !(await sock.ensureOnline(board)) { return }
+        }
         guard epoch == roninRateEpoch else { return }
         var payload: [String: Any] = [
             "op": "ronin",
@@ -1123,7 +1129,7 @@ final class Studio: ObservableObject {
         ]
         if rollDps != 0 { payload["roll"] = rollDps }
         guard epoch == roninRateEpoch else { return }
-        _ = await c3Socket(for: board).fire(payload)
+        _ = await sock.fire(payload)
     }
 
     /// 패드에서 손 뗄 때: 세대 올려 늦은 rate/zoom 무효화 + 속도 0.
@@ -1132,13 +1138,16 @@ final class Studio: ObservableObject {
         roninZoomEpoch &+= 1
         guard let board = roninBoard(boardId) else { return }
         guard board.link.shoots else { return }
-        if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        let sock = c3Socket(for: board)
+        if sock.state != .online {
+            if !(await sock.ensureOnline(board)) { return }
+        }
         let payload: [String: Any] = ["op": "ronin", "action": "stop"]
         if quiet {
-            _ = await c3Socket(for: board).fire(payload)
+            _ = await sock.fire(payload)
             return
         }
-        let result = await c3Socket(for: board).command(payload, timeout: 2)
+        let result = await sock.command(payload, timeout: 2)
         if !result.ack { note(result.sent ? result.reason : "로닌 정지를 보내지 못했습니다.") }
     }
 
