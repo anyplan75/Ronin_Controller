@@ -1176,6 +1176,9 @@ struct StudioControlScreen: View {
             onStop: {
                 padHeldDirection = nil
                 padMoving = false
+                // 다음 누름이 스로틀에 안 막히게(즉각감).
+                ptzSent = .distantPast
+                roninZoomSent = .distantPast
                 stopBankMotion()
             },
             onHome: {
@@ -2265,6 +2268,7 @@ struct StudioControlScreen: View {
     /// 패드 상대 입력 → 속도(°/s). 손 떼면 stopRonin. 절대각 누적은 끝단·튀김 원인.
     private func steerRoninPad(pan: Double, tilt: Double) {
         let now = Date()
+        // 방향 쐐기는 보통 1회만 옴. 조이스틱 연속은 20ms 스로틀.
         if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
         ptzSent = now
         let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal

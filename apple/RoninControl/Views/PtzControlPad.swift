@@ -32,6 +32,8 @@ struct PtzControlPad: View {
     /// 중앙 홈을 눌러 드래그 중이면 조이스틱 모드.
     @State private var homeStickActive = false
     @State private var heldCorner: String? = nil
+    /// 8방향 쐐기: 누른 방향이 바뀔 때만 송신(홀드는 펌 rateHold).
+    @State private var heldPadDir: PadDir? = nil
 
     private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
     private let pad = Color(red: 0.16, green: 0.17, blue: 0.19)
@@ -355,8 +357,17 @@ struct PtzControlPad: View {
             .offset(x: dx, y: dy)
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in onNudge(dir.pan, dir.tilt, tier.amount) }
-                    .onEnded { _ in onStop() }
+                    .onChanged { _ in
+                        // 첫 누름·방향 변경만. 꾹 누른 채 미세 이동으로 Task 폭주·끊김 방지.
+                        if heldPadDir != dir {
+                            heldPadDir = dir
+                            onNudge(dir.pan, dir.tilt, tier.amount)
+                        }
+                    }
+                    .onEnded { _ in
+                        heldPadDir = nil
+                        onStop()
+                    }
             )
             .accessibilityLabel(dir.label)
     }
