@@ -38,6 +38,8 @@ struct StudioControlScreen: View {
     @State private var ptzOnline: Set<UUID> = []
     @State private var ptzDrive: Task<Void, Never>?
     @State private var ptzSent = Date.distantPast
+    /// 줌 전용 스로틀(팬과 공유하지 않음 — 교차 대기로 첫 반응 늦어짐 방지).
+    @State private var roninZoomSent = Date.distantPast
     /// 공용 속도 단(0느림·1보통·2빠름). 방향마다 두지 않고 한 줄 뱅크입니다.
     @State private var ptzSpeedTier = SpeedTier.normal.rawValue
     @State private var roninSpeedTier = SpeedTier.normal.rawValue
@@ -1157,21 +1159,26 @@ struct StudioControlScreen: View {
             zoom: $roninZoomSlider,
             focus: $roninFocus,
             iris: $roninIris,
-            showFocus: false,
+            // 오른쪽 대각=줌, 왼쪽=포커스(자리). RS2 휠=줌은 오른쪽.
+            showFocus: board.boardSlot == .oled && !volunteerLock,
             showIris: false,
             showZoom: board.boardSlot == .oled && !volunteerLock,
             statusText: status.0,
             statusKind: status.1,
             heldDirection: padHeldDirection,
-            onNudge: { pan, tilt, speed in
+            onNudge: { pan, tilt, _ in
+                // pan/tilt = 방향(-1…1). 속도단 °/s 상한은 steerRoninPad 에서.
                 padHeldDirection = PadDir.allCases.first { $0.pan == pan && $0.tilt == tilt }?.rawValue
                 padMoving = true
                 padFailed = false
-                steerRonin(pan: pan * speed, tilt: tilt * speed)
+                steerRoninPad(pan: pan, tilt: tilt)
             },
             onStop: {
                 padHeldDirection = nil
                 padMoving = false
+                // 다음 누름이 스로틀에 안 막히게(즉각감).
+                ptzSent = .distantPast
+                roninZoomSent = .distantPast
                 stopBankMotion()
             },
             onHome: {
@@ -1179,7 +1186,11 @@ struct StudioControlScreen: View {
                 yaw = 0
                 pitch = 0
                 padMoving = true
-                queueRonin(yaw: 0, pitch: 0, home: false)
+                let boardId = board.id
+                Task {
+                    await studio.stopRonin(boardId: boardId, quiet: true)
+                    await studio.nudgeRonin(yaw: 0, pitch: 0, quiet: true, home: false, boardId: boardId)
+                }
                 padMoving = false
                 studio.note("제자리 · 기본 시선으로 복귀")
             },
@@ -1190,22 +1201,38 @@ struct StudioControlScreen: View {
             },
             onZoomHold: { dir in
                 guard board.boardSlot == .oled else { return }
+                // Assist 줌 ≈50ms. 첫 터치는 즉시, 이후 zoom 스로틀.
+                let now = Date()
+                if now.timeIntervalSince(roninZoomSent) < roninZoomThrottle { return }
+                roninZoomSent = now
                 padMoving = true
-                let amount = (SpeedTier(rawValue: roninSpeedTier) ?? .normal).amount
-                let speed = Int((Double(dir) * 400 * amount).rounded())
-                Task { await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true) }
+                let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
+                // 틱당 스텝(펌 kZoomStepCap=120). 느림40·보통70·빠름100.
+                let step = Int((Double(dir) * 70 * tier.amount / 0.5).rounded())
+                Task(priority: .userInitiated) {
+                    await studio.zoomRonin(speed: step, boardId: board.id, quiet: true)
+                }
             },
             onZoomStop: {
                 padMoving = false
                 guard board.boardSlot == .oled else { return }
-                Task { await studio.zoomRonin(speed: 0, boardId: board.id, quiet: true) }
+                roninZoomSent = .distantPast
+                Task(priority: .userInitiated) {
+                    await studio.zoomRonin(speed: 0, boardId: board.id, quiet: true)
+                }
             },
-            onFocusHold: { _ in },
+            onFocusHold: { _ in
+                // RS2 포커스휠=줌은 오른쪽. 왼쪽 포커스 자리는 UI만(렌즈 AF 경로 없음).
+            },
             onFocusStop: {},
             onIrisStep: { _ in },
             onIrisAuto: {},
             volunteerLock: volunteerLock
         )
+        .task(id: board.id) {
+            // 로닌 패드 진입 시 초기화 + 축 한계 soft 저장(펌 prepare).
+            await studio.prepareRonin(boardId: board.id, quiet: true)
+        }
     }
 
     /// 하단 조명 조종: 울란지 2대면 옆으로 나란히.
@@ -1521,7 +1548,7 @@ struct StudioControlScreen: View {
                 mode: $ptzBankMode,
                 twoStep: $ptzTwoStep,
                 skills: PtzWalkSkill.allCases.map(\.row),
-                skillCaption: "PTZ · 한계 안 화려한 기법",
+                skillCaption: "PTZ · 소프트 워킹 10",
                 selectedSkill: ptzSelectedSkill[camera.id],
                 selectedMove: ptzSelectedMove[camera.id],
                 recalling: bankRunning,
@@ -1549,7 +1576,7 @@ struct StudioControlScreen: View {
                 mode: $roninBankMode,
                 twoStep: $roninTwoStep,
                 skills: RoninWalkSkill.allCases.map(\.row),
-                skillCaption: "로닌 · 빠른 뮤비 화려한 기법",
+                skillCaption: "로닌 · MV 12 · 24–70 포커스휠 줌",
                 selectedSkill: roninSelectedSkill,
                 selectedMove: roninSelectedMove,
                 recalling: bankRunning,
@@ -1578,6 +1605,13 @@ struct StudioControlScreen: View {
         ptzSequenceTask?.cancel()
         bankRunning = false
         padMoving = false
+        let boardId = selectedRoninId
+        Task {
+            await studio.stopRonin(boardId: boardId, quiet: true)
+            if let boardId {
+                await studio.zoomRonin(speed: 0, boardId: boardId, quiet: true)
+            }
+        }
     }
 
     private func recallPtzSelected(_ camera: PtzRecord) {
@@ -1674,44 +1708,69 @@ struct StudioControlScreen: View {
     private func runRoninSkill(_ board: C3BoardRecord, skillId: Int) {
         guard let skill = RoninWalkSkill(rawValue: skillId) else { return }
         stopBankMotion()
-        if skill.isHomeWide {
-            yaw = 0
-            pitch = 0
-            queueRonin(yaw: 0, pitch: 0, home: true)
-            studio.note("로닌 스킬 · \(skill.title)")
-            return
-        }
-        if skill.isCloseLock {
-            guard board.boardSlot == .oled else {
-                studio.note("스냅 클로즈 줌은 RS2(OLED)만 지원합니다.")
-                return
-            }
-            Task { await studio.zoomRonin(speed: 700, boardId: board.id, quiet: true) }
-            studio.note("로닌 스킬 · \(skill.title)")
-            return
+        let canZoom = board.boardSlot == .oled
+        if skill.needsFocusWheelZoom, !canZoom {
+            studio.note("\(skill.title): SC 줌은 자리만 있습니다. 팬·틸트만 실행합니다.")
         }
         bankRunning = true
         padMoving = true
+        let boardId = board.id
         ptzSequenceTask = Task {
             let end = Date().addingTimeInterval(skill.duration)
             let mid = Date().addingTimeInterval(skill.duration * 0.5)
             var flip = false
             let tickNs = UInt64(max(0.03, skill.tick) * 1_000_000_000)
-            // 줌 스킬은 줌을 먼저 세게 걸고 팬·틸트와 같이 갑니다.
-            if skill.zoom != 0, board.boardSlot == .oled {
-                let speed = Int((skill.zoom * 900).rounded())
-                await studio.zoomRonin(speed: speed, boardId: board.id, quiet: true)
+            var zoomSentAt = Date.distantPast
+            let zoomKeepalive: TimeInterval = 0.40
+
+            func zoomSpeedNow() -> Int {
+                let factor: Double
+                if let pulsed = skill.zoomAfterHalf, Date() >= mid {
+                    factor = pulsed
+                } else if skill.isHomeWide {
+                    factor = -0.85
+                } else if skill.isCloseLock {
+                    factor = 0.85
+                } else {
+                    factor = skill.zoom
+                }
+                return Int((factor * 700).rounded())
             }
+
+            func keepZoom(force: Bool = false) async {
+                guard canZoom else { return }
+                let speed = zoomSpeedNow()
+                guard speed != 0 else { return }
+                let now = Date()
+                if force || now.timeIntervalSince(zoomSentAt) >= zoomKeepalive {
+                    zoomSentAt = now
+                    await studio.zoomRonin(speed: speed, boardId: boardId, quiet: true)
+                }
+            }
+
+            if skill.isHomeWide {
+                yaw = 0
+                pitch = 0
+                await studio.stopRonin(boardId: boardId, quiet: true)
+                queueRonin(yaw: 0, pitch: 0, home: true)
+            }
+
+            await keepZoom(force: true)
+            studio.note("로닌 스킬 · \(skill.title)\(canZoom && skill.needsFocusWheelZoom ? " · 포커스휠 줌" : "")")
+
             while Date() < end && !Task.isCancelled {
                 if skill.isOrbit, Date() >= mid { flip = true }
-                let tilt = skill.isOrbit && flip ? -skill.tilt : skill.tilt
-                if abs(skill.pan) > 0.01 || abs(tilt) > 0.01 {
-                    steerRonin(pan: skill.pan, tilt: tilt)
+                let pitchRate = skill.isOrbit && flip ? -skill.tiltDps : skill.tiltDps
+                if !skill.isHomeWide, !skill.isCloseLock,
+                   abs(skill.panDps) > 0.01 || abs(pitchRate) > 0.01 {
+                    steerRoninSkillRate(panDps: skill.panDps, pitchDps: pitchRate, boardId: boardId)
                 }
+                await keepZoom()
                 try? await Task.sleep(nanoseconds: tickNs)
             }
-            if skill.zoom != 0, board.boardSlot == .oled {
-                await studio.zoomRonin(speed: 0, boardId: board.id, quiet: true)
+            await studio.stopRonin(boardId: boardId, quiet: true)
+            if canZoom, skill.needsFocusWheelZoom {
+                await studio.zoomRonin(speed: 0, boardId: boardId, quiet: true)
             }
             bankRunning = false
             padMoving = false
@@ -1721,19 +1780,23 @@ struct StudioControlScreen: View {
 
     private func runRoninMove(_ board: C3BoardRecord, moveId: Int) {
         guard let move = StageMovePreset(rawValue: moveId) else { return }
-        _ = board
         stopBankMotion()
         bankRunning = true
         padMoving = true
+        let boardId = board.id
         ptzSequenceTask = Task {
-            let end = Date().addingTimeInterval(move.duration)
+            // 이동 프리셋도 rate. pan/tilt 배율(0.18~0.45) → ≤12°/s · 짧게.
+            let end = Date().addingTimeInterval(min(move.duration, 4.0))
             var flip = false
             while Date() < end && !Task.isCancelled {
-                let tilt = move.isArc ? (flip ? -move.tilt : move.tilt) : move.tilt
-                steerRonin(pan: move.pan, tilt: tilt)
+                let tiltFrac = move.isArc ? (flip ? -move.tilt : move.tilt) : move.tilt
+                let panDps = move.pan * 28  // 0.45→12.6°/s
+                let pitchDps = tiltFrac * 28
+                steerRoninSkillRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId)
                 if move.isArc { flip.toggle() }
-                try? await Task.sleep(nanoseconds: move.isArc ? 350_000_000 : 90_000_000)
+                try? await Task.sleep(nanoseconds: move.isArc ? 350_000_000 : 40_000_000)
             }
+            await studio.stopRonin(boardId: boardId, quiet: true)
             bankRunning = false
             padMoving = false
             studio.note("이동 끝 · \(move.title)")
@@ -2199,16 +2262,48 @@ struct StudioControlScreen: View {
         return studio.roninC3?.id
     }
 
+    /// 준 표 App↔C3 UDP 20ms 고정. 첫 터치는 distantPast(스로틀 안 막힘).
+    private let roninPadThrottle: TimeInterval = 0.02
+    /// Assist 줌 04/2f ≈50ms.
+    private let roninZoomThrottle: TimeInterval = 0.05
+
+    /// 패드 상대 입력 → 속도(°/s). 손 떼면 stopRonin. 절대각 누적은 끝단·튀김 원인.
+    private func steerRoninPad(pan: Double, tilt: Double) {
+        let now = Date()
+        // 20ms UDP 고정 주기(연속 속도). FW rateHold 는 백업.
+        if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
+        ptzSent = now
+        let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
+        let panDps = pan * tier.panDpsAtFull
+        let pitchDps = tilt * tier.tiltDpsAtFull
+        yaw = wrapDegrees(yaw + panDps * roninPadThrottle)
+        pitch = min(90, max(-56, pitch + pitchDps * roninPadThrottle))
+        let boardId = selectedRoninId
+        Task(priority: .userInitiated) {
+            await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId)
+        }
+    }
+
+    /// 뮤뱅·이동 프리셋용 rate. 끝단 방지 상한(°/s).
+    private func steerRoninSkillRate(panDps: Double, pitchDps: Double, boardId: UUID?) {
+        let now = Date()
+        if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
+        ptzSent = now
+        let pan = max(-22, min(22, panDps))
+        let pitch = max(-18, min(18, pitchDps))
+        yaw = wrapDegrees(yaw + pan * roninPadThrottle)
+        self.pitch = min(90, max(-56, self.pitch + pitch * roninPadThrottle))
+        Task(priority: .userInitiated) {
+            await studio.holdRoninRate(panDps: pan, pitchDps: pitch, boardId: boardId)
+        }
+    }
+
+    /// 절대각(제자리·장면 호출). 패드 홀드와 섞지 않음.
     private func steerRonin(pan: Double, tilt: Double, absolute: Bool = false) {
         if absolute {
             yaw = pan
             pitch = tilt
         } else {
-            // 첫 입력은 즉시, 이후만 짧게 합칩니다(체감 지연 최소화).
-            // pan/tilt 에는 이미 방향×속도단 배율이 들어 있습니다.
-            let now = Date()
-            if now.timeIntervalSince(ptzSent) < 0.05 && roninPending != nil { return }
-            ptzSent = now
             yaw = wrapDegrees(yaw + pan * 8)
             pitch = min(90, max(-56, pitch + tilt * 4))
         }
