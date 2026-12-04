@@ -445,12 +445,28 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 3
         }
     }
-    /// 느림=미세(0.18), 보통(0.5), 빠름(1.0).
+    /// 느림=미세(0.18), 보통(0.5), 빠름(1.0). PTZ 절대각 배율용.
     var amount: Double {
         switch self {
         case .slow: return 0.18
         case .normal: return 0.5
         case .fast: return 1.0
+        }
+    }
+    /// 로닌 패드 풀스틱 °/s. 끝단 삑·잠김 방지(연속 ≤15°/s 안전).
+    var panDpsAtFull: Double {
+        switch self {
+        case .slow: return 8
+        case .normal: return 12
+        case .fast: return 15
+        }
+    }
+    /// 틸트는 팬보다 조금 낮게(기계 끝단이 더 가깝다).
+    var tiltDpsAtFull: Double {
+        switch self {
+        case .slow: return 6
+        case .normal: return 10
+        case .fast: return 12
         }
     }
 }

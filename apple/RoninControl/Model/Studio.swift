@@ -1076,6 +1076,35 @@ final class Studio: ObservableObject {
         note(result.sent ? result.reason : "\(board.listTitle) 에 줌을 보내지 않았습니다. \(result.reason)")
     }
 
+    /// 패드 누름 유지: 절대각이 아니라 속도(°/s). 손 떼면 stopRonin.
+    func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {
+        guard let board = roninBoard(boardId) else { return }
+        guard board.link.shoots else { return }
+        if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        var payload: [String: Any] = [
+            "op": "ronin",
+            "action": "rate",
+            "pan": panDps,
+            "pitch": pitchDps,
+        ]
+        if rollDps != 0 { payload["roll"] = rollDps }
+        _ = await c3Socket(for: board).fire(payload)
+    }
+
+    /// 패드에서 손 뗄 때: 대기열 비움 + 속도 0.
+    func stopRonin(boardId: UUID? = nil, quiet: Bool = true) async {
+        guard let board = roninBoard(boardId) else { return }
+        guard board.link.shoots else { return }
+        if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        let payload: [String: Any] = ["op": "ronin", "action": "stop"]
+        if quiet {
+            _ = await c3Socket(for: board).fire(payload)
+            return
+        }
+        let result = await c3Socket(for: board).command(payload, timeout: 2)
+        if !result.ack { note(result.sent ? result.reason : "로닌 정지를 보내지 못했습니다.") }
+    }
+
     /// 화면의 팬·틸트입니다. 오프라인이면 붙인 뒤 바로 명령을 보냅니다. 「지금 연결」을 다시 누르지 않습니다.
     /// - pan: 좌우(팬). 예전 인자 이름 yaw 는 호환용이며 팬으로 보냅니다.
     /// - roll: 요(롤 모터). 팬과 다릅니다.

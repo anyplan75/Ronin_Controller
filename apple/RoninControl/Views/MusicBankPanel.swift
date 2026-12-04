@@ -111,7 +111,7 @@ enum PtzWalkSkill: Int, CaseIterable, Identifiable {
 }
 
 /// 로닌 뮤뱅 12개 — 빠른 MV 스킬. Zeiss 24–70 화각·RS2 포커스휠 줌(속도)에 맞춤.
-/// 각도: 휩≈45–55° / 오빗≈35° 호. 줌: 포커스휠 rate(±1.0≈최대)를 구간 내내 keepalive.
+/// rate(°/s)×짧은 홀드. 휩≈20°/s×1.4s≈28° · 오빗≈14°/s×1.6s. 끝단 삑 방지.
 enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     case whipPanLR = 1
     case whipPanRL
@@ -147,81 +147,78 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     }
     var blurb: String {
         switch self {
-        case .whipPanLR: return "24–70 중간각≈50° · 뮤비 컷처럼 좌→우 확"
-        case .whipPanRL: return "24–70 중간각≈50° · 뮤비 컷처럼 우→좌 확"
-        case .crashZoomIn: return "포커스휠 줌 최대 · 와이드→텔레 쾅"
-        case .crashZoomOut: return "포커스휠 줌 최대 · 텔레→와이드 확"
-        case .pushIn: return "살짝 팬하며 70 쪽으로 빠르게 줌인"
-        case .pullBack: return "살짝 팬하며 24 쪽으로 빠르게 줌아웃"
-        case .orbitSweep: return "원호≈35° · 중반에 살짝 줌인"
-        case .whipZoomIn: return "휩과 동시에 텔레로 들이댐(MV 컷)"
-        case .vertigoCrash: return "줌인+반대 팬 · 돌리줌 느낌"
+        case .whipPanLR: return "짧은 rate 휩 ≈28° · 좌→우 MV 컷"
+        case .whipPanRL: return "짧은 rate 휩 ≈28° · 우→좌 MV 컷"
+        case .crashZoomIn: return "포커스휠 줌 · 와이드→텔레(짧은 홀드)"
+        case .crashZoomOut: return "포커스휠 줌 · 텔레→와이드(짧은 홀드)"
+        case .pushIn: return "약한 팬+줌인 · 끝단 전 정지"
+        case .pullBack: return "약한 팬+줌아웃 · 끝단 전 정지"
+        case .orbitSweep: return "원호≈22° · 중반 줌 펄스"
+        case .whipZoomIn: return "휩+텔레 들이댐(짧은 MV 컷)"
+        case .vertigoCrash: return "줌인+반대 팬 · 짧은 돌리줌"
         case .tiltPunchZoom: return "아래에서 올려치며 줌인"
-        case .revealWide: return "홈+포커스휠 와이드(24쪽)로 무대 열기"
-        case .snapClose: return "포커스휠 텔레(70쪽)로 인물 고정"
+        case .revealWide: return "홈+포커스휠 와이드(24쪽)"
+        case .snapClose: return "포커스휠 텔레(70쪽)"
         }
     }
-    /// 패드와 같은 배율(×8°/틱). 0.55≈틱당 4.4° → 0.7초면 ≈50°.
-    var pan: Double {
+    /// 스킬 팬 °/s (부호=방향). 패드 상한(15)보다 짧은 버스트만 조금 높게.
+    var panDps: Double {
         switch self {
-        case .whipPanLR, .whipZoomIn: return 0.58
-        case .whipPanRL: return -0.58
-        case .pushIn: return 0.22
-        case .pullBack: return -0.18
-        case .orbitSweep: return 0.42
-        case .vertigoCrash: return -0.35
-        case .crashZoomIn: return 0.08
-        case .crashZoomOut: return -0.08
+        case .whipPanLR, .whipZoomIn: return 20
+        case .whipPanRL: return -20
+        case .pushIn: return 8
+        case .pullBack: return -7
+        case .orbitSweep: return 14
+        case .vertigoCrash: return -12
+        case .crashZoomIn: return 3
+        case .crashZoomOut: return -3
         default: return 0
         }
     }
-    var tilt: Double {
+    var tiltDps: Double {
         switch self {
-        case .tiltPunchZoom: return 0.85
-        case .orbitSweep: return 0.38
-        case .pushIn: return 0.10
-        case .pullBack: return -0.08
-        case .whipZoomIn: return 0.12
-        case .vertigoCrash: return 0.06
+        case .tiltPunchZoom: return 16
+        case .orbitSweep: return 10
+        case .pushIn: return 4
+        case .pullBack: return -3
+        case .whipZoomIn: return 4
+        case .vertigoCrash: return 3
         default: return 0
         }
     }
+    /// 호환용(절대각 경로 잔재). rate 스킬은 panDps/tiltDps 사용.
+    var pan: Double { panDps / 20 }
+    var tilt: Double { tiltDps / 20 }
     /// 포커스휠 줌 속도 배율(−1…1). RS2 OLED만 실기. SC는 자리만.
     var zoom: Double {
         switch self {
-        case .crashZoomIn, .snapClose: return 1.0
-        case .crashZoomOut, .revealWide: return -1.0
-        case .pushIn, .whipZoomIn, .tiltPunchZoom: return 0.85
-        case .pullBack: return -0.85
-        case .vertigoCrash: return 1.0
-        case .orbitSweep: return 0.35
+        case .crashZoomIn, .snapClose: return 0.85
+        case .crashZoomOut, .revealWide: return -0.85
+        case .pushIn, .whipZoomIn, .tiltPunchZoom: return 0.7
+        case .pullBack: return -0.7
+        case .vertigoCrash: return 0.85
+        case .orbitSweep: return 0.3
         default: return 0
         }
     }
+    /// 짧은 홀드 — 긴 full-stick 이 끝단 삑·잠김.
     var duration: Double {
         switch self {
-        case .whipPanLR, .whipPanRL: return 0.70
-        case .whipZoomIn, .tiltPunchZoom: return 0.80
-        case .crashZoomIn, .crashZoomOut, .vertigoCrash: return 0.95
-        case .pushIn, .pullBack: return 1.35
-        case .orbitSweep: return 1.90
-        case .revealWide, .snapClose: return 1.10
+        case .whipPanLR, .whipPanRL: return 1.40
+        case .whipZoomIn, .tiltPunchZoom: return 1.20
+        case .crashZoomIn, .crashZoomOut, .vertigoCrash: return 1.10
+        case .pushIn, .pullBack: return 1.25
+        case .orbitSweep: return 1.60
+        case .revealWide, .snapClose: return 1.00
         }
     }
-    var tick: Double {
-        switch self {
-        case .whipPanLR, .whipPanRL, .whipZoomIn, .tiltPunchZoom, .crashZoomIn, .crashZoomOut, .vertigoCrash:
-            return 0.045
-        default:
-            return 0.055
-        }
-    }
-    /// 오빗: 중반에 틸트 반전. 버티고: 중반에 팬 반전 없음(줌만 유지).
+    var tick: Double { 0.04 }
+    /// 오빗: 중반에 틸트 반전.
     var isOrbit: Bool { self == .orbitSweep }
     /// 오빗만 중반 이후 줌을 세게(펄스).
     var zoomAfterHalf: Double? {
         switch self {
-        case .orbitSweep: return 0.75
+        case .orbitSweep: return 0.65
         default: return nil
         }
     }
