@@ -69,6 +69,7 @@ inline size_t dumlBuild(uint8_t* out, size_t cap, uint16_t target, uint16_t seq,
 
 static constexpr uint8_t kDumlSenderApp = 0x02;
 static constexpr uint8_t kDumlRecvGimbal = 0x04;
+static constexpr uint8_t kDumlRecvZoom = 0xDF;  // Assist HCI: 줌 04/2f 수신측
 static constexpr uint16_t kDumlGimbalFromApp = 0x0402;  // sender 0x02 | receiver 0x04
 
 /// 절대각 0x14. RS3 검증: pan·roll·tilt + ctrl(절대 bit0, 축무효 bit1/2/3) + duration 0.1s.
@@ -194,6 +195,16 @@ inline size_t dumlDial(uint8_t* out, size_t cap, uint16_t seq, int16_t speed,
   payload[1] = (uint8_t)(speed & 0xFF);
   payload[2] = (uint8_t)(speed >> 8);
   return dumlBuild(out, cap, target, seq, flags, 0x0E, 0x0A, payload, sizeof(payload));
+}
+
+/// RS2 Assist 줌 0x04/0x2F → recv 0xDF, flags 0x00, payload 01 00 02 + pos LE.
+/// 실HCI(2026-12-04): 절대 위치 ~20..4100 스트림. dial 0x0E/0x0A 아님.
+inline size_t dumlAssistZoomPos(uint8_t* out, size_t cap, uint16_t seq, uint16_t pos) {
+  if (pos < 20) pos = 20;
+  if (pos > 4100) pos = 4100;
+  uint8_t payload[5] = {0x01, 0x00, 0x02, (uint8_t)(pos & 0xFF), (uint8_t)(pos >> 8)};
+  return dumlBuildSR(out, cap, kDumlSenderApp, kDumlRecvZoom, seq, 0x00, 0x04, 0x2F, payload,
+                     sizeof(payload));
 }
 
 inline size_t dumlSetMode(uint8_t* out, size_t cap, uint16_t seq, uint8_t mode) {

@@ -42,6 +42,7 @@ static bool offerMovePending = false;
 static bool offerRatePending = false;
 static bool offerZoomPending = false;
 static bool rateHoldActive = false;  // stop 전까지 스틱 프레임을 40ms마다 재전송
+static uint16_t assistZoomPos = 20;  // Assist 04/2f 절대줌(실HCI ~20..4100)
 static float offerPan = 0;
 static float offerPitch = 0;
 static float offerRoll = 0;
@@ -471,12 +472,16 @@ static bool streamZoomNow(int16_t speed) {
     lowerCopy(lower, sizeof(lower), linkedName);
     if (nameMatchesSc(lower) && !nameMatchesRs2(lower)) return false;
   }
-  if (speed < -2048) speed = -2048;
-  if (speed > 2048) speed = 2048;
+  // Assist HCI: 절대 pos 스트림. 패드 speed → pos 가감(40ms hold).
+  if (speed != 0) {
+    int32_t next = (int32_t)assistZoomPos + (int32_t)speed;
+    if (next < 20) next = 20;
+    if (next > 4100) next = 4100;
+    assistZoomPos = (uint16_t)next;
+  }
   uint8_t frame[48];
-  size_t len = dumlDial(frame, sizeof(frame), dumlSeq++, speed, 0x0402, 0x40);
+  size_t len = dumlAssistZoomPos(frame, sizeof(frame), dumlSeq++, assistZoomPos);
   if (len == 0) return false;
-  clearRx();
   bool ok = bleWrite(frame, len);
   lastBleSendMs = millis();
   return ok;
@@ -1167,61 +1172,26 @@ bool roninBleZoom(int16_t speed, char* reason, size_t reasonCap) {
   if (speed < -2048) speed = -2048;
   if (speed > 2048) speed = 2048;
 
-  char path[40] = {};
+  // Assist HCI: 04/2f → 0xDF 절대 pos. dial 0x0E/0x0A 응답 대기 없음(캡처에 없음).
+  if (speed != 0) {
+    int32_t next = (int32_t)assistZoomPos + (int32_t)speed;
+    if (next < 20) next = 20;
+    if (next > 4100) next = 4100;
+    assistZoomPos = (uint16_t)next;
+  }
+  uint8_t frame[48];
+  size_t len = dumlAssistZoomPos(frame, sizeof(frame), dumlSeq++, assistZoomPos);
   char txHex[40] = {};
-  bool ok = false;
-  uint8_t seenSet = 0;
-  uint8_t seenId = 0;
-
-  auto waitDialReply = [&](uint32_t ms) -> bool {
-    uint32_t t0 = millis();
-    while (millis() - t0 < ms) {
-      boardNetPump();
-      if (lastDumlSeen && lastDumlCmdSet == 0x0E && lastDumlCmdId == 0x0A) return true;
-      if (lastAaOk && lastAaCmdSet == 0x0E && lastAaCmdId == 0x0A && lastAaRet == 0) return true;
-      delay(5);
-    }
-    return (lastDumlSeen && lastDumlCmdSet == 0x0E && lastDumlCmdId == 0x0A) ||
-           (lastAaOk && lastAaCmdSet == 0x0E && lastAaCmdId == 0x0A && lastAaRet == 0);
-  };
-
-  // DUML dial: 짐벌/카메라 × flags 0x40·0x00. 0x0E/0x0A 응답만 ack(0x04/0x47 푸시는 가짜).
-  const uint16_t targets[2] = {0x0402, 0x0102};
-  const uint8_t flagOpts[2] = {0x40, 0x00};
-  for (uint16_t target : targets) {
-    for (uint8_t flags : flagOpts) {
-      if (ok) break;
-      uint8_t frame[48];
-      size_t len = dumlDial(frame, sizeof(frame), dumlSeq++, speed, target, flags);
-      clearRx();
-      hexShort(txHex, sizeof(txHex), frame, len);
-      if (len == 0 || !bleWrite(frame, len)) continue;
-      if (speed == 0) {
-        snprintf(reason, reasonCap, "로닌 %s 줌 멈춤(DUML dial tgt %04x).", linkedName, (unsigned)target);
-        return true;
-      }
-      if (waitDialReply(180)) {
-        ok = true;
-        snprintf(path, sizeof(path), "DUML-dial-%04x-f%02x", (unsigned)target, (unsigned)flags);
-      } else {
-        seenSet = lastDumlCmdSet;
-        seenId = lastDumlCmdId;
-      }
-    }
-    if (ok) break;
+  hexShort(txHex, sizeof(txHex), frame, len);
+  if (len == 0 || !bleWrite(frame, len)) {
+    snprintf(reason, reasonCap, "%s zoom write 실패 spd=%d tx %s", linkedName, (int)speed,
+             txHex[0] ? txHex : "-");
+    return false;
   }
-
-  // AA dial 폴백 제거(플래시). 0x0E/0x0A 없으면 실패(가짜 ack 금지).
-
-  if (ok) {
-    snprintf(reason, reasonCap, "%s zoom %d %s — 눈확인", linkedName, (int)speed, path);
-    return true;
-  }
-
-  snprintf(reason, reasonCap, "%s zoom no dial reply spd=%d tx %s set=%u id=%u",
-           linkedName, (int)speed, txHex[0] ? txHex : "-",
-           (unsigned)seenSet, (unsigned)seenId);
-  return false;
+  lastBleSendMs = millis();
+  snprintf(reason, reasonCap, "%s zoom Assist-04/2f pos=%u spd=%d — 눈확인", linkedName,
+           (unsigned)assistZoomPos, (int)speed);
+  return true;
 #endif
 }
 
