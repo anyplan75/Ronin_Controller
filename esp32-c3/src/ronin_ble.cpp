@@ -503,11 +503,24 @@ static bool streamZoomNow(int16_t speed) {
 #endif
 }
 
+/// 끝단 삑·잠김 방지: 과도 °/s 하드캡. 패드≤15, 뮤뱅 짧은 버스트≤22.
+static constexpr float kRateCapPan = 22.0f;
+static constexpr float kRateCapPitch = 18.0f;
+static constexpr float kRateCapRoll = 18.0f;
+static float clampAxisRate(float dps, float cap) {
+  if (dps > cap) return cap;
+  if (dps < -cap) return -cap;
+  return dps;
+}
+
 /// 패드용 속도(°/s). 절대각 누적·겹침 없이 누르는 동안만 회전.
 /// RS2 Assist/Force Mobile 실 HCI(2026-12-04): FFF5에 스틱 0x04/0x01만(요=roll축).
 /// 0x0C 속도 프레임은 해당 캡처에 TX 0건 → RS2 rate 경로에서 보내지 않음.
 static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   if (!roninBleLinked()) return false;
+  panDps = clampAxisRate(panDps, kRateCapPan);
+  pitchDps = clampAxisRate(pitchDps, kRateCapPitch);
+  rollDps = clampAxisRate(rollDps, kRateCapRoll);
 #if defined(BOARD_SLOT_RMSID)
   rollDps = -rollDps;
 #endif
