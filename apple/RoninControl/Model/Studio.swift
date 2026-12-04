@@ -1132,7 +1132,8 @@ final class Studio: ObservableObject {
         _ = await sock.fire(payload)
     }
 
-    /// 패드에서 손 뗄 때: 세대 올려 늦은 rate/zoom 무효화 + 속도 0.
+    /// 패드에서 손 뗄 때: 세대 올려 늦은 rate/zoom 무효화.
+    /// Assist 해제는 중립스틱. rate 0 을 먼저 넣어 hold 를 끊고, 이어서 stop(스틱 center).
     func stopRonin(boardId: UUID? = nil, quiet: Bool = true) async {
         roninRateEpoch &+= 1
         roninZoomEpoch &+= 1
@@ -1142,6 +1143,10 @@ final class Studio: ObservableObject {
         if sock.state != .online {
             if !(await sock.ensureOnline(board)) { return }
         }
+        let rate0: [String: Any] = [
+            "op": "ronin", "action": "rate", "pan": 0, "pitch": 0, "roll": 0,
+        ]
+        _ = await sock.fire(rate0)
         let payload: [String: Any] = ["op": "ronin", "action": "stop"]
         if quiet {
             _ = await sock.fire(payload)

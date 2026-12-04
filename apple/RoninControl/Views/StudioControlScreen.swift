@@ -1201,9 +1201,9 @@ struct StudioControlScreen: View {
             },
             onZoomHold: { dir in
                 guard board.boardSlot == .oled else { return }
-                // 첫 터치는 즉시, 이후 20ms. 펌 zoomHold 가 공백을 메움.
+                // Assist 줌 ≈50ms. 첫 터치는 즉시, 이후 zoom 스로틀.
                 let now = Date()
-                if now.timeIntervalSince(roninZoomSent) < roninPadThrottle { return }
+                if now.timeIntervalSince(roninZoomSent) < roninZoomThrottle { return }
                 roninZoomSent = now
                 padMoving = true
                 let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
@@ -2262,13 +2262,15 @@ struct StudioControlScreen: View {
         return studio.roninC3?.id
     }
 
-    /// 로닌 패드 홀드 스로틀. 펌 BLE 갭 20ms 와 맞춤(첫 터치는 distantPast라 즉시).
-    private let roninPadThrottle: TimeInterval = 0.02
+    /// Assist HCI: 스틱 hold ≈200ms. 앱 refresh <280ms(펌 watchdog) · 첫 터치는 distantPast.
+    private let roninPadThrottle: TimeInterval = 0.18
+    /// Assist 줌 04/2f ≈50ms.
+    private let roninZoomThrottle: TimeInterval = 0.05
 
     /// 패드 상대 입력 → 속도(°/s). 손 떼면 stopRonin. 절대각 누적은 끝단·튀김 원인.
     private func steerRoninPad(pan: Double, tilt: Double) {
         let now = Date()
-        // 방향 쐐기는 보통 1회만 옴. 조이스틱 연속은 20ms 스로틀.
+        // 방향 쐐기는 보통 1회. 연속 스틱은 Assist(~200ms)에 맞춤.
         if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
         ptzSent = now
         let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
