@@ -129,7 +129,7 @@ inline size_t dumlSpeed(uint8_t* out, size_t cap, uint16_t seq,
 }
 
 /// 조이스틱 0x04/0x01. RS3 HCI: sender 0x02, cmd_type 0x40, 9B = tilt·roll·pan + 00 00 02.
-/// center=1024. 권장 스트림 ~5Hz. 작은 편차(±80~±300)부터.
+/// center=1024. Assist 실HCI hold ≈200ms(~5Hz). 편차 ±80~±600.
 inline size_t dumlRoninStick(uint8_t* out, size_t cap, uint16_t seq,
                              float panDps, float pitchDps, float rollDps = 0) {
   auto toAxis = [](float dps) -> uint16_t {

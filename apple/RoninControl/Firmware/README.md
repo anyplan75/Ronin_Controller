@@ -4,8 +4,8 @@
 
 | 파일 | 슬롯 | 빌드 | fw | 크기 |
 | --- | --- | --- | --- | --- |
-| `firmware-c3-oled.bin` | oled | `c3-oled` | **1.0.82** | ≤1.25MB · Assist `04/12` 호스트비트 + 스틱/줌 · OTA 다운그레이드 금지 |
-| `firmware-c3-rmsid.bin` | rmsid | `c3-rmsid` | **1.0.82** | ≤1.25MB · Assist 호스트비트 + 스틱(SC 줌 거부) · OTA 다운그레이드 금지 |
+| `firmware-c3-oled.bin` | oled | `c3-oled` | **1.0.89** | ≤1.25MB · Assist `04/12` 호스트비트 + 스틱/줌 · OTA 다운그레이드 금지 |
+| `firmware-c3-rmsid.bin` | rmsid | `c3-rmsid` | **1.0.89** | ≤1.25MB · Assist 호스트비트 + 스틱(SC 줌 거부) · OTA 다운그레이드 금지 |
 | `firmware-s3-light.bin` | s3 | `s3-light` | **1.0.65** | (판본만 맞춤 · 조명 로직 동일) |
 
 올리멕스 허브도 C3·S3와 같이 와이파이 HTTP OTA(`http://192.168.10.151/update`, `/version`)를 씁니다. USB는 최초·비상만. bin은 `Firmware/firmware-olimex-hub-1.0.62.bin` 입니다.

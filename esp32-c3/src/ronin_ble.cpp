@@ -24,9 +24,14 @@ static uint32_t lastFollowMs = 0;    // follow 마지막 송신(호스트비트�
 static uint32_t lastCtrlKeepMs = 0;  // 04/10 제어 keepalive
 // followAge 는 lastFollowMs 기준. Assist 호스트비트가 lastBleSendMs 를 갱신해도 막히지 않음.
 static constexpr uint32_t kFollowKeepaliveMs = 5000;
-static constexpr uint32_t kAssistHostIdleMs = 2000;  // 유휴
-static constexpr uint32_t kAssistHostHoldMs = 600;   // hold 중에도 Assist에 가끔 비트(끊김 방지)
+// Assist 실HCI(btsnoop 2026-12-04): 04/12 중앙값 ≈1000ms.
+static constexpr uint32_t kAssistHostIdleMs = 1000;
+static constexpr uint32_t kAssistHostHoldMs = 1000;
 static constexpr uint32_t kControlKeepaliveMs = 10000;
+// Assist 스틱 hold 중앙값 ≈200ms. 줌 04/2f ≈50ms. (우리가 20ms로 과밀→WiFi+BLE 기아)
+static constexpr uint32_t kStickHoldGapMs = 200;
+static constexpr uint32_t kZoomHoldGapMs = 50;
+static constexpr uint32_t kHoldWatchdogMs = 280;  // 앱 stop 지연 시 자동 중립
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
 static char linkedId[24] = {};
@@ -39,16 +44,15 @@ static Preferences store;
 static RoninTarget targetFilter = RoninTarget::Any;
 static RoninScanDiag lastScanDiag = {};
 
-// 최신 목표만 남김(큐 적체 방지). writeWithoutResponse 한 번에 하나씩.
-// 레이턴시: 20ms(50Hz) hold. 뮤뱅·패드 반응용.
-static constexpr uint32_t kMinSendGapMs = 20;
+// 최신 목표만 남김. writeWithoutResponse 한 번에 하나. 타입별 주기는 Assist HCI.
+static constexpr uint32_t kMinSendGapMs = 20;  // 이종 프레임 최소 간격
 static bool offerMovePending = false;
 static bool offerRatePending = false;
 static bool offerZoomPending = false;
-static bool rateHoldActive = false;  // stop 전까지 스틱 프레임을 20ms마다 재전송
-static bool zoomHoldActive = false;  // stop/0 전까지 04/2f 를 20ms마다 재전송
+static bool rateHoldActive = false;  // Assist처럼 ~200ms 스틱 재전송
+static bool zoomHoldActive = false;  // Assist처럼 ~50ms 04/2f 재전송
 static uint16_t assistZoomPos = 20;  // Assist 04/2f 절대줌(실HCI ~20..4100)
-static constexpr int16_t kZoomStepCap = 120;  // hold 틱당 pos 가산 상한
+static constexpr int16_t kZoomStepCap = 120;  // Assist |dpos| 중앙≈114
 static float offerPan = 0;
 static float offerPitch = 0;
 static float offerRoll = 0;
@@ -58,6 +62,10 @@ static float offerRateRoll = 0;
 static bool offerHome = false;
 static int16_t offerZoomSpeed = 0;
 static uint32_t lastBleSendMs = 0;
+static uint32_t lastStickMs = 0;
+static uint32_t lastZoomMs = 0;
+static uint32_t lastRateOfferMs = 0;
+static uint32_t lastZoomOfferMs = 0;
 // 앱·hello 진단용 마지막 명령 각도(절대각).
 static float cmdPan = 0;
 static float cmdPitch = 0;
@@ -367,6 +375,8 @@ static void clearOffersAndCmd() {
   offerRateRoll = 0;
   offerHome = false;
   offerZoomSpeed = 0;
+  lastRateOfferMs = 0;
+  lastZoomOfferMs = 0;
   cmdPan = 0;
   cmdPitch = 0;
   cmdRoll = 0;
@@ -607,21 +617,28 @@ static void drainLatestOffers() {
   uint32_t now = millis();
   if (lastBleSendMs != 0 && (now - lastBleSendMs) < kMinSendGapMs) return;
 
-  // 줌·이동이 같이 오면 최신 줌을 먼저. hold 면 20ms마다 재전송.
+  // Assist: 줌 프레임 ~50ms. 새 offer 는 즉시.
   if (offerZoomPending || zoomHoldActive) {
-    int16_t speed = offerZoomSpeed;
-    offerZoomPending = false;
-    if (speed == 0) zoomHoldActive = false;
-    streamZoomNow(speed);
-    return;
+    const bool fresh = offerZoomPending;
+    if (!fresh && lastZoomMs != 0 && (now - lastZoomMs) < kZoomHoldGapMs) {
+      // 줌 hold 대기 중에도 스틱이 급하면 아래로 넘어감
+    } else {
+      int16_t speed = offerZoomSpeed;
+      offerZoomPending = false;
+      if (speed == 0) zoomHoldActive = false;
+      if (streamZoomNow(speed)) lastZoomMs = millis();
+      return;
+    }
   }
-  // 패드 속도가 절대각보다 우선. stop 전까지 같은 °/s 스틱을 20ms마다 재전송.
+  // Assist: 스틱 hold ~200ms. 새 rate offer 는 즉시(시작 지연 최소화).
   if (offerRatePending || rateHoldActive) {
+    const bool fresh = offerRatePending;
+    if (!fresh && lastStickMs != 0 && (now - lastStickMs) < kStickHoldGapMs) return;
     float pan = offerRatePan;
     float pitch = offerRatePitch;
     float roll = offerRateRoll;
     offerRatePending = false;
-    streamRateNow(pan, pitch, roll);
+    if (streamRateNow(pan, pitch, roll)) lastStickMs = millis();
     return;
   }
   if (offerMovePending) {
@@ -663,13 +680,17 @@ void roninBleOfferRate(float panDps, float pitchDps, float rollDps) {
   cmdPan = panDps;
   cmdPitch = pitchDps;
   cmdRoll = rollDps;
+  lastRateOfferMs = millis();
+  if (!rateHoldActive) lastRateOfferMs = 0;
 }
 
 void roninBleOfferZoom(int16_t speed) {
   offerZoomSpeed = speed;
   offerZoomPending = true;
-  // 0=홀드 해제(같은 pos 1회). 그 외=20ms 스트림 유지.
+  // 0=홀드 해제. 그 외=Assist(~50ms) 스트림.
   zoomHoldActive = (speed != 0);
+  lastZoomOfferMs = millis();
+  if (!zoomHoldActive) lastZoomOfferMs = 0;
 }
 
 void roninBleLoop() {
@@ -678,10 +699,29 @@ void roninBleLoop() {
     clearLink(true);
     nextAutoPairMs = millis() + 2000;
   }
-  // 붙어 있으면 추가 스캔 없음. 최신 목표(스틱/줌)만 20ms 간격으로 비움 — 최우선.
+  // 붙어 있으면 추가 스캔 없음. Assist 주기(스틱200·줌50)로 비움 — 최우선.
   drainLatestOffers();
-  // Assist HCI: 04/12→E5. hold 중에도 ~600ms 간격으로 넣어 스트림 끊김 방지(실HCI 패턴).
-  // 스틱/줌 drain 이 같은 틱에 우선. 여기는 drain 직후·갭이 있을 때만.
+  // 앱 stop 이 WS 로 늦을 때: offer 갱신 없으면 Assist처럼 곧 중립.
+  {
+    uint32_t now = millis();
+    if (rateHoldActive && lastRateOfferMs != 0 &&
+        (now - lastRateOfferMs) >= kHoldWatchdogMs) {
+      rateHoldActive = false;
+      offerRatePending = false;
+      offerRatePan = offerRatePitch = offerRateRoll = 0;
+      streamRateNow(0, 0, 0);
+      lastStickMs = millis();
+    }
+    if (zoomHoldActive && lastZoomOfferMs != 0 &&
+        (now - lastZoomOfferMs) >= kHoldWatchdogMs) {
+      zoomHoldActive = false;
+      offerZoomPending = false;
+      offerZoomSpeed = 0;
+      streamZoomNow(0);
+      lastZoomMs = millis();
+    }
+  }
+  // Assist HCI: 04/12→E5 ≈1000ms. 스틱/줌 drain 우선.
   {
     uint32_t now = millis();
     static uint32_t lastAssistHostMs = 0;
