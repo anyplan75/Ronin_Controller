@@ -35,13 +35,13 @@ static Preferences store;
 static RoninTarget targetFilter = RoninTarget::Any;
 static RoninScanDiag lastScanDiag = {};
 
-// 최신 목표만 남김(큐 적체 방지). 루프가 40ms 간격으로 writeWithoutResponse 한 번.
-// RS3 권장 조이스틱 ~5Hz. BLE 연결 interval≈500ms 라 너무 촘촘해도 한 번에 하나씩만 나감.
-static constexpr uint32_t kMinSendGapMs = 80;
+// 최신 목표만 남김(큐 적체 방지). writeWithoutResponse 한 번에 하나씩.
+// Assist/Force Mobile 실 HCI(2026-12-04): 스틱 0x04/0x01 만 ~200ms. 우린 40ms(25Hz) hold.
+static constexpr uint32_t kMinSendGapMs = 40;
 static bool offerMovePending = false;
 static bool offerRatePending = false;
 static bool offerZoomPending = false;
-static bool rateHoldActive = false;  // stop 전까지 속도 프레임을 40ms마다 재전송
+static bool rateHoldActive = false;  // stop 전까지 스틱 프레임을 40ms마다 재전송
 static float offerPan = 0;
 static float offerPitch = 0;
 static float offerRoll = 0;
@@ -386,13 +386,11 @@ bool roninBleStop(char* reason, size_t reasonCap) {
   clearRx();
   bool ok = false;
   uint8_t frame[48];
-  // Ronin 앱 스틱 center(1024) + 속도 takeover 해제.
+  // Assist HCI: release 시 스틱 center(1024) 1회. 0x0C 속도0은 RS2 Assist 경로에 없음.
   size_t len = dumlRoninStick(frame, sizeof(frame), dumlSeq++, 0, 0, 0);
   if (len > 0 && bleWrite(frame, len)) ok = true;
-  len = dumlSpeed(frame, sizeof(frame), dumlSeq++, 0, 0, 0, 0x40);
-  if (len > 0 && bleWrite(frame, len)) ok = true;
   lastBleSendMs = millis();
-  snprintf(reason, reasonCap, ok ? "%s 정지(스틱center·속도0)·대기열 비움." : "%s 정지 write 실패.", linkedName);
+  snprintf(reason, reasonCap, ok ? "%s 정지(스틱center)·대기열 비움." : "%s 정지 write 실패.", linkedName);
   return ok;
 }
 
@@ -486,7 +484,8 @@ static bool streamZoomNow(int16_t speed) {
 }
 
 /// 패드용 속도(°/s). 절대각 누적·겹침 없이 누르는 동안만 회전.
-/// RS3 HCI 실기: 우선 0x0C pan-first+0x80, 이어서 0x04/0x01 스틱(sender 0x02·type 0x40).
+/// RS2 Assist/Force Mobile 실 HCI(2026-12-04): FFF5에 스틱 0x04/0x01만(요=roll축).
+/// 0x0C 속도 프레임은 해당 캡처에 TX 0건 → RS2 rate 경로에서 보내지 않음.
 static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   if (!roninBleLinked()) return false;
 #if defined(BOARD_SLOT_RMSID)
@@ -494,13 +493,8 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
 #endif
   if (!followModeSet && !ensureFollow(true)) return false;
   uint8_t frame[48];
-  bool ok = false;
-  // 1) native rate — RS3에서 pan ± 실측됨.
-  size_t n = dumlSpeed(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps, 0x40);
-  if (n > 0 && bleWrite(frame, n)) ok = true;
-  // 2) joystick — HCI 페이로드 tilt/roll/pan + 00 00 02.
-  n = dumlRoninStick(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps);
-  if (n > 0 && bleWrite(frame, n)) ok = true;
+  size_t n = dumlRoninStick(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps);
+  bool ok = (n > 0 && bleWrite(frame, n));
   lastBleSendMs = millis();
   if (ok) {
     dumlPathOk = true;
@@ -525,7 +519,7 @@ static void drainLatestOffers() {
     streamZoomNow(speed);
     return;
   }
-  // 패드 속도가 절대각보다 우선. stop 전까지 같은 °/s 를 40ms마다 재전송(한 번 write 로 끝내지 않음).
+  // 패드 속도가 절대각보다 우선. stop 전까지 같은 °/s 스틱을 40ms마다 재전송.
   if (offerRatePending || rateHoldActive) {
     float pan = offerRatePan;
     float pitch = offerRatePitch;

@@ -105,7 +105,7 @@ inline size_t dumlAbsAngle(uint8_t* out, size_t cap, uint16_t seq,
                      sizeof(payload));
 }
 
-/// 속도 0x0C. RS3 실기: pan·roll·tilt + bit7(0x80)=takeover. stop 는 flag 0.
+/// 속도 0x0C. RS3 참고용. RS2 Assist HCI(2026-12-04) rate 경로에는 TX 없음(스틱만).
 inline size_t dumlSpeed(uint8_t* out, size_t cap, uint16_t seq,
                         float panDps, float pitchDps, float rollDps = 0,
                         uint8_t flags = 0x40) {
