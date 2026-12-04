@@ -4,7 +4,7 @@
 
 | 파일 | 슬롯 | 빌드 | fw | 크기 |
 | --- | --- | --- | --- | --- |
-| `firmware-c3-oled.bin` | oled | `c3-oled` | **1.0.65** | ≤1.25MB · 스캔 adsRaw/필터 진단 |
+| `firmware-c3-oled.bin` | oled | `c3-oled` | **1.0.90** | ≤1.25MB · 스캔 adsRaw/필터 진단 |
 | `firmware-c3-rmsid.bin` | rmsid | `c3-rmsid` | **1.0.65** | ≤1.25MB · savedId·addrType·직접 MAC |
 | `firmware-s3-light.bin` | s3 | `s3-light` | **1.0.65** | (판본만 맞춤 · 조명 로직 동일) |
 

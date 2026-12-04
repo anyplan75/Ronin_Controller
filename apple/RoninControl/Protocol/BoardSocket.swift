@@ -624,6 +624,8 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
     /// 기판 hello 가 알려 준 host. 등록 lanHost 와 맞춰 둘 때 씁니다.
     @Published private(set) var lastHost = ""
     @Published private(set) var lastSlot = ""
+    /// A1: rate/zoom/stop UDP 포트(hello `udpPort`). 없으면 8282 기본.
+    @Published private(set) var udpPort: UInt16 = RoninUdpControl.defaultPort
     private var lastFw = ""
     private var lastBoard: C3BoardRecord?
     private var keepAliveTimer: Timer?
@@ -675,6 +677,7 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             lastSlot = ""
             lastFw = ""
             otaNote = ""
+            udpPort = RoninUdpControl.defaultPort
         }
         let host = board.socketHost
         detail = "\(host):\(board.link.c3Port) 에 붙는 중"
@@ -726,6 +729,7 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         lastSlot = ""
         lastFw = ""
         otaNote = ""
+        udpPort = RoninUdpControl.defaultPort
         reconnectDelay = 1
     }
 
@@ -853,6 +857,9 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         }
         if let slot = object["slot"] as? String, !slot.isEmpty { lastSlot = slot }
         if let fw = object["fw"] as? String, !fw.isEmpty { lastFw = fw }
+        if let udp = jsonInt(object["udpPort"]), udp > 0, udp < 65536 {
+            udpPort = UInt16(udp)
+        }
         if let paired = object["paired"] as? String, !paired.isEmpty {
             pairedName = paired
         }

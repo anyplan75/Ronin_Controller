@@ -122,6 +122,8 @@ final class Studio: ObservableObject {
     private let sceneDoor = PtzSceneDoor()
     let radio = OsmoRadio()
     private let c3 = C3Link()
+    /// A1: rate/zoom/stop UDP. 페어·OTA는 WS.
+    private let roninUdp = RoninUdpControl()
     let frameOK = DjiRFrame.selfCheck()
     /// 구름 맞춤이 다시 저장을 부를 때 올리지 않도록 막습니다.
     private var suppressCloudPush = false
@@ -1051,6 +1053,11 @@ final class Studio: ObservableObject {
     private var roninRateEpoch: UInt64 = 0
     private var roninZoomEpoch: UInt64 = 0
 
+    private func attachRoninUdp(board: C3BoardRecord, sock: C3JobSocket) async {
+        roninUdp.attach(host: board.socketHost, port: sock.udpPort)
+        _ = await roninUdp.waitReady(timeoutMs: 200)
+    }
+
     /// RS2 줌(다이얼). speed +줌인 / -줌아웃 / 0멈춤. SC 보드는 자리만(거부 안내).
     func zoomRonin(speed: Int, boardId: UUID? = nil, quiet: Bool = false) async {
         // 0=홀드 해제·세대 먼저 올림 → 진행 중 ±zoom Task 무효화.
@@ -1078,6 +1085,8 @@ final class Studio: ObservableObject {
             }
         }
         guard epoch == roninZoomEpoch else { return }
+        await attachRoninUdp(board: board, sock: sock)
+        if roninUdp.sendZoom(speed: speed) { return }
         let payload: [String: Any] = ["op": "ronin", "action": "zoom", "speed": speed]
         if quiet {
             _ = await sock.fire(payload)
@@ -1111,6 +1120,7 @@ final class Studio: ObservableObject {
     }
 
     /// 패드 누름 유지: 절대각이 아니라 속도(°/s). 손 떼면 stopRonin.
+    /// A1: UDP 바이너리 우선(WS 폴백).
     func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {
         let epoch = roninRateEpoch
         guard let board = roninBoard(boardId) else { return }
@@ -1121,6 +1131,8 @@ final class Studio: ObservableObject {
             if !(await sock.ensureOnline(board)) { return }
         }
         guard epoch == roninRateEpoch else { return }
+        await attachRoninUdp(board: board, sock: sock)
+        if roninUdp.sendRate(panDps: panDps, pitchDps: pitchDps, rollDps: rollDps) { return }
         var payload: [String: Any] = [
             "op": "ronin",
             "action": "rate",
@@ -1133,7 +1145,7 @@ final class Studio: ObservableObject {
     }
 
     /// 패드에서 손 뗄 때: 세대 올려 늦은 rate/zoom 무효화.
-    /// Assist 해제는 중립스틱. rate 0 을 먼저 넣어 hold 를 끊고, 이어서 stop(스틱 center).
+    /// Assist 해제=중립. UDP stop 우선 · 실패 시 rate0+WS stop.
     func stopRonin(boardId: UUID? = nil, quiet: Bool = true) async {
         roninRateEpoch &+= 1
         roninZoomEpoch &+= 1
@@ -1143,6 +1155,9 @@ final class Studio: ObservableObject {
         if sock.state != .online {
             if !(await sock.ensureOnline(board)) { return }
         }
+        await attachRoninUdp(board: board, sock: sock)
+        _ = roninUdp.sendRate(panDps: 0, pitchDps: 0, rollDps: 0)
+        if roninUdp.sendStop() { return }
         let rate0: [String: Any] = [
             "op": "ronin", "action": "rate", "pan": 0, "pitch": 0, "roll": 0,
         ]
