@@ -2,8 +2,15 @@ import Foundation
 
 /// C3·S3 보드 와이파이 OTA. USB는 비상만. 연결되면 `/version` 을 보고 다르면 `/update` 로 올립니다.
 enum BoardOta {
-    /// 앱에 묶인 펌웨어 판본. 보드 `fw` 와 같으면 올리지 않습니다.
-    static let expectedFw = "1.0.65"
+    /// 슬롯별 기대 펌웨어. RMSID(SC Force)·OLED(RS2)를 섞어 올리지 않습니다.
+    static func expectedFw(slot: String) -> String {
+        switch slot {
+        case "rmsid", "sc": return "1.0.92"
+        case "oled", "rs2": return "1.0.91"
+        case "s3", "light": return "1.0.82"
+        default: return "1.0.92"
+        }
+    }
 
     enum Outcome: Equatable {
         case skipped(String)
@@ -93,21 +100,23 @@ enum BoardOta {
         }
     }
 
-    /// 연결 직후 호출. 판본이 같으면 건너뛰고, 다르면 슬롯 bin 을 올립니다.
+    /// 연결 직후 호출. 판본이 같으면 건너뛰고, 다르면 **해당 슬롯** bin 만 올립니다.
     static func ensureOnConnect(host: String, slot: String, reportedFw: String) async -> Outcome {
         let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanHost.isEmpty else { return .failed("보드 주소가 없습니다.") }
+        let want = expectedFw(slot: slot)
         let current = reportedFw.isEmpty ? await readVersion(host: cleanHost) : reportedFw
-        if let current, current == expectedFw {
+        if let current, current == want {
             return .skipped("펌웨어 \(current) 이미 최신입니다.")
         }
+        // OLED(.152)·RMSID(.154) bin 을 서로 올리지 않음.
         guard let file = firmwareURL(slot: slot) else {
             return .failed("슬롯 \(slot) 용 펌웨어 bin 이 앱에 없습니다.")
         }
         let result = await upload(host: cleanHost, file: file)
         if case .updated = result {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            if let after = await readVersion(host: cleanHost), after == expectedFw {
+            if let after = await readVersion(host: cleanHost), after == want {
                 return .updated("OTA 후 fw \(after) 확인.")
             }
             return .updated("OTA 전송은 끝났습니다. 재연결 후 fw 를 확인하세요.")

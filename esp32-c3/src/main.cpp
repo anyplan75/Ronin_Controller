@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <esp_netif.h>
 #include <esp_wifi.h>
+#include <esp_coexist.h>
 #include <math.h>
 
 #include "board_net.h"
@@ -14,6 +15,7 @@
 #include "board_slot.h"
 #if defined(BOARD_HAS_RONIN)
 #include "ronin_ble.h"
+#include "ronin_udp.h"
 #endif
 #if defined(BOARD_HAS_LIGHT)
 #include "ulanzi_ble.h"
@@ -108,7 +110,8 @@ static void replyDoc(uint8_t num, JsonDocument& doc) {
   if (slot == BoardSlot::OledRs2) doc["oledReady"] = boardOledReady() ? 1 : 0;
   if (job == "ronin") {
 #if defined(BOARD_HAS_RONIN)
-    if (roninBleLinked()) doc["paired"] = roninBleName();
+    doc["udpPort"] = roninUdpPort();
+    roninBleFillStatus(doc);
 #endif
   } else if (job == "light") {
 #if defined(BOARD_HAS_LIGHT)
@@ -335,10 +338,14 @@ static bool beginStation(const String& ssid, const String& pass, const String& i
   if (ok) {
     // 랜 성공 뒤에는 핫스팟을 끄고 STA만 유지합니다(HTTP/WS 안정).
     stopHotspotKeepStation();
+    // 준 표 C3 단일RF: WiFi 필수 → 절전 최소 + BLE 우선.
+    // WIFI_PS_NONE 은 BLE 공존 시 abort(1.0.91 첫 OTA 회귀) → MIN_MODEM 유지.
+    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    esp_coex_preference_set(ESP_COEX_PREFER_BT);
     if (fixedLan(useIp, &wanted)) pinAddress(wanted);
     Serial.print("같은 와이파이 주소 ");
     Serial.println(WiFi.localIP());
-    Serial.println("핫스팟 끔(랜 전용).");
+    Serial.println("핫스팟 끔(랜 전용). WiFi MIN_MODEM·BLE우선.");
   } else if (WiFi.status() == WL_CONNECT_FAILED) {
     startHotspot(bestChannel);
     Serial.println("2.4GHz에 비밀번호가 맞지 않습니다. 처음 연결에서 다시 넣으세요.");
@@ -387,7 +394,7 @@ static void banner() {
   Serial.println("핫스팟 Ronin-C3 192.168.4.1 웹소켓 82 · OTA http://ip/update");
   Serial.print("같은 와이파이 기본 ");
   Serial.print(slotDefaultIp(slot));
-  Serial.println(":82. CAN 아님. 조명은 탈리와 별개.");
+  Serial.println(":82 · rate/zoom/stop UDP 8282. CAN 아님. 조명은 탈리와 별개.");
 #if defined(BOARD_HAS_RONIN)
   if (job == "ronin" && roninBleName()[0]) {
     Serial.print("저장된 로닌 이름: ");
@@ -411,6 +418,15 @@ static void applyMode(const char* mode) {
     WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
     WiFi.softAP("Ronin-C3");
     Serial.println("핫스팟 Ronin-C3 로 바꿨습니다.");
+    return;
+  }
+  // 준 표: USB 제어 가능 시 WiFi 끄고 BLE 전담(유선 RC 프레임 → 즉시 배출).
+  if (mode != nullptr && strcmp(mode, "usb") == 0) {
+    staWanted = false;
+    prefs.putString("mode", "usb");
+    WiFi.disconnect(true, true);
+    WiFi.mode(WIFI_OFF);
+    Serial.println("USB제어 모드: WiFi 끔 · BLE 전담. rate/zoom/stop 은 USB RC 프레임.");
     return;
   }
   prefs.putString("mode", "lan");
@@ -496,6 +512,24 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     reply(num, true, "연결 방식을 저장했습니다. 웹소켓은 잠깐 끊길 수 있습니다.");
     return;
   }
+  if (strcmp(op, "wifi") == 0) {
+    // SoftAP·랜 WS 로 와이파이 받기(블루투스 프로비저닝과 동일). SoftAP 복구용.
+    joinSsid = doc["ssid"] | "";
+    joinPass = doc["pass"] | "";
+    joinIp = doc["ip"] | "";
+    if (joinSsid.isEmpty()) {
+      reply(num, false, "와이파이 이름이 없습니다.");
+      return;
+    }
+    IPAddress ignore;
+    if (!joinIp.isEmpty() && !fixedLan(joinIp, &ignore)) {
+      reply(num, false, "고정 주소는 192.168.10.1 부터 254 사이만 됩니다.");
+      return;
+    }
+    joinAsked = true;
+    reply(num, true, "와이파이 설정을 받아 붙는 중입니다. SoftAP 가 잠깐 끊길 수 있습니다.");
+    return;
+  }
 #if defined(BOARD_HAS_RONIN)
   if (strcmp(op, "scan") == 0) {
     if (job != "ronin") {
@@ -527,7 +561,7 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     }
     const char* name = doc["name"] | "";
     const char* id = doc["id"] | "";
-    char reason[180];
+    char reason[220];
     bool ok = roninBlePair(name, id, reason, sizeof(reason));
     JsonDocument out;
     out["ack"] = ok;
@@ -564,7 +598,7 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     if (strcmp(action, "pair") == 0) {
       const char* name = doc["name"] | "";
       const char* id = doc["id"] | "";
-      char reason[180];
+      char reason[220];
       bool ok = roninBlePair(name, id, reason, sizeof(reason));
       JsonDocument out;
       out["ack"] = ok;
@@ -576,6 +610,55 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     if (strcmp(action, "drop") == 0) {
       roninBleDrop();
       reply(num, true, "로닌 블루투스를 끊었습니다.");
+      return;
+    }
+    if (strcmp(action, "wake") == 0 || strcmp(action, "follow") == 0 ||
+        strcmp(action, "unlock") == 0 || strcmp(action, "prepare") == 0 ||
+        strcmp(action, "reset") == 0) {
+      // 연결 준비: follow + 목표/대기열 리셋. 절대 0°(제자리)는 home 만.
+      char reason[180];
+      bool ok = roninBlePrepare(reason, sizeof(reason));
+      refreshOled(true);
+      reply(num, ok, reason);
+      return;
+    }
+    if (strcmp(action, "stop") == 0 || strcmp(action, "halt") == 0) {
+      char reason[160];
+      bool ok = roninBleStop(reason, sizeof(reason));
+      refreshOled(true);
+      reply(num, ok, reason);
+      return;
+    }
+    if (strcmp(action, "rate") == 0 || strcmp(action, "hold") == 0) {
+      // 패드 누름 유지: pan/pitch/roll = °/s (절대각 아님). 손 떼면 stop.
+      float pan = doc["pan"] | 0.0f;
+      float pitch = doc["pitch"] | 0.0f;
+      float roll = doc["roll"] | 0.0f;
+      if (!roninBleLinked()) {
+        // 끊김 신속 대응: 저장 이름이면 즉시 재페어 1회(SC Force).
+        char pairReason[160];
+        if (!roninBleAutoPair(pairReason, sizeof(pairReason)) || !roninBleLinked()) {
+          reply(num, false, pairReason[0] ? pairReason : "붙은 로닌이 없습니다. 먼저 페어하세요.");
+          return;
+        }
+      }
+      roninBleOfferRate(pan, pitch, roll);
+      roninBleLoop();  // 간격 되면 즉시 1회 송신·깨우기 시도
+      char reason[160];
+      snprintf(reason, sizeof(reason),
+               "속도 팬 %d°/s 틸트 %d°/s 요 %d°/s 덮어씀(hold). 손 떼면 정지. 움직임은 눈확인.",
+               (int)lroundf(pan), (int)lroundf(pitch), (int)lroundf(roll));
+      refreshOled(false);
+      // ack=연결·목표 접수만. 모터 동작 여부는 웹캠 눈확인(가짜 「된다」 금지).
+      reply(num, true, reason);
+      return;
+    }
+    if (strcmp(action, "status") == 0 || strcmp(action, "diag") == 0) {
+      JsonDocument out;
+      out["ack"] = true;
+      out["reason"] = "로닌 BLE 상태";
+      roninBleFillStatus(out);
+      replyDoc(num, out);
       return;
     }
     if (strcmp(action, "zoom") == 0 || strcmp(action, "zoomIn") == 0 ||
@@ -612,10 +695,13 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       return;
     }
     bool home = doc["home"] | false;
-    // 팬: pan 우선, 없으면 예전 호환 yaw. 요: roll(롤 모터). 팬≠요.
-    float pan = doc["pan"] | (doc["yaw"] | 0.0f);
+    // 팬≠요. pan 키만 팬. yaw 키는 action:yaw 또는 pan 없을 때만 레거시 팬.
+    float pan = 0.0f;
     float pitch = doc["pitch"] | 0.0f;
     float roll = doc["roll"] | 0.0f;
+    const bool hasPan = !doc["pan"].isNull();
+    const bool hasYawKey = !doc["yaw"].isNull();
+    if (hasPan) pan = doc["pan"] | 0.0f;
     if (strcmp(action, "home") == 0) home = true;
     // action:yaw → 요(롤)만. 팬·틸트 필드는 무시.
     if (strcmp(action, "yaw") == 0) {
@@ -623,6 +709,9 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       pan = 0;
       pitch = 0;
       home = false;
+    } else if (!hasPan && hasYawKey) {
+      // 예전 앱 호환: pan 없이 yaw 만 오면 팬으로 읽음.
+      pan = doc["yaw"] | 0.0f;
     }
     // 제자리만 동기(notify 확인). 연속 팬·틸트·요는 최신값 덮어쓰기+40ms 송신.
     if (home) {
@@ -773,6 +862,9 @@ void setup() {
   // 앱 keepalive 와 맞춥니다. 스캔 라운드(2초)보다 여유 있게.
   socket.enableHeartbeat(20000, 8000, 3);
   Serial.println("웹소켓 82번을 열었습니다.");
+#if defined(BOARD_HAS_RONIN)
+  if (job == "ronin") roninUdpBegin();
+#endif
   nextAutoPairAt = millis() + 12000;
   refreshOled();
 }
@@ -789,6 +881,8 @@ void loop() {
 #endif
 #if defined(BOARD_HAS_RONIN)
   if (job != "light") {
+    // UDP rate/zoom/stop 먼저(최신값) → BLE drain.
+    roninUdpLoop();
     // 로닌 자동 재페어는 roninBleLoop 한곳만. 여기서 또 스캔하면 WS 가 깜빡입니다.
     roninBleLoop();
   }
