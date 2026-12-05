@@ -190,8 +190,8 @@
 				CODE_SIGN_ENTITLEMENTS = Support/RoninControl-iOS.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/RoninControl.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
-				DEVELOPMENT_TEAM = "";
+				CURRENT_PROJECT_VERSION = 88;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Support/Info.plist;
@@ -231,8 +231,8 @@
 				CODE_SIGN_ENTITLEMENTS = Support/RoninControl-iOS.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/RoninControl.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
-				DEVELOPMENT_TEAM = "";
+				CURRENT_PROJECT_VERSION = 88;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Support/Info.plist;
