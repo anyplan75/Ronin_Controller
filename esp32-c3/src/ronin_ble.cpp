@@ -33,7 +33,13 @@ static constexpr uint32_t kStickHoldGapMs = 200;
 static constexpr uint32_t kZoomHoldGapMs = 50;
 // 패드가 「첫 누름만」내면 FW rateHold 가 Assist처럼 재전송.
 // 280ms 워치독은 hold 를 스스로 죽여 TF96 끊김 회귀 → 이탈 안전만(수 초).
+// RMSID(SC): 3s 재전송+telem 지연이면 우팬 과회전·선꼬임 → 짧게.
+#if defined(BOARD_SLOT_RMSID)
+static constexpr uint32_t kHoldWatchdogMs = 700;
+static constexpr uint32_t kTelemBlindStopMs = 500;  // hold 중 telem 갱신 끊기면 즉시 정지
+#else
 static constexpr uint32_t kHoldWatchdogMs = 3000;
+#endif
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
 static char linkedId[24] = {};
@@ -375,8 +381,14 @@ static void captureSoftLimitsFromTelem() {
   softHomeYaw = telemYaw;
   softHomePitch = telemPitch;
   softHomeRoll = telemRoll;
+#if defined(BOARD_SLOT_RMSID)
+  // SC 케이블: soft ±100°(±120 하드캡 여유). 0.1° 단위.
+  softPanMin = (int16_t)(softHomeYaw - 1000);
+  softPanMax = (int16_t)(softHomeYaw + 1000);
+#else
   softPanMin = (int16_t)(softHomeYaw - 900);
   softPanMax = (int16_t)(softHomeYaw + 900);
+#endif
   softPitchMin = (int16_t)(softHomePitch - 450);
   softPitchMax = (int16_t)(softHomePitch + 450);
   softRollMin = (int16_t)(softHomeRoll - 600);
@@ -817,6 +829,18 @@ void roninBleLoop() {
   // 앱 stop 이 WS 로 늦을 때: offer 갱신 없으면 Assist처럼 곧 중립.
   {
     uint32_t now = millis();
+#if defined(BOARD_SLOT_RMSID)
+    // telem 이 hold 중 멈추면 soft-stop 이 빠져 과회전 → 즉시 스틱 중립.
+    if (rateHoldActive && lastTelemMs != 0 &&
+        (now - lastTelemMs) >= kTelemBlindStopMs) {
+      rateHoldActive = false;
+      offerRatePending = false;
+      offerRatePan = offerRatePitch = offerRateRoll = 0;
+      streamRateNow(0, 0, 0);
+      lastStickMs = millis();
+      Serial.println("SC telem blind → rate 정지");
+    }
+#endif
     if (rateHoldActive && lastRateOfferMs != 0 &&
         (now - lastRateOfferMs) >= kHoldWatchdogMs) {
       rateHoldActive = false;
