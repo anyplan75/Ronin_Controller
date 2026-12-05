@@ -382,9 +382,9 @@ static void captureSoftLimitsFromTelem() {
   softHomePitch = telemPitch;
   softHomeRoll = telemRoll;
 #if defined(BOARD_SLOT_RMSID)
-  // SC 케이블: soft ±100°(±120 하드캡 여유). 0.1° 단위.
-  softPanMin = (int16_t)(softHomeYaw - 1000);
-  softPanMax = (int16_t)(softHomeYaw + 1000);
+  // SC 케이블: soft ±115° — 앱/테스트 abort@100·hard@118 아래. 0.1° 단위.
+  softPanMin = (int16_t)(softHomeYaw - 1150);
+  softPanMax = (int16_t)(softHomeYaw + 1150);
 #else
   softPanMin = (int16_t)(softHomeYaw - 900);
   softPanMax = (int16_t)(softHomeYaw + 900);
