@@ -1076,10 +1076,17 @@ final class Studio: ObservableObject {
         note(result.sent ? result.reason : "\(board.listTitle) 에 줌을 보내지 않았습니다. \(result.reason)")
     }
 
-    /// SC Force: 패드 누름 유지 속도(°/s). 손 떼면 stopRonin. 끊김 시 보드가 재페어·깨우기.
+    /// SC Force: 패드 누름 유지 속도(°/s). SC는 UDP 8282 바이너리, RS2는 WS.
+    /// 손 떼면 stopRonin. 절대홈·soft 가드는 보드 FW. 끊김 시 보드가 재페어·깨우기.
     func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {
         guard let board = roninBoard(boardId) else { return }
         guard board.link.shoots else { return }
+        if board.boardSlot == .rmsid {
+            // 저지연 패드: WS fire 대신 UDP rate. ensureOnline은 최초 1회만(페어·상태용).
+            _ = await c3Socket(for: board).ensureOnline(board)
+            RoninUdp.sendRate(host: board.socketHost, panDps: panDps, pitchDps: pitchDps, rollDps: rollDps)
+            return
+        }
         if !(await c3Socket(for: board).ensureOnline(board)) { return }
         var payload: [String: Any] = [
             "op": "ronin",
@@ -1091,10 +1098,18 @@ final class Studio: ObservableObject {
         _ = await c3Socket(for: board).fire(payload)
     }
 
-    /// 패드에서 손 뗄 때: 대기열 비움 + 스틱 중립.
+    /// 패드에서 손 뗄 때: 대기열 비움 + 스틱 중립. SC는 UDP STOP.
     func stopRonin(boardId: UUID? = nil, quiet: Bool = true) async {
         guard let board = roninBoard(boardId) else { return }
         guard board.link.shoots else { return }
+        if board.boardSlot == .rmsid {
+            RoninUdp.sendStop(host: board.socketHost)
+            // WS stop도 한 번(대기열·hold 정리). 실패해도 UDP STOP은 이미 감.
+            if await c3Socket(for: board).ensureOnline(board) {
+                _ = await c3Socket(for: board).fire(["op": "ronin", "action": "stop"])
+            }
+            return
+        }
         if !(await c3Socket(for: board).ensureOnline(board)) { return }
         let payload: [String: Any] = ["op": "ronin", "action": "stop"]
         if quiet {

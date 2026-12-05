@@ -129,19 +129,23 @@ inline size_t dumlSpeed(uint8_t* out, size_t cap, uint16_t seq,
 }
 
 /// 조이스틱 0x04/0x01. Assist HCI: sender 0x02, flags 0x40, 9B = tilt·roll·pan + 00 00 02.
-/// center=1024. hold ≈200ms. SC Force 실측(2026-12-05) 팬 Δ≈±390.
+/// center=1024. hold ≈200ms.
+/// RS2 폰 Assist 실측(2026-12-05): 축=tilt|roll(요)|pan, 편차 pan/tilt/roll ≈±399/±331/±385.
+/// Force급 ≈±27°/s → Δ≈±400. (구 ±45°/s→660 스케일은 Assist 피크보다 약함)
 inline size_t dumlRoninStick(uint8_t* out, size_t cap, uint16_t seq,
                              float panDps, float pitchDps, float rollDps = 0) {
   auto toAxis = [](float dps) -> uint16_t {
-    // ±45°/s ≈ full stick ±660. Force급 ≈±27°/s → Δ≈±400.
-    float t = dps / 45.0f;
+    // Assist Force 피크 맞춤: ±27°/s → Δ±400 (center 1024).
+    float t = dps / 27.0f;
     if (t > 1.0f) t = 1.0f;
     if (t < -1.0f) t = -1.0f;
-    int v = (int)lroundf(1024.0f + t * 660.0f);
+    int v = (int)lroundf(1024.0f + t * 400.0f);
+    // Assist 풀스틱 여유(구 ±660)도 허용.
     if (v < 364) v = 364;
     if (v > 1684) v = 1684;
     return (uint16_t)v;
   };
+  // 앱 pan/pitch/roll(°/s) → Assist 칸: tilt=pitch, roll=요, pan=팬.
   uint16_t tilt = toAxis(pitchDps);
   uint16_t roll = toAxis(rollDps);
   uint16_t pan = toAxis(panDps);
@@ -200,10 +204,11 @@ inline size_t dumlDial(uint8_t* out, size_t cap, uint16_t seq, int16_t speed,
 }
 
 /// RS2 Assist 줌 0x04/0x2F → recv 0xDF, flags 0x00, payload 01 00 02 + pos LE.
-/// 실HCI(2026-12-04): 절대 위치 ~20..4100 스트림. dial 0x0E/0x0A 아님.
+/// 실HCI 2026-12-04·2026-12-05(줌100↔0): 절대 pos ~20..4103. dial 0x0E/0x0A 아님.
+/// 예: 55 12 04 c7 02 df … 00 04 2f 01 00 02 14 00 (pos=20)
 inline size_t dumlAssistZoomPos(uint8_t* out, size_t cap, uint16_t seq, uint16_t pos) {
   if (pos < 20) pos = 20;
-  if (pos > 4100) pos = 4100;
+  if (pos > 4103) pos = 4103;
   uint8_t payload[5] = {0x01, 0x00, 0x02, (uint8_t)(pos & 0xFF), (uint8_t)(pos >> 8)};
   return dumlBuildSR(out, cap, kDumlSenderApp, kDumlRecvZoom, seq, 0x00, 0x04, 0x2F, payload,
                      sizeof(payload));
