@@ -2237,10 +2237,10 @@ struct StudioControlScreen: View {
         let now = Date()
         if now.timeIntervalSince(ptzSent) < 0.05 { return }
         ptzSent = now
-        // SC Force: Assist HCI 속도(°/s). RS2(OLED)는 기존 절대각 누적 유지(보드 섞지 않음).
+        // SC Force: UDP 8282 속도(°/s). 캡은 FW Force(32/28) · 절대홈 가드. OLED/RS2와 섞지 않음.
         if isSc {
-            let panDps = pan * 45
-            let pitchDps = tilt * 32
+            let panDps = max(-32, min(32, pan * 45))
+            let pitchDps = max(-28, min(28, tilt * 32))
             yaw = wrapDegrees(yaw + pan * 8)
             pitch = min(90, max(-56, pitch + tilt * 4))
             Task { await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId) }
