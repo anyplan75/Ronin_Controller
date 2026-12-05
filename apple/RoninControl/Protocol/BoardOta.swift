@@ -6,7 +6,7 @@ enum BoardOta {
     static func expectedFw(slot: String) -> String {
         switch slot {
         case "rmsid", "sc": return "1.0.100"
-        case "oled", "rs2": return "1.0.93"
+        case "oled", "rs2": return "1.0.95"
         case "s3", "light": return "1.0.82"
         default: return "1.0.100"
         }

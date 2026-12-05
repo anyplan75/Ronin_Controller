@@ -293,9 +293,10 @@ static constexpr float kRateCapRoll = 14.0f;
 static constexpr uint32_t kAutoPairFastMs = 2000;
 static constexpr uint32_t kAutoPairIdleMs = 8000;
 #else
-static constexpr float kRateCapPan = 22.0f;
-static constexpr float kRateCapPitch = 18.0f;
-static constexpr float kRateCapRoll = 18.0f;
+// OLED RS2: 홈±30 실기용 — 캡·soft 창을 좁게(한 바퀴 금지).
+static constexpr float kRateCapPan = 14.0f;
+static constexpr float kRateCapPitch = 12.0f;
+static constexpr float kRateCapRoll = 12.0f;
 static constexpr uint32_t kAutoPairFastMs = 8000;
 static constexpr uint32_t kAutoPairIdleMs = 45000;
 #endif
@@ -382,6 +383,9 @@ static constexpr int16_t kHardPanAbort = 900;   // |Δ|≥90° hold 즉시 킬 (
 static constexpr int16_t kAbsPanCeiling = 1000; // |Δ|≥100° 절대 금지
 static constexpr int16_t kRefuseLockFar = 900;  // |yaw|>90°면 자동 잠금 거부
 static constexpr uint32_t kTelemStaleHoldKillMs = 350;  // hold 중 telem 350ms 정체 → 킬
+#elif defined(BOARD_SLOT_OLED)
+static constexpr int16_t kSoftPanSpan = 300;    // soft ±30° (준 홈±30)
+static constexpr int16_t kHardPanAbort = 350;   // |Δ|≥35° hold 킬
 #endif
 static float clampAxisRate(float dps, float cap) {
   if (dps > cap) return cap;
@@ -399,17 +403,25 @@ static float softStopAxis(float dps, int16_t telem, int16_t lo, int16_t hi) {
   return dps;
 }
 static void applySoftWindowFromHome() {
-#if defined(BOARD_SLOT_RMSID)
+#if defined(BOARD_SLOT_RMSID) || defined(BOARD_SLOT_OLED)
   softPanMin = (int16_t)(softHomeYaw - kSoftPanSpan);
   softPanMax = (int16_t)(softHomeYaw + kSoftPanSpan);
 #else
   softPanMin = (int16_t)(softHomeYaw - 900);
   softPanMax = (int16_t)(softHomeYaw + 900);
 #endif
+#if defined(BOARD_SLOT_OLED)
+  // 홈±30: 틸트·요도 같은 폭으로 묶음.
+  softPitchMin = (int16_t)(softHomePitch - kSoftPanSpan);
+  softPitchMax = (int16_t)(softHomePitch + kSoftPanSpan);
+  softRollMin = (int16_t)(softHomeRoll - kSoftPanSpan);
+  softRollMax = (int16_t)(softHomeRoll + kSoftPanSpan);
+#else
   softPitchMin = (int16_t)(softHomePitch - 450);
   softPitchMax = (int16_t)(softHomePitch + 450);
   softRollMin = (int16_t)(softHomeRoll - 600);
   softRollMax = (int16_t)(softHomeRoll + 600);
+#endif
   softLimOk = true;
 }
 static void persistAbsHome() {
@@ -490,14 +502,9 @@ static bool lockAbsoluteHomeFromTelem(bool force, char* why, size_t whyCap) {
   softHomeYaw = telemYaw;
   softHomePitch = telemPitch;
   softHomeRoll = telemRoll;
-  softPanMin = (int16_t)(softHomeYaw - 900);
-  softPanMax = (int16_t)(softHomeYaw + 900);
-  softPitchMin = (int16_t)(softHomePitch - 450);
-  softPitchMax = (int16_t)(softHomePitch + 450);
-  softRollMin = (int16_t)(softHomeRoll - 600);
-  softRollMax = (int16_t)(softHomeRoll + 600);
-  softLimOk = true;
-  if (why && whyCap) snprintf(why, whyCap, "soft홈 yaw=%d", (int)softHomeYaw);
+  applySoftWindowFromHome();  // OLED: soft ±30° (kSoftPanSpan)
+  if (why && whyCap) snprintf(why, whyCap, "soft홈 yaw=%d span=%d", (int)softHomeYaw,
+                              (int)(softPanMax - softHomeYaw));
   return true;
 #endif
 }
@@ -708,9 +715,10 @@ void roninBleFillStatus(JsonDocument& doc) {
   doc["absHomeYaw"] = (int)softHomeYaw;
   doc["panFromHome"] = telemOk ? ((int)telemYaw - (int)softHomeYaw) : 0;
 #else
-  doc["absHomeLocked"] = 0;
+  doc["absHomeLocked"] = softLimOk ? 1 : 0;
   doc["absHomeYaw"] = (int)softHomeYaw;
-  doc["panFromHome"] = 0;
+  // OLED: soft 홈 대비 Δ(decideg). 예전 0 고정은 ±30 abort를 못 봄.
+  doc["panFromHome"] = (softLimOk && telemOk) ? ((int)telemYaw - (int)softHomeYaw) : 0;
 #endif
   doc["softPanMin"] = softPanMin;
   doc["softPanMax"] = softPanMax;
@@ -896,6 +904,17 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
     rollDps = softStopAxis(rollDps, telemRoll, softRollMin, softRollMax);
 #if defined(BOARD_SLOT_RMSID)
     if (panIn != 0.0f && panDps == 0.0f) scLimitKill = true;
+#elif defined(BOARD_SLOT_OLED)
+    // 홈±30: |Δ|≥35°면 전축 킬( telem 신선할 때만 — 지연 시 softStop 한계 보완).
+    if (softLimOk && telemOk && lastTelemMs != 0 && (millis() - lastTelemMs) <= 1500) {
+      const int panAbs = abs((int)telemYaw - (int)softHomeYaw);
+      const int pitAbs = abs((int)telemPitch - (int)softHomePitch);
+      const int rolAbs = abs((int)telemRoll - (int)softHomeRoll);
+      if (panAbs >= (int)kHardPanAbort || pitAbs >= (int)kHardPanAbort ||
+          rolAbs >= (int)kHardPanAbort) {
+        panDps = pitchDps = rollDps = 0;
+      }
+    }
 #endif
   }
   // 가감속: stop 은 즉시, 그 외는 목표로 램프.
