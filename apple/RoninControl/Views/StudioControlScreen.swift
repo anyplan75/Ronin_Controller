@@ -1167,18 +1167,25 @@ struct StudioControlScreen: View {
                 padHeldDirection = PadDir.allCases.first { $0.pan == pan && $0.tilt == tilt }?.rawValue
                 padMoving = true
                 padFailed = false
-                steerRonin(pan: pan * speed, tilt: tilt * speed)
+                steerRonin(pan: pan * speed, tilt: tilt * speed, board: board)
             },
             onStop: {
                 padHeldDirection = nil
                 padMoving = false
                 stopBankMotion()
+                // SC Force: 손 떼면 스틱 중립·정지(끊김 후 재진입도 rate 0).
+                if board.boardSlot == .rmsid {
+                    Task { await studio.stopRonin(boardId: board.id, quiet: true) }
+                }
             },
             onHome: {
                 // 제자리=시선고정으로 둔 기본 위치 복귀. 기계 home 리셋(home:true) 쓰지 않음.
                 yaw = 0
                 pitch = 0
                 padMoving = true
+                if board.boardSlot == .rmsid {
+                    Task { await studio.stopRonin(boardId: board.id, quiet: true) }
+                }
                 queueRonin(yaw: 0, pitch: 0, home: false)
                 padMoving = false
                 studio.note("제자리 · 기본 시선으로 복귀")
@@ -1827,6 +1834,24 @@ struct StudioControlScreen: View {
                 Text("로닌은 C3 블루투스로 붙입니다. CAN 배선이 아닙니다. 조종판은 아래 칸입니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if board.boardSlot == .rmsid {
+                    Text("SC Force · 끊김·모터잠김 시 보드가 빠른 재연결·깨우기를 시도합니다.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Button("모터 깨우기") {
+                            Task { await studio.wakeRonin(boardId: board.id) }
+                        }
+                        .buttonStyle(DeskButtonStyle(selected: true, expand: true))
+                        Button("로닌 다시 붙이기") {
+                            Task {
+                                await studio.scanRoninGimbals(board.id)
+                            }
+                            studio.reconnectC3(board.id)
+                        }
+                        .buttonStyle(DeskButtonStyle(selected: false, expand: true))
+                    }
+                }
                 Text(board.gimbalName.isEmpty
                      ? (c3Link.pairedName.isEmpty ? "아직 붙인 로닌 이름이 없습니다." : "붙음 \(c3Link.pairedName)")
                      : "붙일 이름 \(board.gimbalName)\(c3Link.pairedName.isEmpty ? "" : " · 지금 \(c3Link.pairedName)")")
@@ -2199,19 +2224,30 @@ struct StudioControlScreen: View {
         return studio.roninC3?.id
     }
 
-    private func steerRonin(pan: Double, tilt: Double, absolute: Bool = false) {
+    private func steerRonin(pan: Double, tilt: Double, absolute: Bool = false, board: C3BoardRecord? = nil) {
+        let boardId = board?.id ?? selectedRoninId
+        let isSc = board?.boardSlot == .rmsid
+            || (boardId.flatMap { id in studio.profile.c3Boards.first(where: { $0.id == id })?.boardSlot } == .rmsid)
         if absolute {
             yaw = pan
             pitch = tilt
-        } else {
-            // 첫 입력은 즉시, 이후만 짧게 합칩니다(체감 지연 최소화).
-            // pan/tilt 에는 이미 방향×속도단 배율이 들어 있습니다.
-            let now = Date()
-            if now.timeIntervalSince(ptzSent) < 0.05 && roninPending != nil { return }
-            ptzSent = now
+            queueRonin(yaw: yaw, pitch: pitch)
+            return
+        }
+        let now = Date()
+        if now.timeIntervalSince(ptzSent) < 0.05 { return }
+        ptzSent = now
+        // SC Force: Assist HCI 속도(°/s). RS2(OLED)는 기존 절대각 누적 유지(보드 섞지 않음).
+        if isSc {
+            let panDps = pan * 45
+            let pitchDps = tilt * 32
             yaw = wrapDegrees(yaw + pan * 8)
             pitch = min(90, max(-56, pitch + tilt * 4))
+            Task { await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId) }
+            return
         }
+        yaw = wrapDegrees(yaw + pan * 8)
+        pitch = min(90, max(-56, pitch + tilt * 4))
         queueRonin(yaw: yaw, pitch: pitch)
     }
 

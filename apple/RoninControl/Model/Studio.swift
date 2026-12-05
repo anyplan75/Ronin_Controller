@@ -1076,6 +1076,50 @@ final class Studio: ObservableObject {
         note(result.sent ? result.reason : "\(board.listTitle) 에 줌을 보내지 않았습니다. \(result.reason)")
     }
 
+    /// SC Force: 패드 누름 유지 속도(°/s). 손 떼면 stopRonin. 끊김 시 보드가 재페어·깨우기.
+    func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {
+        guard let board = roninBoard(boardId) else { return }
+        guard board.link.shoots else { return }
+        if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        var payload: [String: Any] = [
+            "op": "ronin",
+            "action": "rate",
+            "pan": panDps,
+            "pitch": pitchDps,
+        ]
+        if rollDps != 0 { payload["roll"] = rollDps }
+        _ = await c3Socket(for: board).fire(payload)
+    }
+
+    /// 패드에서 손 뗄 때: 대기열 비움 + 스틱 중립.
+    func stopRonin(boardId: UUID? = nil, quiet: Bool = true) async {
+        guard let board = roninBoard(boardId) else { return }
+        guard board.link.shoots else { return }
+        if !(await c3Socket(for: board).ensureOnline(board)) { return }
+        let payload: [String: Any] = ["op": "ronin", "action": "stop"]
+        if quiet {
+            _ = await c3Socket(for: board).fire(payload)
+            return
+        }
+        let result = await c3Socket(for: board).command(payload, timeout: 2)
+        if !result.ack { note(result.sent ? result.reason : "로닌 정지를 보내지 못했습니다.") }
+    }
+
+    /// 모터 절전·일시정지 후 깨우기(prepare=follow·깨우기 경로). SC Force 유지.
+    func wakeRonin(boardId: UUID? = nil) async {
+        guard let board = roninBoard(boardId) else {
+            noteOffline("깨우기는 로닌용 C3 가 필요합니다.")
+            return
+        }
+        if !(await c3Socket(for: board).ensureOnline(board)) {
+            note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82")
+            return
+        }
+        let result = await c3Socket(for: board).command(["op": "ronin", "action": "wake"], timeout: 4)
+        note(result.sent ? result.reason : "깨우기를 보내지 못했습니다. \(result.reason)")
+        _ = await c3Socket(for: board).command(["op": "ronin", "action": "status"], timeout: 2)
+    }
+
     /// 화면의 팬·틸트입니다. 오프라인이면 붙인 뒤 바로 명령을 보냅니다. 「지금 연결」을 다시 누르지 않습니다.
     /// - pan: 좌우(팬). 예전 인자 이름 yaw 는 호환용이며 팬으로 보냅니다.
     /// - roll: 요(롤 모터). 팬과 다릅니다.
