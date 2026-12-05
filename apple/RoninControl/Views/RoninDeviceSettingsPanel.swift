@@ -1,0 +1,127 @@
+import SwiftUI
+
+/// 로닌 C3 기기세팅: soft/hard·속도·주기 슬라이더. 저장(NVS)·즉시적용·초단시험.
+struct RoninDeviceSettingsPanel: View {
+    @ObservedObject var studio: Studio
+    let board: C3BoardRecord
+
+    @State private var cfg = RoninRuntimeConfig()
+    @State private var busy = false
+    @State private var note = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("한계·속도 실시간")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Button("불러오기") { Task { await reload() } }
+                    .buttonStyle(DeskButtonStyle(expand: false))
+                    .disabled(busy)
+            }
+            Text("OTA 없이 즉시 적용. 상한=기존 하드캡(한바퀴 금지).")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
+            axisGroup(title: "팬", soft: $cfg.softPan, hard: $cfg.hardPan,
+                      softMax: cfg.maxSoftPan, hardMax: cfg.maxHardPan)
+            axisGroup(title: "틸트", soft: $cfg.softTilt, hard: $cfg.hardTilt,
+                      softMax: cfg.maxSoftTilt, hardMax: cfg.maxHardTilt)
+            axisGroup(title: "요", soft: $cfg.softRoll, hard: $cfg.hardRoll,
+                      softMax: cfg.maxSoftRoll, hardMax: cfg.maxHardRoll)
+
+            labeledSlider("속도 팬 °/s", value: $cfg.ratePan, range: 2...cfg.maxRatePan, step: 1)
+            labeledSlider("속도 틸트 °/s", value: $cfg.ratePitch, range: 2...cfg.maxRatePitch, step: 1)
+            labeledSlider("속도 요 °/s", value: $cfg.rateRoll, range: 2...cfg.maxRateRoll, step: 1)
+            labeledSlider("홀드 주기 ms", value: $cfg.holdGapMs,
+                          range: cfg.minHoldGapMs...cfg.maxHoldGapMs, step: 10)
+
+            HStack(spacing: 6) {
+                Button("즉시적용") { Task { await apply(persist: false) } }
+                    .buttonStyle(DeskButtonStyle(expand: true))
+                    .disabled(busy)
+                Button("저장·적용") { Task { await apply(persist: true) } }
+                    .buttonStyle(DeskButtonStyle(selected: true, expand: true))
+                    .disabled(busy)
+            }
+            // SC Force는 rate 초단 과회전 → 비활성. OLED(RS2)만 초단.
+            if board.boardSlot != .rmsid {
+                HStack(spacing: 6) {
+                    Button("초단 팬+") { Task { await shortTest(axis: 0, dir: 1) } }
+                        .buttonStyle(DeskButtonStyle(expand: true))
+                        .disabled(busy)
+                    Button("초단 팬−") { Task { await shortTest(axis: 0, dir: -1) } }
+                        .buttonStyle(DeskButtonStyle(expand: true))
+                        .disabled(busy)
+                    Button("초단 틸트+") { Task { await shortTest(axis: 1, dir: 1) } }
+                        .buttonStyle(DeskButtonStyle(expand: true))
+                        .disabled(busy)
+                }
+            } else {
+                Text("SC Force: 초단 rate 비활성(과회전). 한계·속도만 조정.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            if !note.isEmpty {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .onAppear {
+            cfg = RoninRuntimeConfig.defaults(for: board.boardSlot)
+            Task { await reload() }
+        }
+        .onChange(of: cfg.softPan) { _ in cfg.clampToCeilings() }
+        .onChange(of: cfg.softTilt) { _ in cfg.clampToCeilings() }
+        .onChange(of: cfg.softRoll) { _ in cfg.clampToCeilings() }
+    }
+
+    private func axisGroup(title: String, soft: Binding<Double>, hard: Binding<Double>,
+                           softMax: Double, hardMax: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(title) soft ±\(Int((soft.wrappedValue / 10).rounded()))° · hard ±\(Int((hard.wrappedValue / 10).rounded()))°")
+                .font(.caption2.weight(.semibold))
+            Slider(value: soft, in: 50...softMax, step: 10)
+            Slider(value: hard, in: 50...hardMax, step: 10)
+        }
+    }
+
+    private func labeledSlider(_ title: String, value: Binding<Double>,
+                               range: ClosedRange<Double>, step: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(title) \(Int(value.wrappedValue.rounded()))")
+                .font(.caption2)
+            Slider(value: value, in: range, step: step)
+        }
+    }
+
+    private func reload() async {
+        busy = true
+        defer { busy = false }
+        if let next = await studio.fetchRoninRuntimeConfig(boardId: board.id) {
+            cfg = next
+            note = "보드에서 불러옴"
+        } else {
+            note = "불러오기 실패(연결·펌웨어 확인)"
+        }
+    }
+
+    private func apply(persist: Bool) async {
+        busy = true
+        defer { busy = false }
+        cfg.clampToCeilings()
+        let reason = await studio.applyRoninRuntimeConfig(cfg, boardId: board.id, persist: persist)
+        note = reason
+    }
+
+    private func shortTest(axis: Int, dir: Int) async {
+        busy = true
+        defer { busy = false }
+        note = await studio.testRoninShort(axis: axis, dir: dir, deg: 5, boardId: board.id)
+    }
+}

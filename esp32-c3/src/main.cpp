@@ -671,6 +671,48 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       replyDoc(num, out);
       return;
     }
+    if (strcmp(action, "getConfig") == 0 || strcmp(action, "config") == 0) {
+      // 기기세팅 읽기(한계·속도·주기). OTA 없이 슬라이더 조정용.
+      JsonDocument out;
+      out["ack"] = true;
+      out["reason"] = "런타임 한계·속도";
+      roninBleFillConfig(out);
+      replyDoc(num, out);
+      return;
+    }
+    if (strcmp(action, "setConfig") == 0 || strcmp(action, "applyConfig") == 0) {
+      // 즉시 적용. persist 기본 true(NVS). 하드캡 상한은 FW 천장 고정.
+      bool persist = doc["persist"] | true;
+      if (!doc["save"].isNull()) persist = doc["save"] | persist;
+      char reason[220];
+      bool ok = roninBleApplyConfig(doc, persist, reason, sizeof(reason));
+      JsonDocument out;
+      out["ack"] = ok;
+      out["reason"] = reason;
+      roninBleFillConfig(out);
+      refreshOled(true);
+      replyDoc(num, out);
+      return;
+    }
+    if (strcmp(action, "testShort") == 0 || strcmp(action, "shortTest") == 0) {
+      // 한 축 초단(≤8°·≤400ms) 후 자동 stop. 한바퀴 금지.
+      int axis = doc["axis"] | 0;
+      const char* axisName = doc["axisName"] | "";
+      if (axisName[0]) {
+        if (strcmp(axisName, "pan") == 0 || strcmp(axisName, "팬") == 0) axis = 0;
+        else if (strcmp(axisName, "tilt") == 0 || strcmp(axisName, "틸트") == 0) axis = 1;
+        else if (strcmp(axisName, "roll") == 0 || strcmp(axisName, "yaw") == 0 ||
+                 strcmp(axisName, "요") == 0)
+          axis = 2;
+      }
+      int dir = doc["dir"] | 1;
+      float deg = doc["deg"] | (doc["degCap"] | 5.0f);
+      char reason[200];
+      bool ok = roninBleTestShort(axis, dir, deg, reason, sizeof(reason));
+      refreshOled(false);
+      reply(num, ok, reason);
+      return;
+    }
     if (strcmp(action, "zoom") == 0 || strcmp(action, "zoomIn") == 0 ||
         strcmp(action, "zoomOut") == 0 || strcmp(action, "zoomStop") == 0) {
       int speed = doc["speed"] | 0;

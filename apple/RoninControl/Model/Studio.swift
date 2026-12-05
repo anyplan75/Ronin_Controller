@@ -1182,6 +1182,55 @@ final class Studio: ObservableObject {
         }
     }
 
+    /// C3 런타임 한계·속도 불러오기(WS getConfig).
+    func fetchRoninRuntimeConfig(boardId: UUID? = nil) async -> RoninRuntimeConfig? {
+        guard let board = roninBoard(boardId) else { return nil }
+        guard board.link.shoots else { return nil }
+        if !(await c3Socket(for: board).ensureOnline(board)) { return nil }
+        let sock = c3Socket(for: board)
+        let result = await sock.command(["op": "ronin", "action": "getConfig"], timeout: 3)
+        guard result.ack else { return nil }
+        var cfg = RoninRuntimeConfig.defaults(for: board.boardSlot)
+        cfg.apply(json: sock.lastAckObject)
+        return cfg
+    }
+
+    /// 한계·속도 즉시적용. persist=true 면 NVS. SC는 UDP cfg도 한 번(저지연).
+    func applyRoninRuntimeConfig(_ cfg: RoninRuntimeConfig, boardId: UUID? = nil, persist: Bool) async -> String {
+        guard let board = roninBoard(boardId) else { return "로닌 C3 없음" }
+        guard board.link.shoots else { return "USB 점검 모드 — 적용 안 함" }
+        if !(await c3Socket(for: board).ensureOnline(board)) {
+            return "\(board.listTitle) 연결 실패"
+        }
+        var next = cfg
+        next.clampToCeilings()
+        if board.boardSlot == .rmsid {
+            RoninUdp.sendConfig(host: board.socketHost, cfg: next, persist: persist)
+        }
+        let result = await c3Socket(for: board).command(next.wsPayload(persist: persist), timeout: 3)
+        if result.ack, let refreshed = await fetchRoninRuntimeConfig(boardId: board.id) {
+            _ = refreshed
+        }
+        return result.sent ? result.reason : "적용 실패 · \(result.reason)"
+    }
+
+    /// 한 축 초단 시험(≤8°). 한바퀴 금지.
+    func testRoninShort(axis: Int, dir: Int, deg: Double = 5, boardId: UUID? = nil) async -> String {
+        guard let board = roninBoard(boardId) else { return "로닌 C3 없음" }
+        if !(await c3Socket(for: board).ensureOnline(board)) {
+            return "\(board.listTitle) 연결 실패"
+        }
+        let payload: [String: Any] = [
+            "op": "ronin",
+            "action": "testShort",
+            "axis": axis,
+            "dir": dir,
+            "deg": min(5, max(1, deg)),
+        ]
+        let result = await c3Socket(for: board).command(payload, timeout: 2)
+        return result.sent ? result.reason : "초단 실패 · \(result.reason)"
+    }
+
     /// 요(롤 모터)만 보냅니다. 팬·틸트와 다른 축입니다.
     func nudgeRoninYaw(roll: Double, boardId: UUID? = nil, quiet: Bool = false) async {
         guard let board = roninBoard(boardId) else {

@@ -26,9 +26,31 @@ enum RoninUdp {
         send(host: host, packet: packet)
     }
 
+    /// CFG 25B: 'R''C' ver=1 cmd=4 flags soft/hard×6 rate×3 hold — 즉시적용(ack 없음).
+    static func sendConfig(host: String, cfg: RoninRuntimeConfig, persist: Bool) {
+        var packet = Data([0x52, 0x43, 0x01, 0x04, persist ? 0x01 : 0x00])
+        packet.append(contentsOf: i16le(cfg.softPan))
+        packet.append(contentsOf: i16le(cfg.hardPan))
+        packet.append(contentsOf: i16le(cfg.softTilt))
+        packet.append(contentsOf: i16le(cfg.hardTilt))
+        packet.append(contentsOf: i16le(cfg.softRoll))
+        packet.append(contentsOf: i16le(cfg.hardRoll))
+        packet.append(contentsOf: i16le(cfg.ratePan * 10))
+        packet.append(contentsOf: i16le(cfg.ratePitch * 10))
+        packet.append(contentsOf: i16le(cfg.rateRoll * 10))
+        packet.append(contentsOf: u16le(cfg.holdGapMs))
+        send(host: host, packet: packet)
+    }
+
     private static func i16le(_ value: Double) -> [UInt8] {
         let clamped = max(-32768.0, min(32767.0, value.rounded()))
         var v = Int16(clamped)
+        return withUnsafeBytes(of: &v) { Array($0) }
+    }
+
+    private static func u16le(_ value: Double) -> [UInt8] {
+        let clamped = max(0.0, min(65535.0, value.rounded()))
+        var v = UInt16(clamped)
         return withUnsafeBytes(of: &v) { Array($0) }
     }
 
