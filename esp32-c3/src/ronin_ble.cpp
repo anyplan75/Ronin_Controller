@@ -28,7 +28,9 @@ static constexpr uint32_t kFollowKeepaliveMs = 5000;
 static constexpr uint32_t kAssistHostIdleMs = 1000;
 static constexpr uint32_t kAssistHostHoldMs = 1000;
 static constexpr uint32_t kControlKeepaliveMs = 10000;
-// Assist 스틱 hold 중앙값 ≈200ms. 줌 04/2f ≈50ms. (우리가 20ms로 과밀→WiFi+BLE 기아)
+// Assist 스틱 hold 중앙값 ≈200ms.
+// 줌 04/2f 실HCI(2026-12-05 100↔0) 간격 중앙 ≈5ms·스텝 중앙 ≈125.
+// 우리는 50ms로 스로틀(예전 20ms 과밀→WiFi+BLE 기아).
 #if defined(BOARD_SLOT_RMSID)
 static constexpr uint32_t kStickHoldGapMs = 120;  // Force 손맛: 재전송 더 촘촘(패드 UDP~50ms 백업)
 #else
@@ -73,7 +75,7 @@ static bool offerZoomPending = false;
 static bool rateHoldActive = false;  // Assist처럼 ~200ms 스틱 재전송
 static bool zoomHoldActive = false;  // Assist처럼 ~50ms 04/2f 재전송
 static uint16_t assistZoomPos = 20;  // Assist 04/2f 절대줌(실HCI ~20..4100)
-static constexpr int16_t kZoomStepCap = 120;  // Assist |dpos| 중앙≈114
+static constexpr int16_t kZoomStepCap = 130;  // Assist |dpos| 중앙≈125(2026-12-05)
 static float offerPan = 0;
 static float offerPitch = 0;
 static float offerRoll = 0;
@@ -1706,24 +1708,30 @@ bool roninBleMove(float panDeg, float pitchDeg, bool home, char* reason, size_t 
     }
   }
 
-  // 2) DUML 속도 폴백 — write 후 짧게 돌리고 stop. 응답 없어도 눈확인.
-  if (!moved) {
+  // 2) 폴백: Assist HCI(2026-12-05) rate 경로는 0x0C TX 0건 · 스틱 04/01만.
+  //    절대각 write 실패 시에만 짧은 스틱 펄스(긴 rate·한 바퀴 금지).
+  if (!moved && !home) {
     uint8_t frame[48];
-    float panSpeed = home ? 0.0f : (panDeg == 0 ? 0.0f : (panDeg >= 0 ? 35.0f : -35.0f));
-    float pitchSpeed = home ? 0.0f : (pitchDeg == 0 ? 0.0f : (pitchDeg >= 0 ? 25.0f : -25.0f));
-    float rollSpeed = home ? 0.0f : (rollDeg == 0 ? 0.0f : (rollDeg >= 0 ? 20.0f : -20.0f));
-    size_t len = dumlSpeed(frame, sizeof(frame), dumlSeq++, panSpeed, pitchSpeed, rollSpeed, 0x40);
-    clearRx();
-    if (len > 0 && bleWrite(frame, len)) {
-      hexShort(txHex, sizeof(txHex), frame, len);
-      lastBleSendMs = millis();
-      delay(home ? 50 : 500);
-      uint8_t stop[48];
-      size_t stopLen = dumlSpeed(stop, sizeof(stop), dumlSeq++, 0, 0, 0, 0x40);
-      if (stopLen > 0) bleWrite(stop, stopLen);
+    // 초단: ≤18°/s · ~200ms hold 2틱 → 각도 수 ° 수준.
+    float panSpeed = (panDeg == 0 ? 0.0f : (panDeg >= 0 ? 14.0f : -14.0f));
+    float pitchSpeed = (pitchDeg == 0 ? 0.0f : (pitchDeg >= 0 ? 12.0f : -12.0f));
+    float rollSpeed = (rollDeg == 0 ? 0.0f : (rollDeg >= 0 ? 10.0f : -10.0f));
+    bool any = false;
+    for (int i = 0; i < 2; i++) {
+      size_t len = dumlRoninStick(frame, sizeof(frame), dumlSeq++, panSpeed, pitchSpeed, rollSpeed);
+      if (len > 0 && bleWrite(frame, len)) {
+        lastBleSendMs = millis();
+        any = true;
+        hexShort(txHex, sizeof(txHex), frame, len);
+      }
+      delay(200);
+    }
+    size_t stopLen = dumlRoninStick(frame, sizeof(frame), dumlSeq++, 0, 0, 0);
+    if (stopLen > 0) bleWrite(frame, stopLen);
+    if (any) {
       moved = true;
       dumlPathOk = true;
-      snprintf(path, sizeof(path), "DUML-speed wr");
+      snprintf(path, sizeof(path), "DUML-stick wr");
     }
   }
 
