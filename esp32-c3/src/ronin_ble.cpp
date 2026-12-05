@@ -293,10 +293,10 @@ static constexpr float kRateCapRoll = 14.0f;
 static constexpr uint32_t kAutoPairFastMs = 2000;
 static constexpr uint32_t kAutoPairIdleMs = 8000;
 #else
-// OLED RS2: 홈±30 실기용 — 캡·soft 창을 좁게(한 바퀴 금지).
+// OLED RS2: 팬±30 · 틸트 soft±20/hard±25 — 캡 좁게(잠김·한 바퀴 금지).
 static constexpr float kRateCapPan = 14.0f;
-static constexpr float kRateCapPitch = 12.0f;
-static constexpr float kRateCapRoll = 12.0f;
+static constexpr float kRateCapPitch = 10.0f;
+static constexpr float kRateCapRoll = 10.0f;
 static constexpr uint32_t kAutoPairFastMs = 8000;
 static constexpr uint32_t kAutoPairIdleMs = 45000;
 #endif
@@ -384,8 +384,12 @@ static constexpr int16_t kAbsPanCeiling = 1000; // |Δ|≥100° 절대 금지
 static constexpr int16_t kRefuseLockFar = 900;  // |yaw|>90°면 자동 잠금 거부
 static constexpr uint32_t kTelemStaleHoldKillMs = 350;  // hold 중 telem 350ms 정체 → 킬
 #elif defined(BOARD_SLOT_OLED)
-static constexpr int16_t kSoftPanSpan = 300;    // soft ±30° (준 홈±30)
-static constexpr int16_t kHardPanAbort = 350;   // |Δ|≥35° hold 킬
+static constexpr int16_t kSoftPanSpan = 300;     // 팬 soft ±30°
+static constexpr int16_t kHardPanAbort = 350;    // 팬 hard |Δ|≥35°
+static constexpr int16_t kSoftTiltSpan = 200;    // 틸트 soft ±20° (팬과 별도·잠김/과회전 방지)
+static constexpr int16_t kHardTiltAbort = 250;   // 틸트 hard |Δ|≥25°
+static constexpr int16_t kSoftRollSpan = 250;    // 요 soft ±25°
+static constexpr int16_t kHardRollAbort = 300;   // 요 hard |Δ|≥30°
 #endif
 static float clampAxisRate(float dps, float cap) {
   if (dps > cap) return cap;
@@ -411,11 +415,11 @@ static void applySoftWindowFromHome() {
   softPanMax = (int16_t)(softHomeYaw + 900);
 #endif
 #if defined(BOARD_SLOT_OLED)
-  // 홈±30: 틸트·요도 같은 폭으로 묶음.
-  softPitchMin = (int16_t)(softHomePitch - kSoftPanSpan);
-  softPitchMax = (int16_t)(softHomePitch + kSoftPanSpan);
-  softRollMin = (int16_t)(softHomeRoll - kSoftPanSpan);
-  softRollMax = (int16_t)(softHomeRoll + kSoftPanSpan);
+  // 틸트·요 soft는 팬±30과 별도(틸트 잠김·과회전 방지).
+  softPitchMin = (int16_t)(softHomePitch - kSoftTiltSpan);
+  softPitchMax = (int16_t)(softHomePitch + kSoftTiltSpan);
+  softRollMin = (int16_t)(softHomeRoll - kSoftRollSpan);
+  softRollMax = (int16_t)(softHomeRoll + kSoftRollSpan);
 #else
   softPitchMin = (int16_t)(softHomePitch - 450);
   softPitchMax = (int16_t)(softHomePitch + 450);
@@ -905,13 +909,17 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
 #if defined(BOARD_SLOT_RMSID)
     if (panIn != 0.0f && panDps == 0.0f) scLimitKill = true;
 #elif defined(BOARD_SLOT_OLED)
-    // 홈±30: |Δ|≥35°면 전축 킬( telem 신선할 때만 — 지연 시 softStop 한계 보완).
+    // 축별 hard: 팬±35 / 틸트±25 / 요±30. 해당 축만 0, 과하면 전축 킬.
     if (softLimOk && telemOk && lastTelemMs != 0 && (millis() - lastTelemMs) <= 1500) {
       const int panAbs = abs((int)telemYaw - (int)softHomeYaw);
       const int pitAbs = abs((int)telemPitch - (int)softHomePitch);
       const int rolAbs = abs((int)telemRoll - (int)softHomeRoll);
-      if (panAbs >= (int)kHardPanAbort || pitAbs >= (int)kHardPanAbort ||
-          rolAbs >= (int)kHardPanAbort) {
+      if (panAbs >= (int)kHardPanAbort) panDps = 0;
+      if (pitAbs >= (int)kHardTiltAbort) pitchDps = 0;
+      if (rolAbs >= (int)kHardRollAbort) rollDps = 0;
+      if (panAbs >= (int)kHardPanAbort || pitAbs >= (int)kHardTiltAbort ||
+          rolAbs >= (int)kHardRollAbort) {
+        // 한 축 hard면 hold 전체 중단(잠김·연쇄 과회전 방지).
         panDps = pitchDps = rollDps = 0;
       }
     }
