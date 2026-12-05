@@ -2235,9 +2235,11 @@ struct StudioControlScreen: View {
             return
         }
         let now = Date()
-        if now.timeIntervalSince(ptzSent) < 0.05 { return }
+        // SC: UDP 손맛용으로 더 촘촘(≈33ms). RS2는 기존 50ms.
+        let minGap = isSc ? 0.033 : 0.05
+        if now.timeIntervalSince(ptzSent) < minGap { return }
         ptzSent = now
-        // SC Force: UDP 8282 속도(°/s). 캡은 FW Force(32/28) · 절대홈 가드. OLED/RS2와 섞지 않음.
+        // SC: UDP 8282 속도(°/s). 캡은 FW(18/14, 과회전 가드) · 절대홈. OLED/RS2와 섞지 않음.
         if isSc {
             let panDps = max(-32, min(32, pan * 45))
             let pitchDps = max(-28, min(28, tilt * 32))

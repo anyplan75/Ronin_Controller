@@ -29,17 +29,25 @@ static constexpr uint32_t kAssistHostIdleMs = 1000;
 static constexpr uint32_t kAssistHostHoldMs = 1000;
 static constexpr uint32_t kControlKeepaliveMs = 10000;
 // Assist 스틱 hold 중앙값 ≈200ms. 줌 04/2f ≈50ms. (우리가 20ms로 과밀→WiFi+BLE 기아)
+#if defined(BOARD_SLOT_RMSID)
+static constexpr uint32_t kStickHoldGapMs = 120;  // Force 손맛: 재전송 더 촘촘(패드 UDP~50ms 백업)
+#else
 static constexpr uint32_t kStickHoldGapMs = 200;
+#endif
 static constexpr uint32_t kZoomHoldGapMs = 50;
 // 패드가 「첫 누름만」내면 FW rateHold 가 Assist처럼 재전송.
 // 280ms 워치독은 hold 를 스스로 죽여 TF96 끊김 회귀 → 이탈 안전만(수 초).
 // RMSID(SC): 3s 재전송+telem 지연이면 우팬 과회전·선꼬임 → 짧게.
 #if defined(BOARD_SLOT_RMSID)
 static constexpr uint32_t kHoldWatchdogMs = 700;
-static constexpr uint32_t kTelemBlindStopMs = 500;  // hold 중 telem 갱신 끊기면 즉시 정지
+static constexpr uint32_t kTelemBlindStopMs = 350;  // hold 중 telem 갱신 끊기면 즉시 정지
 // 유휴 직후 lastTelemMs 가 이미 오래되면 첫 rate 를 바로 죽여 Force 손맛이 끊김 →
 // hold 시작 이후 telem 을 한 번이라도 본 뒤에만 blind stop.
 static bool rateHoldSawTelem = false;
+// telem 지연 시에도 |Δ|≥110 넘지 않게 추정 적분(decideg).
+static float estYawDecideg = 0;
+static uint32_t lastEstMs = 0;
+static bool estYawValid = false;
 #else
 static constexpr uint32_t kHoldWatchdogMs = 3000;
 #endif
@@ -276,9 +284,10 @@ static bool motorWakePending = false;
 static uint32_t lastMotorWakeMs = 0;
 static uint32_t stickWriteFailStreak = 0;
 #if defined(BOARD_SLOT_RMSID)
-static constexpr float kRateCapPan = 32.0f;
-static constexpr float kRateCapPitch = 28.0f;
-static constexpr float kRateCapRoll = 28.0f;
+// 과회전(telem 지연) 재발 후: 캡을 낮추고 |Δ|≥90 hold 킬·추정 적분으로 가드.
+static constexpr float kRateCapPan = 18.0f;
+static constexpr float kRateCapPitch = 14.0f;
+static constexpr float kRateCapRoll = 14.0f;
 static constexpr uint32_t kAutoPairFastMs = 2000;
 static constexpr uint32_t kAutoPairIdleMs = 8000;
 #else
@@ -366,10 +375,11 @@ static int16_t softPitchMin = -450, softPitchMax = 450;  // ±45°
 static int16_t softRollMin = -600, softRollMax = 600;    // ±60°
 static constexpr int16_t kSoftMargin = 30;  // 3° 여유에서 soft stop
 #if defined(BOARD_SLOT_RMSID)
-static constexpr int16_t kSoftPanSpan = 1000;   // soft ±100°
-static constexpr int16_t kHardPanAbort = 1100;  // |Δ|≥110° rate 거부
-static constexpr int16_t kAbsPanCeiling = 1200; // |Δ|≥120° 절대 금지
-static constexpr int16_t kRefuseLockFar = 900;  // |yaw−home| 또는 |yaw|>90°면 자동 잠금 거부
+static constexpr int16_t kSoftPanSpan = 800;    // soft ±80° (90° 킬보다 안쪽)
+static constexpr int16_t kHardPanAbort = 900;   // |Δ|≥90° hold 즉시 킬 (telem 또는 추정)
+static constexpr int16_t kAbsPanCeiling = 1000; // |Δ|≥100° 절대 금지
+static constexpr int16_t kRefuseLockFar = 900;  // |yaw|>90°면 자동 잠금 거부
+static constexpr uint32_t kTelemStaleHoldKillMs = 350;  // hold 중 telem 350ms 정체 → 킬
 #endif
 static float clampAxisRate(float dps, float cap) {
   if (dps > cap) return cap;
@@ -522,6 +532,8 @@ static void clearOffersAndCmd() {
   zoomHoldActive = false;
 #if defined(BOARD_SLOT_RMSID)
   rateHoldSawTelem = false;
+  estYawValid = false;
+  lastEstMs = 0;
 #endif
   offerPan = 0;
   offerPitch = 0;
@@ -645,10 +657,21 @@ bool roninBleStop(char* reason, size_t reasonCap) {
   clearRx();
   bool ok = false;
   uint8_t frame[48];
-  // Assist HCI: release 시 스틱 center(1024) 1회. 0x0C 속도0은 RS2 Assist 경로에 없음.
+  // Assist HCI: release 시 스틱 center(1024). SC는 연속 2~3회로 정지 반응 강화.
+#if defined(BOARD_SLOT_RMSID)
+  for (int i = 0; i < 3; i++) {
+    size_t len = dumlRoninStick(frame, sizeof(frame), dumlSeq++, 0, 0, 0);
+    if (len > 0 && bleWrite(frame, len)) {
+      ok = true;
+      lastBleSendMs = millis();
+    }
+    if (i < 2) delay(12);
+  }
+#else
   size_t len = dumlRoninStick(frame, sizeof(frame), dumlSeq++, 0, 0, 0);
   if (len > 0 && bleWrite(frame, len)) ok = true;
   lastBleSendMs = millis();
+#endif
   snprintf(reason, reasonCap, ok ? "%s 정지(스틱center)·대기열 비움." : "%s 정지 write 실패.", linkedName);
   return ok;
 }
@@ -782,7 +805,7 @@ static bool streamZoomNow(int16_t speed) {
 /// 연속 속도 가감속(HCI 체감). 목표 °/s 로 한 틱에 최대 step 만 이동.
 /// stop(0) 은 즉시 0 — 준 표 stop 우선.
 #if defined(BOARD_SLOT_RMSID)
-static constexpr float kRateAccelStep = 10.0f;  // Force급: 캡(32)까지 ~3틱
+static constexpr float kRateAccelStep = 12.0f;  // 즉각감 유지·오버슈트 완화 (캡18≈2틱)
 #else
 static constexpr float kRateAccelStep = 5.0f;  // ≈20ms 틱 기준 가속
 #endif
@@ -820,41 +843,59 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   pitchDps = clampAxisRate(pitchDps, kRateCapPitch);
   rollDps = clampAxisRate(rollDps, kRateCapRoll);
 #if defined(BOARD_SLOT_RMSID)
-  // 절대홈 기준: |Δ|≥120° 절대 금지 · |Δ|≥110° hard abort · soft±100 는 softStop.
-  // telem 지연 오버슈트 대비: 한도 도달 시 hold 자체를 즉시 죽여 재전송 금지.
+  // 절대홈 가드: soft±80 · |Δ|≥90 hold 킬(telem 또는 추정) · telem 정체 킬.
+  // 원인(한 바퀴): telem 이 hold 중 갱신되지 않아 soft/hard 가 정체 홈값만 보고 rate 계속 송신.
   bool scLimitKill = false;
   if (!absHomeLocked) {
     panDps = pitchDps = rollDps = 0;
     scLimitKill = true;
-  } else if (telemOk && lastTelemMs != 0 && (millis() - lastTelemMs) <= 1500) {
-    const int panAbs = abs((int)telemYaw - (int)softHomeYaw);
-    if (panAbs >= (int)kHardPanAbort) {
-      panDps = pitchDps = rollDps = 0;
-      scLimitKill = true;
+  } else {
+    // 1) 추정 yaw 갱신(soft/hard 전에). telem 신선하면 동기, 아니면 직전 송신 rate 적분.
+    const uint32_t nowEst = millis();
+    const bool telemFresh =
+        telemOk && lastTelemMs != 0 && (nowEst - lastTelemMs) <= 250;
+    if (telemFresh) {
+      estYawDecideg = (float)telemYaw;
+      estYawValid = true;
+      lastEstMs = nowEst;
+    } else if (estYawValid && lastEstMs != 0) {
+      const float dt = (nowEst - lastEstMs) / 1000.0f;
+      if (dt > 0.0f && dt < 0.5f) {
+        // 직전 램프 출력(또는 목표)으로 최악 경로 적분. °/s → decideg ×10.
+        const float usePan = (rampOutPan != 0.0f) ? rampOutPan : panDps;
+        estYawDecideg += usePan * 10.0f * dt;
+      }
+      lastEstMs = nowEst;
+    } else if (telemOk) {
+      estYawDecideg = (float)telemYaw;
+      estYawValid = true;
+      lastEstMs = nowEst;
     }
   }
 #endif
   // soft stop: 저장된 한계 근처에서 해당 축만 정지.
   {
     const float panIn = panDps;
+#if defined(BOARD_SLOT_RMSID)
+    // telem 정체 시 softStopAxis 의 age>1.5s 우회를 피하고, 추정 yaw 로 soft 창 적용.
+    if (absHomeLocked && softLimOk && estYawValid) {
+      const uint32_t age = (lastTelemMs == 0) ? 99999u : (millis() - lastTelemMs);
+      const int16_t panForSoft =
+          (age > 200) ? (int16_t)lroundf(estYawDecideg) : telemYaw;
+      if (panDps > 0 && panForSoft >= (softPanMax - kSoftMargin)) panDps = 0;
+      if (panDps < 0 && panForSoft <= (softPanMin + kSoftMargin)) panDps = 0;
+    } else {
+      panDps = softStopAxis(panDps, telemYaw, softPanMin, softPanMax);
+    }
+#else
     panDps = softStopAxis(panDps, telemYaw, softPanMin, softPanMax);
+#endif
     pitchDps = softStopAxis(pitchDps, telemPitch, softPitchMin, softPitchMax);
     rollDps = softStopAxis(rollDps, telemRoll, softRollMin, softRollMax);
 #if defined(BOARD_SLOT_RMSID)
     if (panIn != 0.0f && panDps == 0.0f) scLimitKill = true;
 #endif
   }
-#if defined(BOARD_SLOT_RMSID)
-  if (scLimitKill) {
-    rateHoldActive = false;
-    rateHoldSawTelem = false;
-    offerRatePending = false;
-    offerRatePan = offerRatePitch = offerRateRoll = 0;
-    lastRateOfferMs = 0;
-    rampOutPan = rampOutPitch = rampOutRoll = 0;
-    panDps = pitchDps = rollDps = 0;
-  }
-#endif
   // 가감속: stop 은 즉시, 그 외는 목표로 램프.
   const bool stopAll = (panDps == 0.0f && pitchDps == 0.0f && rollDps == 0.0f);
   if (stopAll) {
@@ -868,9 +909,43 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
     rollDps = rampOutRoll;
   }
 #if defined(BOARD_SLOT_RMSID)
+  if (absHomeLocked && !scLimitKill) {
+    const uint32_t nowEst = millis();
+    // 이번 틱 송신 rate 로 한 번 더 밀어(램프 반영) hard 판단.
+    if (!stopAll && estYawValid) {
+      // 이미 위에서 dt 적분함. 여기선 판단만.
+    }
+    int panAbs = 0;
+    if (telemOk && lastTelemMs != 0 && (nowEst - lastTelemMs) <= 1500) {
+      panAbs = abs((int)telemYaw - (int)softHomeYaw);
+    }
+    if (estYawValid) {
+      const int panAbsEst = abs((int)lroundf(estYawDecideg) - (int)softHomeYaw);
+      if (panAbsEst > panAbs) panAbs = panAbsEst;
+    }
+    if (panAbs >= (int)kHardPanAbort || panAbs >= (int)kAbsPanCeiling) {
+      panDps = pitchDps = rollDps = 0;
+      scLimitKill = true;
+    }
+    if (!stopAll && rateHoldActive && lastTelemMs != 0 &&
+        (nowEst - lastTelemMs) >= kTelemStaleHoldKillMs && rateHoldSawTelem) {
+      panDps = pitchDps = rollDps = 0;
+      scLimitKill = true;
+    }
+  }
+  if (scLimitKill) {
+    rateHoldActive = false;
+    rateHoldSawTelem = false;
+    estYawValid = false;
+    lastEstMs = 0;
+    offerRatePending = false;
+    offerRatePan = offerRatePitch = offerRateRoll = 0;
+    lastRateOfferMs = 0;
+    rampOutPan = rampOutPitch = rampOutRoll = 0;
+    panDps = pitchDps = rollDps = 0;
+  }
   rollDps = -rollDps;
-  // 케이블 걸림·모터 절전 후 잠김: rate 시작 시·쓰기 실패 연속이면 깨우기.
-  if (!stopAll && (motorWakePending || stickWriteFailStreak >= 2)) {
+  if (!stopAll && !scLimitKill && (motorWakePending || stickWriteFailStreak >= 2)) {
     ensureMotorAwake();
   }
 #endif
@@ -977,8 +1052,25 @@ void roninBleOfferRate(float panDps, float pitchDps, float rollDps) {
   // 0/0/0 은 속도 유지 해제(정지 경로와 맞춤). 그 외는 hold.
   const bool nextHold = !(panDps == 0.0f && pitchDps == 0.0f && rollDps == 0.0f);
 #if defined(BOARD_SLOT_RMSID)
-  if (nextHold && !rateHoldActive) rateHoldSawTelem = false;
-  if (!nextHold) rateHoldSawTelem = false;
+  if (nextHold && !rateHoldActive) {
+    rateHoldSawTelem = false;
+    // hold 시작: 추정 yaw 를 현재 telem(또는 절대홈)으로 맞춤.
+    if (telemOk) {
+      estYawDecideg = (float)telemYaw;
+      estYawValid = true;
+    } else if (absHomeLocked) {
+      estYawDecideg = (float)softHomeYaw;
+      estYawValid = true;
+    } else {
+      estYawValid = false;
+    }
+    lastEstMs = millis();
+  }
+  if (!nextHold) {
+    rateHoldSawTelem = false;
+    estYawValid = false;
+    lastEstMs = 0;
+  }
 #endif
   rateHoldActive = nextHold;
   cmdPan = panDps;
