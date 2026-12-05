@@ -44,16 +44,23 @@ struct RoninDeviceSettingsPanel: View {
                     .buttonStyle(DeskButtonStyle(selected: true, expand: true))
                     .disabled(busy)
             }
-            HStack(spacing: 6) {
-                Button("초단 팬+") { Task { await shortTest(axis: 0, dir: 1) } }
-                    .buttonStyle(DeskButtonStyle(expand: true))
-                    .disabled(busy)
-                Button("초단 팬−") { Task { await shortTest(axis: 0, dir: -1) } }
-                    .buttonStyle(DeskButtonStyle(expand: true))
-                    .disabled(busy)
-                Button("초단 틸트+") { Task { await shortTest(axis: 1, dir: 1) } }
-                    .buttonStyle(DeskButtonStyle(expand: true))
-                    .disabled(busy)
+            // SC Force는 rate 초단 과회전 → 비활성. OLED(RS2)만 초단.
+            if board.boardSlot != .rmsid {
+                HStack(spacing: 6) {
+                    Button("초단 팬+") { Task { await shortTest(axis: 0, dir: 1) } }
+                        .buttonStyle(DeskButtonStyle(expand: true))
+                        .disabled(busy)
+                    Button("초단 팬−") { Task { await shortTest(axis: 0, dir: -1) } }
+                        .buttonStyle(DeskButtonStyle(expand: true))
+                        .disabled(busy)
+                    Button("초단 틸트+") { Task { await shortTest(axis: 1, dir: 1) } }
+                        .buttonStyle(DeskButtonStyle(expand: true))
+                        .disabled(busy)
+                }
+            } else {
+                Text("SC Force: 초단 rate 비활성(과회전). 한계·속도만 조정.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
             if !note.isEmpty {
                 Text(note)

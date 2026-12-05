@@ -1211,14 +1211,14 @@ void roninBleLoop() {
     Serial.println("로닌 블루투스가 끊겼습니다. 빠른 재연결·깨우기 대기.");
     clearLink(true);
   }
-  // 초단 시험: 만료 시 자동 stop(한바퀴 금지).
+  // 초단 시험: 만료 시 강제 stop(잔여 hold·긴 rate 금지).
   if (shortTestUntilMs != 0) {
     uint32_t now = millis();
     if ((int32_t)(now - shortTestUntilMs) >= 0) {
       shortTestUntilMs = 0;
       shortTestPan = shortTestPitch = shortTestRoll = 0;
-      roninBleOfferRate(0, 0, 0);
-      streamRateNow(0, 0, 0);
+      char stopWhy[64];
+      roninBleStop(stopWhy, sizeof(stopWhy));
     } else {
       roninBleOfferRate(shortTestPan, shortTestPitch, shortTestRoll);
     }
@@ -2097,23 +2097,34 @@ bool roninBleTestShort(int axis, int dir, float degCap, char* reason, size_t rea
     if (reason && reasonCap) snprintf(reason, reasonCap, "붙은 로닌이 없습니다. 초단 전에 페어하세요.");
     return false;
   }
+#if defined(BOARD_SLOT_RMSID)
+  // SC Force: rate 초단이 스틱 배율로 과회전(실측 ~15×). 긴 rate 금지 — 초단 비활성.
+  if (reason && reasonCap) {
+    snprintf(reason, reasonCap, "SC Force는 rate 초단 비활성(과회전). 한계·속도 슬라이더만 쓰세요.");
+  }
+  return false;
+#endif
   if (dir == 0) dir = 1;
   if (dir > 0) dir = 1;
   else dir = -1;
-  if (degCap <= 0) degCap = 5.0f;
-  if (degCap > 8.0f) degCap = 8.0f;  // 한바퀴·긴 이동 금지
+  if (degCap <= 0) degCap = 4.0f;
+  if (degCap > 5.0f) degCap = 5.0f;  // 긴 rate·과회전 금지(준: 긴 rate 금지)
   float dps = 0;
-  if (axis == 0) dps = cfgRatePan * 0.5f;
-  else if (axis == 1) dps = cfgRatePitch * 0.5f;
-  else if (axis == 2) dps = cfgRateRoll * 0.5f;
+  if (axis == 0) dps = cfgRatePan * 0.35f;
+  else if (axis == 1) dps = cfgRatePitch * 0.35f;
+  else if (axis == 2) dps = cfgRateRoll * 0.35f;
   else {
     if (reason && reasonCap) snprintf(reason, reasonCap, "axis 0=팬 1=틸트 2=요");
     return false;
   }
-  if (dps < 4.0f) dps = 4.0f;
+  if (dps < 3.0f) dps = 3.0f;
+  if (dps > 6.0f) dps = 6.0f;  // 초단 속도 천장
   uint32_t ms = (uint32_t)lroundf((degCap / dps) * 1000.0f);
-  if (ms < 120) ms = 120;
-  if (ms > 400) ms = 400;
+  if (ms < 80) ms = 80;
+  if (ms > 220) ms = 220;  // 긴 hold 금지
+  // 이전 hold 잔여 제거 후 초단만.
+  char stopWhy[96];
+  roninBleStop(stopWhy, sizeof(stopWhy));
   shortTestPan = shortTestPitch = shortTestRoll = 0;
   if (axis == 0) shortTestPan = dps * (float)dir;
   else if (axis == 1) shortTestPitch = dps * (float)dir;
@@ -2122,7 +2133,7 @@ bool roninBleTestShort(int axis, int dir, float degCap, char* reason, size_t rea
   roninBleOfferRate(shortTestPan, shortTestPitch, shortTestRoll);
   if (reason && reasonCap) {
     const char* name = axis == 0 ? "팬" : (axis == 1 ? "틸트" : "요");
-    snprintf(reason, reasonCap, "초단 %s %s ~%.0f° %ums(캡%.0f°/s). 눈확인·한바퀴금지.",
+    snprintf(reason, reasonCap, "초단 %s %s ~%.0f° %ums(캡%.0f°/s). 눈확인·긴rate금지.",
              name, dir > 0 ? "+" : "-", degCap, (unsigned)ms, dps);
   }
   return true;

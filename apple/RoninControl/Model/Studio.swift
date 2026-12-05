@@ -1225,7 +1225,7 @@ final class Studio: ObservableObject {
             "action": "testShort",
             "axis": axis,
             "dir": dir,
-            "deg": min(8, max(1, deg)),
+            "deg": min(5, max(1, deg)),
         ]
         let result = await c3Socket(for: board).command(payload, timeout: 2)
         return result.sent ? result.reason : "초단 실패 · \(result.reason)"
