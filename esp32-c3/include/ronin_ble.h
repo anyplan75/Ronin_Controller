@@ -39,6 +39,8 @@ RoninScanDiag roninBleLastScanDiag();
 bool roninBlePrepare(char* reason, size_t reasonCap);
 /// prepare 와 동일(호환). 예전 wake 의 절대 0° 끼움은 제거했습니다.
 bool roninBleWake(char* reason, size_t reasonCap);
+/// SC 시선고정: 현재 yaw를 절대 홈으로 강제 고정(끝단 prepare 재잠금과 별개).
+bool roninBleLockHome(char* reason, size_t reasonCap);
 /// 대기 이동·줌을 비우고 속도 0 을 보냅니다.
 bool roninBleStop(char* reason, size_t reasonCap);
 /// hello·진단용: paired/follow/cmd/offer/bleAge 등.

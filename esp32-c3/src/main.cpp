@@ -612,10 +612,20 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       reply(num, true, "로닌 블루투스를 끊었습니다.");
       return;
     }
+    if (strcmp(action, "lockHome") == 0 || strcmp(action, "gazeLock") == 0 ||
+        strcmp(action, "fixHome") == 0) {
+      // 시선고정: 현재 yaw = 절대 홈(SC soft 창 기준). 끝단 prepare 재잠금과 별개.
+      char reason[180];
+      bool ok = roninBleLockHome(reason, sizeof(reason));
+      refreshOled(true);
+      reply(num, ok, reason);
+      return;
+    }
     if (strcmp(action, "wake") == 0 || strcmp(action, "follow") == 0 ||
         strcmp(action, "unlock") == 0 || strcmp(action, "prepare") == 0 ||
         strcmp(action, "reset") == 0) {
       // 연결 준비: follow + 목표/대기열 리셋. 절대 0°(제자리)는 home 만.
+      // SC 절대홈: 미잠금이면 지금 yaw로 잠금, 이미 잠겼으면 유지(끝단 재잠금 금지).
       char reason[180];
       bool ok = roninBlePrepare(reason, sizeof(reason));
       refreshOled(true);

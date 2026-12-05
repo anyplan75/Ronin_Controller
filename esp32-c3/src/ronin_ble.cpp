@@ -54,6 +54,8 @@ static uint16_t dumlSeq = 0x0100;
 static Preferences store;
 static RoninTarget targetFilter = RoninTarget::Any;
 static RoninScanDiag lastScanDiag = {};
+static void loadAbsHomeFromNvs();
+static void clearAbsHomePrefs();
 
 // 최신 목표만 남김. writeWithoutResponse 한 번에 하나. 타입별 주기는 Assist HCI.
 static constexpr uint32_t kMinSendGapMs = 20;  // 이종 프레임 최소 간격
@@ -313,6 +315,7 @@ static void clearLink(bool keepPrefs) {
     store.remove("gimbalId");
     store.remove("gimbalAddrType");
     store.end();
+    clearAbsHomePrefs();
     reconnecting = false;
   } else if (!linkedName[0]) {
     // 끊김·페어 실패 뒤에도 저장 이름으로 자동 재연결되게 이름을 유지/복구합니다.
@@ -346,6 +349,7 @@ void roninBleBegin() {
   if (!savedId.isEmpty()) {
     strncpy(linkedId, savedId.c_str(), sizeof(linkedId) - 1);
   }
+  loadAbsHomeFromNvs();
   // 준 표: MTU ≥185. 연결 시 협상(NimBLE 1.4 에 exchangeMTU API 없음).
   NimBLEDevice::setMTU(185);
 }
@@ -353,13 +357,20 @@ void roninBleBegin() {
 static bool bleWrite(const uint8_t* frame, size_t len);  // 아래 정의
 
 /// 끝단 삑·잠김 방지 하드캡 · SC Force / 재연결 주기는 위쪽 constexpr.
-/// telem(decideg) soft limit. prepare 때 홈±여유로 저장. 끝단 전 rate=0.
+/// telem(decideg) soft limit. SC는 **절대 홈** 고정(페어·첫 prepare·시선고정).
 static bool softLimOk = false;
+static bool absHomeLocked = false;  // SC: 절대 홈 고정됨(NVS)
 static int16_t softHomeYaw = 0, softHomePitch = 0, softHomeRoll = 0;
 static int16_t softPanMin = -900, softPanMax = 900;      // ±90°
 static int16_t softPitchMin = -450, softPitchMax = 450;  // ±45°
 static int16_t softRollMin = -600, softRollMax = 600;    // ±60°
 static constexpr int16_t kSoftMargin = 30;  // 3° 여유에서 soft stop
+#if defined(BOARD_SLOT_RMSID)
+static constexpr int16_t kSoftPanSpan = 1000;   // soft ±100°
+static constexpr int16_t kHardPanAbort = 1100;  // |Δ|≥110° rate 거부
+static constexpr int16_t kAbsPanCeiling = 1200; // |Δ|≥120° 절대 금지
+static constexpr int16_t kRefuseLockFar = 900;  // |yaw−home| 또는 |yaw|>90°면 자동 잠금 거부
+#endif
 static float clampAxisRate(float dps, float cap) {
   if (dps > cap) return cap;
   if (dps < -cap) return -cap;
@@ -375,25 +386,11 @@ static float softStopAxis(float dps, int16_t telem, int16_t lo, int16_t hi) {
   if (dps < 0 && telem <= (lo + kSoftMargin)) return 0;
   return dps;
 }
-static void captureSoftLimitsFromTelem() {
-  if (!telemOk) {
-    softLimOk = false;
-    return;
-  }
-  // 앱 매핑: 팬↔telemYaw, 틸트↔telemPitch, 요↔telemRoll
-  softHomePitch = telemPitch;
-  softHomeRoll = telemRoll;
+static void applySoftWindowFromHome() {
 #if defined(BOARD_SLOT_RMSID)
-  // SC 케이블: soft 홈은 |yaw|≤15° 일 때만 갱신.
-  // 끝단·과회전 자세에서 prepare 하면 soft 창이 밀려 「한 바퀴」가 열림 → 금지.
-  if (!softLimOk || abs((int)telemYaw) <= 150) {
-    softHomeYaw = telemYaw;
-  }
-  // soft ±100° (abort 여유). hard 는 streamRateNow 에서 |Δ|≥110° 즉시 정지.
-  softPanMin = (int16_t)(softHomeYaw - 1000);
-  softPanMax = (int16_t)(softHomeYaw + 1000);
+  softPanMin = (int16_t)(softHomeYaw - kSoftPanSpan);
+  softPanMax = (int16_t)(softHomeYaw + kSoftPanSpan);
 #else
-  softHomeYaw = telemYaw;
   softPanMin = (int16_t)(softHomeYaw - 900);
   softPanMax = (int16_t)(softHomeYaw + 900);
 #endif
@@ -402,6 +399,101 @@ static void captureSoftLimitsFromTelem() {
   softRollMin = (int16_t)(softHomeRoll - 600);
   softRollMax = (int16_t)(softHomeRoll + 600);
   softLimOk = true;
+}
+static void persistAbsHome() {
+#if defined(BOARD_SLOT_RMSID)
+  store.begin("ronin-c3", false);
+  store.putBool("absHomeOk", absHomeLocked);
+  store.putShort("absHomeYaw", softHomeYaw);
+  store.putShort("absHomePit", softHomePitch);
+  store.putShort("absHomeRol", softHomeRoll);
+  store.end();
+#endif
+}
+static void loadAbsHomeFromNvs() {
+#if defined(BOARD_SLOT_RMSID)
+  store.begin("ronin-c3", true);
+  absHomeLocked = store.getBool("absHomeOk", false);
+  if (absHomeLocked) {
+    softHomeYaw = store.getShort("absHomeYaw", 0);
+    softHomePitch = store.getShort("absHomePit", 0);
+    softHomeRoll = store.getShort("absHomeRol", 0);
+    applySoftWindowFromHome();
+  }
+  store.end();
+#endif
+}
+static void clearAbsHomePrefs() {
+#if defined(BOARD_SLOT_RMSID)
+  absHomeLocked = false;
+  softLimOk = false;
+  store.begin("ronin-c3", false);
+  store.remove("absHomeOk");
+  store.remove("absHomeYaw");
+  store.remove("absHomePit");
+  store.remove("absHomeRol");
+  store.end();
+#endif
+}
+/// SC 절대 홈 잠금. force=시선고정(현재 yaw로 재고정). 비force는 미잠금일 때만.
+/// 끝단(|yaw| 큼 / 기존 홈에서 멂)에서 자동 잠금·재잠금 금지 → soft 창 밀림·한 바퀴 방지.
+static bool lockAbsoluteHomeFromTelem(bool force, char* why, size_t whyCap) {
+  if (why && whyCap) why[0] = 0;
+  if (!telemOk) {
+    if (why && whyCap) snprintf(why, whyCap, "telem 없음");
+    softLimOk = false;
+    return false;
+  }
+#if defined(BOARD_SLOT_RMSID)
+  softHomePitch = telemPitch;
+  softHomeRoll = telemRoll;
+  if (absHomeLocked && !force) {
+    // 이미 고정: soft 창만 절대 홈 기준으로 재적용. 홈 좌표는 절대 안 옮김.
+    applySoftWindowFromHome();
+    if (why && whyCap) {
+      snprintf(why, whyCap, "절대홈유지 yaw=%d(Δ=%d)", (int)softHomeYaw,
+               (int)telemYaw - (int)softHomeYaw);
+    }
+    return true;
+  }
+  if (!force) {
+    // 첫 잠금: 끝단 자세면 거부(홈 밀림 버그 재발 차단).
+    if (abs((int)telemYaw) > (int)kRefuseLockFar) {
+      softLimOk = false;
+      if (why && whyCap) {
+        snprintf(why, whyCap, "끝단 yaw=%d — 절대홈 자동잠금 거부(시선고정 필요)", (int)telemYaw);
+      }
+      return false;
+    }
+  }
+  softHomeYaw = telemYaw;
+  absHomeLocked = true;
+  applySoftWindowFromHome();
+  persistAbsHome();
+  if (why && whyCap) {
+    snprintf(why, whyCap, "절대홈고정 yaw=%d force=%u", (int)softHomeYaw, force ? 1u : 0u);
+  }
+  return true;
+#else
+  softHomeYaw = telemYaw;
+  softHomePitch = telemPitch;
+  softHomeRoll = telemRoll;
+  softPanMin = (int16_t)(softHomeYaw - 900);
+  softPanMax = (int16_t)(softHomeYaw + 900);
+  softPitchMin = (int16_t)(softHomePitch - 450);
+  softPitchMax = (int16_t)(softHomePitch + 450);
+  softRollMin = (int16_t)(softHomeRoll - 600);
+  softRollMax = (int16_t)(softHomeRoll + 600);
+  softLimOk = true;
+  if (why && whyCap) snprintf(why, whyCap, "soft홈 yaw=%d", (int)softHomeYaw);
+  return true;
+#endif
+}
+static void captureSoftLimitsFromTelem() {
+  // 호환: prepare 경로 — SC는 비force 절대홈(끝단 재잠금 금지).
+  char why[96];
+  lockAbsoluteHomeFromTelem(false, why, sizeof(why));
+  Serial.println(why);
 }
 
 /// follow(1)=잠금 해제. 이동 중엔 force 아니면 재전송하지 않습니다(끼어듦·튀김 방지).
@@ -503,15 +595,40 @@ bool roninBlePrepare(char* reason, size_t reasonCap) {
       delay(50);
     }
   }
-  // 시작 초기화: telem 홈 기준으로 축 한계 저장(soft stop).
+  // SC: 절대홈 고정(이미 잠겼으면 유지·끝단에서 재잠금 금지). 제자리는 action:home 만.
   delay(80);
-  captureSoftLimitsFromTelem();
-  // 절대 0° 는 보내지 않음 — 제자리는 action:home 만.
+  char homeWhy[96];
+  const bool homeOk = lockAbsoluteHomeFromTelem(false, homeWhy, sizeof(homeWhy));
   snprintf(reason, reasonCap,
-           "%s 준비: follow·resume·Assist04/12·한계저장 soft=%u. follow=%u auth=%u",
-           linkedName, softLimOk ? 1u : 0u, followModeSet ? 1u : 0u, authed ? 1u : 0u);
+           "%s 준비: follow·resume·Assist04/12·%s soft=%u lock=%u. follow=%u auth=%u",
+           linkedName, homeWhy, softLimOk ? 1u : 0u, absHomeLocked ? 1u : 0u,
+           followModeSet ? 1u : 0u, authed ? 1u : 0u);
+  return homeOk || softLimOk || absHomeLocked;
+}
+
+#if defined(BOARD_SLOT_RMSID)
+/// 명시적 시선고정: 현재 yaw를 절대 홈으로 강제 재고정.
+bool roninBleLockHome(char* reason, size_t reasonCap) {
+  if (reason == nullptr || reasonCap == 0) return false;
+  reason[0] = 0;
+  if (!roninBleLinked()) {
+    snprintf(reason, reasonCap, "붙은 로닌이 없습니다. 먼저 페어하세요.");
+    return false;
+  }
+  char why[96];
+  if (!lockAbsoluteHomeFromTelem(true, why, sizeof(why))) {
+    snprintf(reason, reasonCap, "시선고정 실패: %s", why);
+    return false;
+  }
+  snprintf(reason, reasonCap, "%s 시선고정(절대홈): %s", linkedName, why);
   return true;
 }
+#else
+bool roninBleLockHome(char* reason, size_t reasonCap) {
+  if (reason == nullptr || reasonCap == 0) return false;
+  return roninBlePrepare(reason, reasonCap);
+}
+#endif
 
 bool roninBleWake(char* reason, size_t reasonCap) {
   return roninBlePrepare(reason, reasonCap);
@@ -561,6 +678,15 @@ void roninBleFillStatus(JsonDocument& doc) {
   doc["zoomPos"] = (int)assistZoomPos;
   doc["zoomSpd"] = (int)offerZoomSpeed;
   doc["softLim"] = softLimOk ? 1 : 0;
+#if defined(BOARD_SLOT_RMSID)
+  doc["absHomeLocked"] = absHomeLocked ? 1 : 0;
+  doc["absHomeYaw"] = (int)softHomeYaw;
+  doc["panFromHome"] = telemOk ? ((int)telemYaw - (int)softHomeYaw) : 0;
+#else
+  doc["absHomeLocked"] = 0;
+  doc["absHomeYaw"] = (int)softHomeYaw;
+  doc["panFromHome"] = 0;
+#endif
   doc["softPanMin"] = softPanMin;
   doc["softPanMax"] = softPanMax;
   doc["softPitchMin"] = softPitchMin;
@@ -694,18 +820,41 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   pitchDps = clampAxisRate(pitchDps, kRateCapPitch);
   rollDps = clampAxisRate(rollDps, kRateCapRoll);
 #if defined(BOARD_SLOT_RMSID)
-  // 절대 하드캡: soft 홈 기준 |팬|≥110° 이면 어떤 rate 도 거부(한 바퀴 방지).
-  if (softLimOk && telemOk && lastTelemMs != 0 && (millis() - lastTelemMs) <= 1500) {
-    const int16_t panAbs = (int16_t)abs((int)telemYaw - (int)softHomeYaw);
-    if (panAbs >= 1100) {
+  // 절대홈 기준: |Δ|≥120° 절대 금지 · |Δ|≥110° hard abort · soft±100 는 softStop.
+  // telem 지연 오버슈트 대비: 한도 도달 시 hold 자체를 즉시 죽여 재전송 금지.
+  bool scLimitKill = false;
+  if (!absHomeLocked) {
+    panDps = pitchDps = rollDps = 0;
+    scLimitKill = true;
+  } else if (telemOk && lastTelemMs != 0 && (millis() - lastTelemMs) <= 1500) {
+    const int panAbs = abs((int)telemYaw - (int)softHomeYaw);
+    if (panAbs >= (int)kHardPanAbort) {
       panDps = pitchDps = rollDps = 0;
+      scLimitKill = true;
     }
   }
 #endif
   // soft stop: 저장된 한계 근처에서 해당 축만 정지.
-  panDps = softStopAxis(panDps, telemYaw, softPanMin, softPanMax);
-  pitchDps = softStopAxis(pitchDps, telemPitch, softPitchMin, softPitchMax);
-  rollDps = softStopAxis(rollDps, telemRoll, softRollMin, softRollMax);
+  {
+    const float panIn = panDps;
+    panDps = softStopAxis(panDps, telemYaw, softPanMin, softPanMax);
+    pitchDps = softStopAxis(pitchDps, telemPitch, softPitchMin, softPitchMax);
+    rollDps = softStopAxis(rollDps, telemRoll, softRollMin, softRollMax);
+#if defined(BOARD_SLOT_RMSID)
+    if (panIn != 0.0f && panDps == 0.0f) scLimitKill = true;
+#endif
+  }
+#if defined(BOARD_SLOT_RMSID)
+  if (scLimitKill) {
+    rateHoldActive = false;
+    rateHoldSawTelem = false;
+    offerRatePending = false;
+    offerRatePan = offerRatePitch = offerRateRoll = 0;
+    lastRateOfferMs = 0;
+    rampOutPan = rampOutPitch = rampOutRoll = 0;
+    panDps = pitchDps = rollDps = 0;
+  }
+#endif
   // 가감속: stop 은 즉시, 그 외는 목표로 램프.
   const bool stopAll = (panDps == 0.0f && pitchDps == 0.0f && rollDps == 0.0f);
   if (stopAll) {
