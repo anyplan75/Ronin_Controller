@@ -597,6 +597,8 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
     @Published private(set) var savedLights: [SavedLight] = []
     @Published private(set) var pairedName = ""
     @Published private(set) var otaNote = ""
+    /// 최근 ack JSON(getConfig/setConfig 등). 한계·속도 읽기용.
+    private(set) var lastAckObject: [String: Any] = [:]
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
     private var generation = 0
@@ -854,6 +856,7 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             let reason = (object["reason"] as? String) ?? (ack ? "응답을 받았습니다." : "기판이 실패라고 답했습니다.")
             // 연결 hello 의 ack:false 는 대기 중인 명령 응답이 아닙니다. 가로채면 팬·틸트가 조용히 실패합니다.
             if reason.contains("연결만") { return }
+            lastAckObject = object
             finish(ack: ack, reason: reason)
         }
     }
