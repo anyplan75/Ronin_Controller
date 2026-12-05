@@ -60,3 +60,28 @@ void roninBleOfferZoom(int16_t speed);
 /// 팬·틸트 DUML 페이로드 바이트/축 분리 시험. axisSlot 0=팬 1=롤(요) 2=틸트. rawByte>=0 이면 그 칸(0~7)만 씀.
 bool roninBleProbePayload(int axisSlot, float deg, int rawByte, int rawValue, char* reason, size_t reasonCap);
 void roninBleFillList(JsonDocument& doc);
+
+/// 런타임 한계·속도(앱 기기세팅). 단위: soft/hard=decideg(홈±), rate=°/s, holdGap=ms.
+/// 기존 하드캡 상한을 넘기지 못함(한 바퀴·선꼬임 방지). NVS 유지 가능.
+struct RoninRuntimeCfg {
+  int16_t softPan;    // decideg
+  int16_t hardPan;
+  int16_t softTilt;
+  int16_t hardTilt;
+  int16_t softRoll;
+  int16_t hardRoll;
+  float ratePan;
+  float ratePitch;
+  float rateRoll;
+  uint16_t holdGapMs;
+};
+
+void roninBleFillConfig(JsonDocument& doc);
+/// 부분 갱신: doc 에 있는 키만. persist=true 면 NVS 저장. 즉시 소프트 창·캡 반영.
+bool roninBleApplyConfig(const JsonDocument& doc, bool persist, char* reason, size_t reasonCap);
+/// 바이너리(UDP)용. 값은 이미 클램프 전 원본. persist 플래그.
+bool roninBleApplyConfigRaw(const RoninRuntimeCfg& in, bool persist, char* reason, size_t reasonCap);
+void roninBleGetConfig(RoninRuntimeCfg* out);
+/// 초단 시험: 한 축만 짧게 rate → 자동 stop. degCap≤8, ms≤400. 한바퀴 금지.
+bool roninBleTestShort(int axis /*0팬1틸트2요*/, int dir /*±1*/, float degCap, char* reason,
+                       size_t reasonCap);

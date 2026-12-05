@@ -10,12 +10,14 @@
 // RATE 10B: 'R''C' ver=1 cmd=1 pan_i16 pitch_i16 roll_i16  (°/s×10)
 // ZOOM  6B: 'R''C' ver=1 cmd=2 speed_i16
 // STOP  4B: 'R''C' ver=1 cmd=3
+// CFG  25B: 'R''C' ver=1 cmd=4 flags soft/hard×6 rate×3 hold  (즉시적용·NVS)
 // UDP 8282 또는 USB CDC Serial — 같은 프레임. USB는 수신 즉시 배출.
 
 static constexpr uint8_t kVer = 1;
 static constexpr uint8_t kCmdRate = 1;
 static constexpr uint8_t kCmdZoom = 2;
 static constexpr uint8_t kCmdStop = 3;
+static constexpr uint8_t kCmdConfig = 4;
 
 static WiFiUDP udp;
 static bool started = false;
@@ -30,7 +32,7 @@ void roninUdpBegin() {
     started = true;
     Serial.print("로닌 UDP ");
     Serial.print(kRoninUdpPort);
-    Serial.println(" rate/zoom/stop (+USB 동일프레임)");
+    Serial.println(" rate/zoom/stop/cfg (+USB 동일프레임)");
   } else {
     Serial.println("로닌 UDP 포트를 열지 못했습니다.");
   }
@@ -40,10 +42,15 @@ static int16_t rdI16(const uint8_t* p) {
   return (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
 }
 
+static uint16_t rdU16(const uint8_t* p) {
+  return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
 static size_t packetNeed(uint8_t cmd) {
   if (cmd == kCmdStop) return 4;
   if (cmd == kCmdZoom) return 6;
   if (cmd == kCmdRate) return 10;
+  if (cmd == kCmdConfig) return 25;  // 4 + flags + 6*i16 + 3*i16 + u16
   return 0;
 }
 
@@ -72,6 +79,25 @@ static void handlePacket(const uint8_t* buf, int len) {
     int16_t speed = rdI16(buf + 4);
     roninBleOfferZoom(speed);
     roninBleLoop();
+    return;
+  }
+  if (cmd == kCmdConfig) {
+    // flags bit0=persist. soft/hard=decideg, rate=°/s×10, hold=ms.
+    if (len < 25) return;
+    const bool persist = (buf[4] & 0x01) != 0;
+    RoninRuntimeCfg cfg{};
+    cfg.softPan = rdI16(buf + 5);
+    cfg.hardPan = rdI16(buf + 7);
+    cfg.softTilt = rdI16(buf + 9);
+    cfg.hardTilt = rdI16(buf + 11);
+    cfg.softRoll = rdI16(buf + 13);
+    cfg.hardRoll = rdI16(buf + 15);
+    cfg.ratePan = rdI16(buf + 17) / 10.0f;
+    cfg.ratePitch = rdI16(buf + 19) / 10.0f;
+    cfg.rateRoll = rdI16(buf + 21) / 10.0f;
+    cfg.holdGapMs = rdU16(buf + 23);
+    char reason[160];
+    roninBleApplyConfigRaw(cfg, persist, reason, sizeof(reason));
     return;
   }
 }

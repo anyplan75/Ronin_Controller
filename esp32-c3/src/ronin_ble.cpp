@@ -51,7 +51,8 @@ static float estYawDecideg = 0;
 static uint32_t lastEstMs = 0;
 static bool estYawValid = false;
 #else
-static constexpr uint32_t kHoldWatchdogMs = 3000;
+// OLED: 3s 워치독은 stop 유실 시 한 방향으로 수십 ° 질주 → 0.5s.
+static constexpr uint32_t kHoldWatchdogMs = 500;
 #endif
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
@@ -66,6 +67,75 @@ static RoninTarget targetFilter = RoninTarget::Any;
 static RoninScanDiag lastScanDiag = {};
 static void loadAbsHomeFromNvs();
 static void clearAbsHomePrefs();
+static void loadRuntimeCfgFromNvs();
+static void persistRuntimeCfg();
+static void applySoftWindowFromHome();
+
+// 런타임 한계·속도(앱 즉시적용·NVS). 천장=기존 하드캡(올리지 못함).
+#if defined(BOARD_SLOT_RMSID)
+static constexpr int16_t kMaxSoftPan = 800;
+static constexpr int16_t kMaxHardPan = 900;
+static constexpr int16_t kMaxSoftTilt = 450;
+static constexpr int16_t kMaxHardTilt = 500;
+static constexpr int16_t kMaxSoftRoll = 600;
+static constexpr int16_t kMaxHardRoll = 700;
+static constexpr float kMaxRatePan = 18.0f;
+static constexpr float kMaxRatePitch = 14.0f;
+static constexpr float kMaxRateRoll = 14.0f;
+static constexpr uint16_t kDefaultHoldGapMs = 120;
+#else
+static constexpr int16_t kMaxSoftPan = 300;
+static constexpr int16_t kMaxHardPan = 350;
+static constexpr int16_t kMaxSoftTilt = 200;
+static constexpr int16_t kMaxHardTilt = 250;
+static constexpr int16_t kMaxSoftRoll = 250;
+static constexpr int16_t kMaxHardRoll = 300;
+static constexpr float kMaxRatePan = 14.0f;
+static constexpr float kMaxRatePitch = 10.0f;
+static constexpr float kMaxRateRoll = 10.0f;
+static constexpr uint16_t kDefaultHoldGapMs = 200;
+#endif
+static constexpr uint16_t kMinHoldGapMs = 50;
+static constexpr uint16_t kMaxHoldGapMs = 500;
+
+static int16_t cfgSoftPan = kMaxSoftPan;
+static int16_t cfgHardPan = kMaxHardPan;
+static int16_t cfgSoftTilt = kMaxSoftTilt;
+static int16_t cfgHardTilt = kMaxHardTilt;
+static int16_t cfgSoftRoll = kMaxSoftRoll;
+static int16_t cfgHardRoll = kMaxHardRoll;
+static float cfgRatePan = kMaxRatePan;
+static float cfgRatePitch = kMaxRatePitch;
+static float cfgRateRoll = kMaxRateRoll;
+static uint16_t cfgHoldGapMs = kDefaultHoldGapMs;
+
+// 초단 시험(한 축·짧게·자동 stop)
+static uint32_t shortTestUntilMs = 0;
+static float shortTestPan = 0, shortTestPitch = 0, shortTestRoll = 0;
+
+static int16_t clampDeci(int16_t v, int16_t lo, int16_t hi) {
+  if (v < lo) return lo;
+  if (v > hi) return hi;
+  return v;
+}
+static float clampF(float v, float lo, float hi) {
+  if (v < lo) return lo;
+  if (v > hi) return hi;
+  return v;
+}
+static void normalizeRuntimeCfg() {
+  cfgSoftPan = clampDeci(cfgSoftPan, 50, kMaxSoftPan);
+  cfgHardPan = clampDeci(cfgHardPan, cfgSoftPan, kMaxHardPan);
+  cfgSoftTilt = clampDeci(cfgSoftTilt, 50, kMaxSoftTilt);
+  cfgHardTilt = clampDeci(cfgHardTilt, cfgSoftTilt, kMaxHardTilt);
+  cfgSoftRoll = clampDeci(cfgSoftRoll, 50, kMaxSoftRoll);
+  cfgHardRoll = clampDeci(cfgHardRoll, cfgSoftRoll, kMaxHardRoll);
+  cfgRatePan = clampF(cfgRatePan, 2.0f, kMaxRatePan);
+  cfgRatePitch = clampF(cfgRatePitch, 2.0f, kMaxRatePitch);
+  cfgRateRoll = clampF(cfgRateRoll, 2.0f, kMaxRateRoll);
+  if (cfgHoldGapMs < kMinHoldGapMs) cfgHoldGapMs = kMinHoldGapMs;
+  if (cfgHoldGapMs > kMaxHoldGapMs) cfgHoldGapMs = kMaxHoldGapMs;
+}
 
 // 최신 목표만 남김. writeWithoutResponse 한 번에 하나. 타입별 주기는 Assist HCI.
 static constexpr uint32_t kMinSendGapMs = 20;  // 이종 프레임 최소 간격
@@ -286,17 +356,11 @@ static bool motorWakePending = false;
 static uint32_t lastMotorWakeMs = 0;
 static uint32_t stickWriteFailStreak = 0;
 #if defined(BOARD_SLOT_RMSID)
-// 과회전(telem 지연) 재발 후: 캡을 낮추고 |Δ|≥90 hold 킬·추정 적분으로 가드.
-static constexpr float kRateCapPan = 18.0f;
-static constexpr float kRateCapPitch = 14.0f;
-static constexpr float kRateCapRoll = 14.0f;
+// 속도 캡은 cfgRate*(런타임·NVS). 천장=기존 하드캡.
 static constexpr uint32_t kAutoPairFastMs = 2000;
 static constexpr uint32_t kAutoPairIdleMs = 8000;
 #else
-// OLED RS2: 팬±30 · 틸트 soft±20/hard±25 — 캡 좁게(잠김·한 바퀴 금지).
-static constexpr float kRateCapPan = 14.0f;
-static constexpr float kRateCapPitch = 10.0f;
-static constexpr float kRateCapRoll = 10.0f;
+// OLED RS2: 기본 soft/hard·캡은 cfg*(천장=기존 하드캡).
 static constexpr uint32_t kAutoPairFastMs = 8000;
 static constexpr uint32_t kAutoPairIdleMs = 45000;
 #endif
@@ -362,6 +426,7 @@ void roninBleBegin() {
     strncpy(linkedId, savedId.c_str(), sizeof(linkedId) - 1);
   }
   loadAbsHomeFromNvs();
+  loadRuntimeCfgFromNvs();
   // 준 표: MTU ≥185. 연결 시 협상(NimBLE 1.4 에 exchangeMTU API 없음).
   NimBLEDevice::setMTU(185);
 }
@@ -378,18 +443,10 @@ static int16_t softPitchMin = -450, softPitchMax = 450;  // ±45°
 static int16_t softRollMin = -600, softRollMax = 600;    // ±60°
 static constexpr int16_t kSoftMargin = 30;  // 3° 여유에서 soft stop
 #if defined(BOARD_SLOT_RMSID)
-static constexpr int16_t kSoftPanSpan = 800;    // soft ±80° (90° 킬보다 안쪽)
-static constexpr int16_t kHardPanAbort = 900;   // |Δ|≥90° hold 즉시 킬 (telem 또는 추정)
+// soft/hard 스팬은 cfg*(런타임). 절대 천장은 고정(한 바퀴 금지).
 static constexpr int16_t kAbsPanCeiling = 1000; // |Δ|≥100° 절대 금지
 static constexpr int16_t kRefuseLockFar = 900;  // |yaw|>90°면 자동 잠금 거부
 static constexpr uint32_t kTelemStaleHoldKillMs = 350;  // hold 중 telem 350ms 정체 → 킬
-#elif defined(BOARD_SLOT_OLED)
-static constexpr int16_t kSoftPanSpan = 300;     // 팬 soft ±30°
-static constexpr int16_t kHardPanAbort = 350;    // 팬 hard |Δ|≥35°
-static constexpr int16_t kSoftTiltSpan = 200;    // 틸트 soft ±20° (팬과 별도·잠김/과회전 방지)
-static constexpr int16_t kHardTiltAbort = 250;   // 틸트 hard |Δ|≥25°
-static constexpr int16_t kSoftRollSpan = 250;    // 요 soft ±25°
-static constexpr int16_t kHardRollAbort = 300;   // 요 hard |Δ|≥30°
 #endif
 static float clampAxisRate(float dps, float cap) {
   if (dps > cap) return cap;
@@ -407,25 +464,12 @@ static float softStopAxis(float dps, int16_t telem, int16_t lo, int16_t hi) {
   return dps;
 }
 static void applySoftWindowFromHome() {
-#if defined(BOARD_SLOT_RMSID) || defined(BOARD_SLOT_OLED)
-  softPanMin = (int16_t)(softHomeYaw - kSoftPanSpan);
-  softPanMax = (int16_t)(softHomeYaw + kSoftPanSpan);
-#else
-  softPanMin = (int16_t)(softHomeYaw - 900);
-  softPanMax = (int16_t)(softHomeYaw + 900);
-#endif
-#if defined(BOARD_SLOT_OLED)
-  // 틸트·요 soft는 팬±30과 별도(틸트 잠김·과회전 방지).
-  softPitchMin = (int16_t)(softHomePitch - kSoftTiltSpan);
-  softPitchMax = (int16_t)(softHomePitch + kSoftTiltSpan);
-  softRollMin = (int16_t)(softHomeRoll - kSoftRollSpan);
-  softRollMax = (int16_t)(softHomeRoll + kSoftRollSpan);
-#else
-  softPitchMin = (int16_t)(softHomePitch - 450);
-  softPitchMax = (int16_t)(softHomePitch + 450);
-  softRollMin = (int16_t)(softHomeRoll - 600);
-  softRollMax = (int16_t)(softHomeRoll + 600);
-#endif
+  softPanMin = (int16_t)(softHomeYaw - cfgSoftPan);
+  softPanMax = (int16_t)(softHomeYaw + cfgSoftPan);
+  softPitchMin = (int16_t)(softHomePitch - cfgSoftTilt);
+  softPitchMax = (int16_t)(softHomePitch + cfgSoftTilt);
+  softRollMin = (int16_t)(softHomeRoll - cfgSoftRoll);
+  softRollMax = (int16_t)(softHomeRoll + cfgSoftRoll);
   softLimOk = true;
 }
 static void persistAbsHome() {
@@ -462,6 +506,39 @@ static void clearAbsHomePrefs() {
   store.remove("absHomeRol");
   store.end();
 #endif
+}
+static void persistRuntimeCfg() {
+  store.begin("ronin-c3", false);
+  store.putShort("cfgSoftPan", cfgSoftPan);
+  store.putShort("cfgHardPan", cfgHardPan);
+  store.putShort("cfgSoftPit", cfgSoftTilt);
+  store.putShort("cfgHardPit", cfgHardTilt);
+  store.putShort("cfgSoftRol", cfgSoftRoll);
+  store.putShort("cfgHardRol", cfgHardRoll);
+  store.putShort("cfgRatePan", (int16_t)lroundf(cfgRatePan * 10.0f));
+  store.putShort("cfgRatePit", (int16_t)lroundf(cfgRatePitch * 10.0f));
+  store.putShort("cfgRateRol", (int16_t)lroundf(cfgRateRoll * 10.0f));
+  store.putUShort("cfgHoldGap", cfgHoldGapMs);
+  store.putUChar("cfgVer", 1);
+  store.end();
+}
+static void loadRuntimeCfgFromNvs() {
+  store.begin("ronin-c3", true);
+  if (store.getUChar("cfgVer", 0) >= 1) {
+    cfgSoftPan = store.getShort("cfgSoftPan", cfgSoftPan);
+    cfgHardPan = store.getShort("cfgHardPan", cfgHardPan);
+    cfgSoftTilt = store.getShort("cfgSoftPit", cfgSoftTilt);
+    cfgHardTilt = store.getShort("cfgHardPit", cfgHardTilt);
+    cfgSoftRoll = store.getShort("cfgSoftRol", cfgSoftRoll);
+    cfgHardRoll = store.getShort("cfgHardRol", cfgHardRoll);
+    cfgRatePan = store.getShort("cfgRatePan", (int16_t)lroundf(cfgRatePan * 10.0f)) / 10.0f;
+    cfgRatePitch = store.getShort("cfgRatePit", (int16_t)lroundf(cfgRatePitch * 10.0f)) / 10.0f;
+    cfgRateRoll = store.getShort("cfgRateRol", (int16_t)lroundf(cfgRateRoll * 10.0f)) / 10.0f;
+    cfgHoldGapMs = store.getUShort("cfgHoldGap", cfgHoldGapMs);
+  }
+  store.end();
+  normalizeRuntimeCfg();
+  if (softLimOk) applySoftWindowFromHome();
 }
 /// SC 절대 홈 잠금. force=시선고정(현재 yaw로 재고정). 비force는 미잠금일 때만.
 /// 끝단(|yaw| 큼 / 기존 홈에서 멂)에서 자동 잠금·재잠금 금지 → soft 창 밀림·한 바퀴 방지.
@@ -506,9 +583,9 @@ static bool lockAbsoluteHomeFromTelem(bool force, char* why, size_t whyCap) {
   softHomeYaw = telemYaw;
   softHomePitch = telemPitch;
   softHomeRoll = telemRoll;
-  applySoftWindowFromHome();  // OLED: soft ±30° (kSoftPanSpan)
+  applySoftWindowFromHome();  // soft 창=cfgSoft*(런타임)
   if (why && whyCap) snprintf(why, whyCap, "soft홈 yaw=%d span=%d", (int)softHomeYaw,
-                              (int)(softPanMax - softHomeYaw));
+                              (int)cfgSoftPan);
   return true;
 #endif
 }
@@ -662,6 +739,8 @@ bool roninBleWake(char* reason, size_t reasonCap) {
 bool roninBleStop(char* reason, size_t reasonCap) {
   if (reason == nullptr || reasonCap == 0) return false;
   reason[0] = 0;
+  shortTestUntilMs = 0;
+  shortTestPan = shortTestPitch = shortTestRoll = 0;
   if (!roninBleLinked()) {
     snprintf(reason, reasonCap, "붙은 로닌이 없습니다. 먼저 페어하세요.");
     return false;
@@ -707,10 +786,19 @@ void roninBleFillStatus(JsonDocument& doc) {
   doc["stickFailStreak"] = (int)stickWriteFailStreak;
 #if defined(BOARD_SLOT_RMSID)
   doc["assistForce"] = 1;
-  doc["rateCapPan"] = (int)kRateCapPan;
 #else
   doc["assistForce"] = 0;
 #endif
+  doc["rateCapPan"] = (int)lroundf(cfgRatePan);
+  doc["rateCapPitch"] = (int)lroundf(cfgRatePitch);
+  doc["rateCapRoll"] = (int)lroundf(cfgRateRoll);
+  doc["softPanSpan"] = (int)cfgSoftPan;
+  doc["hardPanAbort"] = (int)cfgHardPan;
+  doc["softTiltSpan"] = (int)cfgSoftTilt;
+  doc["hardTiltAbort"] = (int)cfgHardTilt;
+  doc["softRollSpan"] = (int)cfgSoftRoll;
+  doc["hardRollAbort"] = (int)cfgHardRoll;
+  doc["holdGapMs"] = (int)cfgHoldGapMs;
   doc["zoomPos"] = (int)assistZoomPos;
   doc["zoomSpd"] = (int)offerZoomSpeed;
   doc["softLim"] = softLimOk ? 1 : 0;
@@ -853,9 +941,9 @@ static bool ensureMotorAwake() {
 /// Assist HCI: FFF5 스틱 0x04/0x01(요=roll). SC Force 캡·깨우기 포함.
 static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   if (!roninBleLinked()) return false;
-  panDps = clampAxisRate(panDps, kRateCapPan);
-  pitchDps = clampAxisRate(pitchDps, kRateCapPitch);
-  rollDps = clampAxisRate(rollDps, kRateCapRoll);
+  panDps = clampAxisRate(panDps, cfgRatePan);
+  pitchDps = clampAxisRate(pitchDps, cfgRatePitch);
+  rollDps = clampAxisRate(rollDps, cfgRateRoll);
 #if defined(BOARD_SLOT_RMSID)
   // 절대홈 가드: soft±80 · |Δ|≥90 hold 킬(telem 또는 추정) · telem 정체 킬.
   // 원인(한 바퀴): telem 이 hold 중 갱신되지 않아 soft/hard 가 정체 홈값만 보고 rate 계속 송신.
@@ -914,11 +1002,11 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
       const int panAbs = abs((int)telemYaw - (int)softHomeYaw);
       const int pitAbs = abs((int)telemPitch - (int)softHomePitch);
       const int rolAbs = abs((int)telemRoll - (int)softHomeRoll);
-      if (panAbs >= (int)kHardPanAbort) panDps = 0;
-      if (pitAbs >= (int)kHardTiltAbort) pitchDps = 0;
-      if (rolAbs >= (int)kHardRollAbort) rollDps = 0;
-      if (panAbs >= (int)kHardPanAbort || pitAbs >= (int)kHardTiltAbort ||
-          rolAbs >= (int)kHardRollAbort) {
+      if (panAbs >= (int)cfgHardPan) panDps = 0;
+      if (pitAbs >= (int)cfgHardTilt) pitchDps = 0;
+      if (rolAbs >= (int)cfgHardRoll) rollDps = 0;
+      if (panAbs >= (int)cfgHardPan || pitAbs >= (int)cfgHardTilt ||
+          rolAbs >= (int)cfgHardRoll) {
         // 한 축 hard면 hold 전체 중단(잠김·연쇄 과회전 방지).
         panDps = pitchDps = rollDps = 0;
       }
@@ -952,7 +1040,7 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
       const int panAbsEst = abs((int)lroundf(estYawDecideg) - (int)softHomeYaw);
       if (panAbsEst > panAbs) panAbs = panAbsEst;
     }
-    if (panAbs >= (int)kHardPanAbort || panAbs >= (int)kAbsPanCeiling) {
+    if (panAbs >= (int)cfgHardPan || panAbs >= (int)kAbsPanCeiling) {
       panDps = pitchDps = rollDps = 0;
       scLimitKill = true;
     }
@@ -1040,7 +1128,7 @@ static void drainLatestOffers() {
   }
   // 4) Assist: 스틱 hold ~200ms(앱 20ms 갱신 백업).
   if (rateHoldActive) {
-    if (lastStickMs != 0 && (now - lastStickMs) < kStickHoldGapMs) return;
+    if (lastStickMs != 0 && (now - lastStickMs) < cfgHoldGapMs) return;
     if (streamRateNow(offerRatePan, offerRatePitch, offerRateRoll)) lastStickMs = millis();
     return;
   }
@@ -1122,6 +1210,18 @@ void roninBleLoop() {
   if (client != nullptr && linked && !client->isConnected()) {
     Serial.println("로닌 블루투스가 끊겼습니다. 빠른 재연결·깨우기 대기.");
     clearLink(true);
+  }
+  // 초단 시험: 만료 시 자동 stop(한바퀴 금지).
+  if (shortTestUntilMs != 0) {
+    uint32_t now = millis();
+    if ((int32_t)(now - shortTestUntilMs) >= 0) {
+      shortTestUntilMs = 0;
+      shortTestPan = shortTestPitch = shortTestRoll = 0;
+      roninBleOfferRate(0, 0, 0);
+      streamRateNow(0, 0, 0);
+    } else {
+      roninBleOfferRate(shortTestPan, shortTestPitch, shortTestRoll);
+    }
   }
   // 붙어 있으면 추가 스캔 없음. Assist 주기(스틱200·줌50)로 비움 — 최우선.
   drainLatestOffers();
@@ -1888,5 +1988,142 @@ bool roninBleProbePayload(int axisSlot, float deg, int rawByte, int rawValue, ch
            "프로브 %s write(특성 %s tx %s last=%u/%u). 축이 도는지 눈확인(ack≠동작).",
            label, writeUuid[0] ? writeUuid : "?", txHex[0] ? txHex : "-",
            (unsigned)lastDumlCmdSet, (unsigned)lastDumlCmdId);
+  return true;
+}
+
+void roninBleGetConfig(RoninRuntimeCfg* out) {
+  if (!out) return;
+  out->softPan = cfgSoftPan;
+  out->hardPan = cfgHardPan;
+  out->softTilt = cfgSoftTilt;
+  out->hardTilt = cfgHardTilt;
+  out->softRoll = cfgSoftRoll;
+  out->hardRoll = cfgHardRoll;
+  out->ratePan = cfgRatePan;
+  out->ratePitch = cfgRatePitch;
+  out->rateRoll = cfgRateRoll;
+  out->holdGapMs = cfgHoldGapMs;
+}
+
+void roninBleFillConfig(JsonDocument& doc) {
+  RoninRuntimeCfg cur{};
+  roninBleGetConfig(&cur);
+  doc["softPan"] = (int)cur.softPan;  // decideg
+  doc["hardPan"] = (int)cur.hardPan;
+  doc["softTilt"] = (int)cur.softTilt;
+  doc["hardTilt"] = (int)cur.hardTilt;
+  doc["softRoll"] = (int)cur.softRoll;
+  doc["hardRoll"] = (int)cur.hardRoll;
+  doc["ratePan"] = cur.ratePan;
+  doc["ratePitch"] = cur.ratePitch;
+  doc["rateRoll"] = cur.rateRoll;
+  doc["holdGapMs"] = (int)cur.holdGapMs;
+  // 앱 슬라이더 상한=기존 하드캡(올리지 못함)
+  doc["maxSoftPan"] = (int)kMaxSoftPan;
+  doc["maxHardPan"] = (int)kMaxHardPan;
+  doc["maxSoftTilt"] = (int)kMaxSoftTilt;
+  doc["maxHardTilt"] = (int)kMaxHardTilt;
+  doc["maxSoftRoll"] = (int)kMaxSoftRoll;
+  doc["maxHardRoll"] = (int)kMaxHardRoll;
+  doc["maxRatePan"] = kMaxRatePan;
+  doc["maxRatePitch"] = kMaxRatePitch;
+  doc["maxRateRoll"] = kMaxRateRoll;
+  doc["minHoldGapMs"] = (int)kMinHoldGapMs;
+  doc["maxHoldGapMs"] = (int)kMaxHoldGapMs;
+  doc["unit"] = "decideg_and_dps";
+}
+
+static bool applyRuntimeCfgValues(bool persist, char* reason, size_t reasonCap) {
+  normalizeRuntimeCfg();
+  if (softLimOk || absHomeLocked) applySoftWindowFromHome();
+  if (persist) persistRuntimeCfg();
+  if (reason && reasonCap) {
+    snprintf(reason, reasonCap,
+             "한계 softP±%.0f°/hard±%.0f° T±%.0f/%.0f R±%.0f/%.0f ·캡 %.0f/%.0f/%.0f ·주기%ums%s",
+             cfgSoftPan / 10.0f, cfgHardPan / 10.0f, cfgSoftTilt / 10.0f, cfgHardTilt / 10.0f,
+             cfgSoftRoll / 10.0f, cfgHardRoll / 10.0f, cfgRatePan, cfgRatePitch, cfgRateRoll,
+             (unsigned)cfgHoldGapMs, persist ? " ·NVS저장" : " ·임시");
+  }
+  return true;
+}
+
+bool roninBleApplyConfigRaw(const RoninRuntimeCfg& in, bool persist, char* reason, size_t reasonCap) {
+  cfgSoftPan = in.softPan;
+  cfgHardPan = in.hardPan;
+  cfgSoftTilt = in.softTilt;
+  cfgHardTilt = in.hardTilt;
+  cfgSoftRoll = in.softRoll;
+  cfgHardRoll = in.hardRoll;
+  cfgRatePan = in.ratePan;
+  cfgRatePitch = in.ratePitch;
+  cfgRateRoll = in.rateRoll;
+  cfgHoldGapMs = in.holdGapMs;
+  return applyRuntimeCfgValues(persist, reason, reasonCap);
+}
+
+bool roninBleApplyConfig(const JsonDocument& doc, bool persist, char* reason, size_t reasonCap) {
+  // 부분 갱신: 키 있으면 반영. soft/hard 는 도(°) 또는 decideg(≥50) 모두 허용.
+  auto readSpan = [](JsonVariantConst v, int16_t cur) -> int16_t {
+    if (v.isNull()) return cur;
+    float f = v.as<float>();
+    if (f <= 0) return cur;
+    // 50 미만이면 도로 보고 decideg 변환. 50 이상이면 decideg로 봄.
+    if (f < 50.0f) return (int16_t)lroundf(f * 10.0f);
+    return (int16_t)lroundf(f);
+  };
+  if (!doc["softPan"].isNull()) cfgSoftPan = readSpan(doc["softPan"], cfgSoftPan);
+  if (!doc["hardPan"].isNull()) cfgHardPan = readSpan(doc["hardPan"], cfgHardPan);
+  if (!doc["softTilt"].isNull()) cfgSoftTilt = readSpan(doc["softTilt"], cfgSoftTilt);
+  if (!doc["hardTilt"].isNull()) cfgHardTilt = readSpan(doc["hardTilt"], cfgHardTilt);
+  if (!doc["softRoll"].isNull()) cfgSoftRoll = readSpan(doc["softRoll"], cfgSoftRoll);
+  if (!doc["hardRoll"].isNull()) cfgHardRoll = readSpan(doc["hardRoll"], cfgHardRoll);
+  if (!doc["ratePan"].isNull()) cfgRatePan = doc["ratePan"].as<float>();
+  if (!doc["ratePitch"].isNull()) cfgRatePitch = doc["ratePitch"].as<float>();
+  if (!doc["rateRoll"].isNull()) cfgRateRoll = doc["rateRoll"].as<float>();
+  if (!doc["holdGapMs"].isNull()) cfgHoldGapMs = (uint16_t)doc["holdGapMs"].as<int>();
+  // softPanDeg 등 별칭
+  if (!doc["softPanDeg"].isNull()) cfgSoftPan = (int16_t)lroundf(doc["softPanDeg"].as<float>() * 10.0f);
+  if (!doc["hardPanDeg"].isNull()) cfgHardPan = (int16_t)lroundf(doc["hardPanDeg"].as<float>() * 10.0f);
+  if (!doc["softTiltDeg"].isNull()) cfgSoftTilt = (int16_t)lroundf(doc["softTiltDeg"].as<float>() * 10.0f);
+  if (!doc["hardTiltDeg"].isNull()) cfgHardTilt = (int16_t)lroundf(doc["hardTiltDeg"].as<float>() * 10.0f);
+  if (!doc["softRollDeg"].isNull()) cfgSoftRoll = (int16_t)lroundf(doc["softRollDeg"].as<float>() * 10.0f);
+  if (!doc["hardRollDeg"].isNull()) cfgHardRoll = (int16_t)lroundf(doc["hardRollDeg"].as<float>() * 10.0f);
+  return applyRuntimeCfgValues(persist, reason, reasonCap);
+}
+
+bool roninBleTestShort(int axis, int dir, float degCap, char* reason, size_t reasonCap) {
+  if (reason && reasonCap) reason[0] = 0;
+  if (!roninBleLinked()) {
+    if (reason && reasonCap) snprintf(reason, reasonCap, "붙은 로닌이 없습니다. 초단 전에 페어하세요.");
+    return false;
+  }
+  if (dir == 0) dir = 1;
+  if (dir > 0) dir = 1;
+  else dir = -1;
+  if (degCap <= 0) degCap = 5.0f;
+  if (degCap > 8.0f) degCap = 8.0f;  // 한바퀴·긴 이동 금지
+  float dps = 0;
+  if (axis == 0) dps = cfgRatePan * 0.5f;
+  else if (axis == 1) dps = cfgRatePitch * 0.5f;
+  else if (axis == 2) dps = cfgRateRoll * 0.5f;
+  else {
+    if (reason && reasonCap) snprintf(reason, reasonCap, "axis 0=팬 1=틸트 2=요");
+    return false;
+  }
+  if (dps < 4.0f) dps = 4.0f;
+  uint32_t ms = (uint32_t)lroundf((degCap / dps) * 1000.0f);
+  if (ms < 120) ms = 120;
+  if (ms > 400) ms = 400;
+  shortTestPan = shortTestPitch = shortTestRoll = 0;
+  if (axis == 0) shortTestPan = dps * (float)dir;
+  else if (axis == 1) shortTestPitch = dps * (float)dir;
+  else shortTestRoll = dps * (float)dir;
+  shortTestUntilMs = millis() + ms;
+  roninBleOfferRate(shortTestPan, shortTestPitch, shortTestRoll);
+  if (reason && reasonCap) {
+    const char* name = axis == 0 ? "팬" : (axis == 1 ? "틸트" : "요");
+    snprintf(reason, reasonCap, "초단 %s %s ~%.0f° %ums(캡%.0f°/s). 눈확인·한바퀴금지.",
+             name, dir > 0 ? "+" : "-", degCap, (unsigned)ms, dps);
+  }
   return true;
 }

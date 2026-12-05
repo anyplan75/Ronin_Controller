@@ -902,6 +902,12 @@ struct StudioControlScreen: View {
                 rollYaw = next
                 Task { await studio.nudgeRoninYaw(roll: next, boardId: board.id, quiet: true) }
             }), in: -30...30, step: 1)
+            if !volunteerLock {
+                DisclosureGroup("한계·속도 실시간") {
+                    RoninDeviceSettingsPanel(studio: studio, board: board)
+                }
+                .font(.caption2)
+            }
         }
         .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)
