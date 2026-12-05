@@ -37,6 +37,9 @@ static constexpr uint32_t kZoomHoldGapMs = 50;
 #if defined(BOARD_SLOT_RMSID)
 static constexpr uint32_t kHoldWatchdogMs = 700;
 static constexpr uint32_t kTelemBlindStopMs = 500;  // hold 중 telem 갱신 끊기면 즉시 정지
+// 유휴 직후 lastTelemMs 가 이미 오래되면 첫 rate 를 바로 죽여 Force 손맛이 끊김 →
+// hold 시작 이후 telem 을 한 번이라도 본 뒤에만 blind stop.
+static bool rateHoldSawTelem = false;
 #else
 static constexpr uint32_t kHoldWatchdogMs = 3000;
 #endif
@@ -378,14 +381,19 @@ static void captureSoftLimitsFromTelem() {
     return;
   }
   // 앱 매핑: 팬↔telemYaw, 틸트↔telemPitch, 요↔telemRoll
-  softHomeYaw = telemYaw;
   softHomePitch = telemPitch;
   softHomeRoll = telemRoll;
 #if defined(BOARD_SLOT_RMSID)
-  // SC 케이블: soft ±115° — 앱/테스트 abort@100·hard@118 아래. 0.1° 단위.
-  softPanMin = (int16_t)(softHomeYaw - 1150);
-  softPanMax = (int16_t)(softHomeYaw + 1150);
+  // SC 케이블: soft 홈은 |yaw|≤15° 일 때만 갱신.
+  // 끝단·과회전 자세에서 prepare 하면 soft 창이 밀려 「한 바퀴」가 열림 → 금지.
+  if (!softLimOk || abs((int)telemYaw) <= 150) {
+    softHomeYaw = telemYaw;
+  }
+  // soft ±100° (abort 여유). hard 는 streamRateNow 에서 |Δ|≥110° 즉시 정지.
+  softPanMin = (int16_t)(softHomeYaw - 1000);
+  softPanMax = (int16_t)(softHomeYaw + 1000);
 #else
+  softHomeYaw = telemYaw;
   softPanMin = (int16_t)(softHomeYaw - 900);
   softPanMax = (int16_t)(softHomeYaw + 900);
 #endif
@@ -420,6 +428,9 @@ static void clearOffersAndCmd() {
   offerZoomPending = false;
   rateHoldActive = false;
   zoomHoldActive = false;
+#if defined(BOARD_SLOT_RMSID)
+  rateHoldSawTelem = false;
+#endif
   offerPan = 0;
   offerPitch = 0;
   offerRoll = 0;
@@ -644,7 +655,11 @@ static bool streamZoomNow(int16_t speed) {
 
 /// 연속 속도 가감속(HCI 체감). 목표 °/s 로 한 틱에 최대 step 만 이동.
 /// stop(0) 은 즉시 0 — 준 표 stop 우선.
+#if defined(BOARD_SLOT_RMSID)
+static constexpr float kRateAccelStep = 10.0f;  // Force급: 캡(32)까지 ~3틱
+#else
 static constexpr float kRateAccelStep = 5.0f;  // ≈20ms 틱 기준 가속
+#endif
 static float approachRate(float cur, float tgt, float step) {
   float d = tgt - cur;
   if (d > step) return cur + step;
@@ -678,6 +693,15 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   panDps = clampAxisRate(panDps, kRateCapPan);
   pitchDps = clampAxisRate(pitchDps, kRateCapPitch);
   rollDps = clampAxisRate(rollDps, kRateCapRoll);
+#if defined(BOARD_SLOT_RMSID)
+  // 절대 하드캡: soft 홈 기준 |팬|≥110° 이면 어떤 rate 도 거부(한 바퀴 방지).
+  if (softLimOk && telemOk && lastTelemMs != 0 && (millis() - lastTelemMs) <= 1500) {
+    const int16_t panAbs = (int16_t)abs((int)telemYaw - (int)softHomeYaw);
+    if (panAbs >= 1100) {
+      panDps = pitchDps = rollDps = 0;
+    }
+  }
+#endif
   // soft stop: 저장된 한계 근처에서 해당 축만 정지.
   panDps = softStopAxis(panDps, telemYaw, softPanMin, softPanMax);
   pitchDps = softStopAxis(pitchDps, telemPitch, softPitchMin, softPitchMax);
@@ -802,7 +826,12 @@ void roninBleOfferRate(float panDps, float pitchDps, float rollDps) {
   offerRatePending = true;
   offerMovePending = false;
   // 0/0/0 은 속도 유지 해제(정지 경로와 맞춤). 그 외는 hold.
-  rateHoldActive = !(panDps == 0.0f && pitchDps == 0.0f && rollDps == 0.0f);
+  const bool nextHold = !(panDps == 0.0f && pitchDps == 0.0f && rollDps == 0.0f);
+#if defined(BOARD_SLOT_RMSID)
+  if (nextHold && !rateHoldActive) rateHoldSawTelem = false;
+  if (!nextHold) rateHoldSawTelem = false;
+#endif
+  rateHoldActive = nextHold;
   cmdPan = panDps;
   cmdPitch = pitchDps;
   cmdRoll = rollDps;
@@ -830,20 +859,32 @@ void roninBleLoop() {
   {
     uint32_t now = millis();
 #if defined(BOARD_SLOT_RMSID)
-    // telem 이 hold 중 멈추면 soft-stop 이 빠져 과회전 → 즉시 스틱 중립.
-    if (rateHoldActive && lastTelemMs != 0 &&
-        (now - lastTelemMs) >= kTelemBlindStopMs) {
-      rateHoldActive = false;
-      offerRatePending = false;
-      offerRatePan = offerRatePitch = offerRateRoll = 0;
-      streamRateNow(0, 0, 0);
-      lastStickMs = millis();
-      Serial.println("SC telem blind → rate 정지");
+    // hold 중 telem 이 「갱신되다가」 멈추면 soft-stop 실패·과회전 → 중립.
+    // 유휴 직후 stale telem 만으로 첫 스틱을 죽이지 않음(Force 연속 손맛).
+    if (rateHoldActive && lastTelemMs != 0) {
+      if (!rateHoldSawTelem) {
+        // offer 이후(또는 hold 시작 근처) telem 이 오면 감시 시작.
+        if (lastTelemMs + 50 >= lastRateOfferMs ||
+            (now - lastTelemMs) < kTelemBlindStopMs) {
+          rateHoldSawTelem = true;
+        }
+      } else if ((now - lastTelemMs) >= kTelemBlindStopMs) {
+        rateHoldActive = false;
+        rateHoldSawTelem = false;
+        offerRatePending = false;
+        offerRatePan = offerRatePitch = offerRateRoll = 0;
+        streamRateNow(0, 0, 0);
+        lastStickMs = millis();
+        Serial.println("SC telem blind → rate 정지");
+      }
     }
 #endif
     if (rateHoldActive && lastRateOfferMs != 0 &&
         (now - lastRateOfferMs) >= kHoldWatchdogMs) {
       rateHoldActive = false;
+#if defined(BOARD_SLOT_RMSID)
+      rateHoldSawTelem = false;
+#endif
       offerRatePending = false;
       offerRatePan = offerRatePitch = offerRateRoll = 0;
       streamRateNow(0, 0, 0);
@@ -925,7 +966,14 @@ void roninBleLoop() {
   }
 }
 
-void roninBleDrop() { clearLink(false); }
+void roninBleDrop() {
+#if defined(BOARD_SLOT_RMSID)
+  // SC Force: 끊어도 저장 이름 유지 → 2s 자동 재페어·깨우기.
+  clearLink(true);
+#else
+  clearLink(false);
+#endif
+}
 
 bool roninBleBusy() { return busy; }
 
