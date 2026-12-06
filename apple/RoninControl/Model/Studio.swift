@@ -1098,6 +1098,16 @@ final class Studio: ObservableObject {
         note(result.sent ? result.reason : "\(board.listTitle) 에 줌을 보내지 않았습니다. \(result.reason)")
     }
 
+    /// 짐벌 BLE 붙음 여부·이름을 hello/status 로 갱신(패드 표시용).
+    func refreshRoninBleStatus(boardId: UUID? = nil) async {
+        guard let board = roninBoard(boardId) else { return }
+        let sock = c3Socket(for: board)
+        if sock.state != .online {
+            if !(await sock.ensureOnline(board)) { return }
+        }
+        _ = await sock.fire(["op": "ronin", "action": "status"])
+    }
+
     /// 시작 초기화: stop → prepare(follow·한계 soft 저장). 잠김 해제.
     func prepareRonin(boardId: UUID? = nil, quiet: Bool = false) async {
         guard let board = roninBoard(boardId) else {
@@ -1124,11 +1134,46 @@ final class Studio: ObservableObject {
     /// 연속 rate 최신값만 남김(느린 Task 가 옛 속도로 덮어 흔들림 방지).
     private var pendingRoninRate: (pan: Double, pitch: Double, roll: Double, boardId: UUID?)?
     private var roninRateFlushRunning = false
+    /// 홀드 중 마지막 비제로 rate — UI 틱이 끊겨도 FW rateHold 가 죽지 않게 재송신.
+    private var liveRoninRate: (pan: Double, pitch: Double, roll: Double, boardId: UUID?)?
+    private var roninRateKeepaliveTask: Task<Void, Never>?
 
     /// 패드 누름 유지: 절대각이 아니라 속도(°/s). 손 떼면 stopRonin.
     /// A1: UDP 바이너리 우선(WS 폴백). 호출이 겹치면 최신 °/s 만 송신.
     func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {
+        let moving = abs(panDps) > 0.01 || abs(pitchDps) > 0.01 || abs(rollDps) > 0.01
+        if moving {
+            liveRoninRate = (panDps, pitchDps, rollDps, boardId)
+            startRoninRateKeepalive()
+        } else {
+            // 중립 stick — keepalive 대상에서 제외(stop 과는 다름).
+            liveRoninRate = nil
+        }
         pendingRoninRate = (panDps, pitchDps, rollDps, boardId)
+        await flushRoninRateQueue()
+    }
+
+    private func startRoninRateKeepalive() {
+        if roninRateKeepaliveTask != nil { return }
+        roninRateKeepaliveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 20_000_000) // 20ms
+                guard let self else { return }
+                guard let live = self.liveRoninRate else { continue }
+                // 이미 flush 중이면 pending 만 갱신.
+                self.pendingRoninRate = live
+                await self.flushRoninRateQueue()
+            }
+        }
+    }
+
+    private func stopRoninRateKeepalive() {
+        roninRateKeepaliveTask?.cancel()
+        roninRateKeepaliveTask = nil
+        liveRoninRate = nil
+    }
+
+    private func flushRoninRateQueue() async {
         guard !roninRateFlushRunning else { return }
         roninRateFlushRunning = true
         defer { roninRateFlushRunning = false }
@@ -1147,6 +1192,8 @@ final class Studio: ObservableObject {
             if roninUdp.sendRate(panDps: next.pan, pitchDps: next.pitch, rollDps: next.roll) {
                 continue
             }
+            // UDP 실패 시에만 WS. action:rate 는 기기 FW(rateHold)용.
+            // 절대각 move 로 떨어지면 원샷 사망 → rate 전용 페이로드 유지.
             var payload: [String: Any] = [
                 "op": "ronin",
                 "action": "rate",
@@ -1165,6 +1212,7 @@ final class Studio: ObservableObject {
         roninRateEpoch &+= 1
         roninZoomEpoch &+= 1
         pendingRoninRate = nil
+        stopRoninRateKeepalive()
         guard let board = roninBoard(boardId) else { return }
         guard board.link.shoots else { return }
         let sock = c3Socket(for: board)

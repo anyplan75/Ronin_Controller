@@ -615,6 +615,8 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
     /// S3 저장 울란지(최대 2). 개별 조작 UI용.
     @Published private(set) var savedLights: [SavedLight] = []
     @Published private(set) var pairedName = ""
+    /// C3 hello/status 의 bleLinked (1=짐벌 BLE 붙음).
+    @Published private(set) var bleLinked = false
     @Published private(set) var otaNote = ""
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
@@ -672,6 +674,7 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             gimbals = []
             savedLights = []
             pairedName = ""
+            bleLinked = false
             otaStarted = false
             lastHost = ""
             lastSlot = ""
@@ -862,6 +865,11 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         }
         if let paired = object["paired"] as? String, !paired.isEmpty {
             pairedName = paired
+        }
+        if let ble = jsonInt(object["bleLinked"]) {
+            bleLinked = ble != 0
+        } else if let paired = object["paired"] as? String {
+            bleLinked = !paired.isEmpty
         }
         maybeStartOta()
         let lightRows = (object["lights"] as? [[String: Any]]) ?? (object["gimbals"] as? [[String: Any]])

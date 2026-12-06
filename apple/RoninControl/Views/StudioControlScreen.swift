@@ -871,6 +871,9 @@ struct StudioControlScreen: View {
             }
             Text("\(board.socketHost):82 · \(c3OnlineText(for: board).label)")
                 .font(.caption2.weight(.semibold))
+            Text(roninBlePadStatus(for: board).0)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(roninBlePadStatus(for: board).1 == .connected ? Color(red: 0.35, green: 0.78, blue: 0.55) : Color(red: 0.95, green: 0.45, blue: 0.25))
             if showTabDetails {
                 Text("MAC \(board.wifiMac.isEmpty ? "없음" : board.wifiMac)")
                     .font(.caption2.monospaced())
@@ -1008,6 +1011,24 @@ struct StudioControlScreen: View {
         return ("오프라인", .idle)
     }
 
+    /// 로닌 패드: C3 Wi‑Fi 와 짐벌 BLE 를 구분해 표시(미표시가 원인 오인 방지).
+    private func roninBlePadStatus(for board: C3BoardRecord) -> (String, PadStatusKind) {
+        let sock = c3Bag.socket(for: board.id)
+        let online = sock.state == .online
+        if padMoving { return ("이동 중", .moving) }
+        if padFailed { return ("실패", .failed) }
+        let bleName = sock.pairedName.isEmpty ? board.gimbalName : sock.pairedName
+        let bleOn = sock.bleLinked || !bleName.isEmpty
+        if online && bleOn {
+            let label = bleName.isEmpty ? "BLE 붙음" : "BLE \(bleName)"
+            return (label, .connected)
+        }
+        if online {
+            return ("Wi‑Fi만 · BLE 없음", .failed)
+        }
+        return ("오프라인", .idle)
+    }
+
     private func ptzControlStage(_ camera: PtzRecord) -> some View {
         let pose = ptzPose[camera.id] ?? PtzPose()
         let online = ptzOnline.contains(camera.id)
@@ -1118,8 +1139,7 @@ struct StudioControlScreen: View {
     }
 
     private func roninControlStage(_ board: C3BoardRecord) -> some View {
-        let online = c3Link.boardId == board.id && c3Link.state == .online
-        let status = padStatus(forOnline: online)
+        let status = roninBlePadStatus(for: board)
         return HStack(alignment: .top, spacing: 8) {
             roninPad(board, status: status)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1226,6 +1246,12 @@ struct StudioControlScreen: View {
         )
         .task(id: board.id) {
             await studio.prepareRonin(boardId: board.id, quiet: true)
+            await studio.refreshRoninBleStatus(boardId: board.id)
+            // BLE 표시 주기 갱신(연결 끊김 오인 방지).
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                await studio.refreshRoninBleStatus(boardId: board.id)
+            }
         }
     }
 
@@ -2275,12 +2301,11 @@ struct StudioControlScreen: View {
     }
 
     /// 부채·틸트 상대 입력 → 속도(°/s). 손 떼면 stopRonin.
-    /// 추정 각은 soft 가동 창 안으로만( soft 홈 재설정·hard 120° 초과 금지).
+    /// 홀드 중에는 앱 soft 추정으로 rate 를 0 만들지 않음(원샷 사망 원인). 끝단은 C3 softLim.
     private func steerRoninPad(pan: Double, tilt: Double) {
         let now = Date()
         // 20ms UDP 고정 주기(연속 속도). FW rateHold 는 백업.
         if now.timeIntervalSince(roninRateSent) < roninPadThrottle { return }
-        // 실제 경과로 soft 적분(고정 0.02 누적이 Task 지연과 어긋나 조기 컷·흔들림).
         let dt: TimeInterval
         if roninRateSent == .distantPast {
             dt = roninPadThrottle
@@ -2292,16 +2317,10 @@ struct StudioControlScreen: View {
         let panSoft = StageAxisLimits.softPanHalf()
         let tiltUp = StageAxisLimits.softTiltUp()
         let tiltDown = StageAxisLimits.softTiltDown()
-        var panDps = pan * tier.panDpsAtFull
-        var pitchDps = tilt * tier.tiltDpsAtFull
-        // soft 끝에 가까우면 바깥쪽 rate 를 줄여 hard 로 안 밀리게.
-        if (yaw >= panSoft - 2 && panDps > 0) || (yaw <= -panSoft + 2 && panDps < 0) {
-            panDps = 0
-        }
-        if (pitch >= tiltUp - 2 && pitchDps > 0) || (pitch <= -tiltDown + 2 && pitchDps < 0) {
-            pitchDps = 0
-        }
-        // 상대각(홈=0). soft 창 안에서만 — wrap 으로 soft 홈이 밀리지 않게.
+        // 손가락 입력 그대로 °/s — soft 근접해도 0으로 죽이지 않음.
+        let panDps = pan * tier.panDpsAtFull
+        let pitchDps = tilt * tier.tiltDpsAtFull
+        // 화면용 추정만 soft 창에 클램프(명령과 분리).
         yaw = min(panSoft, max(-panSoft, yaw + panDps * dt))
         pitch = min(tiltUp, max(-tiltDown, pitch + pitchDps * dt))
         let boardId = selectedRoninId

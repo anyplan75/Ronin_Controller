@@ -35,11 +35,16 @@ static RoninScanDiag lastScanDiag = {};
 // 최신 목표만 남김(큐 적체 방지). 루프가 40ms 간격으로 writeWithoutResponse 한 번.
 static constexpr uint32_t kMinSendGapMs = 40;
 static bool offerMovePending = false;
+static bool offerRatePending = false;
 static bool offerZoomPending = false;
+static bool rateHold = false;
 static float offerPan = 0;
 static float offerPitch = 0;
 static float offerRoll = 0;
 static bool offerHome = false;
+static float ratePanDps = 0;
+static float ratePitchDps = 0;
+static float rateRollDps = 0;
 static int16_t offerZoomSpeed = 0;
 static uint32_t lastBleSendMs = 0;
 
@@ -186,7 +191,12 @@ static void clearLink(bool keepPrefs) {
   followModeSet = false;
   dumlPathOk = false;
   offerMovePending = false;
+  offerRatePending = false;
   offerZoomPending = false;
+  rateHold = false;
+  ratePanDps = 0;
+  ratePitchDps = 0;
+  rateRollDps = 0;
   writeUuid[0] = 0;
   clearRx();
   if (client != nullptr) {
@@ -288,9 +298,31 @@ static bool streamZoomNow(int16_t speed) {
 #endif
 }
 
+static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
+  if (!roninBleLinked()) return false;
+  if (!ensureFollowOnce()) return false;
+#if defined(BOARD_SLOT_RMSID)
+  rollDps = -rollDps;
+#endif
+  // 끝단 보호 하드캡(앱·펌 공통).
+  if (panDps > 22) panDps = 22;
+  if (panDps < -22) panDps = -22;
+  if (pitchDps > 18) pitchDps = 18;
+  if (pitchDps < -18) pitchDps = -18;
+  if (rollDps > 18) rollDps = 18;
+  if (rollDps < -18) rollDps = -18;
+  uint8_t frame[48];
+  size_t len = dumlSpeed(frame, sizeof(frame), dumlSeq++, panDps, pitchDps, rollDps);
+  if (len == 0) return false;
+  clearRx();
+  bool ok = bleWrite(frame, len);
+  lastBleSendMs = millis();
+  return ok;
+}
+
 static void drainLatestOffers() {
   if (busy) return;
-  if (!offerMovePending && !offerZoomPending) return;
+  if (!offerMovePending && !offerRatePending && !offerZoomPending && !rateHold) return;
   if (!roninBleLinked()) return;
   uint32_t now = millis();
   if (lastBleSendMs != 0 && (now - lastBleSendMs) < kMinSendGapMs) return;
@@ -300,6 +332,21 @@ static void drainLatestOffers() {
     int16_t speed = offerZoomSpeed;
     offerZoomPending = false;
     streamZoomNow(speed);
+    return;
+  }
+  // rate 홀드: 손 떼기 전까지 최신 °/s 를 40ms 마다 재송신(절대각 원샷 아님).
+  if (offerRatePending || rateHold) {
+    float pan = ratePanDps;
+    float pitch = ratePitchDps;
+    float roll = rateRollDps;
+    offerRatePending = false;
+    if (pan == 0 && pitch == 0 && roll == 0) {
+      rateHold = false;
+      streamRateNow(0, 0, 0);
+      return;
+    }
+    rateHold = true;
+    streamRateNow(pan, pitch, roll);
     return;
   }
   if (offerMovePending) {
@@ -318,6 +365,18 @@ void roninBleOfferMove(float panDeg, float pitchDeg, float rollDeg, bool home) {
   offerRoll = rollDeg;
   offerHome = home;
   offerMovePending = true;
+  // 절대각 이동이 오면 rate 홀드는 끊음.
+  rateHold = false;
+  offerRatePending = false;
+}
+
+void roninBleOfferRate(float panDps, float pitchDps, float rollDps) {
+  ratePanDps = panDps;
+  ratePitchDps = pitchDps;
+  rateRollDps = rollDps;
+  offerRatePending = true;
+  rateHold = !(panDps == 0 && pitchDps == 0 && rollDps == 0);
+  offerMovePending = false;
 }
 
 void roninBleOfferZoom(int16_t speed) {

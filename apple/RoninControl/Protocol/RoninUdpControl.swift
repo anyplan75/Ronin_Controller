@@ -94,7 +94,9 @@ final class RoninUdpControl: @unchecked Sendable {
     }
 
     private func send(_ bytes: [UInt8]) -> Bool {
-        guard let conn = connection, ready else { return false }
+        // UDP 는 ready 콜백 전에도 송신이 된다. ready 를 강제하면
+        // 첫 틱이 WS 폴백(절대각 원샷)으로 떨어져 「잠깐 움직이고 멈춤」이 난다.
+        guard let conn = connection else { return false }
         let data = Data(bytes)
         conn.send(content: data, completion: .contentProcessed { _ in })
         return true
