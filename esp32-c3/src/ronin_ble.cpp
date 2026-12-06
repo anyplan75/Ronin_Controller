@@ -51,8 +51,9 @@ static float estYawDecideg = 0;
 static uint32_t lastEstMs = 0;
 static bool estYawValid = false;
 #else
-// OLED: 3s 워치독은 stop 유실 시 한 방향으로 수십 ° 질주 → 0.5s.
-static constexpr uint32_t kHoldWatchdogMs = 500;
+// OLED: 패드/UDP가 40ms로 갱신. 백업 hold는 수 초(이탈 안전). 0.5s는
+// WS 한 번·지터만으로 hold 자살 → 「잠깐 팬 후 정지」.
+static constexpr uint32_t kHoldWatchdogMs = 2500;
 #endif
 static bool dumlPathOk = false;      // DUML 응답을 본 적 있으면 짧은 대기
 static char linkedName[40] = {};
@@ -84,12 +85,14 @@ static constexpr float kMaxRatePitch = 14.0f;
 static constexpr float kMaxRateRoll = 14.0f;
 static constexpr uint16_t kDefaultHoldGapMs = 120;
 #else
-static constexpr int16_t kMaxSoftPan = 300;
-static constexpr int16_t kMaxHardPan = 350;
-static constexpr int16_t kMaxSoftTilt = 200;
-static constexpr int16_t kMaxHardTilt = 250;
-static constexpr int16_t kMaxSoftRoll = 250;
-static constexpr int16_t kMaxHardRoll = 300;
+// OLED RS2: 무대 UI soft±80 · 하드캡 좌우 각 <120(prefs). 예전 ±30/±35는
+// 홈 드리프트·연속 패드에서 hard 킬로 「잠깐 되다 멈춤」이 났음.
+static constexpr int16_t kMaxSoftPan = 800;
+static constexpr int16_t kMaxHardPan = 1100;
+static constexpr int16_t kMaxSoftTilt = 350;
+static constexpr int16_t kMaxHardTilt = 500;
+static constexpr int16_t kMaxSoftRoll = 450;
+static constexpr int16_t kMaxHardRoll = 600;
 static constexpr float kMaxRatePan = 14.0f;
 static constexpr float kMaxRatePitch = 10.0f;
 static constexpr float kMaxRateRoll = 10.0f;
@@ -997,7 +1000,7 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
 #if defined(BOARD_SLOT_RMSID)
     if (panIn != 0.0f && panDps == 0.0f) scLimitKill = true;
 #elif defined(BOARD_SLOT_OLED)
-    // 축별 hard: 팬±35 / 틸트±25 / 요±30. 해당 축만 0, 과하면 전축 킬.
+    // 축별 hard: 기본 soft±80 / hard±110(런타임 낮출 수 있음). 과하면 전축 킬+hold 해제.
     if (softLimOk && telemOk && lastTelemMs != 0 && (millis() - lastTelemMs) <= 1500) {
       const int panAbs = abs((int)telemYaw - (int)softHomeYaw);
       const int pitAbs = abs((int)telemPitch - (int)softHomePitch);
@@ -1007,8 +1010,12 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
       if (rolAbs >= (int)cfgHardRoll) rollDps = 0;
       if (panAbs >= (int)cfgHardPan || pitAbs >= (int)cfgHardTilt ||
           rolAbs >= (int)cfgHardRoll) {
-        // 한 축 hard면 hold 전체 중단(잠김·연쇄 과회전 방지).
+        // 한 축 hard면 hold 전체 중단(잠김·연쇄 과회전 방지). 잔여 hold 재전송 금지.
         panDps = pitchDps = rollDps = 0;
+        rateHoldActive = false;
+        offerRatePending = false;
+        offerRatePan = offerRatePitch = offerRateRoll = 0;
+        lastRateOfferMs = 0;
       }
     }
 #endif
