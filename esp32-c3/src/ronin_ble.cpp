@@ -366,6 +366,14 @@ static constexpr uint32_t kAutoPairIdleMs = 8000;
 // OLED RS2: 기본 soft/hard·캡은 cfg*(천장=기존 하드캡).
 static constexpr uint32_t kAutoPairFastMs = 8000;
 static constexpr uint32_t kAutoPairIdleMs = 45000;
+// soft/hard 근접 시 freeze 대신 절대홈(시선고정점) 복귀. TF 앱이 rate를
+// 계속 밀어내도 바로 재이탈하지 않게 쿨다운.
+static bool limitHomePending = false;
+static uint8_t limitHomeKind = 0;  // 1=soft 2=hard
+static uint32_t lastLimitHomeMs = 0;
+static uint32_t limitHomeCooldownUntil = 0;
+static constexpr uint32_t kLimitHomeDebounceMs = 1500;
+static constexpr uint32_t kLimitHomeCooldownMs = 1200;
 #endif
 
 static void clearLink(bool keepPrefs) {
@@ -475,6 +483,37 @@ static void applySoftWindowFromHome() {
   softRollMax = (int16_t)(softHomeRoll + cfgSoftRoll);
   softLimOk = true;
 }
+#if defined(BOARD_SLOT_OLED)
+/// soft/hard 근접·킬 → 절대홈 복귀 예약(freeze 금지). debounce로 스팸 방지.
+static void requestLimitHome(uint8_t kind) {
+  const uint32_t now = millis();
+  if (lastLimitHomeMs != 0 && (now - lastLimitHomeMs) < kLimitHomeDebounceMs) return;
+  if (limitHomePending) return;
+  limitHomePending = true;
+  limitHomeKind = kind;
+  rateHoldActive = false;
+  zoomHoldActive = false;
+  offerRatePending = false;
+  offerZoomPending = false;
+  offerMovePending = false;
+  offerRatePan = offerRatePitch = offerRateRoll = 0;
+  lastRateOfferMs = 0;
+}
+/// 쿨다운 중 바깥 방향 rate 차단(TF 앱이 홈 직후 재이탈 방지).
+static void blockOutboundDuringCooldown(float* panDps, float* pitchDps, float* rollDps) {
+  if (!limitHomeCooldownUntil || !softLimOk || !telemOk) return;
+  if ((int32_t)(millis() - limitHomeCooldownUntil) >= 0) return;
+  const int panDelta = (int)telemYaw - (int)softHomeYaw;
+  const int pitDelta = (int)telemPitch - (int)softHomePitch;
+  const int rolDelta = (int)telemRoll - (int)softHomeRoll;
+  if (*panDps > 0 && panDelta > 0) *panDps = 0;
+  if (*panDps < 0 && panDelta < 0) *panDps = 0;
+  if (*pitchDps > 0 && pitDelta > 0) *pitchDps = 0;
+  if (*pitchDps < 0 && pitDelta < 0) *pitchDps = 0;
+  if (*rollDps > 0 && rolDelta > 0) *rollDps = 0;
+  if (*rollDps < 0 && rolDelta < 0) *rollDps = 0;
+}
+#endif
 static void persistAbsHome() {
 #if defined(BOARD_SLOT_RMSID)
   store.begin("ronin-c3", false);
@@ -744,6 +783,10 @@ bool roninBleStop(char* reason, size_t reasonCap) {
   reason[0] = 0;
   shortTestUntilMs = 0;
   shortTestPan = shortTestPitch = shortTestRoll = 0;
+#if defined(BOARD_SLOT_OLED)
+  // 수동 정지가 한계홈보다 우선.
+  limitHomePending = false;
+#endif
   if (!roninBleLinked()) {
     snprintf(reason, reasonCap, "붙은 로닌이 없습니다. 먼저 페어하세요.");
     return false;
@@ -814,6 +857,10 @@ void roninBleFillStatus(JsonDocument& doc) {
   doc["absHomeYaw"] = (int)softHomeYaw;
   // OLED: soft 홈 대비 Δ(decideg). 예전 0 고정은 ±30 abort를 못 봄.
   doc["panFromHome"] = (softLimOk && telemOk) ? ((int)telemYaw - (int)softHomeYaw) : 0;
+  doc["limitHome"] = limitHomePending ? 1 : 0;
+  doc["limitHomeKind"] = (int)limitHomeKind;  // 1=soft 2=hard
+  doc["limitHomeCool"] =
+      (limitHomeCooldownUntil && (int32_t)(millis() - limitHomeCooldownUntil) < 0) ? 1 : 0;
 #endif
   doc["softPanMin"] = softPanMin;
   doc["softPanMax"] = softPanMax;
@@ -981,6 +1028,11 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
   // soft stop: 저장된 한계 근처에서 해당 축만 정지.
   {
     const float panIn = panDps;
+    const float pitchIn = pitchDps;
+    const float rollIn = rollDps;
+#if defined(BOARD_SLOT_OLED)
+    blockOutboundDuringCooldown(&panDps, &pitchDps, &rollDps);
+#endif
 #if defined(BOARD_SLOT_RMSID)
     // telem 정체 시 softStopAxis 의 age>1.5s 우회를 피하고, 추정 yaw 로 soft 창 적용.
     if (absHomeLocked && softLimOk && estYawValid) {
@@ -1000,22 +1052,28 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
 #if defined(BOARD_SLOT_RMSID)
     if (panIn != 0.0f && panDps == 0.0f) scLimitKill = true;
 #elif defined(BOARD_SLOT_OLED)
-    // 축별 hard: 기본 soft±80 / hard±110(런타임 낮출 수 있음). 과하면 전축 킬+hold 해제.
+    // soft 끝단에서 바깥 rate가 막히면 freeze 대신 절대홈 복귀.
     if (softLimOk && telemOk && lastTelemMs != 0 && (millis() - lastTelemMs) <= 1500) {
       const int panAbs = abs((int)telemYaw - (int)softHomeYaw);
       const int pitAbs = abs((int)telemPitch - (int)softHomePitch);
       const int rolAbs = abs((int)telemRoll - (int)softHomeRoll);
-      if (panAbs >= (int)cfgHardPan) panDps = 0;
-      if (pitAbs >= (int)cfgHardTilt) pitchDps = 0;
-      if (rolAbs >= (int)cfgHardRoll) rollDps = 0;
+      const bool softEdge =
+          panAbs >= ((int)cfgSoftPan - (int)kSoftMargin) ||
+          pitAbs >= ((int)cfgSoftTilt - (int)kSoftMargin) ||
+          rolAbs >= ((int)cfgSoftRoll - (int)kSoftMargin);
+      const bool softBlocked =
+          (panIn != 0.0f && panDps == 0.0f) || (pitchIn != 0.0f && pitchDps == 0.0f) ||
+          (rollIn != 0.0f && rollDps == 0.0f);
+      if (softEdge && softBlocked && (rateHoldActive || panIn != 0.0f || pitchIn != 0.0f ||
+                                      rollIn != 0.0f)) {
+        requestLimitHome(1);
+        panDps = pitchDps = rollDps = 0;
+      }
+      // hard: freeze 금지 → 절대홈 복귀.
       if (panAbs >= (int)cfgHardPan || pitAbs >= (int)cfgHardTilt ||
           rolAbs >= (int)cfgHardRoll) {
-        // 한 축 hard면 hold 전체 중단(잠김·연쇄 과회전 방지). 잔여 hold 재전송 금지.
+        requestLimitHome(2);
         panDps = pitchDps = rollDps = 0;
-        rateHoldActive = false;
-        offerRatePending = false;
-        offerRatePan = offerRatePitch = offerRateRoll = 0;
-        lastRateOfferMs = 0;
       }
     }
 #endif
@@ -1095,11 +1153,37 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
 
 static void drainLatestOffers() {
   if (busy) return;
+  if (!roninBleLinked()) return;
+#if defined(BOARD_SLOT_OLED)
+  // soft/hard → 절대홈(시선고정점) 복귀. recenter(0)이 아니라 softHome 절대각.
+  if (limitHomePending) {
+    uint32_t now = millis();
+    if (lastBleSendMs != 0 && (now - lastBleSendMs) < kMinSendGapMs) return;
+    limitHomePending = false;
+    lastLimitHomeMs = now;
+    limitHomeCooldownUntil = now + kLimitHomeCooldownMs;
+    rateHoldActive = false;
+    zoomHoldActive = false;
+    offerRatePending = false;
+    offerZoomPending = false;
+    offerMovePending = false;
+    offerRatePan = offerRatePitch = offerRateRoll = 0;
+    rampOutPan = rampOutPitch = rampOutRoll = 0;
+    streamRateNow(0, 0, 0);
+    const float py = softHomeYaw / 10.0f;
+    const float pp = softHomePitch / 10.0f;
+    const float pr = softHomeRoll / 10.0f;
+    const bool ok = streamAbsNow(py, pp, pr, false);
+    Serial.printf("OLED limitHome kind=%u abs(%.1f,%.1f,%.1f) %s\n", (unsigned)limitHomeKind, py,
+                  pp, pr, ok ? "wr" : "fail");
+    lastStickMs = millis();
+    return;
+  }
+#endif
   if (!offerMovePending && !offerRatePending && !offerZoomPending &&
       !rateHoldActive && !zoomHoldActive) {
     return;
   }
-  if (!roninBleLinked()) return;
   uint32_t now = millis();
   if (lastBleSendMs != 0 && (now - lastBleSendMs) < kMinSendGapMs) return;
 
