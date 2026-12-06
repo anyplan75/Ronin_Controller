@@ -1173,8 +1173,11 @@ struct StudioControlScreen: View {
                 onRecallScene: { recallRoninSelected() },
                 onSaveScene: volunteerLock ? nil : {
                     if let idx = roninScenes.firstIndex(where: { $0.number == roninSelectedScene }) {
-                        roninScenes[idx].pan = yaw
-                        roninScenes[idx].tilt = pitch
+                        let clamped = StageAxisLimits.clampPose(pan: yaw, tilt: pitch)
+                        yaw = clamped.pan
+                        pitch = clamped.tilt
+                        roninScenes[idx].pan = clamped.pan
+                        roninScenes[idx].tilt = clamped.tilt
                         roninScenes[idx].zoom = roninZoomSlider
                         roninScenes[idx].saved = true
                         if roninScenes[idx].name.hasPrefix("장면") || roninScenes[idx].name.isEmpty {
@@ -1625,7 +1628,7 @@ struct StudioControlScreen: View {
                 mode: $roninBankMode,
                 twoStep: $roninTwoStep,
                 skills: RoninWalkSkill.allCases.map(\.row),
-                skillCaption: "로닌 · MV \(RoninWalkSkill.allCases.count) · 콤보+soft가드",
+                skillCaption: "로닌 · MV \(RoninWalkSkill.allCases.count) · soft±80 · 연계",
                 selectedSkill: roninSelectedSkill,
                 selectedMove: roninSelectedMove,
                 recalling: bankRunning,
@@ -1680,8 +1683,12 @@ struct StudioControlScreen: View {
             studio.note("로닌 장면 \(roninSelectedScene) 은 아직 저장되지 않았습니다.")
             return
         }
-        yaw = scene.pan
-        pitch = scene.tilt
+        let clamped = StageAxisLimits.clampPose(pan: scene.pan, tilt: scene.tilt)
+        if abs(clamped.pan - scene.pan) > 0.5 || abs(clamped.tilt - scene.tilt) > 0.5 {
+            studio.note("고정 \(scene.number) · soft 한계로 잘라 호출")
+        }
+        yaw = clamped.pan
+        pitch = clamped.tilt
         queueRonin(yaw: yaw, pitch: pitch)
     }
 
@@ -1761,11 +1768,11 @@ struct StudioControlScreen: View {
         if skill.needsFocusWheelZoom, !canZoom {
             studio.note("\(skill.title): SC 줌은 자리만 있습니다. 팬·틸트만 실행합니다.")
         }
-        // soft 한도에서 바깥으로만 가는 스킬은 스킵.
-        let panSoft = RoninWalkSkill.panSoftBudget
-        let tiltSoft = RoninWalkSkill.tiltSoftBudget
+        let panSoft = StageAxisLimits.softPanHalf()
+        let tiltUp = StageAxisLimits.softTiltUp()
+        let tiltDown = StageAxisLimits.softTiltDown()
         let panBlocked = (skill.panDps > 0 && yaw >= panSoft - 2) || (skill.panDps < 0 && yaw <= -(panSoft - 2))
-        let tiltBlocked = (skill.tiltDps > 0 && pitch >= tiltSoft - 2) || (skill.tiltDps < 0 && pitch <= -(tiltSoft - 2))
+        let tiltBlocked = (skill.tiltDps > 0 && pitch >= tiltUp - 2) || (skill.tiltDps < 0 && pitch <= -(tiltDown - 2))
         let zoomOnly = abs(skill.zoom) > 0.01 && abs(skill.panDps) < 0.01 && abs(skill.tiltDps) < 0.01
         if panBlocked && tiltBlocked && !zoomOnly && !skill.isHomeWide && !skill.isCloseLock {
             studio.note("\(skill.title) 스킵 · soft 한계(클램프)")
@@ -1775,16 +1782,23 @@ struct StudioControlScreen: View {
         padMoving = true
         let boardId = board.id
         ptzSequenceTask = Task {
-            let end = Date().addingTimeInterval(skill.duration)
-            let mid = Date().addingTimeInterval(skill.duration * 0.5)
+            let start = Date()
+            let end = start.addingTimeInterval(skill.duration)
+            let mid = start.addingTimeInterval(skill.duration * 0.5)
+            let q1 = start.addingTimeInterval(skill.duration * 0.25)
+            let q3 = start.addingTimeInterval(skill.duration * 0.75)
             var flip = false
-            let tickNs = UInt64(max(0.03, skill.tick) * 1_000_000_000)
+            var zigFlip = false
+            let tickNs = UInt64(max(0.04, skill.tick) * 1_000_000_000)
             var zoomSentAt = Date.distantPast
             let zoomKeepalive: TimeInterval = 0.40
+            var homedForLimit = false
 
             func zoomSpeedNow() -> Int {
                 let factor: Double
-                if let pulsed = skill.zoomAfterHalf, Date() >= mid {
+                if skill.reversesZoomAtMid {
+                    factor = Date() >= mid ? -skill.zoom : skill.zoom
+                } else if let pulsed = skill.zoomAfterHalf, Date() >= mid {
                     factor = pulsed
                 } else if skill.isHomeWide {
                     factor = -0.85
@@ -1807,27 +1821,51 @@ struct StudioControlScreen: View {
                 }
             }
 
+            /// soft/hard 근접 → 절대홈. TF111 맥미니: `await studio.note` 필수(@MainActor).
+            func returnAbsHomeForLimit(_ reason: String) async {
+                guard !homedForLimit else { return }
+                homedForLimit = true
+                await studio.stopRonin(boardId: boardId, quiet: true)
+                if canZoom { await studio.zoomRonin(speed: 0, boardId: boardId, quiet: true) }
+                yaw = 0
+                pitch = 0
+                rollYaw = 0
+                queueRonin(yaw: 0, pitch: 0, home: false)
+                await studio.note("한계 근접 · 제자리 복귀 (\(reason))")
+            }
+
             if skill.isHomeWide {
                 yaw = 0
                 pitch = 0
                 rollYaw = 0
                 await studio.stopRonin(boardId: boardId, quiet: true)
-                // 절대홈(시선고정). prepare/홈 창 밀지 않음.
                 queueRonin(yaw: 0, pitch: 0, home: false)
             }
 
             await keepZoom(force: true)
-            studio.note("로닌 스킬 · \(skill.title)\(canZoom && skill.needsFocusWheelZoom ? " · 포커스휠 줌" : "")")
+            await studio.note("로닌 스킬 · \(skill.title)\(canZoom && skill.needsFocusWheelZoom ? " · 포커스휠 줌" : "")")
 
             while Date() < end && !Task.isCancelled {
-                if skill.isOrbit, Date() >= mid { flip = true }
+                if StageAxisLimits.pastHardLimit(pan: yaw, tilt: pitch)
+                    || StageAxisLimits.nearSoftLimit(pan: yaw, tilt: pitch) {
+                    await returnAbsHomeForLimit(skill.title)
+                    break
+                }
+                let now = Date()
+                if skill.isOrbit, now >= mid { flip = true }
+                if skill.zigzagPan {
+                    if now >= q3 { zigFlip = true }
+                    else if now >= mid { zigFlip = false }
+                    else if now >= q1 { zigFlip = true }
+                }
                 var panRate = skill.panDps
+                if skill.reversesPanAtMid, now >= mid { panRate = -panRate }
+                if skill.zigzagPan, zigFlip { panRate = -panRate }
                 var pitchRate = skill.isOrbit && flip ? -skill.tiltDps : skill.tiltDps
-                // soft 근접: 바깥 축만 0(클램프). 둘 다 0이면 조기 종료(스킵).
                 if panRate > 0, yaw >= panSoft - 2 { panRate = 0 }
                 if panRate < 0, yaw <= -(panSoft - 2) { panRate = 0 }
-                if pitchRate > 0, pitch >= tiltSoft - 2 { pitchRate = 0 }
-                if pitchRate < 0, pitch <= -(tiltSoft - 2) { pitchRate = 0 }
+                if pitchRate > 0, pitch >= tiltUp - 2 { pitchRate = 0 }
+                if pitchRate < 0, pitch <= -(tiltDown - 2) { pitchRate = 0 }
                 if !skill.isHomeWide, !skill.isCloseLock {
                     if abs(panRate) < 0.01 && abs(pitchRate) < 0.01 && abs(skill.zoom) < 0.01 {
                         break
@@ -1845,17 +1883,18 @@ struct StudioControlScreen: View {
             }
             bankRunning = false
             padMoving = false
-            studio.note("로닌 스킬 끝 · \(skill.title)")
+            await studio.note(homedForLimit ? "로닌 스킬 중단 · 한계→제자리" : "로닌 스킬 끝 · \(skill.title)")
         }
     }
 
     private func runRoninMove(_ board: C3BoardRecord, moveId: Int) {
         guard let move = StageMovePreset(rawValue: moveId) else { return }
         stopBankMotion()
-        let panSoft = RoninWalkSkill.panSoftBudget
-        let tiltSoft = RoninWalkSkill.tiltSoftBudget
+        let panSoft = StageAxisLimits.softPanHalf()
+        let tiltUp = StageAxisLimits.softTiltUp()
+        let tiltDown = StageAxisLimits.softTiltDown()
         let panBlocked = (move.pan > 0 && yaw >= panSoft - 2) || (move.pan < 0 && yaw <= -(panSoft - 2))
-        let tiltBlocked = (move.tilt > 0 && pitch >= tiltSoft - 2) || (move.tilt < 0 && pitch <= -(tiltSoft - 2))
+        let tiltBlocked = (move.tilt > 0 && pitch >= tiltUp - 2) || (move.tilt < 0 && pitch <= -(tiltDown - 2))
         if panBlocked && (abs(move.tilt) < 0.01 || tiltBlocked) {
             studio.note("\(move.title) 스킵 · soft 한계")
             return
@@ -1864,17 +1903,28 @@ struct StudioControlScreen: View {
         padMoving = true
         let boardId = board.id
         ptzSequenceTask = Task {
-            // 이동 프리셋도 rate. pan/tilt 배율(0.18~0.45) → ≤12°/s · 짧게.
             let end = Date().addingTimeInterval(min(move.duration, 4.0))
             var flip = false
+            var homedForLimit = false
             while Date() < end && !Task.isCancelled {
+                if StageAxisLimits.pastHardLimit(pan: yaw, tilt: pitch)
+                    || StageAxisLimits.nearSoftLimit(pan: yaw, tilt: pitch) {
+                    await studio.stopRonin(boardId: boardId, quiet: true)
+                    yaw = 0
+                    pitch = 0
+                    rollYaw = 0
+                    queueRonin(yaw: 0, pitch: 0, home: false)
+                    homedForLimit = true
+                    await studio.note("이동 한계 근접 · 제자리 복귀")
+                    break
+                }
                 let tiltFrac = move.isArc ? (flip ? -move.tilt : move.tilt) : move.tilt
-                var panDps = move.pan * 28  // 0.45→12.6°/s
+                var panDps = move.pan * 28
                 var pitchDps = tiltFrac * 28
                 if panDps > 0, yaw >= panSoft - 2 { panDps = 0 }
                 if panDps < 0, yaw <= -(panSoft - 2) { panDps = 0 }
-                if pitchDps > 0, pitch >= tiltSoft - 2 { pitchDps = 0 }
-                if pitchDps < 0, pitch <= -(tiltSoft - 2) { pitchDps = 0 }
+                if pitchDps > 0, pitch >= tiltUp - 2 { pitchDps = 0 }
+                if pitchDps < 0, pitch <= -(tiltDown - 2) { pitchDps = 0 }
                 if abs(panDps) < 0.01 && abs(pitchDps) < 0.01 { break }
                 steerRoninSkillRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId)
                 if move.isArc { flip.toggle() }
@@ -1883,7 +1933,7 @@ struct StudioControlScreen: View {
             await studio.stopRonin(boardId: boardId, quiet: true)
             bankRunning = false
             padMoving = false
-            studio.note("이동 끝 · \(move.title)")
+            await studio.note(homedForLimit ? "이동 중단 · 한계→제자리" : "이동 끝 · \(move.title)")
         }
     }
 
@@ -2030,12 +2080,15 @@ struct StudioControlScreen: View {
                     .font(.caption)
                 Button("지금 각을 장면 \(roninSelectedScene) 에 저장") {
                     if let idx = roninScenes.firstIndex(where: { $0.number == roninSelectedScene }) {
-                        roninScenes[idx].pan = yaw
-                        roninScenes[idx].tilt = pitch
+                        let clamped = StageAxisLimits.clampPose(pan: yaw, tilt: pitch)
+                        yaw = clamped.pan
+                        pitch = clamped.tilt
+                        roninScenes[idx].pan = clamped.pan
+                        roninScenes[idx].tilt = clamped.tilt
                         roninScenes[idx].zoom = roninZoomSlider
                         roninScenes[idx].saved = true
                         roninScenes[idx].name = "로닌 \(roninSelectedScene)"
-                        studio.note("로닌 장면 \(roninSelectedScene) 을 저장했습니다.")
+                        studio.note("로닌 장면 \(roninSelectedScene) 저장(soft±80 안)")
                     }
                 }
                 .buttonStyle(DeskButtonStyle(selected: true, expand: true))
@@ -2464,20 +2517,28 @@ struct StudioControlScreen: View {
         if roninRateSent == .distantPast {
             dt = roninPadThrottle
         } else {
-            dt = min(0.05, max(roninPadThrottle, now.timeIntervalSince(roninRateSent)))
+            dt = min(0.08, max(roninPadThrottle, now.timeIntervalSince(roninRateSent)))
         }
         roninRateSent = now
-        let panSoft = RoninWalkSkill.panSoftBudget
-        let tiltSoft = RoninWalkSkill.tiltSoftBudget
+        let panSoft = StageAxisLimits.softPanHalf()
+        let panHard = StageAxisLimits.panHardHalfCap
+        let tiltUp = StageAxisLimits.softTiltUp()
+        let tiltDown = StageAxisLimits.softTiltDown()
+        let tiltHardUp = StageAxisLimits.tiltHardUpCap
+        let tiltHardDown = StageAxisLimits.tiltHardDownCap
         var pan = max(-22, min(22, panDps))
         var pitchRate = max(-18, min(18, pitchDps))
-        if pan > 0, yaw >= panSoft - 2 { pan = 0 }
-        if pan < 0, yaw <= -(panSoft - 2) { pan = 0 }
-        if pitchRate > 0, self.pitch >= tiltSoft - 2 { pitchRate = 0 }
-        if pitchRate < 0, self.pitch <= -(tiltSoft - 2) { pitchRate = 0 }
-        // soft 창 클램프 — 프리셋이 hard로 잠기지 않게.
-        yaw = min(panSoft, max(-panSoft, yaw + pan * dt))
-        self.pitch = min(tiltSoft, max(-tiltSoft, self.pitch + pitchRate * dt))
+        if abs(yaw) >= panHard { pan = 0 }
+        else if (yaw >= panSoft - 2 && pan > 0) || (yaw <= -panSoft + 2 && pan < 0) { pan = 0 }
+        if pitch >= tiltHardUp || pitch <= -tiltHardDown { pitchRate = 0 }
+        else if (pitch >= tiltUp - 2 && pitchRate > 0) || (pitch <= -tiltDown + 2 && pitchRate < 0) {
+            pitchRate = 0
+        }
+        yaw = min(panHard, max(-panHard, yaw + pan * dt))
+        self.pitch = min(tiltHardUp, max(-tiltHardDown, self.pitch + pitchRate * dt))
+        let clamped = StageAxisLimits.clampPose(pan: yaw, tilt: self.pitch)
+        yaw = clamped.pan
+        self.pitch = clamped.tilt
         Task(priority: .userInitiated) {
             await studio.holdRoninRate(panDps: pan, pitchDps: pitchRate, boardId: boardId)
         }
