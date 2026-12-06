@@ -29,9 +29,9 @@ enum StageAxisLimits {
 /// PTZ는 원형 패드 유지(이 뷰 미사용).
 ///
 /// # 매핑
-/// - 사다리꼴 가로 위치 → 팬(-1…1). 위쪽(멀리)=줌인 쪽 깊이.
-/// - **줌 선택(사다리꼴 안 중앙 원)** 을 누른 채 끌기 → 팬+줌. 안 누르면 팬만.
-/// - 왼쪽 세로=틸트. 사다리꼴 **양옆 남는 칸**(좁게): 위=요 · 아래=팬.
+/// - 사다리꼴 가로 → 팬. **줌 버튼=사다리꼴 정중앙**. 누른 채 끌기=팬+줌, 아니면 팬만.
+/// - 사다리꼴 빗변과 슬롯 사이 **직각삼각형 잔여**: 위=요 · 아래=팬 (별도 직사각 칼럼 없음).
+/// - 왼쪽 세로=틸트.
 struct StageFanControl: View {
     var title: String = "무대"
     @Binding var speedTier: Int
@@ -120,7 +120,7 @@ struct StageFanControl: View {
                 .foregroundStyle(ink)
                 .lineLimit(1)
             statusChip
-            Text("사다리꼴=팬 · 안쪽 줌버튼 · ±\(Int(panHalf.rounded()))°")
+            Text("사다리꼴=팬 · 정중앙 줌 · 빗변밖 △ 요/팬 · ±\(Int(panHalf.rounded()))°")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -220,88 +220,10 @@ struct StageFanControl: View {
         }
     }
 
-    /// 사다리꼴(넓게) + 양옆 남는 직사각(좁게, 위=요·아래=팬).
+    /// 슬롯 전체가 사다리꼴+빗변밖 직각삼각형. 별도 직사각 칼럼 없음.
     private var mainTrapezoidSlot: some View {
-        GeometryReader { geo in
-            // 양옆은 남는 공간만 — 사다리꼴이 슬롯의 주 면적.
-            let sideW: CGFloat = max(40, min(54, geo.size.width * 0.09))
-            let trapW = max(160, geo.size.width - sideW * 2)
-            HStack(spacing: 0) {
-                sideAxisColumn(sign: -1)
-                    .frame(width: sideW, height: geo.size.height)
-                trapezoidSurface
-                    .frame(width: trapW, height: geo.size.height)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                sideAxisColumn(sign: 1)
-                    .frame(width: sideW, height: geo.size.height)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-    }
-
-    /// 양옆 남는 칸을 직사각으로 채움(떠 있는 작은 버튼 아님).
-    private func sideAxisColumn(sign: Double) -> some View {
-        let arrow = sign < 0 ? "◀" : "▶"
-        let sideLabel = sign < 0 ? "왼쪽" : "오른쪽"
-        return VStack(spacing: 0) {
-            sideHoldCell(title: "요", subtitle: arrow, axis: .yaw, sign: sign, accessibility: "요 \(sideLabel)")
-            Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
-            sideHoldCell(title: "팬", subtitle: arrow, axis: .pan, sign: sign, accessibility: "팬 \(sideLabel)")
-        }
-        .background(Color.black.opacity(0.35))
-        .overlay(Rectangle().stroke(Color.white.opacity(0.18), lineWidth: 1))
-    }
-
-    private func sideHoldCell(
-        title: String,
-        subtitle: String,
-        axis: SideAxisKind,
-        sign: Double,
-        accessibility: String
-    ) -> some View {
-        let held: Bool = {
-            guard let sideHold else { return false }
-            switch (sideHold, axis) {
-            case (.yaw(let s), .yaw), (.pan(let s), .pan):
-                return s == sign
-            default:
-                return false
-            }
-        }()
-        return VStack(spacing: 4) {
-            Text(title)
-                .font(.system(size: 16, weight: .bold))
-            Text(subtitle)
-                .font(.system(size: 18, weight: .bold))
-        }
-        .foregroundStyle(held ? Color.black : ink)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(held ? moveAmber : Color.white.opacity(0.05))
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    let next: SideAxisHold = axis == .yaw ? .yaw(sign) : .pan(sign)
-                    if sideHold != next {
-                        fanActive = false
-                        tiltActive = false
-                        fanPan = 0
-                        tiltNorm = 0
-                        fanZoomDir = 0
-                        fingerInFan = nil
-                        onZoomStop()
-                        sideHold = next
-                        emitMotion()
-                        startHoldRefresh()
-                    }
-                }
-                .onEnded { _ in
-                    sideHold = nil
-                    stopHoldRefresh()
-                    onStop()
-                }
-        )
-        .accessibilityLabel(accessibility)
+        trapezoidSurface
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var tiltSlide: some View {
@@ -358,61 +280,43 @@ struct StageFanControl: View {
         }
     }
 
-    /// 슬롯을 채우는 큰 사다리꼴. 아래(카메라)=좁음 · 위(멀리)=넓음.
+    /// 슬롯=큰 사다리꼴 + 빗변밖 직각삼각형(위=요·아래=팬). 줌=사다리꼴 정중앙.
     private var trapezoidSurface: some View {
         GeometryReader { geo in
             let geom = TrapezoidGeom(size: geo.size)
             let zoomOn = showZoom && (centerHeld || fanZoomArmed)
-            let zoomBtn = max(48, min(64, min(geo.size.width, geo.size.height) * 0.14))
-            let zoomPt = CGPoint(x: geom.apex.x, y: geom.apex.y - zoomBtn * 0.55)
+            let zoomBtn = max(52, min(68, min(geo.size.width, geo.size.height) * 0.15))
+            // 준: 줌 버튼은 사다리꼴 **정중앙(중간)**.
+            let zoomPt = geom.center
+            let midY = (geom.topY + geom.bottomY) * 0.5
             ZStack {
-                Color.black.opacity(0.25)
+                Color.black.opacity(0.22)
+                // 빗변 밖 직각삼각형 잔여(위=요·아래=팬) — 직사각 칼럼 아님.
+                leftoverTriangleFill(geom: geom, sign: -1, axis: .yaw, midY: midY)
+                leftoverTriangleFill(geom: geom, sign: -1, axis: .pan, midY: midY)
+                leftoverTriangleFill(geom: geom, sign: 1, axis: .yaw, midY: midY)
+                leftoverTriangleFill(geom: geom, sign: 1, axis: .pan, midY: midY)
                 geom.path
-                    .fill(Color(red: 0.18, green: 0.42, blue: 0.72).opacity(0.38))
+                    .fill(Color(red: 0.18, green: 0.42, blue: 0.72).opacity(0.40))
                 geom.path
                     .stroke(fanActive ? moveAmber : accent.opacity(0.9), lineWidth: fanActive ? 3 : 2)
-                // 시선 중심선
                 Path { p in
                     p.move(to: geom.apex)
                     p.addLine(to: CGPoint(x: geom.apex.x, y: geom.topY))
                 }
-                .stroke(Color.white.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                if showZoom {
-                    // 줌 깊이 안내 띠(사다리꼴 안)
-                    let midY = geom.apex.y - geom.height * 0.5
-                    Path { p in
-                        p.move(to: CGPoint(x: geom.leftX(atY: midY), y: midY))
-                        p.addLine(to: CGPoint(x: geom.rightX(atY: midY), y: midY))
-                    }
-                    .stroke(Color.white.opacity(zoomOn ? 0.4 : 0.15), lineWidth: 1)
-                }
-                Text("◀ \(Int(panHalf.rounded()))°")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(ink.opacity(0.7))
-                    .position(x: geom.leftX(atY: geom.apex.y - geom.height * 0.55) + 28,
-                              y: geom.apex.y - geom.height * 0.55)
-                Text("\(Int(panHalf.rounded()))° ▶")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(ink.opacity(0.7))
-                    .position(x: geom.rightX(atY: geom.apex.y - geom.height * 0.55) - 28,
-                              y: geom.apex.y - geom.height * 0.55)
-                Text(zoomOn ? "줌인(멀리)" : "팬만 · 중앙 줌")
+                .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                // 삼각형 라벨
+                triangleLabels(geom: geom, midY: midY)
+                Text(zoomOn ? "줌인 ↑" : "팬만 · 정중앙 줌")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(ink.opacity(0.65))
-                    .position(x: geom.apex.x, y: geom.topY + 16)
-                if zoomOn {
-                    Text("줌아웃(가까이)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(ink.opacity(0.55))
-                        .position(x: geom.apex.x, y: geom.apex.y - zoomBtn - 8)
-                }
+                    .position(x: geom.center.x, y: geom.topY + 14)
                 if let finger = fingerInFan {
                     Circle()
                         .fill(moveAmber)
                         .frame(width: 20, height: 20)
                         .position(finger)
                 }
-                // 줌 선택 — 사다리꼴 **안** 중앙(아래쪽).
                 if showZoom {
                     zoomSelectButton(size: zoomBtn, held: zoomOn)
                         .position(zoomPt)
@@ -449,22 +353,94 @@ struct StageFanControl: View {
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named("roninTrap"))
                     .onChanged { value in
-                        if !fanActive {
-                            let sx = value.startLocation.x - zoomPt.x
-                            let sy = value.startLocation.y - zoomPt.y
-                            let fromZoom = showZoom && hypot(sx, sy) <= zoomBtn * 0.55
-                            fanZoomArmed = fromZoom || centerHeld
-                        }
-                        applyTrapTouch(
-                            at: value.location,
-                            geom: geom,
-                            allowZoom: showZoom && (fanZoomArmed || centerHeld)
-                        )
+                        handleSlotDrag(value: value, geom: geom, zoomPt: zoomPt, zoomBtn: zoomBtn, midY: midY)
                     }
-                    .onEnded { _ in endFanGesture() }
+                    .onEnded { _ in
+                        if sideHold != nil {
+                            sideHold = nil
+                            stopHoldRefresh()
+                            onStop()
+                        } else {
+                            endFanGesture()
+                        }
+                    }
             )
-            .accessibilityLabel("가동 사다리꼴. 팬은 끌기, 줌은 안쪽 원을 누른 채.")
+            .accessibilityLabel("사다리꼴 팬·정중앙 줌. 빗변 밖 삼각형 위=요 아래=팬.")
         }
+    }
+
+    /// 빗변 밖 직각삼각형 반쪽 칠하기(홀드 하이라이트).
+    private func leftoverTriangleFill(geom: TrapezoidGeom, sign: Double, axis: SideAxisKind, midY: CGFloat) -> some View {
+        let held: Bool = {
+            guard let sideHold else { return false }
+            switch (sideHold, axis) {
+            case (.yaw(let s), .yaw), (.pan(let s), .pan): return s == sign
+            default: return false
+            }
+        }()
+        let path = geom.leftoverTriangle(sign: sign, axis: axis, midY: midY)
+        return path
+            .fill(held ? moveAmber.opacity(0.55) : Color.white.opacity(0.07))
+            .overlay(path.stroke(Color.white.opacity(0.22), lineWidth: 1))
+    }
+
+    private func triangleLabels(geom: TrapezoidGeom, midY: CGFloat) -> some View {
+        let leftYaw = CGPoint(x: geom.bottomLeft.x * 0.35, y: (geom.topY + midY) * 0.5)
+        let leftPan = CGPoint(x: geom.bottomLeft.x * 0.45, y: (midY + geom.bottomY) * 0.5)
+        let rightYaw = CGPoint(x: geom.size.width - (geom.size.width - geom.bottomRight.x) * 0.35,
+                               y: (geom.topY + midY) * 0.5)
+        let rightPan = CGPoint(x: geom.size.width - (geom.size.width - geom.bottomRight.x) * 0.45,
+                               y: (midY + geom.bottomY) * 0.5)
+        return ZStack {
+            Text("요◀").font(.system(size: 12, weight: .bold)).foregroundStyle(ink.opacity(0.75)).position(leftYaw)
+            Text("팬◀").font(.system(size: 12, weight: .bold)).foregroundStyle(ink.opacity(0.75)).position(leftPan)
+            Text("요▶").font(.system(size: 12, weight: .bold)).foregroundStyle(ink.opacity(0.75)).position(rightYaw)
+            Text("팬▶").font(.system(size: 12, weight: .bold)).foregroundStyle(ink.opacity(0.75)).position(rightPan)
+        }
+    }
+
+    /// 슬롯 드래그: 사다리꼴 안=팬(/줌), 빗변 밖 삼각형=요·팬 홀드.
+    private func handleSlotDrag(
+        value: DragGesture.Value,
+        geom: TrapezoidGeom,
+        zoomPt: CGPoint,
+        zoomBtn: CGFloat,
+        midY: CGFloat
+    ) {
+        let pt = value.location
+        if let zone = geom.leftoverHit(at: pt, midY: midY) {
+            // 삼각형 잔여 — 사다리꼴 조작 중지 후 요/팬 홀드.
+            if fanActive {
+                fanActive = false
+                fanPan = 0
+                fanZoomDir = 0
+                fanZoomArmed = false
+                fingerInFan = nil
+                onZoomStop()
+            }
+            let next: SideAxisHold = zone.axis == .yaw ? .yaw(zone.sign) : .pan(zone.sign)
+            if sideHold != next {
+                sideHold = next
+                emitMotion()
+                startHoldRefresh()
+            }
+            return
+        }
+        // 사다리꼴 안(또는 그 근처 클램프).
+        if sideHold != nil {
+            sideHold = nil
+        }
+        if !fanActive {
+            let sx = value.startLocation.x - zoomPt.x
+            let sy = value.startLocation.y - zoomPt.y
+            let fromZoom = showZoom && hypot(sx, sy) <= zoomBtn * 0.55
+            fanZoomArmed = fromZoom || centerHeld
+        }
+        applyTrapTouch(
+            at: pt,
+            geom: geom,
+            allowZoom: showZoom && (fanZoomArmed || centerHeld)
+        )
     }
 
     private func zoomSelectButton(size: CGFloat, held: Bool) -> some View {
@@ -482,8 +458,8 @@ struct StageFanControl: View {
             .foregroundStyle(held ? Color.black : ink)
         }
         .frame(width: size, height: size)
-        .accessibilityLabel("줌 선택. 누른 채 사다리꼴을 끌면 팬과 줌.")
-        .help("사다리꼴 안에서 이 버튼을 누른 채 끌면 위치와 줌을 함께 움직입니다.")
+        .accessibilityLabel("줌 선택(사다리꼴 정중앙). 누른 채 끌면 팬과 줌.")
+        .help("사다리꼴 정중앙 버튼을 누른 채 끌면 위치와 줌을 함께 움직입니다.")
     }
 
     private func endFanGesture() {
@@ -640,27 +616,31 @@ struct StageFanControl: View {
     }
 }
 
-/// 아래(카메라) 좁고 위(멀리) 넓은 사다리꼴 — 예전 패드 슬롯을 채움.
+/// 아래(카메라) 좁고 위(멀리) 거의 슬롯 폭인 사다리꼴.
+/// 양옆 잔여는 빗변↔슬롯 모서리의 **직각삼각형**(위 반=요 · 아래 반=팬).
 private struct TrapezoidGeom {
     let size: CGSize
-    /// 아래 변 폭 비율(카메라 쪽).
-    private let bottomRatio: CGFloat = 0.42
-    /// 위 변 폭 비율(멀리).
-    private let topRatio: CGFloat = 0.96
-    private let vPad: CGFloat = 0.04
+    /// 아래 변(카메라). 잔여 삼각형이 보이도록 좁게.
+    private let bottomRatio: CGFloat = 0.48
+    /// 위 변 — 슬롯에 거의 붙여 잔여를 직각삼각형으로.
+    private let topRatio: CGFloat = 1.0
+    private let vPad: CGFloat = 0.02
+    private let hPad: CGFloat = 0.0
 
     var topY: CGFloat { size.height * vPad }
     var bottomY: CGFloat { size.height * (1 - vPad) }
     var height: CGFloat { bottomY - topY }
     var apex: CGPoint { CGPoint(x: size.width * 0.5, y: bottomY) }
+    /// 사다리꼴 정중앙(줌 버튼 자리).
+    var center: CGPoint { CGPoint(x: size.width * 0.5, y: (topY + bottomY) * 0.5) }
 
     var topLeft: CGPoint {
         let w = size.width * topRatio
-        return CGPoint(x: (size.width - w) * 0.5, y: topY)
+        return CGPoint(x: (size.width - w) * 0.5 + hPad, y: topY)
     }
     var topRight: CGPoint {
         let w = size.width * topRatio
-        return CGPoint(x: (size.width + w) * 0.5, y: topY)
+        return CGPoint(x: (size.width + w) * 0.5 - hPad, y: topY)
     }
     var bottomLeft: CGPoint {
         let w = size.width * bottomRatio
@@ -681,7 +661,6 @@ private struct TrapezoidGeom {
         return p
     }
 
-    /// 높이 y에서 사다리꼴 왼쪽 x.
     func leftX(atY y: CGFloat) -> CGFloat {
         let t = min(1, max(0, (bottomY - y) / max(height, 1)))
         return bottomLeft.x + (topLeft.x - bottomLeft.x) * t
@@ -690,6 +669,53 @@ private struct TrapezoidGeom {
     func rightX(atY y: CGFloat) -> CGFloat {
         let t = min(1, max(0, (bottomY - y) / max(height, 1)))
         return bottomRight.x + (topRight.x - bottomRight.x) * t
+    }
+
+    /// 왼쪽/오른쪽 빗변 밖 잔여를 상하로 나눈 직각삼각형 조각.
+    func leftoverTriangle(sign: Double, axis: SideAxisKind, midY: CGFloat) -> Path {
+        var p = Path()
+        if sign < 0 {
+            // 왼쪽: 슬롯 왼변 + 사다리꼴 왼 빗변.
+            if axis == .yaw {
+                p.move(to: CGPoint(x: 0, y: topY))
+                p.addLine(to: CGPoint(x: 0, y: midY))
+                p.addLine(to: CGPoint(x: leftX(atY: midY), y: midY))
+                p.addLine(to: topLeft)
+            } else {
+                p.move(to: CGPoint(x: 0, y: midY))
+                p.addLine(to: CGPoint(x: 0, y: bottomY))
+                p.addLine(to: bottomLeft)
+                p.addLine(to: CGPoint(x: leftX(atY: midY), y: midY))
+            }
+        } else {
+            if axis == .yaw {
+                p.move(to: CGPoint(x: size.width, y: topY))
+                p.addLine(to: topRight)
+                p.addLine(to: CGPoint(x: rightX(atY: midY), y: midY))
+                p.addLine(to: CGPoint(x: size.width, y: midY))
+            } else {
+                p.move(to: CGPoint(x: size.width, y: midY))
+                p.addLine(to: CGPoint(x: rightX(atY: midY), y: midY))
+                p.addLine(to: bottomRight)
+                p.addLine(to: CGPoint(x: size.width, y: bottomY))
+            }
+        }
+        p.closeSubpath()
+        return p
+    }
+
+    /// 빗변 밖이면 (sign, axis), 사다리꼴 안이면 nil.
+    func leftoverHit(at point: CGPoint, midY: CGFloat) -> (sign: Double, axis: SideAxisKind)? {
+        guard point.y >= topY - 1, point.y <= bottomY + 1 else { return nil }
+        let lx = leftX(atY: point.y)
+        let rx = rightX(atY: point.y)
+        if point.x < lx {
+            return ( -1, point.y < midY ? .yaw : .pan )
+        }
+        if point.x > rx {
+            return ( 1, point.y < midY ? .yaw : .pan )
+        }
+        return nil
     }
 }
 
