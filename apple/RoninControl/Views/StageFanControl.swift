@@ -1,11 +1,12 @@
 import SwiftUI
 
 /// 무대 사다리꼴·틸트에 쓰는 soft/hard 한계(도).
-/// soft = 화면에 그리는 가동 범위, hard = 절대 홈 기준 상한(팬 좌·우 각 120° 미만).
+/// soft = 화면에 그리는 가동 범위, hard = 절대 홈 기준 상한.
+/// OLED FW 1.0.100: soft±80 / hard±110 (링크점검·보드 NVS와 맞춤).
 /// 런타임 기기세팅이 오면 soft만 덮어쓰고 hard는 올리지 않습니다(soft 홈 드리프트 금지).
 enum StageAxisLimits {
     static let panSoftHalfDefault = 80.0
-    static let panHardHalfCap = 119.0
+    static let panHardHalfCap = 110.0
     static let tiltSoftUpDefault = 35.0
     static let tiltSoftDownDefault = 30.0
     static let tiltHardUpCap = 90.0

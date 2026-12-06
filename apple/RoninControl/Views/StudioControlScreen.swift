@@ -1011,15 +1011,15 @@ struct StudioControlScreen: View {
         return ("오프라인", .idle)
     }
 
-    /// 로닌 패드: C3 Wi‑Fi 와 짐벌 BLE 를 구분해 표시(미표시가 원인 오인 방지).
+    /// 로닌 패드: C3 Wi‑Fi 와 짐벌 BLE 를 구분해 표시.
+    /// BLE 붙음은 `bleLinked` 만 신뢰(pairedName/저장 이름만으로 오인 금지 — 링크점검 요지).
     private func roninBlePadStatus(for board: C3BoardRecord) -> (String, PadStatusKind) {
         let sock = c3Bag.socket(for: board.id)
         let online = sock.state == .online
         if padMoving { return ("이동 중", .moving) }
         if padFailed { return ("실패", .failed) }
-        let bleName = sock.pairedName.isEmpty ? board.gimbalName : sock.pairedName
-        let bleOn = sock.bleLinked || !bleName.isEmpty
-        if online && bleOn {
+        if online && sock.bleLinked {
+            let bleName = sock.pairedName.isEmpty ? board.gimbalName : sock.pairedName
             let label = bleName.isEmpty ? "BLE 붙음" : "BLE \(bleName)"
             return (label, .connected)
         }

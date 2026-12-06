@@ -866,10 +866,11 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         if let paired = object["paired"] as? String, !paired.isEmpty {
             pairedName = paired
         }
+        // bleLinked 는 status/hello 의 실제 링크 플래그만. paired 이름만으로 붙음 오인 금지.
         if let ble = jsonInt(object["bleLinked"]) {
             bleLinked = ble != 0
-        } else if let paired = object["paired"] as? String {
-            bleLinked = !paired.isEmpty
+        } else if let bleBool = object["bleLinked"] as? Bool {
+            bleLinked = bleBool
         }
         maybeStartOta()
         let lightRows = (object["lights"] as? [[String: Any]]) ?? (object["gimbals"] as? [[String: Any]])
