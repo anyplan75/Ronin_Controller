@@ -75,7 +75,8 @@ struct PtzControlPad: View {
 
             // 속도·정지를 원형 패드와 같은 카드에 완전 부착(틈·다른 배경 없음).
             GeometryReader { geo in
-                let railW: CGFloat = max(88, min(112, geo.size.width * 0.22))
+                // TF104: 속도 레일 1/4 축소 → 원형 패드 확대.
+                let railW: CGFloat = max(66, min(84, geo.size.width * 0.165))
                 let padSide = max(140, min(geo.size.height - 8, geo.size.width - railW - 10))
                 HStack(alignment: .center, spacing: 0) {
                     leftButtonRail
@@ -330,7 +331,8 @@ struct PtzControlPad: View {
                     let dist = hypot(dx, dy)
                     if dist >= stickThreshold {
                         homeStickActive = true
-                        let pan = Double(min(1, max(-1, dx / stickRadius)))
+                        // TF104: PTZ 팬 좌우 반전(화면 왼쪽=카메라 왼쪽).
+                        let pan = Double(min(1, max(-1, -dx / stickRadius)))
                         let tilt = Double(min(1, max(-1, -dy / stickRadius)))
                         onNudge(pan, tilt, tier.amount)
                         startHoldRefresh(pan: pan, tilt: tilt)
@@ -503,6 +505,7 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         }
     }
     /// 로닌 패드 풀스틱 °/s. 끝단 삑·잠김 방지(연속 ≤15°/s 안전).
+    /// TF108: 팬 감은 적절 — **팬 °/s 변경 금지**.
     var panDpsAtFull: Double {
         switch self {
         case .slow: return 8
@@ -510,12 +513,20 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 15
         }
     }
-    /// 틸트는 팬보다 조금 낮게(기계 끝단이 더 가깝다).
+    /// 틸트 — TF108: 너무 빠름 → 팬 대비 낮춤(느림3·보통5·빠름7).
     var tiltDpsAtFull: Double {
         switch self {
-        case .slow: return 6
-        case .normal: return 10
-        case .fast: return 12
+        case .slow: return 3
+        case .normal: return 5
+        case .fast: return 7
+        }
+    }
+    /// 요(롤) — TF108: 너무 느림 → 팬과 비슷하게 상향(느림10·보통14·빠름18).
+    var yawDpsAtFull: Double {
+        switch self {
+        case .slow: return 10
+        case .normal: return 14
+        case .fast: return 18
         }
     }
 }
@@ -535,10 +546,11 @@ enum PadDir: Int, CaseIterable, Identifiable {
         case .upLeft: return 315
         }
     }
+    /// TF104: PTZ 팬 좌우 반전 — 왼쪽 버튼=카메라 왼쪽(+).
     var pan: Double {
         switch self {
-        case .left, .upLeft, .downLeft: return -1
-        case .right, .upRight, .downRight: return 1
+        case .left, .upLeft, .downLeft: return 1
+        case .right, .upRight, .downRight: return -1
         default: return 0
         }
     }

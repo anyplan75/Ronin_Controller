@@ -111,8 +111,8 @@ enum PtzWalkSkill: Int, CaseIterable, Identifiable {
     static let pitchLimit = 35.0
 }
 
-/// 로닌 뮤뱅 12개 — 빠른 MV 스킬. Zeiss 24–70 화각·RS2 포커스휠 줌(속도)에 맞춤.
-/// rate(°/s)×짧은 홀드. 휩≈20°/s×1.4s≈28° · 오빗≈14°/s×1.6s. 끝단 삑 방지.
+/// 로닌 뮤뱅 — 빠른 MV + 팬·줌·틸트 연계 콤보. soft±80 안에서만.
+/// rate(°/s)×짧은 홀드. 끝단 soft 근접 시 앱이 축 클램프/스킵.
 enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     case whipPanLR = 1
     case whipPanRL
@@ -126,9 +126,19 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     case tiltPunchZoom
     case revealWide
     case snapClose
+    /// 연계: 팬→우 + 줌인 + 틸트업 (동시).
+    case comboPanZoomTiltR
+    /// 연계: 팬→좌 + 줌인 + 틸트업 (동시).
+    case comboPanZoomTiltL
+    /// 연계: 팬→우 + 줌아웃 + 틸트다운.
+    case comboPullDiagR
 
     var id: Int { rawValue }
     var row: BankSkillRow { BankSkillRow(id: id, title: title, blurb: blurb) }
+
+    /// 앱 soft 가드(도). OLED soft±80과 맞춤. 넘기면 축 0·스킵.
+    static let panSoftBudget = StageAxisLimits.panSoftHalfDefault
+    static let tiltSoftBudget = min(StageAxisLimits.tiltSoftUpDefault, StageAxisLimits.tiltSoftDownDefault)
 
     var title: String {
         switch self {
@@ -144,6 +154,9 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
         case .tiltPunchZoom: return "틸트펀치+줌"
         case .revealWide: return "리빌 와이드(24)"
         case .snapClose: return "스냅 텔레(70)"
+        case .comboPanZoomTiltR: return "콤보 우·줌·틸트"
+        case .comboPanZoomTiltL: return "콤보 좌·줌·틸트"
+        case .comboPullDiagR: return "콤보 풀·대각"
         }
     }
     var blurb: String {
@@ -152,14 +165,17 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
         case .whipPanRL: return "짧은 rate 휩 ≈28° · 우→좌 MV 컷"
         case .crashZoomIn: return "포커스휠 줌 · 와이드→텔레(짧은 홀드)"
         case .crashZoomOut: return "포커스휠 줌 · 텔레→와이드(짧은 홀드)"
-        case .pushIn: return "약한 팬+줌인 · 끝단 전 정지"
-        case .pullBack: return "약한 팬+줌아웃 · 끝단 전 정지"
+        case .pushIn: return "약한 팬+줌인 · soft 전 클램프"
+        case .pullBack: return "약한 팬+줌아웃 · soft 전 클램프"
         case .orbitSweep: return "원호≈22° · 중반 줌 펄스"
         case .whipZoomIn: return "휩+텔레 들이댐(짧은 MV 컷)"
         case .vertigoCrash: return "줌인+반대 팬 · 짧은 돌리줌"
         case .tiltPunchZoom: return "아래에서 올려치며 줌인"
         case .revealWide: return "홈+포커스휠 와이드(24쪽)"
         case .snapClose: return "포커스휠 텔레(70쪽)"
+        case .comboPanZoomTiltR: return "팬우+줌인+틸트업 동시 · soft 안"
+        case .comboPanZoomTiltL: return "팬좌+줌인+틸트업 동시 · soft 안"
+        case .comboPullDiagR: return "팬우+줌아웃+틸트다운 · soft 안"
         }
     }
     /// 스킬 팬 °/s (부호=방향). 패드 상한(15)보다 짧은 버스트만 조금 높게.
@@ -173,6 +189,8 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
         case .vertigoCrash: return -12
         case .crashZoomIn: return 3
         case .crashZoomOut: return -3
+        case .comboPanZoomTiltR, .comboPullDiagR: return 12
+        case .comboPanZoomTiltL: return -12
         default: return 0
         }
     }
@@ -184,6 +202,8 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
         case .pullBack: return -3
         case .whipZoomIn: return 4
         case .vertigoCrash: return 3
+        case .comboPanZoomTiltR, .comboPanZoomTiltL: return 6
+        case .comboPullDiagR: return -5
         default: return 0
         }
     }
@@ -199,6 +219,8 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
         case .pullBack: return -0.7
         case .vertigoCrash: return 0.85
         case .orbitSweep: return 0.3
+        case .comboPanZoomTiltR, .comboPanZoomTiltL: return 0.75
+        case .comboPullDiagR: return -0.65
         default: return 0
         }
     }
@@ -211,6 +233,7 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
         case .pushIn, .pullBack: return 1.25
         case .orbitSweep: return 1.60
         case .revealWide, .snapClose: return 1.00
+        case .comboPanZoomTiltR, .comboPanZoomTiltL, .comboPullDiagR: return 1.35
         }
     }
     /// 준 표 App↔C3 UDP 20ms.

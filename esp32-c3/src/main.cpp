@@ -611,6 +611,27 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       reply(num, ok, reason);
       return;
     }
+    // 속도(°/s) 홀드 — 절대각 move 와 분리. 원샷 사망 방지.
+    if (strcmp(action, "rate") == 0 || strcmp(action, "stick") == 0) {
+      float pan = doc["pan"] | 0.0f;
+      float pitch = doc["pitch"] | 0.0f;
+      float roll = doc["roll"] | 0.0f;
+      roninBleOfferRate(pan, pitch, roll);
+      roninBleLoop();
+      refreshOled(false);
+      char reason[160];
+      snprintf(reason, sizeof(reason),
+               "rate pan %.1f pitch %.1f roll %.1f °/s", pan, pitch, roll);
+      reply(num, true, reason);
+      return;
+    }
+    if (strcmp(action, "stop") == 0) {
+      roninBleOfferRate(0, 0, 0);
+      roninBleLoop();
+      refreshOled(false);
+      reply(num, true, "rate 정지");
+      return;
+    }
     bool home = doc["home"] | false;
     // 팬: pan 우선, 없으면 예전 호환 yaw. 요: roll(롤 모터). 팬≠요.
     float pan = doc["pan"] | (doc["yaw"] | 0.0f);
