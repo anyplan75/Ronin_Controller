@@ -111,8 +111,8 @@ enum PtzWalkSkill: Int, CaseIterable, Identifiable {
     static let pitchLimit = 35.0
 }
 
-/// 로닌 뮤뱅 — 빠른 MV + 팬·줌·틸트 연계 콤보. soft±80 안에서만.
-/// rate(°/s)×짧은 홀드. 끝단 soft 근접 시 앱이 축 클램프/스킵.
+/// 로닌 뮤뱅 — 빠른 MV + 연계 프리셋. Zeiss 24–70 · RS2 포커스휠 줌.
+/// rate(°/s)×짧은 홀드. **soft±80 / hard±110 · 틸트 soft** (`StageAxisLimits`) 안만.
 enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     case whipPanLR = 1
     case whipPanRL
@@ -126,19 +126,43 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     case tiltPunchZoom
     case revealWide
     case snapClose
-    /// 연계: 팬→우 + 줌인 + 틸트업 (동시).
+    // 13–28: 빠른 MV
+    case snapWhipL
+    case snapWhipR
+    case stingBackL
+    case stingBackR
+    case diagWhipUR
+    case diagWhipUL
+    case slamTiltUp
+    case slamTiltDown
+    case zigzagPan
+    case boomZoomUp
+    case boomZoomDown
+    case crashTiltIn
+    case popIn
+    case popOut
+    case orbitReverse
+    case yoyoZoom
+    // 29–36: 연계동작 프리셋(휩+줌·오빗+틸트 등)
+    case whipZoomOut
+    case orbitTilt
+    case whipTiltUp
+    case whipTiltDown
+    case crashWhipL
+    case crashWhipR
+    case orbitZoomIn
+    case panTiltZoom
+    // tip #28 콤보 유지(좌/우·풀대각)
     case comboPanZoomTiltR
-    /// 연계: 팬→좌 + 줌인 + 틸트업 (동시).
     case comboPanZoomTiltL
-    /// 연계: 팬→우 + 줌아웃 + 틸트다운.
     case comboPullDiagR
 
     var id: Int { rawValue }
     var row: BankSkillRow { BankSkillRow(id: id, title: title, blurb: blurb) }
 
-    /// 앱 soft 가드(도). OLED soft±80과 맞춤. 넘기면 축 0·스킵.
-    static let panSoftBudget = StageAxisLimits.panSoftHalfDefault
-    static let tiltSoftBudget = min(StageAxisLimits.tiltSoftUpDefault, StageAxisLimits.tiltSoftDownDefault)
+    /// soft 가드(도). OLED soft±80 · 틸트 soft와 맞춤.
+    static var panSoftBudget: Double { StageAxisLimits.softPanHalf() }
+    static var tiltSoftBudget: Double { min(StageAxisLimits.softTiltUp(), StageAxisLimits.softTiltDown()) }
 
     var title: String {
         switch self {
@@ -154,6 +178,30 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
         case .tiltPunchZoom: return "틸트펀치+줌"
         case .revealWide: return "리빌 와이드(24)"
         case .snapClose: return "스냅 텔레(70)"
+        case .snapWhipL: return "스냅 휩 왼쪽"
+        case .snapWhipR: return "스냅 휩 오른쪽"
+        case .stingBackL: return "스팅 복귀 왼쪽"
+        case .stingBackR: return "스팅 복귀 오른쪽"
+        case .diagWhipUR: return "대각 휩 우상"
+        case .diagWhipUL: return "대각 휩 좌상"
+        case .slamTiltUp: return "슬램 틸트 업"
+        case .slamTiltDown: return "슬램 틸트 다운"
+        case .zigzagPan: return "지그재그 팬"
+        case .boomZoomUp: return "붐업+줌"
+        case .boomZoomDown: return "붐다운+줌"
+        case .crashTiltIn: return "크래시 틸트인"
+        case .popIn: return "팝 인"
+        case .popOut: return "팝 아웃"
+        case .orbitReverse: return "역오빗 스윕"
+        case .yoyoZoom: return "요요 줌"
+        case .whipZoomOut: return "휩+줌아웃"
+        case .orbitTilt: return "오빗+틸트"
+        case .whipTiltUp: return "휩+틸트업"
+        case .whipTiltDown: return "휩+틸트다운"
+        case .crashWhipL: return "크래시+휩 왼쪽"
+        case .crashWhipR: return "크래시+휩 오른쪽"
+        case .orbitZoomIn: return "오빗+줌인"
+        case .panTiltZoom: return "팬+틸트+줌"
         case .comboPanZoomTiltR: return "콤보 우·줌·틸트"
         case .comboPanZoomTiltL: return "콤보 좌·줌·틸트"
         case .comboPullDiagR: return "콤보 풀·대각"
@@ -161,34 +209,62 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     }
     var blurb: String {
         switch self {
-        case .whipPanLR: return "짧은 rate 휩 ≈28° · 좌→우 MV 컷"
-        case .whipPanRL: return "짧은 rate 휩 ≈28° · 우→좌 MV 컷"
+        case .whipPanLR: return "짧은 rate 휩 ≈28° · soft±80 안"
+        case .whipPanRL: return "짧은 rate 휩 ≈28° · soft±80 안"
         case .crashZoomIn: return "포커스휠 줌 · 와이드→텔레(짧은 홀드)"
         case .crashZoomOut: return "포커스휠 줌 · 텔레→와이드(짧은 홀드)"
-        case .pushIn: return "약한 팬+줌인 · soft 전 클램프"
-        case .pullBack: return "약한 팬+줌아웃 · soft 전 클램프"
+        case .pushIn: return "약한 팬+줌인 · soft±80 안"
+        case .pullBack: return "약한 팬+줌아웃 · soft±80 안"
         case .orbitSweep: return "원호≈22° · 중반 줌 펄스"
-        case .whipZoomIn: return "휩+텔레 들이댐(짧은 MV 컷)"
+        case .whipZoomIn: return "연계 · 휩+텔레 들이댐"
         case .vertigoCrash: return "줌인+반대 팬 · 짧은 돌리줌"
-        case .tiltPunchZoom: return "아래에서 올려치며 줌인"
+        case .tiltPunchZoom: return "연계 · 틸트업+줌인"
         case .revealWide: return "홈+포커스휠 와이드(24쪽)"
         case .snapClose: return "포커스휠 텔레(70쪽)"
+        case .snapWhipL: return "초단 스냅 ≈14° · 왼쪽 컷"
+        case .snapWhipR: return "초단 스냅 ≈14° · 오른쪽 컷"
+        case .stingBackL: return "왼쪽으로 나갔다 중반 복귀"
+        case .stingBackR: return "오른쪽으로 나갔다 중반 복귀"
+        case .diagWhipUR: return "우상 대각 휩 · 짧은 MV"
+        case .diagWhipUL: return "좌상 대각 휩 · 짧은 MV"
+        case .slamTiltUp: return "세게 올려치기 · 틸트 soft 안"
+        case .slamTiltDown: return "세게 내려찍기 · 틸트 soft 안"
+        case .zigzagPan: return "짧은 좌우 지그재그 팬"
+        case .boomZoomUp: return "연계 · 붐업+줌인"
+        case .boomZoomDown: return "연계 · 붐다운+줌아웃"
+        case .crashTiltIn: return "연계 · 틸트업+크래시 줌"
+        case .popIn: return "초단 팝 인(줌+약한 팬)"
+        case .popOut: return "초단 팝 아웃(줌아웃)"
+        case .orbitReverse: return "반대 방향 원호 · 중반 줌 펄스"
+        case .yoyoZoom: return "줌인→중반 줌아웃 요요"
+        case .whipZoomOut: return "연계 · 휩+와이드 줌아웃"
+        case .orbitTilt: return "연계 · 원호 팬+틸트 스윕"
+        case .whipTiltUp: return "연계 · 휩+올려치기"
+        case .whipTiltDown: return "연계 · 휩+내려찍기"
+        case .crashWhipL: return "연계 · 줌인하며 왼쪽 휩"
+        case .crashWhipR: return "연계 · 줌인하며 오른쪽 휩"
+        case .orbitZoomIn: return "연계 · 오빗 중 줌인 강화"
+        case .panTiltZoom: return "연계 · 팬+틸트+줌 동시"
         case .comboPanZoomTiltR: return "팬우+줌인+틸트업 동시 · soft 안"
         case .comboPanZoomTiltL: return "팬좌+줌인+틸트업 동시 · soft 안"
         case .comboPullDiagR: return "팬우+줌아웃+틸트다운 · soft 안"
         }
     }
-    /// 스킬 팬 °/s (부호=방향). 패드 상한(15)보다 짧은 버스트만 조금 높게.
+    /// 스킬 팬 °/s (부호=방향). 짧은 버스트만 패드보다 조금 높게(상한 22).
     var panDps: Double {
         switch self {
-        case .whipPanLR, .whipZoomIn: return 20
-        case .whipPanRL: return -20
-        case .pushIn: return 8
-        case .pullBack: return -7
-        case .orbitSweep: return 14
+        case .whipPanLR, .whipZoomIn, .whipZoomOut, .snapWhipR, .stingBackR, .diagWhipUR,
+             .whipTiltUp, .whipTiltDown, .crashWhipR, .panTiltZoom: return 20
+        case .whipPanRL, .snapWhipL, .stingBackL, .diagWhipUL, .crashWhipL: return -20
+        case .pushIn, .popIn: return 8
+        case .pullBack, .popOut: return -7
+        case .orbitSweep, .orbitTilt, .orbitZoomIn, .zigzagPan: return 14
+        case .orbitReverse: return -14
         case .vertigoCrash: return -12
-        case .crashZoomIn: return 3
+        case .crashZoomIn, .crashTiltIn: return 3
         case .crashZoomOut: return -3
+        case .boomZoomUp: return 5
+        case .boomZoomDown: return -5
         case .comboPanZoomTiltR, .comboPullDiagR: return 12
         case .comboPanZoomTiltL: return -12
         default: return 0
@@ -196,12 +272,14 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     }
     var tiltDps: Double {
         switch self {
-        case .tiltPunchZoom: return 16
-        case .orbitSweep: return 10
-        case .pushIn: return 4
-        case .pullBack: return -3
-        case .whipZoomIn: return 4
-        case .vertigoCrash: return 3
+        case .tiltPunchZoom, .slamTiltUp, .crashTiltIn, .whipTiltUp: return 14
+        case .slamTiltDown, .boomZoomDown, .whipTiltDown: return -12
+        case .orbitSweep, .orbitReverse, .orbitTilt, .orbitZoomIn: return 10
+        case .diagWhipUR, .diagWhipUL, .boomZoomUp, .panTiltZoom: return 10
+        case .pushIn, .popIn, .crashWhipL, .crashWhipR: return 4
+        case .pullBack, .popOut: return -3
+        case .whipZoomIn, .whipZoomOut, .vertigoCrash: return 4
+        case .zigzagPan: return 6
         case .comboPanZoomTiltR, .comboPanZoomTiltL: return 6
         case .comboPullDiagR: return -5
         default: return 0
@@ -213,41 +291,58 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     /// 포커스휠 줌 속도 배율(−1…1). RS2 OLED만 실기. SC는 자리만.
     var zoom: Double {
         switch self {
-        case .crashZoomIn, .snapClose: return 0.85
-        case .crashZoomOut, .revealWide: return -0.85
-        case .pushIn, .whipZoomIn, .tiltPunchZoom: return 0.7
-        case .pullBack: return -0.7
-        case .vertigoCrash: return 0.85
-        case .orbitSweep: return 0.3
-        case .comboPanZoomTiltR, .comboPanZoomTiltL: return 0.75
+        case .crashZoomIn, .snapClose, .crashTiltIn, .popIn, .yoyoZoom,
+             .crashWhipL, .crashWhipR, .orbitZoomIn, .panTiltZoom: return 0.85
+        case .crashZoomOut, .revealWide, .popOut, .whipZoomOut: return -0.85
         case .comboPullDiagR: return -0.65
+        case .comboPanZoomTiltR, .comboPanZoomTiltL: return 0.75
+        case .pushIn, .whipZoomIn, .tiltPunchZoom, .boomZoomUp: return 0.7
+        case .pullBack, .boomZoomDown: return -0.7
+        case .vertigoCrash: return 0.85
+        case .orbitSweep, .orbitReverse, .orbitTilt: return 0.3
         default: return 0
         }
     }
-    /// 짧은 홀드 — 긴 full-stick 이 끝단 삑·잠김.
+    /// 짧은 홀드 — soft±80 / 틸트 soft 예산 안(목표 ≈15–35°).
     var duration: Double {
         switch self {
-        case .whipPanLR, .whipPanRL: return 1.40
-        case .whipZoomIn, .tiltPunchZoom: return 1.20
-        case .crashZoomIn, .crashZoomOut, .vertigoCrash: return 1.10
-        case .pushIn, .pullBack: return 1.25
-        case .orbitSweep: return 1.60
+        case .snapWhipL, .snapWhipR, .popIn, .popOut: return 0.70
+        case .whipPanLR, .whipPanRL, .whipZoomOut, .whipTiltUp, .whipTiltDown: return 1.20
+        case .whipZoomIn, .tiltPunchZoom, .diagWhipUR, .diagWhipUL,
+             .crashWhipL, .crashWhipR, .panTiltZoom: return 1.20
+        case .crashZoomIn, .crashZoomOut, .vertigoCrash, .crashTiltIn, .yoyoZoom: return 1.10
+        case .pushIn, .pullBack, .boomZoomUp, .boomZoomDown: return 1.25
+        case .orbitSweep, .orbitReverse, .orbitTilt, .orbitZoomIn,
+             .stingBackL, .stingBackR: return 1.50
+        case .slamTiltUp, .slamTiltDown: return 0.85
+        case .zigzagPan: return 1.40
         case .revealWide, .snapClose: return 1.00
         case .comboPanZoomTiltR, .comboPanZoomTiltL, .comboPullDiagR: return 1.35
         }
     }
-    /// 준 표 App↔C3 UDP 20ms.
-    var tick: Double { 0.02 }
+    /// 준 표 App↔C3 UDP — 홀드는 40ms 스로틀과 맞춤.
+    var tick: Double { 0.04 }
     /// 오빗: 중반에 틸트 반전.
-    var isOrbit: Bool { self == .orbitSweep }
-    /// 오빗만 중반 이후 줌을 세게(펄스).
+    var isOrbit: Bool {
+        self == .orbitSweep || self == .orbitReverse || self == .orbitTilt || self == .orbitZoomIn
+    }
+    /// 중반에 팬 부호 반전(스팅 복귀).
+    var reversesPanAtMid: Bool {
+        self == .stingBackL || self == .stingBackR
+    }
+    /// 중반에 줌 부호 반전(요요).
+    var reversesZoomAtMid: Bool { self == .yoyoZoom }
+    /// 1/4·3/4에서 팬 부호 토글(지그재그).
+    var zigzagPan: Bool { self == .zigzagPan }
+    /// 오빗 계열 중반 이후 줌 펄스.
     var zoomAfterHalf: Double? {
         switch self {
-        case .orbitSweep: return 0.65
+        case .orbitSweep, .orbitReverse, .orbitTilt: return 0.65
+        case .orbitZoomIn: return 0.85
         default: return nil
         }
     }
-    /// 홈 각으로 돌리며 와이드 줌(리빌).
+    /// 홈 각으로 돌리며 와이드 줌(리빌). 절대홈 유지(홈을 다시 잡지 않음).
     var isHomeWide: Bool { self == .revealWide }
     /// 텔레 스냅(각 유지·줌만).
     var isCloseLock: Bool { self == .snapClose }

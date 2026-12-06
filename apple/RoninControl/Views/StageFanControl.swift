@@ -32,6 +32,31 @@ enum StageAxisLimits {
     static func softTiltDown(_ configured: Double? = nil) -> Double {
         min(tiltHardDownCap, max(5, configured ?? tiltSoftDownDefault))
     }
+
+    /// soft 근접 여유(도). 뮤뱅·고정이 soft에 닿기 전 멈춤/홈 복귀.
+    static let softApproachMargin = 5.0
+
+    /// 절대홈 기준 각을 soft 안에 클램프.
+    static func clampPose(pan: Double, tilt: Double) -> (pan: Double, tilt: Double) {
+        let panSoft = softPanHalf()
+        let tiltUp = softTiltUp()
+        let tiltDown = softTiltDown()
+        return (min(panSoft, max(-panSoft, pan)), min(tiltUp, max(-tiltDown, tilt)))
+    }
+
+    static func nearSoftLimit(pan: Double, tilt: Double) -> Bool {
+        let m = softApproachMargin
+        if abs(pan) >= softPanHalf() - m { return true }
+        if tilt >= softTiltUp() - m { return true }
+        if tilt <= -(softTiltDown() - m) { return true }
+        return false
+    }
+
+    static func pastHardLimit(pan: Double, tilt: Double) -> Bool {
+        if abs(pan) >= panHardHalfCap { return true }
+        if tilt >= tiltHardUpCap || tilt <= -tiltHardDownCap { return true }
+        return false
+    }
 }
 
 /// 로닌(RS2/SC) 주 조작판 — **큰 사다리꼴**이 예전 원형 패드 자리를 채웁니다.
