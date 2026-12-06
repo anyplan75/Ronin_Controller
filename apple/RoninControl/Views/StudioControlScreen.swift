@@ -1040,26 +1040,30 @@ struct StudioControlScreen: View {
     }
 
     private func ptzPad(_ camera: PtzRecord, status: (String, PadStatusKind)) -> some View {
-        // 무대에 자리·시선이 잡힌 PTZ: 원형 패드 대신 부채(팬·줌)+왼쪽 틸트.
-        StageFanControl(
+        // 준 피드백: PTZ는 기존 원형 패드 유지(부채 Force 방식은 느려서 비적합). 부채는 로닌만.
+        PtzControlPad(
             title: "PTZ · \(camera.name)",
             speedTier: $ptzSpeedTier,
+            zoom: Binding(
+                get: { ptzPose[camera.id]?.zoom ?? 0 },
+                set: { setPose(camera.id, zoom: $0) }
+            ),
+            focus: Binding(
+                get: { ptzFocus[camera.id] ?? 0.5 },
+                set: { ptzFocus[camera.id] = $0 }
+            ),
+            iris: Binding(
+                get: { ptzIris[camera.id] ?? 0.5 },
+                set: { ptzIris[camera.id] = $0 }
+            ),
             statusText: status.0,
             statusKind: status.1,
-            softPanHalfDegrees: StageAxisLimits.softPanHalf(90),
-            softTiltUpDegrees: StageAxisLimits.softTiltUp(35),
-            softTiltDownDegrees: StageAxisLimits.softTiltDown(35),
-            showZoom: true,
-            showFocus: !volunteerLock,
-            showIris: !volunteerLock,
-            volunteerLock: volunteerLock,
-            onNudge: { _, _, _ in },
-            onDrive: { pan, tilt, zoomDir, speed in
-                padHeldDirection = nil
+            heldDirection: padHeldDirection,
+            onNudge: { pan, tilt, speed in
+                padHeldDirection = PadDir.allCases.first { $0.pan == pan && $0.tilt == tilt }?.rawValue
                 padMoving = true
                 padFailed = false
-                // 한 번에 팬·틸트·줌 — 기존 ONVIF/Visca 연속 경로.
-                steer(camera, pan: pan * speed, tilt: tilt * speed, zoom: Double(zoomDir) * speed)
+                steer(camera, pan: pan * speed, tilt: tilt * speed, zoom: 0)
             },
             onStop: {
                 padHeldDirection = nil
@@ -1068,12 +1072,26 @@ struct StudioControlScreen: View {
                 halt(camera)
             },
             onHome: {
-                // 제자리=시선고정으로 둔 기본 위치 복귀(상대 0). soft 홈 재설정 아님.
+                // 제자리=시선고정으로 둔 기본 위치 복귀(상대 0). 기계 홈/리셋 아님.
                 padMoving = true
                 setPose(camera.id, yaw: 0, pitch: 0)
                 sendAbsolute(camera)
                 padMoving = false
                 studio.note("제자리 · 기본 시선으로 복귀")
+            },
+            onZoomChanged: { value in
+                setPose(camera.id, zoom: value)
+                sendZoomOnly(camera)
+            },
+            onZoomHold: { dir in
+                padMoving = true
+                padFailed = false
+                let amount = (SpeedTier(rawValue: ptzSpeedTier) ?? .normal).amount
+                steer(camera, pan: 0, tilt: 0, zoom: Double(dir) * amount)
+            },
+            onZoomStop: {
+                padMoving = false
+                halt(camera)
             },
             onFocusHold: { dir in
                 Task { _ = await Visca.focus(host: camera.host, port: UInt16(camera.viscaPort), direction: dir) }
@@ -1086,7 +1104,8 @@ struct StudioControlScreen: View {
             },
             onIrisAuto: {
                 Task { _ = await Visca.iris(host: camera.host, port: UInt16(camera.viscaPort), direction: 0, auto: true) }
-            }
+            },
+            volunteerLock: volunteerLock
         )
         .onChange(of: studio.ptzRecallTick) { _ in
             guard let aim = studio.ptzLive[camera.id] else { return }
@@ -2363,11 +2382,8 @@ struct StudioControlScreen: View {
         // 무대 화각이 따라가도록 앱 쪽 추정 각·줌을 갱신합니다(연속 구동은 절대각을 안 줍니다).
         var pose = ptzPose[camera.id] ?? PtzPose()
         if abs(pan) > 0.01 || abs(tilt) > 0.01 {
-            let panSoft = StageAxisLimits.softPanHalf(90)
-            let tiltUp = StageAxisLimits.softTiltUp(35)
-            let tiltDown = StageAxisLimits.softTiltDown(35)
-            pose.yaw = min(panSoft, max(-panSoft, pose.yaw + pan * 8))
-            pose.pitch = min(tiltUp, max(-tiltDown, pose.pitch + tilt * 4))
+            pose.yaw = wrapDegrees(pose.yaw + pan * 8)
+            pose.pitch = min(90, max(-90, pose.pitch + tilt * 4))
         }
         if abs(zoom) > 0.01 {
             pose.zoom = min(1, max(0, pose.zoom + zoom * 0.04))
@@ -2668,17 +2684,8 @@ private struct FloorPlan: View {
                     let pose = ptzPose[camera.id] ?? PtzPose()
                     let chosen = selected == camera.id.uuidString
                     // 줌 0=넓음(~70°), 줌 1=좁음(~12°). 사거리는 방 끝까지.
+                    // PTZ는 가동 부채 오버레이 없음(화각만). 부채 조작은 로닌만.
                     let fovDeg = max(12, 70 - pose.zoom * 58)
-                    if chosen {
-                        paintMoveRange(
-                            context: context,
-                            size: size,
-                            x: spot.x,
-                            y: spot.y,
-                            homeAim: spot.homeYaw,
-                            halfDegrees: StageAxisLimits.softPanHalf(90)
-                        )
-                    }
                     paint(
                         context: context,
                         size: size,
