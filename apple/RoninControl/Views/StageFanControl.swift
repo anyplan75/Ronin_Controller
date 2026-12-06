@@ -77,7 +77,8 @@ struct StageFanControl: View {
     private let failOrange = Color(red: 0.95, green: 0.45, blue: 0.25)
     private let pad = Color(red: 0.16, green: 0.17, blue: 0.19)
     private let ink = Color.white.opacity(0.92)
-    private let holdRefreshSec: TimeInterval = 0.02
+    /// C3 BLE gap≈40ms. 20ms 재송신은 UDP/WS 폭주·끊김 유발.
+    private let holdRefreshSec: TimeInterval = 0.04
 
     private var tier: SpeedTier { SpeedTier(rawValue: speedTier) ?? .normal }
     private var panHalf: Double { StageAxisLimits.softPanHalf(softPanHalfDegrees) }

@@ -1245,11 +1245,12 @@ struct StudioControlScreen: View {
             }
         )
         .task(id: board.id) {
+            // prepare 는 60초 디바운스(매 등장 stop+prepare → BLE 끊김 방지).
             await studio.prepareRonin(boardId: board.id, quiet: true)
             await studio.refreshRoninBleStatus(boardId: board.id)
-            // BLE 표시 주기 갱신(연결 끊김 오인 방지).
+            // status 폴링은 드물게·홀드 중이 아닐 때만(3초 폴링이 라디오 경쟁 → 끊김).
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
                 await studio.refreshRoninBleStatus(boardId: board.id)
             }
         }
@@ -2282,8 +2283,8 @@ struct StudioControlScreen: View {
         return studio.roninC3?.id
     }
 
-    /// 준 표 App↔C3 UDP 20ms 고정. 첫 터치는 distantPast(스로틀 안 막힘).
-    private let roninPadThrottle: TimeInterval = 0.02
+    /// C3 BLE write gap≈40ms. 20ms 폭주는 Wi‑Fi/BLE 공존을 깨 끊김.
+    private let roninPadThrottle: TimeInterval = 0.04
     /// Assist 줌 04/2f ≈50ms.
     private let roninZoomThrottle: TimeInterval = 0.05
 
