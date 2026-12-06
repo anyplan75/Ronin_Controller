@@ -87,8 +87,9 @@ struct StageFanControl: View {
             headerRow
             // PTZ 원형 패드와 같이: 카드가 슬롯을 채우고, 가운데 사다리꼴이 주 조작.
             GeometryReader { geo in
-                let railW: CGFloat = max(72, min(96, geo.size.width * 0.14))
-                let tiltW: CGFloat = max(44, min(56, geo.size.width * 0.07))
+                // 속도·틸트 레일도 조금 좁혀 사다리꼴 슬롯을 키움(사이드 1/4 축소 취지).
+                let railW: CGFloat = max(54, min(72, geo.size.width * 0.105))
+                let tiltW: CGFloat = max(33, min(42, geo.size.width * 0.0525))
                 let slotH = max(160, geo.size.height - 4)
                 let slotW = max(200, geo.size.width - railW - tiltW - 6)
                 HStack(alignment: .center, spacing: 0) {
@@ -387,18 +388,43 @@ struct StageFanControl: View {
             .overlay(path.stroke(Color.white.opacity(0.22), lineWidth: 1))
     }
 
+    /// 팬=직선 화살표만, 요=회전 화살표만. 요 아이콘은 요영역(위 2/3)의 **아래 1/3 지점**.
     private func triangleLabels(geom: TrapezoidGeom, splitY: CGFloat) -> some View {
-        let leftYaw = CGPoint(x: geom.bottomLeft.x * 0.35, y: (geom.topY + splitY) * 0.5)
-        let leftPan = CGPoint(x: geom.bottomLeft.x * 0.45, y: (splitY + geom.bottomY) * 0.5)
-        let rightYaw = CGPoint(x: geom.size.width - (geom.size.width - geom.bottomRight.x) * 0.35,
-                               y: (geom.topY + splitY) * 0.5)
-        let rightPan = CGPoint(x: geom.size.width - (geom.size.width - geom.bottomRight.x) * 0.45,
-                               y: (splitY + geom.bottomY) * 0.5)
+        let yawH = max(1, splitY - geom.topY)
+        // 요 히트존은 위 2/3 유지. 아이콘만 그 영역 높이의 아래쪽 1/3 지점.
+        let yawIconY = geom.topY + yawH * (2.0 / 3.0)
+        let panIconY = (splitY + geom.bottomY) * 0.5
+        let leftYaw = CGPoint(x: max(14, geom.bottomLeft.x * 0.38), y: yawIconY)
+        let leftPan = CGPoint(x: max(14, geom.bottomLeft.x * 0.42), y: panIconY)
+        let rightYaw = CGPoint(
+            x: min(geom.size.width - 14, geom.size.width - (geom.size.width - geom.bottomRight.x) * 0.38),
+            y: yawIconY
+        )
+        let rightPan = CGPoint(
+            x: min(geom.size.width - 14, geom.size.width - (geom.size.width - geom.bottomRight.x) * 0.42),
+            y: panIconY
+        )
         return ZStack {
-            Text("요◀").font(.system(size: 12, weight: .bold)).foregroundStyle(ink.opacity(0.75)).position(leftYaw)
-            Text("팬◀").font(.system(size: 12, weight: .bold)).foregroundStyle(ink.opacity(0.75)).position(leftPan)
-            Text("요▶").font(.system(size: 12, weight: .bold)).foregroundStyle(ink.opacity(0.75)).position(rightYaw)
-            Text("팬▶").font(.system(size: 12, weight: .bold)).foregroundStyle(ink.opacity(0.75)).position(rightPan)
+            Image(systemName: "arrow.counterclockwise")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(ink.opacity(0.82))
+                .position(leftYaw)
+                .accessibilityLabel("요 왼쪽")
+            Image(systemName: "arrow.left")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(ink.opacity(0.82))
+                .position(leftPan)
+                .accessibilityLabel("팬 왼쪽")
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(ink.opacity(0.82))
+                .position(rightYaw)
+                .accessibilityLabel("요 오른쪽")
+            Image(systemName: "arrow.right")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(ink.opacity(0.82))
+                .position(rightPan)
+                .accessibilityLabel("팬 오른쪽")
         }
     }
 

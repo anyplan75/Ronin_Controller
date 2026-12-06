@@ -75,7 +75,8 @@ struct PtzControlPad: View {
 
             // 속도·정지를 원형 패드와 같은 카드에 완전 부착(틈·다른 배경 없음).
             GeometryReader { geo in
-                let railW: CGFloat = max(88, min(112, geo.size.width * 0.22))
+                // TF104: 속도 레일 1/4 축소 → 원형 패드 확대.
+                let railW: CGFloat = max(66, min(84, geo.size.width * 0.165))
                 let padSide = max(140, min(geo.size.height - 8, geo.size.width - railW - 10))
                 HStack(alignment: .center, spacing: 0) {
                     leftButtonRail
@@ -330,7 +331,8 @@ struct PtzControlPad: View {
                     let dist = hypot(dx, dy)
                     if dist >= stickThreshold {
                         homeStickActive = true
-                        let pan = Double(min(1, max(-1, dx / stickRadius)))
+                        // TF104: PTZ 팬 좌우 반전(화면 왼쪽=카메라 왼쪽).
+                        let pan = Double(min(1, max(-1, -dx / stickRadius)))
                         let tilt = Double(min(1, max(-1, -dy / stickRadius)))
                         onNudge(pan, tilt, tier.amount)
                         startHoldRefresh(pan: pan, tilt: tilt)
@@ -543,10 +545,11 @@ enum PadDir: Int, CaseIterable, Identifiable {
         case .upLeft: return 315
         }
     }
+    /// TF104: PTZ 팬 좌우 반전 — 왼쪽 버튼=카메라 왼쪽(+).
     var pan: Double {
         switch self {
-        case .left, .upLeft, .downLeft: return -1
-        case .right, .upRight, .downRight: return 1
+        case .left, .upLeft, .downLeft: return 1
+        case .right, .upRight, .downRight: return -1
         default: return 0
         }
     }

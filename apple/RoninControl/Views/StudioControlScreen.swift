@@ -133,8 +133,9 @@ struct StudioControlScreen: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
                     HStack(spacing: 0) {
+                        // TF104: 좌·우 사이드 각 1/4 축소 → 중앙 사다리꼴/조작 확대.
                         tabRail
-                            .frame(width: min(300, max(220, geo.size.width * 0.24)))
+                            .frame(width: min(225, max(165, geo.size.width * 0.18)))
                         Rectangle().fill(line).frame(width: 1)
                         VStack(spacing: 0) {
                             floor
@@ -145,7 +146,7 @@ struct StudioControlScreen: View {
                         }
                         Rectangle().fill(line).frame(width: 1)
                         inspector
-                            .frame(width: min(340, max(240, geo.size.width * 0.26)))
+                            .frame(width: min(255, max(180, geo.size.width * 0.195)))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
