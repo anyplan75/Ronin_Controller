@@ -62,6 +62,8 @@ struct StageFanControl: View {
     var onYawHold: (_ sign: Double) -> Void = { _ in }
     var onStop: () -> Void
     var onHome: (() -> Void)? = nil
+    /// 보조: 모터 잠김 수동 해제(prepare+절대홈). 자동홈이 우선.
+    var onUnlock: (() -> Void)? = nil
     var onZoomHold: (Int) -> Void = { _ in }
     var onZoomStop: () -> Void = {}
     var onFocusHold: (Int) -> Void = { _ in }
@@ -152,6 +154,16 @@ struct StageFanControl: View {
                     .background(Color.white.opacity(0.10), in: Capsule())
                     .buttonStyle(.plain)
                     .accessibilityLabel("제자리 복귀")
+            }
+            if let onUnlock {
+                Button("잠금 해제") { onUnlock() }
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(failOrange)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(failOrange.opacity(0.18), in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("잠금 해제. soft/hard 잠김 후 prepare와 절대홈. 자동홈이 우선이고 이 버튼은 보조.")
             }
             if volunteerLock {
                 Text("잠금")

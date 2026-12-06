@@ -617,6 +617,14 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
     @Published private(set) var pairedName = ""
     /// C3 hello/status 의 bleLinked (1=짐벌 BLE 붙음).
     @Published private(set) var bleLinked = false
+    /// OLED 1.0.101+: soft/hard → softHome 중(1). 앱 추정각을 0으로 맞춤.
+    @Published private(set) var limitHome = false
+    /// 1=soft · 2=hard (limitHome 원인).
+    @Published private(set) var limitHomeKind = 0
+    /// softHome 직후 바깥 rate 쿨다운(1). FW 1.2s 와 맞춤.
+    @Published private(set) var limitHomeCool = false
+    /// 홈 기준 팬 추정(도). status에 오면 동기화용.
+    @Published private(set) var panFromHome: Double?
     @Published private(set) var otaNote = ""
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
@@ -675,6 +683,10 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             savedLights = []
             pairedName = ""
             bleLinked = false
+            limitHome = false
+            limitHomeKind = 0
+            limitHomeCool = false
+            panFromHome = nil
             otaStarted = false
             lastHost = ""
             lastSlot = ""
@@ -871,6 +883,27 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             bleLinked = ble != 0
         } else if let bleBool = object["bleLinked"] as? Bool {
             bleLinked = bleBool
+        }
+        // OLED 1.0.101 softHome: limitHome / cool / panFromHome.
+        if let lh = jsonInt(object["limitHome"]) {
+            limitHome = lh != 0
+        } else if let lhBool = object["limitHome"] as? Bool {
+            limitHome = lhBool
+        }
+        if let kind = jsonInt(object["limitHomeKind"]) {
+            limitHomeKind = kind
+        }
+        if let cool = jsonInt(object["limitHomeCool"]) {
+            limitHomeCool = cool != 0
+        } else if let coolBool = object["limitHomeCool"] as? Bool {
+            limitHomeCool = coolBool
+        }
+        if let pan = object["panFromHome"] as? Double {
+            panFromHome = pan
+        } else if let panN = object["panFromHome"] as? NSNumber {
+            panFromHome = panN.doubleValue
+        } else if let panI = jsonInt(object["panFromHome"]) {
+            panFromHome = Double(panI)
         }
         maybeStartOta()
         let lightRows = (object["lights"] as? [[String: Any]]) ?? (object["gimbals"] as? [[String: Any]])
