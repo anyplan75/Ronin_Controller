@@ -505,6 +505,7 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         }
     }
     /// 로닌 패드 풀스틱 °/s. 끝단 삑·잠김 방지(연속 ≤15°/s 안전).
+    /// TF108: 팬 감은 적절 — **팬 °/s 변경 금지**.
     var panDpsAtFull: Double {
         switch self {
         case .slow: return 8
@@ -512,20 +513,20 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 15
         }
     }
-    /// 틸트는 팬보다 조금 낮게(기계 끝단이 더 가깝다).
+    /// 틸트 — TF108: 너무 빠름 → 팬 대비 낮춤(느림3·보통5·빠름7).
     var tiltDpsAtFull: Double {
         switch self {
-        case .slow: return 6
-        case .normal: return 10
-        case .fast: return 12
+        case .slow: return 3
+        case .normal: return 5
+        case .fast: return 7
         }
     }
-    /// 요(짐벌 yaw/roll). 팬보다 조금 낮게 — 양옆 위칸 홀드용.
+    /// 요(롤) — TF108: 너무 느림 → 팬과 비슷하게 상향(느림10·보통14·빠름18).
     var yawDpsAtFull: Double {
         switch self {
-        case .slow: return 6
-        case .normal: return 10
-        case .fast: return 12
+        case .slow: return 10
+        case .normal: return 14
+        case .fast: return 18
         }
     }
 }

@@ -1190,18 +1190,23 @@ struct StudioControlScreen: View {
             showIris: false,
             volunteerLock: volunteerLock,
             onNudge: { pan, tilt, _ in
-                // pan/tilt = -1…1. °/s 상한은 steerRoninPad(속도 3단).
                 padHeldDirection = nil
                 padMoving = true
                 padFailed = false
-                steerRoninPad(pan: pan, tilt: tilt)
+                steerRoninAxes(pan: pan, tilt: tilt, roll: 0)
+            },
+            onAxes: { pan, tilt, roll, _ in
+                // 멀티터치 3축: 팬+틸트+요를 한 rate 패킷. 줌은 onZoomHold 경로.
+                padHeldDirection = nil
+                padMoving = true
+                padFailed = false
+                steerRoninAxes(pan: pan, tilt: tilt, roll: roll)
             },
             onYawHold: { sign in
-                // 부채 양옆 위칸 요 — rate roll(°/s). 팬·틸트와 섞지 않음.
                 padHeldDirection = nil
                 padMoving = true
                 padFailed = false
-                steerRoninYaw(sign: sign)
+                steerRoninAxes(pan: 0, tilt: 0, roll: sign)
             },
             onStop: {
                 padHeldDirection = nil
@@ -1215,6 +1220,7 @@ struct StudioControlScreen: View {
                 // 제자리=시선고정 기본 복귀. 기계 home 리셋·soft 홈 재설정 금지.
                 yaw = 0
                 pitch = 0
+                rollYaw = 0
                 padMoving = true
                 let boardId = board.id
                 Task {
@@ -2288,46 +2294,57 @@ struct StudioControlScreen: View {
     /// Assist 줌 04/2f ≈50ms.
     private let roninZoomThrottle: TimeInterval = 0.05
 
-    /// 부채 양옆 위칸 요 홀드 → roll °/s. 손 떼면 stopRonin.
-    private func steerRoninYaw(sign: Double) {
+    /// 팬·틸트·요(롤) 한 패킷. soft 근접 바깥 방향 0 · hard 초과 0. 팬 °/s 티어는 변경 없음.
+    private func steerRoninAxes(pan: Double, tilt: Double, roll: Double) {
         let now = Date()
-        if now.timeIntervalSince(roninRateSent) < roninPadThrottle { return }
-        roninRateSent = now
-        let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
-        let rollDps = max(-1, min(1, sign)) * tier.yawDpsAtFull
-        let boardId = selectedRoninId
-        Task(priority: .userInitiated) {
-            await studio.holdRoninRate(panDps: 0, pitchDps: 0, rollDps: rollDps, boardId: boardId)
-        }
-    }
-
-    /// 부채·틸트 상대 입력 → 속도(°/s). 손 떼면 stopRonin.
-    /// 홀드 중에는 앱 soft 추정으로 rate 를 0 만들지 않음(원샷 사망 원인). 끝단은 C3 softLim.
-    private func steerRoninPad(pan: Double, tilt: Double) {
-        let now = Date()
-        // 20ms UDP 고정 주기(연속 속도). FW rateHold 는 백업.
         if now.timeIntervalSince(roninRateSent) < roninPadThrottle { return }
         let dt: TimeInterval
         if roninRateSent == .distantPast {
             dt = roninPadThrottle
         } else {
-            dt = min(0.05, max(roninPadThrottle, now.timeIntervalSince(roninRateSent)))
+            dt = min(0.08, max(roninPadThrottle, now.timeIntervalSince(roninRateSent)))
         }
         roninRateSent = now
         let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
         let panSoft = StageAxisLimits.softPanHalf()
+        let panHard = StageAxisLimits.panHardHalfCap
+        let yawSoft = StageAxisLimits.softYawHalf()
+        let yawHard = StageAxisLimits.yawHardHalfCap
         let tiltUp = StageAxisLimits.softTiltUp()
         let tiltDown = StageAxisLimits.softTiltDown()
-        // 손가락 입력 그대로 °/s — soft 근접해도 0으로 죽이지 않음.
-        let panDps = pan * tier.panDpsAtFull
-        let pitchDps = tilt * tier.tiltDpsAtFull
-        // 화면용 추정만 soft 창에 클램프(명령과 분리).
-        yaw = min(panSoft, max(-panSoft, yaw + panDps * dt))
-        pitch = min(tiltUp, max(-tiltDown, pitch + pitchDps * dt))
+        let tiltHardUp = StageAxisLimits.tiltHardUpCap
+        let tiltHardDown = StageAxisLimits.tiltHardDownCap
+
+        // 팬 °/s — TF108 준: 건드리지 않음(8/12/15).
+        var panDps = pan * tier.panDpsAtFull
+        var pitchDps = tilt * tier.tiltDpsAtFull
+        var rollDps = roll * tier.yawDpsAtFull
+
+        // soft 바깥 방향 차단 · hard 초과 전면 0 (무한 조종 금지).
+        if abs(yaw) >= panHard { panDps = 0 }
+        else if (yaw >= panSoft - 2 && panDps > 0) || (yaw <= -panSoft + 2 && panDps < 0) { panDps = 0 }
+        if abs(rollYaw) >= yawHard { rollDps = 0 }
+        else if (rollYaw >= yawSoft - 2 && rollDps > 0) || (rollYaw <= -yawSoft + 2 && rollDps < 0) { rollDps = 0 }
+        if pitch >= tiltHardUp || pitch <= -tiltHardDown { pitchDps = 0 }
+        else if (pitch >= tiltUp - 2 && pitchDps > 0) || (pitch <= -tiltDown + 2 && pitchDps < 0) { pitchDps = 0 }
+
+        yaw = min(panHard, max(-panHard, yaw + panDps * dt))
+        rollYaw = min(yawHard, max(-yawHard, rollYaw + rollDps * dt))
+        pitch = min(tiltHardUp, max(-tiltHardDown, pitch + pitchDps * dt))
+
         let boardId = selectedRoninId
         Task(priority: .userInitiated) {
-            await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId)
+            await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, rollDps: rollDps, boardId: boardId)
         }
+    }
+
+    /// 호환: 팬+틸트만.
+    private func steerRoninPad(pan: Double, tilt: Double) {
+        steerRoninAxes(pan: pan, tilt: tilt, roll: 0)
+    }
+
+    private func steerRoninYaw(sign: Double) {
+        steerRoninAxes(pan: 0, tilt: 0, roll: sign)
     }
 
     /// 뮤뱅·이동 프리셋용 rate. 끝단 방지 상한(°/s).
