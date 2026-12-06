@@ -68,6 +68,8 @@ struct StageFanControl: View {
     @State private var sideHold: SideAxisHold? = nil
     @State private var fingerInFan: CGPoint? = nil
     @State private var holdRefresh: Timer? = nil
+    /// 마지막으로 내보낸 줌 방향. 0을 매 틱 보내면 C3가 줌 BLE를 rate보다 우선해 속도가 흔들림.
+    @State private var lastZoomDirSent: Int = 0
 
     private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
     private let moveAmber = Color(red: 0.95, green: 0.72, blue: 0.28)
@@ -120,7 +122,7 @@ struct StageFanControl: View {
                 .foregroundStyle(ink)
                 .lineLimit(1)
             statusChip
-            Text("사다리꼴=팬 · 정중앙 줌 · 빗변밖 △ 요/팬 · ±\(Int(panHalf.rounded()))°")
+            Text("사다리꼴=팬 · 정중앙 줌 · △요2/3·팬1/3 · ±\(Int(panHalf.rounded()))°")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -280,7 +282,7 @@ struct StageFanControl: View {
         }
     }
 
-    /// 슬롯=큰 사다리꼴 + 빗변밖 직각삼각형(위=요·아래=팬). 줌=사다리꼴 정중앙.
+    /// 슬롯=큰 사다리꼴 + 빗변밖 직각삼각형(위=요 2/3·아래=팬 1/3). 줌=사다리꼴 정중앙.
     private var trapezoidSurface: some View {
         GeometryReader { geo in
             let geom = TrapezoidGeom(size: geo.size)
@@ -288,14 +290,15 @@ struct StageFanControl: View {
             let zoomBtn = max(52, min(68, min(geo.size.width, geo.size.height) * 0.15))
             // 준: 줌 버튼은 사다리꼴 **정중앙(중간)**.
             let zoomPt = geom.center
-            let midY = (geom.topY + geom.bottomY) * 0.5
+            // 준 TF103: 요=높이 2/3 · 팬=높이 1/3.
+            let splitY = geom.yawPanSplitY
             ZStack {
                 Color.black.opacity(0.22)
                 // 빗변 밖 직각삼각형 잔여(위=요·아래=팬) — 직사각 칼럼 아님.
-                leftoverTriangleFill(geom: geom, sign: -1, axis: .yaw, midY: midY)
-                leftoverTriangleFill(geom: geom, sign: -1, axis: .pan, midY: midY)
-                leftoverTriangleFill(geom: geom, sign: 1, axis: .yaw, midY: midY)
-                leftoverTriangleFill(geom: geom, sign: 1, axis: .pan, midY: midY)
+                leftoverTriangleFill(geom: geom, sign: -1, axis: .yaw, splitY: splitY)
+                leftoverTriangleFill(geom: geom, sign: -1, axis: .pan, splitY: splitY)
+                leftoverTriangleFill(geom: geom, sign: 1, axis: .yaw, splitY: splitY)
+                leftoverTriangleFill(geom: geom, sign: 1, axis: .pan, splitY: splitY)
                 geom.path
                     .fill(Color(red: 0.18, green: 0.42, blue: 0.72).opacity(0.40))
                 geom.path
@@ -306,7 +309,7 @@ struct StageFanControl: View {
                 }
                 .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                 // 삼각형 라벨
-                triangleLabels(geom: geom, midY: midY)
+                triangleLabels(geom: geom, splitY: splitY)
                 Text(zoomOn ? "줌인 ↑" : "팬만 · 정중앙 줌")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(ink.opacity(0.65))
@@ -353,7 +356,7 @@ struct StageFanControl: View {
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named("roninTrap"))
                     .onChanged { value in
-                        handleSlotDrag(value: value, geom: geom, zoomPt: zoomPt, zoomBtn: zoomBtn, midY: midY)
+                        handleSlotDrag(value: value, geom: geom, zoomPt: zoomPt, zoomBtn: zoomBtn, splitY: splitY)
                     }
                     .onEnded { _ in
                         if sideHold != nil {
@@ -365,12 +368,12 @@ struct StageFanControl: View {
                         }
                     }
             )
-            .accessibilityLabel("사다리꼴 팬·정중앙 줌. 빗변 밖 삼각형 위=요 아래=팬.")
+            .accessibilityLabel("사다리꼴 팬·정중앙 줌. 빗변 밖 삼각형 위=요 2/3 아래=팬 1/3.")
         }
     }
 
     /// 빗변 밖 직각삼각형 반쪽 칠하기(홀드 하이라이트).
-    private func leftoverTriangleFill(geom: TrapezoidGeom, sign: Double, axis: SideAxisKind, midY: CGFloat) -> some View {
+    private func leftoverTriangleFill(geom: TrapezoidGeom, sign: Double, axis: SideAxisKind, splitY: CGFloat) -> some View {
         let held: Bool = {
             guard let sideHold else { return false }
             switch (sideHold, axis) {
@@ -378,19 +381,19 @@ struct StageFanControl: View {
             default: return false
             }
         }()
-        let path = geom.leftoverTriangle(sign: sign, axis: axis, midY: midY)
+        let path = geom.leftoverTriangle(sign: sign, axis: axis, splitY: splitY)
         return path
             .fill(held ? moveAmber.opacity(0.55) : Color.white.opacity(0.07))
             .overlay(path.stroke(Color.white.opacity(0.22), lineWidth: 1))
     }
 
-    private func triangleLabels(geom: TrapezoidGeom, midY: CGFloat) -> some View {
-        let leftYaw = CGPoint(x: geom.bottomLeft.x * 0.35, y: (geom.topY + midY) * 0.5)
-        let leftPan = CGPoint(x: geom.bottomLeft.x * 0.45, y: (midY + geom.bottomY) * 0.5)
+    private func triangleLabels(geom: TrapezoidGeom, splitY: CGFloat) -> some View {
+        let leftYaw = CGPoint(x: geom.bottomLeft.x * 0.35, y: (geom.topY + splitY) * 0.5)
+        let leftPan = CGPoint(x: geom.bottomLeft.x * 0.45, y: (splitY + geom.bottomY) * 0.5)
         let rightYaw = CGPoint(x: geom.size.width - (geom.size.width - geom.bottomRight.x) * 0.35,
-                               y: (geom.topY + midY) * 0.5)
+                               y: (geom.topY + splitY) * 0.5)
         let rightPan = CGPoint(x: geom.size.width - (geom.size.width - geom.bottomRight.x) * 0.45,
-                               y: (midY + geom.bottomY) * 0.5)
+                               y: (splitY + geom.bottomY) * 0.5)
         return ZStack {
             Text("요◀").font(.system(size: 12, weight: .bold)).foregroundStyle(ink.opacity(0.75)).position(leftYaw)
             Text("팬◀").font(.system(size: 12, weight: .bold)).foregroundStyle(ink.opacity(0.75)).position(leftPan)
@@ -405,10 +408,10 @@ struct StageFanControl: View {
         geom: TrapezoidGeom,
         zoomPt: CGPoint,
         zoomBtn: CGFloat,
-        midY: CGFloat
+        splitY: CGFloat
     ) {
         let pt = value.location
-        if let zone = geom.leftoverHit(at: pt, midY: midY) {
+        if let zone = geom.leftoverHit(at: pt, splitY: splitY) {
             // 삼각형 잔여 — 사다리꼴 조작 중지 후 요/팬 홀드.
             if fanActive {
                 fanActive = false
@@ -416,7 +419,7 @@ struct StageFanControl: View {
                 fanZoomDir = 0
                 fanZoomArmed = false
                 fingerInFan = nil
-                onZoomStop()
+                emitZoomIfNeeded(0)
             }
             let next: SideAxisHold = zone.axis == .yaw ? .yaw(zone.sign) : .pan(zone.sign)
             if sideHold != next {
@@ -469,7 +472,7 @@ struct StageFanControl: View {
         fanZoomArmed = false
         centerDrivesFan = false
         fingerInFan = nil
-        onZoomStop()
+        emitZoomIfNeeded(0)
         if tiltActive || centerHeld {
             emitMotion()
         } else {
@@ -565,6 +568,8 @@ struct StageFanControl: View {
 
     private func emitMotion() {
         if let sideHold {
+            // 삼각형 홀드 중에는 줌을 끈다(줌 BLE가 rate 슬롯을 먹지 않게).
+            emitZoomIfNeeded(0)
             switch sideHold {
             case .yaw(let sign): onYawHold(sign)
             case .pan(let sign): onNudge(sign, 0, tier.amount)
@@ -575,12 +580,24 @@ struct StageFanControl: View {
         let tilt = tiltActive ? tiltNorm : 0
         let zoomDir = (showZoom && fanActive) ? fanZoomDir : 0
         if let onDrive {
+            // onDrive 가 줌까지 책임. 여기서 zoomStop 스팸 안 함.
             onDrive(pan, tilt, zoomDir, tier.amount)
         } else {
             onNudge(pan, tilt, tier.amount)
-            if showZoom {
-                if zoomDir != 0 { onZoomHold(zoomDir) } else { onZoomStop() }
-            }
+            emitZoomIfNeeded(zoomDir)
+        }
+    }
+
+    /// 줌 방향이 바뀔 때만 UDP/WS 전송. 팬-only 틱마다 zoom0 을 뿌리면 C3가 줌을 rate보다 우선해 속도가 끊김.
+    private func emitZoomIfNeeded(_ zoomDir: Int) {
+        guard showZoom else { return }
+        let dir = zoomDir
+        guard dir != lastZoomDirSent else { return }
+        lastZoomDirSent = dir
+        if dir != 0 {
+            onZoomHold(dir)
+        } else {
+            onZoomStop()
         }
     }
 
@@ -612,12 +629,12 @@ struct StageFanControl: View {
         fanZoomDir = 0
         fingerInFan = nil
         stopHoldRefresh()
-        onZoomStop()
+        emitZoomIfNeeded(0)
     }
 }
 
 /// 아래(카메라) 좁고 위(멀리) 거의 슬롯 폭인 사다리꼴.
-/// 양옆 잔여는 빗변↔슬롯 모서리의 **직각삼각형**(위 반=요 · 아래 반=팬).
+/// 양옆 잔여는 빗변↔슬롯 모서리의 **직각삼각형**(위 요 2/3 · 아래 팬 1/3).
 private struct TrapezoidGeom {
     let size: CGSize
     /// 아래 변(카메라). 잔여 삼각형이 보이도록 좁게.
@@ -626,10 +643,14 @@ private struct TrapezoidGeom {
     private let topRatio: CGFloat = 1.0
     private let vPad: CGFloat = 0.02
     private let hPad: CGFloat = 0.0
+    /// 요(위) 높이 비율. 나머지=팬.
+    private let yawHeightRatio: CGFloat = 2.0 / 3.0
 
     var topY: CGFloat { size.height * vPad }
     var bottomY: CGFloat { size.height * (1 - vPad) }
     var height: CGFloat { bottomY - topY }
+    /// 요/팬 경계 Y (위쪽 yawHeightRatio).
+    var yawPanSplitY: CGFloat { topY + height * yawHeightRatio }
     var apex: CGPoint { CGPoint(x: size.width * 0.5, y: bottomY) }
     /// 사다리꼴 정중앙(줌 버튼 자리).
     var center: CGPoint { CGPoint(x: size.width * 0.5, y: (topY + bottomY) * 0.5) }
@@ -671,31 +692,31 @@ private struct TrapezoidGeom {
         return bottomRight.x + (topRight.x - bottomRight.x) * t
     }
 
-    /// 왼쪽/오른쪽 빗변 밖 잔여를 상하로 나눈 직각삼각형 조각.
-    func leftoverTriangle(sign: Double, axis: SideAxisKind, midY: CGFloat) -> Path {
+    /// 왼쪽/오른쪽 빗변 밖 잔여를 상하로 나눈 직각삼각형 조각(요 2/3 · 팬 1/3).
+    func leftoverTriangle(sign: Double, axis: SideAxisKind, splitY: CGFloat) -> Path {
         var p = Path()
         if sign < 0 {
             // 왼쪽: 슬롯 왼변 + 사다리꼴 왼 빗변.
             if axis == .yaw {
                 p.move(to: CGPoint(x: 0, y: topY))
-                p.addLine(to: CGPoint(x: 0, y: midY))
-                p.addLine(to: CGPoint(x: leftX(atY: midY), y: midY))
+                p.addLine(to: CGPoint(x: 0, y: splitY))
+                p.addLine(to: CGPoint(x: leftX(atY: splitY), y: splitY))
                 p.addLine(to: topLeft)
             } else {
-                p.move(to: CGPoint(x: 0, y: midY))
+                p.move(to: CGPoint(x: 0, y: splitY))
                 p.addLine(to: CGPoint(x: 0, y: bottomY))
                 p.addLine(to: bottomLeft)
-                p.addLine(to: CGPoint(x: leftX(atY: midY), y: midY))
+                p.addLine(to: CGPoint(x: leftX(atY: splitY), y: splitY))
             }
         } else {
             if axis == .yaw {
                 p.move(to: CGPoint(x: size.width, y: topY))
                 p.addLine(to: topRight)
-                p.addLine(to: CGPoint(x: rightX(atY: midY), y: midY))
-                p.addLine(to: CGPoint(x: size.width, y: midY))
+                p.addLine(to: CGPoint(x: rightX(atY: splitY), y: splitY))
+                p.addLine(to: CGPoint(x: size.width, y: splitY))
             } else {
-                p.move(to: CGPoint(x: size.width, y: midY))
-                p.addLine(to: CGPoint(x: rightX(atY: midY), y: midY))
+                p.move(to: CGPoint(x: size.width, y: splitY))
+                p.addLine(to: CGPoint(x: rightX(atY: splitY), y: splitY))
                 p.addLine(to: bottomRight)
                 p.addLine(to: CGPoint(x: size.width, y: bottomY))
             }
@@ -705,15 +726,15 @@ private struct TrapezoidGeom {
     }
 
     /// 빗변 밖이면 (sign, axis), 사다리꼴 안이면 nil.
-    func leftoverHit(at point: CGPoint, midY: CGFloat) -> (sign: Double, axis: SideAxisKind)? {
+    func leftoverHit(at point: CGPoint, splitY: CGFloat) -> (sign: Double, axis: SideAxisKind)? {
         guard point.y >= topY - 1, point.y <= bottomY + 1 else { return nil }
         let lx = leftX(atY: point.y)
         let rx = rightX(atY: point.y)
         if point.x < lx {
-            return ( -1, point.y < midY ? .yaw : .pan )
+            return ( -1, point.y < splitY ? .yaw : .pan )
         }
         if point.x > rx {
-            return ( 1, point.y < midY ? .yaw : .pan )
+            return ( 1, point.y < splitY ? .yaw : .pan )
         }
         return nil
     }

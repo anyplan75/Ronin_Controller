@@ -1055,6 +1055,8 @@ final class Studio: ObservableObject {
 
     private func attachRoninUdp(board: C3BoardRecord, sock: C3JobSocket) async {
         roninUdp.attach(host: board.socketHost, port: sock.udpPort)
+        // 이미 ready 면 200ms 대기를 건너 첫 틱·연속 rate 지연을 없앰.
+        if roninUdp.ready { return }
         _ = await roninUdp.waitReady(timeoutMs: 200)
     }
 
@@ -1119,29 +1121,42 @@ final class Studio: ObservableObject {
         }
     }
 
+    /// 연속 rate 최신값만 남김(느린 Task 가 옛 속도로 덮어 흔들림 방지).
+    private var pendingRoninRate: (pan: Double, pitch: Double, roll: Double, boardId: UUID?)?
+    private var roninRateFlushRunning = false
+
     /// 패드 누름 유지: 절대각이 아니라 속도(°/s). 손 떼면 stopRonin.
-    /// A1: UDP 바이너리 우선(WS 폴백).
+    /// A1: UDP 바이너리 우선(WS 폴백). 호출이 겹치면 최신 °/s 만 송신.
     func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {
-        let epoch = roninRateEpoch
-        guard let board = roninBoard(boardId) else { return }
-        guard board.link.shoots else { return }
-        let sock = c3Socket(for: board)
-        // 이미 온라인이면 ensureOnline await 생략(한 틱 지연 제거).
-        if sock.state != .online {
-            if !(await sock.ensureOnline(board)) { return }
+        pendingRoninRate = (panDps, pitchDps, rollDps, boardId)
+        guard !roninRateFlushRunning else { return }
+        roninRateFlushRunning = true
+        defer { roninRateFlushRunning = false }
+        while let next = pendingRoninRate {
+            pendingRoninRate = nil
+            let epoch = roninRateEpoch
+            guard let board = roninBoard(next.boardId) else { continue }
+            guard board.link.shoots else { continue }
+            let sock = c3Socket(for: board)
+            // 이미 온라인이면 ensureOnline await 생략(한 틱 지연 제거).
+            if sock.state != .online {
+                if !(await sock.ensureOnline(board)) { continue }
+            }
+            guard epoch == roninRateEpoch else { continue }
+            await attachRoninUdp(board: board, sock: sock)
+            if roninUdp.sendRate(panDps: next.pan, pitchDps: next.pitch, rollDps: next.roll) {
+                continue
+            }
+            var payload: [String: Any] = [
+                "op": "ronin",
+                "action": "rate",
+                "pan": next.pan,
+                "pitch": next.pitch,
+            ]
+            if next.roll != 0 { payload["roll"] = next.roll }
+            guard epoch == roninRateEpoch else { continue }
+            _ = await sock.fire(payload)
         }
-        guard epoch == roninRateEpoch else { return }
-        await attachRoninUdp(board: board, sock: sock)
-        if roninUdp.sendRate(panDps: panDps, pitchDps: pitchDps, rollDps: rollDps) { return }
-        var payload: [String: Any] = [
-            "op": "ronin",
-            "action": "rate",
-            "pan": panDps,
-            "pitch": pitchDps,
-        ]
-        if rollDps != 0 { payload["roll"] = rollDps }
-        guard epoch == roninRateEpoch else { return }
-        _ = await sock.fire(payload)
     }
 
     /// 패드에서 손 뗄 때: 세대 올려 늦은 rate/zoom 무효화.
@@ -1149,6 +1164,7 @@ final class Studio: ObservableObject {
     func stopRonin(boardId: UUID? = nil, quiet: Bool = true) async {
         roninRateEpoch &+= 1
         roninZoomEpoch &+= 1
+        pendingRoninRate = nil
         guard let board = roninBoard(boardId) else { return }
         guard board.link.shoots else { return }
         let sock = c3Socket(for: board)

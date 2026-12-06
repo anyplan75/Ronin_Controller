@@ -38,6 +38,8 @@ struct StudioControlScreen: View {
     @State private var ptzOnline: Set<UUID> = []
     @State private var ptzDrive: Task<Void, Never>?
     @State private var ptzSent = Date.distantPast
+    /// 로닌 rate 전용 스로틀(PTZ ptzSent 와 분리 — 서로 잡아먹지 않음).
+    @State private var roninRateSent = Date.distantPast
     /// 줌 전용 스로틀(팬과 공유하지 않음 — 교차 대기로 첫 반응 늦어짐 방지).
     @State private var roninZoomSent = Date.distantPast
     /// 공용 속도 단(0느림·1보통·2빠름). 방향마다 두지 않고 한 줄 뱅크입니다.
@@ -1184,6 +1186,7 @@ struct StudioControlScreen: View {
                 padHeldDirection = nil
                 padMoving = false
                 ptzSent = .distantPast
+                roninRateSent = .distantPast
                 roninZoomSent = .distantPast
                 stopBankMotion()
             },
@@ -2260,8 +2263,8 @@ struct StudioControlScreen: View {
     /// 부채 양옆 위칸 요 홀드 → roll °/s. 손 떼면 stopRonin.
     private func steerRoninYaw(sign: Double) {
         let now = Date()
-        if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
-        ptzSent = now
+        if now.timeIntervalSince(roninRateSent) < roninPadThrottle { return }
+        roninRateSent = now
         let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
         let rollDps = max(-1, min(1, sign)) * tier.yawDpsAtFull
         let boardId = selectedRoninId
@@ -2275,8 +2278,15 @@ struct StudioControlScreen: View {
     private func steerRoninPad(pan: Double, tilt: Double) {
         let now = Date()
         // 20ms UDP 고정 주기(연속 속도). FW rateHold 는 백업.
-        if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
-        ptzSent = now
+        if now.timeIntervalSince(roninRateSent) < roninPadThrottle { return }
+        // 실제 경과로 soft 적분(고정 0.02 누적이 Task 지연과 어긋나 조기 컷·흔들림).
+        let dt: TimeInterval
+        if roninRateSent == .distantPast {
+            dt = roninPadThrottle
+        } else {
+            dt = min(0.05, max(roninPadThrottle, now.timeIntervalSince(roninRateSent)))
+        }
+        roninRateSent = now
         let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
         let panSoft = StageAxisLimits.softPanHalf()
         let tiltUp = StageAxisLimits.softTiltUp()
@@ -2291,8 +2301,8 @@ struct StudioControlScreen: View {
             pitchDps = 0
         }
         // 상대각(홈=0). soft 창 안에서만 — wrap 으로 soft 홈이 밀리지 않게.
-        yaw = min(panSoft, max(-panSoft, yaw + panDps * roninPadThrottle))
-        pitch = min(tiltUp, max(-tiltDown, pitch + pitchDps * roninPadThrottle))
+        yaw = min(panSoft, max(-panSoft, yaw + panDps * dt))
+        pitch = min(tiltUp, max(-tiltDown, pitch + pitchDps * dt))
         let boardId = selectedRoninId
         Task(priority: .userInitiated) {
             await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId)
@@ -2302,12 +2312,18 @@ struct StudioControlScreen: View {
     /// 뮤뱅·이동 프리셋용 rate. 끝단 방지 상한(°/s).
     private func steerRoninSkillRate(panDps: Double, pitchDps: Double, boardId: UUID?) {
         let now = Date()
-        if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
-        ptzSent = now
+        if now.timeIntervalSince(roninRateSent) < roninPadThrottle { return }
+        let dt: TimeInterval
+        if roninRateSent == .distantPast {
+            dt = roninPadThrottle
+        } else {
+            dt = min(0.05, max(roninPadThrottle, now.timeIntervalSince(roninRateSent)))
+        }
+        roninRateSent = now
         let pan = max(-22, min(22, panDps))
         let pitch = max(-18, min(18, pitchDps))
-        yaw = wrapDegrees(yaw + pan * roninPadThrottle)
-        self.pitch = min(90, max(-56, self.pitch + pitch * roninPadThrottle))
+        yaw = wrapDegrees(yaw + pan * dt)
+        self.pitch = min(90, max(-56, self.pitch + pitch * dt))
         Task(priority: .userInitiated) {
             await studio.holdRoninRate(panDps: pan, pitchDps: pitch, boardId: boardId)
         }
