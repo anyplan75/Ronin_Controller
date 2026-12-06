@@ -1173,6 +1173,13 @@ struct StudioControlScreen: View {
                 padFailed = false
                 steerRoninPad(pan: pan, tilt: tilt)
             },
+            onYawHold: { sign in
+                // 부채 양옆 위칸 요 — rate roll(°/s). 팬·틸트와 섞지 않음.
+                padHeldDirection = nil
+                padMoving = true
+                padFailed = false
+                steerRoninYaw(sign: sign)
+            },
             onStop: {
                 padHeldDirection = nil
                 padMoving = false
@@ -2249,6 +2256,19 @@ struct StudioControlScreen: View {
     private let roninPadThrottle: TimeInterval = 0.02
     /// Assist 줌 04/2f ≈50ms.
     private let roninZoomThrottle: TimeInterval = 0.05
+
+    /// 부채 양옆 위칸 요 홀드 → roll °/s. 손 떼면 stopRonin.
+    private func steerRoninYaw(sign: Double) {
+        let now = Date()
+        if now.timeIntervalSince(ptzSent) < roninPadThrottle { return }
+        ptzSent = now
+        let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
+        let rollDps = max(-1, min(1, sign)) * tier.yawDpsAtFull
+        let boardId = selectedRoninId
+        Task(priority: .userInitiated) {
+            await studio.holdRoninRate(panDps: 0, pitchDps: 0, rollDps: rollDps, boardId: boardId)
+        }
+    }
 
     /// 부채·틸트 상대 입력 → 속도(°/s). 손 떼면 stopRonin.
     /// 추정 각은 soft 가동 창 안으로만( soft 홈 재설정·hard 120° 초과 금지).

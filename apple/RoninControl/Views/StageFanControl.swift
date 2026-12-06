@@ -32,7 +32,7 @@ enum StageAxisLimits {
 
 /// 무대에 자리를 잡은 **로닌(RS2/SC)** 주 조작판.
 /// PTZ는 느려서 부채 Force 방식이 안 맞아 기존 원형 패드를 유지한다(이 뷰 미사용).
-/// 원형 4방향 패드 대신: **부채꼴(팬+줌)** + **바로 왼쪽 세로 틸트**.
+/// **부채꼴(팬+줌)** + **바로 왼쪽 세로 틸트** + **부채 양옆(위=요·아래=팬) 홀드 버튼**.
 ///
 /// # Force Mobile 식 매핑(앱→기존 stick/zoom 경로)
 /// - **부채 각도(시선 축 기준) → 팬(-1…1)**  
@@ -41,6 +41,8 @@ enum StageAxisLimits {
 ///   안쪽 ≈ 줌아웃, 가운데 띠 ≈ 정지, 바깥 ≈ 줌인. 속도 3단이 세기만 배율.
 /// - **왼쪽 세로 슬라이드 → 틸트만(-1…1)**  
 ///   위=+틸트(카메라 위), 아래=−틸트. 팬·줌과 섞지 않음.
+/// - **부채 양옆 버튼** — 위 반=요(짐벌 yaw/roll), 아래 반=팬. 왼쪽=− · 오른쪽=+  
+///   누르는 동안 반복, 손 떼면 stop.
 /// - **손 떼기 → stop**(스틱 중앙·줌 0). soft 홈을 다시 잡지 않음.
 struct StageFanControl: View {
     var title: String = "무대"
@@ -51,7 +53,7 @@ struct StageFanControl: View {
     var softPanHalfDegrees: Double = StageAxisLimits.softPanHalf()
     var softTiltUpDegrees: Double = StageAxisLimits.softTiltUp()
     var softTiltDownDegrees: Double = StageAxisLimits.softTiltDown()
-    /// 줌 조작 표시(RS2·PTZ). SC 등은 false.
+    /// 줌 조작 표시(RS2). SC 등은 false.
     var showZoom: Bool = true
     var showFocus: Bool = false
     var showIris: Bool = false
@@ -59,9 +61,10 @@ struct StageFanControl: View {
 
     /// pan/tilt = -1…1, speed = 공용 단 배율(기존 onNudge와 동일).
     var onNudge: (_ pan: Double, _ tilt: Double, _ speed: Double) -> Void
-    /// 부채에서 팬·틸트·줌을 한 번에 보낼 때(PTZ 연속 구동). 있으면 onNudge+onZoomHold 대신 사용.
-    /// zoomDir: -1 줌아웃 · 0 정지 · +1 줌인.
+    /// 부채에서 팬·틸트·줌을 한 번에 보낼 때. zoomDir: -1/0/+1.
     var onDrive: ((_ pan: Double, _ tilt: Double, _ zoomDir: Int, _ speed: Double) -> Void)? = nil
+    /// 양옆 위칸 요 홀드. sign -1=왼쪽 · +1=오른쪽. 기존 rate roll(°/s) 경로.
+    var onYawHold: (_ sign: Double) -> Void = { _ in }
     var onStop: () -> Void
     var onHome: (() -> Void)? = nil
     var onZoomHold: (Int) -> Void = { _ in }
@@ -76,6 +79,8 @@ struct StageFanControl: View {
     @State private var tiltNorm: Double = 0
     @State private var fanActive = false
     @State private var tiltActive = false
+    /// 부채 양옆 홀드: 요 또는 팬 단추(부호 −1/+1).
+    @State private var sideHold: SideAxisHold? = nil
     @State private var fingerInFan: CGPoint? = nil
     @State private var holdRefresh: Timer? = nil
 
@@ -95,17 +100,23 @@ struct StageFanControl: View {
         VStack(alignment: .leading, spacing: 2) {
             headerRow
             GeometryReader { geo in
-                let railW: CGFloat = max(72, min(100, geo.size.width * 0.16))
-                let tiltW: CGFloat = max(52, min(68, geo.size.width * 0.11))
-                let fanW = max(160, geo.size.width - railW - tiltW - 8)
+                // 속도·틸트는 유지. 부채 양옆에 요/팬 열(속도·고정9는 건드리지 않음).
+                let railW: CGFloat = max(64, min(92, geo.size.width * 0.13))
+                let tiltW: CGFloat = max(48, min(62, geo.size.width * 0.09))
+                let sideW: CGFloat = max(52, min(68, geo.size.width * 0.10))
+                let fanW = max(140, geo.size.width - railW - tiltW - sideW * 2 - 16)
                 HStack(alignment: .center, spacing: 4) {
                     speedStopRail
                         .frame(width: railW, height: geo.size.height)
                     tiltSlide
                         .frame(width: tiltW, height: max(140, geo.size.height - 4))
+                    sideAxisColumn(sign: -1)
+                        .frame(width: sideW, height: geo.size.height)
                     fanSector
                         .frame(width: fanW, height: geo.size.height)
                         .frame(maxWidth: .infinity)
+                    sideAxisColumn(sign: 1)
+                        .frame(width: sideW, height: geo.size.height)
                 }
                 .padding(4)
                 .frame(width: geo.size.width, height: geo.size.height)
@@ -129,7 +140,7 @@ struct StageFanControl: View {
                 .foregroundStyle(ink)
                 .lineLimit(1)
             statusChip
-            Text("부채=팬·줌 · 왼쪽 세로=틸트 · ±\(Int(panHalf.rounded()))°")
+            Text("부채=팬·줌 · 세로=틸트 · 양옆 위=요·아래=팬 · ±\(Int(panHalf.rounded()))°")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -230,6 +241,92 @@ struct StageFanControl: View {
         }
     }
 
+    /// 부채 양옆: 위=요 · 아래=팬. sign −1=왼쪽 · +1=오른쪽. 홀드 반복·떼면 정지.
+    private func sideAxisColumn(sign: Double) -> some View {
+        let arrow = sign < 0 ? "◀" : "▶"
+        let sideLabel = sign < 0 ? "왼쪽" : "오른쪽"
+        return VStack(spacing: 4) {
+            sideHoldCell(
+                title: "요",
+                subtitle: arrow,
+                axis: .yaw,
+                sign: sign,
+                accessibility: "요 \(sideLabel)"
+            )
+            sideHoldCell(
+                title: "팬",
+                subtitle: arrow,
+                axis: .pan,
+                sign: sign,
+                accessibility: "팬 \(sideLabel)"
+            )
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func sideHoldCell(
+        title: String,
+        subtitle: String,
+        axis: SideAxisKind,
+        sign: Double,
+        accessibility: String
+    ) -> some View {
+        let held: Bool = {
+            guard let sideHold else { return false }
+            switch (sideHold, axis) {
+            case (.yaw(let s), .yaw), (.pan(let s), .pan):
+                return s == sign
+            default:
+                return false
+            }
+        }()
+        return VStack(spacing: 2) {
+            Text(title)
+                .font(.system(size: 14, weight: .bold))
+            Text(subtitle)
+                .font(.system(size: 16, weight: .bold))
+        }
+        .foregroundStyle(held ? Color.black : ink)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(held ? moveAmber : Color.white.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(held ? moveAmber : Color.white.opacity(0.28), lineWidth: held ? 2 : 1)
+        )
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    let next: SideAxisHold = axis == .yaw ? .yaw(sign) : .pan(sign)
+                    if sideHold != next {
+                        // 양옆은 부채·틸트와 동시에 안 씀(한 축만).
+                        fanActive = false
+                        tiltActive = false
+                        fanPan = 0
+                        tiltNorm = 0
+                        fanZoomDir = 0
+                        fingerInFan = nil
+                        onZoomStop()
+                        sideHold = next
+                        emitMotion()
+                        startHoldRefresh()
+                    }
+                }
+                .onEnded { _ in
+                    sideHold = nil
+                    stopHoldRefresh()
+                    onStop()
+                }
+        )
+        .accessibilityLabel(accessibility)
+        .help(axis == .yaw
+              ? "누르는 동안 요(짐벌 방위)를 \(sign < 0 ? "왼쪽" : "오른쪽")으로 돌립니다."
+              : "누르는 동안 팬을 \(sign < 0 ? "왼쪽" : "오른쪽")으로 돌립니다.")
+    }
+
     /// 부채 바로 왼쪽 세로 틸트. 위=카메라 위(+), 아래=아래(−).
     private var tiltSlide: some View {
         GeometryReader { geo in
@@ -274,6 +371,7 @@ struct StageFanControl: View {
                         let span = geo.size.height * 0.42
                         let raw = Double((mid - value.location.y) / span)
                         tiltNorm = min(1, max(-1, raw))
+                        sideHold = nil
                         tiltActive = true
                         emitMotion()
                         startHoldRefresh()
@@ -439,6 +537,7 @@ struct StageFanControl: View {
 
     /// 꼭짓점=카메라, 위=시선. 각도→팬, 반지름→줌.
     private func applyFanTouch(at point: CGPoint, apex: CGPoint, radius: CGFloat) {
+        sideHold = nil
         let dx = point.x - apex.x
         let dy = apex.y - point.y // 위가 +
         let dist = hypot(dx, dy)
@@ -478,11 +577,19 @@ struct StageFanControl: View {
     }
 
     private func emitMotion() {
+        if let sideHold {
+            switch sideHold {
+            case .yaw(let sign):
+                onYawHold(sign)
+            case .pan(let sign):
+                onNudge(sign, 0, tier.amount)
+            }
+            return
+        }
         let pan = fanActive ? fanPan : 0
         let tilt = tiltActive ? tiltNorm : 0
         let zoomDir = (showZoom && fanActive) ? fanZoomDir : 0
         if let onDrive {
-            // PTZ 등: 팬·틸트·줌을 한 패킷/한 steer 로(줌 때문에 팬이 0이 되지 않게).
             onDrive(pan, tilt, zoomDir, tier.amount)
         } else {
             onNudge(pan, tilt, tier.amount)
@@ -499,7 +606,7 @@ struct StageFanControl: View {
     private func startHoldRefresh() {
         if holdRefresh != nil { return }
         let timer = Timer.scheduledTimer(withTimeInterval: holdRefreshSec, repeats: true) { _ in
-            if fanActive || tiltActive {
+            if fanActive || tiltActive || sideHold != nil {
                 emitMotion()
             }
         }
@@ -515,6 +622,7 @@ struct StageFanControl: View {
     private func releaseAll() {
         fanActive = false
         tiltActive = false
+        sideHold = nil
         fanPan = 0
         tiltNorm = 0
         fanZoomDir = 0
@@ -522,4 +630,15 @@ struct StageFanControl: View {
         stopHoldRefresh()
         onZoomStop()
     }
+}
+
+/// 부채 양옆 홀드 축.
+private enum SideAxisKind {
+    case yaw
+    case pan
+}
+
+private enum SideAxisHold: Equatable {
+    case yaw(Double)
+    case pan(Double)
 }

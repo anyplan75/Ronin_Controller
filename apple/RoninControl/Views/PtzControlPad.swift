@@ -518,6 +518,14 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 12
         }
     }
+    /// 요(짐벌 yaw/roll). 팬보다 조금 낮게 — 양옆 위칸 홀드용.
+    var yawDpsAtFull: Double {
+        switch self {
+        case .slow: return 6
+        case .normal: return 10
+        case .fast: return 12
+        }
+    }
 }
 
 enum PadDir: Int, CaseIterable, Identifiable {
