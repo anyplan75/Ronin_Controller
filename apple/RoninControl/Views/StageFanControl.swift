@@ -32,18 +32,14 @@ enum StageAxisLimits {
 
 /// 무대에 자리를 잡은 **로닌(RS2/SC)** 주 조작판.
 /// PTZ는 느려서 부채 Force 방식이 안 맞아 기존 원형 패드를 유지한다(이 뷰 미사용).
-/// **부채꼴(팬+줌)** + **바로 왼쪽 세로 틸트** + **부채 양옆(위=요·아래=팬) 홀드 버튼**.
+/// **부채꼴** + **중앙 원 버튼(줌 게이트)** + **세로 틸트** + **양옆(위=요·아래=팬)**.
 ///
 /// # Force Mobile 식 매핑(앱→기존 stick/zoom 경로)
-/// - **부채 각도(시선 축 기준) → 팬(-1…1)**  
-///   soft 반각 가장자리 = 풀 팬. 가운데(시선) = 0. 이산 쐐기 틱 없음.
-/// - **부채 반지름(꼭짓점=카메라) → 줌 rate**  
-///   안쪽 ≈ 줌아웃, 가운데 띠 ≈ 정지, 바깥 ≈ 줌인. 속도 3단이 세기만 배율.
-/// - **왼쪽 세로 슬라이드 → 틸트만(-1…1)**  
-///   위=+틸트(카메라 위), 아래=−틸트. 팬·줌과 섞지 않음.
-/// - **부채 양옆 버튼** — 위 반=요(짐벌 yaw/roll), 아래 반=팬. 왼쪽=− · 오른쪽=+  
-///   누르는 동안 반복, 손 떼면 stop.
-/// - **손 떼기 → stop**(스틱 중앙·줌 0). soft 홈을 다시 잡지 않음.
+/// - **부채 각도 → 팬(-1…1)** (항상). soft 반각 가장자리=풀.
+/// - **줌은 중앙 원을 누른 채** 부채를 끌 때만: 반지름→줌 rate  
+///   (안쪽 줌아웃 · 중앙띠 정지 · 바깥 줌인). 중앙을 안 누르면 위치(팬)만.
+/// - **왼쪽 세로 슬라이드 → 틸트만**. **양옆** 위=요 · 아래=팬 홀드.
+/// - **손 떼기 → stop**. soft 홈 재설정 없음.
 struct StageFanControl: View {
     var title: String = "무대"
     @Binding var speedTier: Int
@@ -79,6 +75,12 @@ struct StageFanControl: View {
     @State private var tiltNorm: Double = 0
     @State private var fanActive = false
     @State private var tiltActive = false
+    /// 중앙 원 버튼을 누르고 있는 동안(다른 손가락으로 부채 드래그 시 줌 허용).
+    @State private var centerHeld = false
+    /// 이번 부채 드래그가 줌을 쓸지(중앙에서 시작했거나 중앙 홀드 중).
+    @State private var fanZoomArmed = false
+    /// 중앙 원 제스처가 부채 드래그까지 이끌었는지(한 손가락 팬+줌).
+    @State private var centerDrivesFan = false
     /// 부채 양옆 홀드: 요 또는 팬 단추(부호 −1/+1).
     @State private var sideHold: SideAxisHold? = nil
     @State private var fingerInFan: CGPoint? = nil
@@ -140,7 +142,7 @@ struct StageFanControl: View {
                 .foregroundStyle(ink)
                 .lineLimit(1)
             statusChip
-            Text("부채=팬·줌 · 세로=틸트 · 양옆 위=요·아래=팬 · ±\(Int(panHalf.rounded()))°")
+            Text("부채=팬 · 중앙 누른 채=줌 · 세로=틸트 · 양옆 요/팬 · ±\(Int(panHalf.rounded()))°")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -393,31 +395,32 @@ struct StageFanControl: View {
         }
     }
 
-    /// soft 가동 범위를 부채로 그리고, 안을 누르면 각도→팬·반지름→줌.
+    /// soft 가동 부채. 각도=팬. 줌은 중앙 원을 누른 채(또는 중앙에서 드래그)일 때만.
     private var fanSector: some View {
         GeometryReader { geo in
             let apex = CGPoint(x: geo.size.width * 0.5, y: geo.size.height * 0.92)
             let radius = min(geo.size.width * 0.48, geo.size.height * 0.82)
+            let centerR = max(26, min(34, radius * 0.18))
+            // 중앙 원은 꼭짓점(카메라) 바로 위 — 누르고 끌면 팬+줌.
+            let centerPt = CGPoint(x: apex.x, y: apex.y - centerR * 0.15)
+            let zoomOn = showZoom && (centerHeld || fanZoomArmed)
             ZStack {
-                // 바깥 hard 힌트(연한 테두리) — soft보다 넓지 않게 panHard만 표시 참고.
                 fanPath(apex: apex, radius: radius, halfDegrees: StageAxisLimits.panHardHalfCap)
                     .stroke(Color.white.opacity(0.10), lineWidth: 1)
                 fanPath(apex: apex, radius: radius, halfDegrees: panHalf)
                     .fill(Color(red: 0.20, green: 0.45, blue: 0.75).opacity(0.28))
                 fanPath(apex: apex, radius: radius, halfDegrees: panHalf)
                     .stroke(fanActive ? moveAmber : accent.opacity(0.85), lineWidth: fanActive ? 2.5 : 1.5)
-                // 시선(0°) 중심선 — 화면 위 = 카메라가 보는 앞.
                 Path { p in
                     p.move(to: apex)
                     p.addLine(to: CGPoint(x: apex.x, y: apex.y - radius))
                 }
                 .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                // 줌 중립 띠(반지름 ~0.45…0.55)
                 if showZoom {
                     fanPath(apex: apex, radius: radius * 0.55, halfDegrees: panHalf)
-                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                        .stroke(Color.white.opacity(zoomOn ? 0.35 : 0.12), lineWidth: 1)
                     fanPath(apex: apex, radius: radius * 0.45, halfDegrees: panHalf)
-                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                        .stroke(Color.white.opacity(zoomOn ? 0.35 : 0.12), lineWidth: 1)
                 }
                 Text("시선")
                     .font(.system(size: 10, weight: .bold))
@@ -432,11 +435,11 @@ struct StageFanControl: View {
                     .foregroundStyle(ink.opacity(0.65))
                     .position(x: apex.x + radius * 0.55, y: apex.y - radius * 0.35)
                 if showZoom {
-                    Text("줌아웃")
+                    Text(zoomOn ? "줌아웃" : "")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(ink.opacity(0.55))
                         .position(x: apex.x, y: apex.y - radius * 0.28)
-                    Text("줌인")
+                    Text(zoomOn ? "줌인" : "위치만 · 중앙=줌")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(ink.opacity(0.55))
                         .position(x: apex.x, y: apex.y - radius * 0.78)
@@ -447,32 +450,112 @@ struct StageFanControl: View {
                         .frame(width: 18, height: 18)
                         .position(finger)
                 }
-                Text(showZoom ? "각도=팬 · 깊이=줌" : "각도=팬")
+                // 중앙 원: 누른 채 부채를 끌면 팬+줌. 안 누르면 팬만.
+                if showZoom {
+                    fanCenterButton(size: centerR * 2, held: centerHeld || fanZoomArmed)
+                        .position(centerPt)
+                        .simultaneousGesture(
+                            // 부채와 같은 좌표 공간 — 중앙에서 끌면 팬+줌.
+                            DragGesture(minimumDistance: 0, coordinateSpace: .named("roninFan"))
+                                .onChanged { value in
+                                    centerHeld = true
+                                    sideHold = nil
+                                    if !fanActive {
+                                        fanZoomArmed = true
+                                    }
+                                    // 중앙에서 충분히 끌면 이 손가락이 부채를 담당.
+                                    if hypot(value.translation.width, value.translation.height) > 10 {
+                                        centerDrivesFan = true
+                                    }
+                                    applyFanTouch(
+                                        at: value.location,
+                                        apex: apex,
+                                        radius: radius,
+                                        allowZoom: true
+                                    )
+                                }
+                                .onEnded { _ in
+                                    centerHeld = false
+                                    if centerDrivesFan {
+                                        centerDrivesFan = false
+                                        endFanGesture()
+                                    } else {
+                                        // 중앙만 뗌: 줌 게이트 해제. 다른 손가락 팬은 유지.
+                                        fanZoomArmed = false
+                                        if fanZoomDir != 0 {
+                                            fanZoomDir = 0
+                                            onZoomStop()
+                                        }
+                                        if fanActive {
+                                            emitMotion()
+                                        }
+                                    }
+                                }
+                        )
+                }
+                Text(showZoom ? (zoomOn ? "팬+줌" : "팬만") : "각도=팬")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(ink.opacity(0.85))
-                    .position(x: apex.x, y: apex.y + 6)
+                    .position(x: apex.x, y: min(geo.size.height - 8, apex.y + centerR + 14))
             }
             .contentShape(Rectangle())
+            .coordinateSpace(name: "roninFan")
             .gesture(
-                DragGesture(minimumDistance: 0)
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("roninFan"))
                     .onChanged { value in
-                        applyFanTouch(at: value.location, apex: apex, radius: radius)
+                        if !fanActive {
+                            let sx = value.startLocation.x - centerPt.x
+                            let sy = value.startLocation.y - centerPt.y
+                            let fromCenter = showZoom && hypot(sx, sy) <= centerR
+                            fanZoomArmed = fromCenter || centerHeld
+                        }
+                        applyFanTouch(
+                            at: value.location,
+                            apex: apex,
+                            radius: radius,
+                            allowZoom: showZoom && (fanZoomArmed || centerHeld)
+                        )
                     }
                     .onEnded { _ in
-                        fanActive = false
-                        fanPan = 0
-                        fanZoomDir = 0
-                        fingerInFan = nil
-                        onZoomStop()
-                        if tiltActive {
-                            emitMotion()
-                        } else {
-                            stopHoldRefresh()
-                            onStop()
-                        }
+                        endFanGesture()
                     }
             )
-            .accessibilityLabel("가동 범위 부채꼴. 각도 팬, 깊이 줌.")
+            .accessibilityLabel("가동 부채. 팬은 끌기, 줌은 중앙 원을 누른 채.")
+        }
+    }
+
+    private func fanCenterButton(size: CGFloat, held: Bool) -> some View {
+        ZStack {
+            Circle()
+                .fill(held ? moveAmber : Color(red: 0.28, green: 0.29, blue: 0.32))
+            Circle()
+                .stroke(held ? moveAmber : Color.white.opacity(0.55), lineWidth: held ? 2.5 : 1.5)
+            VStack(spacing: 0) {
+                Image(systemName: "plus.magnifyingglass")
+                    .font(.system(size: max(12, size * 0.28), weight: .bold))
+                Text("줌")
+                    .font(.system(size: max(9, size * 0.18), weight: .bold))
+            }
+            .foregroundStyle(held ? Color.black : ink)
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel("줌 중앙 버튼. 누른 채 부채를 끌면 팬과 줌.")
+        .help("누른 채로 부채를 끌면 위치와 줌을 함께 움직입니다. 안 누르면 위치만.")
+    }
+
+    private func endFanGesture() {
+        fanActive = false
+        fanPan = 0
+        fanZoomDir = 0
+        fanZoomArmed = false
+        centerDrivesFan = false
+        fingerInFan = nil
+        onZoomStop()
+        if tiltActive || centerHeld {
+            emitMotion()
+        } else {
+            stopHoldRefresh()
+            onStop()
         }
     }
 
@@ -535,8 +618,8 @@ struct StageFanControl: View {
         return path
     }
 
-    /// 꼭짓점=카메라, 위=시선. 각도→팬, 반지름→줌.
-    private func applyFanTouch(at point: CGPoint, apex: CGPoint, radius: CGFloat) {
+    /// 꼭짓점=카메라, 위=시선. 각도→팬. allowZoom일 때만 반지름→줌.
+    private func applyFanTouch(at point: CGPoint, apex: CGPoint, radius: CGFloat, allowZoom: Bool) {
         sideHold = nil
         let dx = point.x - apex.x
         let dy = apex.y - point.y // 위가 +
@@ -555,9 +638,9 @@ struct StageFanControl: View {
         let clampedDeg = min(panHalf, max(-panHalf, Double(deg)))
         let pan = clampedDeg / panHalf
         var zoomDir = 0
-        if showZoom {
+        // 중앙 원을 누른 채(또는 중앙에서 시작)일 때만 깊이=줌.
+        if allowZoom && showZoom {
             let r = min(1, Double(dist / radius))
-            // 0…0.45 줌아웃, 0.45…0.55 정지, 0.55…1 줌인
             if r < 0.45 {
                 zoomDir = -1
             } else if r > 0.55 {
@@ -622,6 +705,9 @@ struct StageFanControl: View {
     private func releaseAll() {
         fanActive = false
         tiltActive = false
+        centerHeld = false
+        fanZoomArmed = false
+        centerDrivesFan = false
         sideHold = nil
         fanPan = 0
         tiltNorm = 0
