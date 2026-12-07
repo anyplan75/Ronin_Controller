@@ -1131,6 +1131,44 @@ final class Studio: ObservableObject {
         note(result.sent ? result.reason : "\(board.listTitle) 에 줌을 보내지 않았습니다. \(result.reason)")
     }
 
+    /// 짐벌 BLE 붙음 여부·이름을 hello/status 로 갱신(패드 표시용).
+    func refreshRoninBleStatus(boardId: UUID? = nil) async {
+        guard let board = roninBoard(boardId) else { return }
+        let sock = c3Socket(for: board)
+        if sock.state != .online {
+            if !(await sock.ensureOnline(board)) { return }
+        }
+        _ = await sock.fire(["op": "ronin", "action": "status"])
+    }
+
+    /// 보드별 마지막 prepare. 짧은 재진입마다 stop+prepare 하면 BLE 가 끊김.
+    private var lastRoninPrepareAt: [UUID: Date] = [:]
+
+    /// 시작 초기화: stop → prepare. 같은 보드 60초 안 재prepare 생략.
+    func prepareRonin(boardId: UUID? = nil, quiet: Bool = false, force: Bool = false) async {
+        guard let board = roninBoard(boardId) else {
+            if !quiet { noteOffline("로닌용 OLED/RMSID C3 를 먼저 등록하세요.") }
+            return
+        }
+        guard board.link.shoots else {
+            if !quiet { noteOffline("\(board.listTitle) 은 USB 점검입니다.") }
+            return
+        }
+        if !force, let last = lastRoninPrepareAt[board.id], Date().timeIntervalSince(last) < 60 {
+            return
+        }
+        if !(await c3Socket(for: board).ensureOnline(board)) {
+            if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
+            return
+        }
+        _ = await c3Socket(for: board).fire(["op": "ronin", "action": "stop"])
+        let result = await c3Socket(for: board).command(["op": "ronin", "action": "prepare"], timeout: 4)
+        lastRoninPrepareAt[board.id] = Date()
+        if !quiet {
+            note(result.sent ? result.reason : "\(board.listTitle) 준비를 보내지 못했습니다. \(result.reason)")
+        }
+    }
+
     /// SC Force: 패드 누름 유지 속도(°/s). SC는 UDP 8282 바이너리, RS2는 WS.
     /// 손 떼면 stopRonin. 절대홈·soft 가드는 보드 FW. 끊김 시 보드가 재페어·깨우기.
     func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {

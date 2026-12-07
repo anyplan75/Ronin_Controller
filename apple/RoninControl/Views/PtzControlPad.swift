@@ -32,8 +32,17 @@ struct PtzControlPad: View {
     /// 중앙 홈을 눌러 드래그 중이면 조이스틱 모드.
     @State private var homeStickActive = false
     @State private var heldCorner: String? = nil
+    /// 8방향 쐐기: 누른 동안 20ms UDP 재송신(준 표 App↔C3).
+    @State private var heldPadDir: PadDir? = nil
+    @State private var holdPan: Double = 0
+    @State private var holdTilt: Double = 0
+    @State private var holdRefresh: Timer? = nil
+    /// 모서리(줌 등) 홀드 틱. nil 이면 패드의 onNudge(holdPan/Tilt).
+    @State private var holdCornerTick: (() -> Void)? = nil
 
     private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
+    /// 준 표: App↔C3 UDP 20ms 고정.
+    private let holdRefreshSec: TimeInterval = 0.02
     private let pad = Color(red: 0.16, green: 0.17, blue: 0.19)
     private let ink = Color.white.opacity(0.92)
     private let moveAmber = Color(red: 0.95, green: 0.72, blue: 0.28)
@@ -66,7 +75,8 @@ struct PtzControlPad: View {
 
             // 속도·정지를 원형 패드와 같은 카드에 완전 부착(틈·다른 배경 없음).
             GeometryReader { geo in
-                let railW: CGFloat = max(88, min(112, geo.size.width * 0.22))
+                // TF104: 속도 레일 1/4 축소 → 원형 패드 확대.
+                let railW: CGFloat = max(66, min(84, geo.size.width * 0.165))
                 let padSide = max(140, min(geo.size.height - 8, geo.size.width - railW - 10))
                 HStack(alignment: .center, spacing: 0) {
                     leftButtonRail
@@ -215,33 +225,34 @@ struct PtzControlPad: View {
             ForEach([PadDir.up, .right, .down, .left]) { dir in
                 padWedge(dir, ring: ring, button: btn)
             }
+            // 오른쪽: 대각 위=줌인 · 대각 아래=줌아웃. 왼쪽: 포커스.
             if showZoom {
-                cornerHold(id: "zoomOut", title: "W", subtitle: "줌아웃", size: corner) {
-                    onZoomHold(-1)
-                } onEnd: {
-                    onZoomStop()
-                }
-                .offset(cornerOffset(degrees: 315, ring: ring))
                 cornerHold(id: "zoomIn", title: "T", subtitle: "줌인", size: corner) {
                     onZoomHold(1)
                 } onEnd: {
                     onZoomStop()
                 }
                 .offset(cornerOffset(degrees: 45, ring: ring))
+                cornerHold(id: "zoomOut", title: "W", subtitle: "줌아웃", size: corner) {
+                    onZoomHold(-1)
+                } onEnd: {
+                    onZoomStop()
+                }
+                .offset(cornerOffset(degrees: 135, ring: ring))
             }
             if showFocus {
+                cornerHold(id: "focusFar", title: "F+", subtitle: "포커스", size: corner) {
+                    onFocusHold(1)
+                } onEnd: {
+                    onFocusStop()
+                }
+                .offset(cornerOffset(degrees: 315, ring: ring))
                 cornerHold(id: "focusNear", title: "F−", subtitle: "포커스", size: corner) {
                     onFocusHold(-1)
                 } onEnd: {
                     onFocusStop()
                 }
                 .offset(cornerOffset(degrees: 225, ring: ring))
-                cornerHold(id: "focusFar", title: "F+", subtitle: "포커스", size: corner) {
-                    onFocusHold(1)
-                } onEnd: {
-                    onFocusStop()
-                }
-                .offset(cornerOffset(degrees: 135, ring: ring))
             }
             homeButton(size: home)
         }
@@ -278,13 +289,16 @@ struct PtzControlPad: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in
+                    // 첫 누름 + 20ms 재송신(모서리 rate/zoom). 손가락 정지 시에도 Timer.
                     if heldCorner != id {
                         heldCorner = id
+                        onBegin()
+                        startHoldRefresh(pan: 0, tilt: 0, cornerTick: onBegin)
                     }
-                    onBegin()
                 }
                 .onEnded { _ in
                     heldCorner = nil
+                    stopHoldRefresh()
                     onEnd()
                 }
         )
@@ -317,14 +331,17 @@ struct PtzControlPad: View {
                     let dist = hypot(dx, dy)
                     if dist >= stickThreshold {
                         homeStickActive = true
-                        let pan = Double(min(1, max(-1, dx / stickRadius)))
+                        // TF104: PTZ 팬 좌우 반전(화면 왼쪽=카메라 왼쪽).
+                        let pan = Double(min(1, max(-1, -dx / stickRadius)))
                         let tilt = Double(min(1, max(-1, -dy / stickRadius)))
                         onNudge(pan, tilt, tier.amount)
+                        startHoldRefresh(pan: pan, tilt: tilt)
                     }
                 }
                 .onEnded { value in
                     let wasStick = homeStickActive
                     homeStickActive = false
+                    stopHoldRefresh()
                     if wasStick || hypot(value.translation.width, value.translation.height) >= stickThreshold {
                         onStop()
                     } else if let onHome {
@@ -353,8 +370,19 @@ struct PtzControlPad: View {
             .offset(x: dx, y: dy)
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in onNudge(dir.pan, dir.tilt, tier.amount) }
-                    .onEnded { _ in onStop() }
+                    .onChanged { _ in
+                        // 방향 변경 즉시 + 누른 동안 20ms 재송신(손가락 정지해도 UDP 유지).
+                        if heldPadDir != dir {
+                            heldPadDir = dir
+                            onNudge(dir.pan, dir.tilt, tier.amount)
+                            startHoldRefresh(pan: dir.pan, tilt: dir.tilt)
+                        }
+                    }
+                    .onEnded { _ in
+                        heldPadDir = nil
+                        stopHoldRefresh()
+                        onStop()
+                    }
             )
             .accessibilityLabel(dir.label)
     }
@@ -415,6 +443,29 @@ struct PtzControlPad: View {
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
         .help("조리개(Iris)는 렌즈 구멍 크기로 화면 밝기를 바꿉니다.")
     }
+
+    /// 누른 동안 20ms마다 재송신. 값은 갱신만 하고 타이머는 재시작하지 않음.
+    private func startHoldRefresh(pan: Double, tilt: Double, cornerTick: (() -> Void)? = nil) {
+        holdPan = pan
+        holdTilt = tilt
+        holdCornerTick = cornerTick
+        if holdRefresh != nil { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: holdRefreshSec, repeats: true) { _ in
+            if let tick = holdCornerTick {
+                tick()
+            } else {
+                onNudge(holdPan, holdTilt, tier.amount)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        holdRefresh = timer
+    }
+
+    private func stopHoldRefresh() {
+        holdRefresh?.invalidate()
+        holdRefresh = nil
+        holdCornerTick = nil
+    }
 }
 
 enum PadStatusKind {
@@ -445,12 +496,37 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 3
         }
     }
-    /// 느림·보통·빠름 간격을 넓힙니다. 느림 더 미세·빠름은 캡까지.
+    /// 느림=미세(0.18), 보통(0.5), 빠름(1.0). PTZ 절대각 배율용.
     var amount: Double {
         switch self {
-        case .slow: return 0.10
-        case .normal: return 0.42
+        case .slow: return 0.18
+        case .normal: return 0.5
         case .fast: return 1.0
+        }
+    }
+    /// 로닌 패드 풀스틱 °/s. 끝단 삑·잠김 방지(연속 ≤15°/s 안전).
+    /// TF108: 팬 감은 적절 — **팬 °/s 변경 금지**.
+    var panDpsAtFull: Double {
+        switch self {
+        case .slow: return 8
+        case .normal: return 12
+        case .fast: return 15
+        }
+    }
+    /// 틸트 — TF108: 너무 빠름 → 팬 대비 낮춤(느림3·보통5·빠름7).
+    var tiltDpsAtFull: Double {
+        switch self {
+        case .slow: return 3
+        case .normal: return 5
+        case .fast: return 7
+        }
+    }
+    /// 요(롤) — TF108: 너무 느림 → 팬과 비슷하게 상향(느림10·보통14·빠름18).
+    var yawDpsAtFull: Double {
+        switch self {
+        case .slow: return 10
+        case .normal: return 14
+        case .fast: return 18
         }
     }
 }
@@ -470,10 +546,11 @@ enum PadDir: Int, CaseIterable, Identifiable {
         case .upLeft: return 315
         }
     }
+    /// TF104: PTZ 팬 좌우 반전 — 왼쪽 버튼=카메라 왼쪽(+).
     var pan: Double {
         switch self {
-        case .left, .upLeft, .downLeft: return -1
-        case .right, .upRight, .downRight: return 1
+        case .left, .upLeft, .downLeft: return 1
+        case .right, .upRight, .downRight: return -1
         default: return 0
         }
     }

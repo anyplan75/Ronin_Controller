@@ -596,6 +596,16 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
     /// S3 저장 울란지(최대 2). 개별 조작 UI용.
     @Published private(set) var savedLights: [SavedLight] = []
     @Published private(set) var pairedName = ""
+    /// C3 hello/status 의 bleLinked (1=짐벌 BLE 붙음).
+    @Published private(set) var bleLinked = false
+    /// OLED softHome 중(1). 앱 추정각을 0으로 맞춤.
+    @Published private(set) var limitHome = false
+    /// 1=soft · 2=hard (limitHome 원인).
+    @Published private(set) var limitHomeKind = 0
+    /// softHome 직후 바깥 rate 쿨다운(1).
+    @Published private(set) var limitHomeCool = false
+    /// 홈 기준 팬 추정(도). status에 오면 동기화용.
+    @Published private(set) var panFromHome: Double?
     @Published private(set) var otaNote = ""
     /// 최근 ack JSON(getConfig/setConfig 등). 한계·속도 읽기용.
     private(set) var lastAckObject: [String: Any] = [:]
@@ -655,6 +665,11 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             gimbals = []
             savedLights = []
             pairedName = ""
+            bleLinked = false
+            limitHome = false
+            limitHomeKind = 0
+            limitHomeCool = false
+            panFromHome = nil
             otaStarted = false
             lastHost = ""
             lastSlot = ""
@@ -836,6 +851,32 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         if let fw = object["fw"] as? String, !fw.isEmpty, fw != lastFw { lastFw = fw }
         if let paired = object["paired"] as? String, !paired.isEmpty, paired != pairedName {
             pairedName = paired
+        }
+        // bleLinked 는 status/hello 의 실제 링크 플래그만. paired 이름만으로 붙음 오인 금지.
+        if let ble = jsonInt(object["bleLinked"]) {
+            bleLinked = ble != 0
+        } else if let bleBool = object["bleLinked"] as? Bool {
+            bleLinked = bleBool
+        }
+        if let lh = jsonInt(object["limitHome"]) {
+            limitHome = lh != 0
+        } else if let lhBool = object["limitHome"] as? Bool {
+            limitHome = lhBool
+        }
+        if let kind = jsonInt(object["limitHomeKind"]) {
+            limitHomeKind = kind
+        }
+        if let cool = jsonInt(object["limitHomeCool"]) {
+            limitHomeCool = cool != 0
+        } else if let coolBool = object["limitHomeCool"] as? Bool {
+            limitHomeCool = coolBool
+        }
+        if let pan = object["panFromHome"] as? Double {
+            panFromHome = pan
+        } else if let panN = object["panFromHome"] as? NSNumber {
+            panFromHome = panN.doubleValue
+        } else if let panI = jsonInt(object["panFromHome"]) {
+            panFromHome = Double(panI)
         }
         maybeStartOta()
         let lightRows = (object["lights"] as? [[String: Any]]) ?? (object["gimbals"] as? [[String: Any]])
