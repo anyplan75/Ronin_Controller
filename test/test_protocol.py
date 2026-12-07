@@ -27,6 +27,31 @@ def main():
         "/tmp/test_gopro_frame",
         "고프로 프레임 통과",
     )
+    run(
+        [
+            "g++",
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-o",
+            "/tmp/test_duml_frame",
+            "test/test_duml_frame.cpp",
+        ],
+        "/tmp/test_duml_frame",
+        "DUML 프레임 통과",
+    )
+
+    duml_swift = (ROOT / "apple/RoninControl/PhoneCam/DumlFrame.swift").read_text()
+    for needle in ("0x55", "0x77", "0x3692", "cmdId: 0x01", "0xFE, 0x01"):
+        if needle not in duml_swift:
+            raise SystemExit(f"앱 DumlFrame에 {needle} 가 없습니다")
+
+    android_duml = (
+        ROOT / "android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/DumlFrame.kt"
+    ).read_text()
+    for needle in ("0x55", "0x77", "0x3692", "0x04", "0x01"):
+        if needle not in android_duml:
+            raise SystemExit(f"Android DumlFrame에 {needle} 가 없습니다")
 
     swift = (ROOT / "apple/RoninControl/Protocol/DjiRFrame.swift").read_text()
     hex_line = "aa1b000100000000050057ee1d04000033ff0a01473936f4fae1d0"

@@ -39,9 +39,11 @@ protocol GimbalProtocolAdapter {
     var kind: OsmoMobileKind { get }
     /// 조이스틱 정규화[-1,1] → °/s 상한. Assist Force 피크 27과 동일 기본.
     var maxStickDps: Float { get }
-    /// 실측 전 nil. 생기면 어댑터만 채움.
+    /// 실측 전 nil(빈 자리). 생기면 어댑터만 채움. 추측 ° 금지.
     var softPanDeg: Float? { get }
     var softTiltDeg: Float? { get }
+    var hardPanDeg: Float? { get }
+    var hardTiltDeg: Float? { get }
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]]
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float)
 }
@@ -71,6 +73,8 @@ struct OM4Adapter: GimbalProtocolAdapter {
     let maxStickDps: Float = 27
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
+    let hardPanDeg: Float? = nil
+    let hardTiltDeg: Float? = nil
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
@@ -81,6 +85,8 @@ struct OM5Adapter: GimbalProtocolAdapter {
     let maxStickDps: Float = 27
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
+    let hardPanDeg: Float? = nil
+    let hardTiltDeg: Float? = nil
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
@@ -91,6 +97,8 @@ struct OM6Adapter: GimbalProtocolAdapter {
     let maxStickDps: Float = 27
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
+    let hardPanDeg: Float? = nil
+    let hardTiltDeg: Float? = nil
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
@@ -101,6 +109,8 @@ struct OsmoOtherAdapter: GimbalProtocolAdapter {
     let maxStickDps: Float = 27
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
+    let hardPanDeg: Float? = nil
+    let hardTiltDeg: Float? = nil
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
