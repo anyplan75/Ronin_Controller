@@ -2559,7 +2559,7 @@ struct StudioControlScreen: View {
     ) {
         if roninAutoHomeBusy { return }
         if let id = selectedRoninId {
-            let sock = c3Link.socket(for: id)
+            let sock = c3Bag.socket(for: id)
             // FW softHome 직후: 추정각만 홈에 맞추고, cool이 끝나면 다시 패드 입력 받음(SC 끊김 방지).
             if sock.limitHome {
                 if abs(yaw) > 0.01 || abs(pitch) > 0.01 || abs(rollYaw) > 0.01 {
