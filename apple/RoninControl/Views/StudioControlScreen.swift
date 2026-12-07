@@ -1188,10 +1188,8 @@ struct StudioControlScreen: View {
                 padHeldDirection = nil
                 padMoving = false
                 stopBankMotion()
-                // SC Force: 손 떼면 스틱 중립·정지(끊김 후 재진입도 rate 0).
-                if board.boardSlot == .rmsid {
-                    Task { await studio.stopRonin(boardId: board.id, quiet: true) }
-                }
+                // RS·SC 모두 rate hold — 손 떼면 스틱 중립(끊김 후 재진입도 rate 0).
+                Task { await studio.stopRonin(boardId: board.id, quiet: true) }
             },
             onHome: {
                 // 제자리=시선고정으로 둔 기본 위치 복귀. 기계 home 리셋(home:true) 쓰지 않음.
@@ -2243,30 +2241,29 @@ struct StudioControlScreen: View {
 
     private func steerRonin(pan: Double, tilt: Double, absolute: Bool = false, board: C3BoardRecord? = nil) {
         let boardId = board?.id ?? selectedRoninId
-        let isSc = board?.boardSlot == .rmsid
-            || (boardId.flatMap { id in studio.profile.c3Boards.first(where: { $0.id == id })?.boardSlot } == .rmsid)
+        let slot = board?.boardSlot
+            ?? boardId.flatMap { id in studio.profile.c3Boards.first(where: { $0.id == id })?.boardSlot }
+        let isSc = slot == .rmsid
         if absolute {
             setRoninPose(boardId, yaw: pan, pitch: tilt)
             queueRonin(yaw: pan, pitch: tilt, boardId: boardId)
             return
         }
         let now = Date()
-        // SC: UDP 손맛용으로 더 촘촘(≈33ms). RS2는 기존 50ms.
-        let minGap = isSc ? 0.033 : 0.05
-        if now.timeIntervalSince(ptzSent) < minGap { return }
+        // RS·SC 모두 rate — 절대각 큐보다 SC처럼 반응. 전송 간격 ≈33ms.
+        if now.timeIntervalSince(ptzSent) < 0.033 { return }
         ptzSent = now
         let prev = boardId.flatMap { roninPose[$0] } ?? PtzPose(yaw: yaw, pitch: pitch, zoom: 0)
         let nextYaw = wrapDegrees(prev.yaw + pan * 8)
         let nextPitch = min(90, max(-56, prev.pitch + tilt * 4))
         setRoninPose(boardId, yaw: nextYaw, pitch: nextPitch)
-        // SC: UDP 8282 속도(°/s). 캡은 FW(18/14, 과회전 가드) · 절대홈. OLED/RS2와 섞지 않음.
-        if isSc {
-            let panDps = max(-32, min(32, pan * 45))
-            let pitchDps = max(-28, min(28, tilt * 32))
-            Task { await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId) }
-            return
-        }
-        queueRonin(yaw: nextYaw, pitch: nextPitch, boardId: boardId)
+        // 3단 간격: amount×scale. SC 캡≈28 · RS 캡≈22(FW). 느림은 낮게·빠름은 캡까지.
+        let scale: Double = isSc ? 36 : 30
+        let panCap: Double = isSc ? 28 : 22
+        let pitchCap: Double = isSc ? 22 : 16
+        let panDps = max(-panCap, min(panCap, pan * scale))
+        let pitchDps = max(-pitchCap, min(pitchCap, tilt * (scale * 0.72)))
+        Task { await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId) }
     }
 
     /// 로닌 무대 화각·패드 추정각을 보드별로 둡니다. SC 조작이 RS 부채를 돌리지 않게.
@@ -2611,6 +2608,7 @@ private struct FloorPlan: View {
                     // 각 보드 자신의 추정각만 씀(교차 조준 금지).
                     let aim = spot.homeYaw + pose.yaw
                     let pitch = spot.homePitch + pose.pitch
+                    // listTitle로 RS2·SC를 구분(이름만 같으면 겹쳐 안 보인 것처럼 보임).
                     paint(
                         context: context,
                         size: size,
@@ -2618,7 +2616,7 @@ private struct FloorPlan: View {
                         y: spot.y,
                         aim: aim,
                         pitch: pitch,
-                        title: gimbal.name,
+                        title: gimbal.listTitle,
                         mark: "rotate.3d",
                         chosen: chosen,
                         useLens: chosen,
@@ -2728,7 +2726,10 @@ private struct FloorPlan: View {
                         dragAim = false
                     }
             )
-            .onAppear { ensureTopStageLayout() }
+            .onAppear {
+                studio.ensureStageSpots()
+                ensureTopStageLayout()
+            }
         }
     }
 

@@ -80,10 +80,11 @@ static constexpr int16_t kMaxSoftTilt = 450;
 static constexpr int16_t kMaxHardTilt = 500;
 static constexpr int16_t kMaxSoftRoll = 600;
 static constexpr int16_t kMaxHardRoll = 700;
-static constexpr float kMaxRatePan = 18.0f;
-static constexpr float kMaxRatePitch = 14.0f;
-static constexpr float kMaxRateRoll = 14.0f;
-static constexpr uint16_t kDefaultHoldGapMs = 120;
+// 앱 3단: 느림 더 느리·빠름 더 빠르게. 천장 올려 보통≈빠름 수렴을 줄입니다.
+static constexpr float kMaxRatePan = 28.0f;
+static constexpr float kMaxRatePitch = 22.0f;
+static constexpr float kMaxRateRoll = 18.0f;
+static constexpr uint16_t kDefaultHoldGapMs = 100;
 #else
 // OLED RS2: 무대 UI soft±80 · 하드캡 좌우 각 <120(prefs). 예전 ±30/±35는
 // 홈 드리프트·연속 패드에서 hard 킬로 「잠깐 되다 멈춤」이 났음.
@@ -93,10 +94,11 @@ static constexpr int16_t kMaxSoftTilt = 350;
 static constexpr int16_t kMaxHardTilt = 500;
 static constexpr int16_t kMaxSoftRoll = 450;
 static constexpr int16_t kMaxHardRoll = 600;
-static constexpr float kMaxRatePan = 14.0f;
-static constexpr float kMaxRatePitch = 10.0f;
-static constexpr float kMaxRateRoll = 10.0f;
-static constexpr uint16_t kDefaultHoldGapMs = 200;
+// RS도 SC처럼 rate 손맛 — 캡·홀드 간격을 SC에 가깝게.
+static constexpr float kMaxRatePan = 22.0f;
+static constexpr float kMaxRatePitch = 16.0f;
+static constexpr float kMaxRateRoll = 14.0f;
+static constexpr uint16_t kDefaultHoldGapMs = 120;
 #endif
 static constexpr uint16_t kMinHoldGapMs = 50;
 static constexpr uint16_t kMaxHoldGapMs = 500;
@@ -579,6 +581,16 @@ static void loadRuntimeCfgFromNvs() {
     cfgHoldGapMs = store.getUShort("cfgHoldGap", cfgHoldGapMs);
   }
   store.end();
+  // 옛 천장(SC18·OLED14)으로 저장된 값은 새 천장으로 올립니다. 사용자가 더 낮춘 값은 유지.
+#if defined(BOARD_SLOT_RMSID)
+  if (cfgRatePan >= 17.5f && cfgRatePan <= 18.5f) cfgRatePan = kMaxRatePan;
+  if (cfgRatePitch >= 13.5f && cfgRatePitch <= 14.5f) cfgRatePitch = kMaxRatePitch;
+  if (cfgHoldGapMs >= 115 && cfgHoldGapMs <= 125) cfgHoldGapMs = kDefaultHoldGapMs;
+#else
+  if (cfgRatePan >= 13.5f && cfgRatePan <= 14.5f) cfgRatePan = kMaxRatePan;
+  if (cfgRatePitch >= 9.5f && cfgRatePitch <= 10.5f) cfgRatePitch = kMaxRatePitch;
+  if (cfgHoldGapMs >= 190 && cfgHoldGapMs <= 210) cfgHoldGapMs = kDefaultHoldGapMs;
+#endif
   normalizeRuntimeCfg();
   if (softLimOk) applySoftWindowFromHome();
 }
