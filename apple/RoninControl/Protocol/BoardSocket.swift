@@ -614,6 +614,8 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
     private var offlineWork: DispatchWorkItem?
     private var wantConnected = false
     private var reconnectDelay: TimeInterval = 1
+    /// ping 한 번에 softDrop 하면 OLED 보드 지터에 바로 끊깁니다. 연속 실패만 재연결.
+    private var pingMissStreak = 0
 
     func connect(_ board: C3BoardRecord) {
         guard board.link.shoots, !board.link.c3Host.isEmpty else {
@@ -661,20 +663,22 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         }
         let host = board.socketHost
         detail = "\(host):\(board.link.c3Port) 에 붙는 중"
+        pingMissStreak = 0
         let url = URL(string: "ws://\(host):\(board.link.c3Port)")!
         let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: .main)
         self.session = session
         let task = session.webSocketTask(with: url)
         self.task = task
         task.resume()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+        // OLED(RS) 는 I2C 병목 시 핸드셰이크가 수 초 걸릴 수 있어 여유를 둡니다.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
             guard let self, self.generation == token, self.state == .connecting else { return }
             self.softDrop("\(host):\(board.link.c3Port) 이 열리지 않았습니다. C3 는 2.4GHz만 붙습니다.")
         }
     }
 
     /// 온라인이 될 때까지 기다립니다. 이미 붙어 있으면 바로 true 입니다.
-    func ensureOnline(_ board: C3BoardRecord, timeout: TimeInterval = 5) async -> Bool {
+    func ensureOnline(_ board: C3BoardRecord, timeout: TimeInterval = 8) async -> Bool {
         if boardId == board.id, state == .online { return true }
         // 다시 붙는 중이면 끊지 않고 기다립니다.
         if boardId == board.id, state == .connecting {
@@ -764,6 +768,7 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         guard webSocketTask === task else { return }
         offlineWork?.cancel()
         reconnectDelay = 1
+        pingMissStreak = 0
         state = .online
         detail = lastHost.isEmpty ? "연결됨" : "연결됨 \(lastHost)"
         startKeepAlive()
@@ -911,7 +916,8 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
 
     private func startKeepAlive() {
         stopKeepAlive()
-        let timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+        // 10초마다 한 번. 한 번 실패로 끊지 않고 연속 3회만 softDrop.
+        let timer = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in
             self?.ping()
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -927,8 +933,17 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         guard state == .online, let task else { return }
         task.sendPing { [weak self] error in
             DispatchQueue.main.async {
-                guard let self, error != nil else { return }
-                self.softDrop("C3 응답이 없어 다시 붙습니다.")
+                guard let self else { return }
+                if error == nil {
+                    self.pingMissStreak = 0
+                    return
+                }
+                self.pingMissStreak += 1
+                // OLED I2C·WiFi 지터로 단일 ping 실패가 잦음 → 3연속일 때만 재연결.
+                if self.pingMissStreak >= 3 {
+                    self.pingMissStreak = 0
+                    self.softDrop("C3 응답이 없어 다시 붙습니다.")
+                }
             }
         }
         // waiter 없이 보냅니다. command() 대기와 겹치면 팬·틸트가 멈춥니다.

@@ -3,8 +3,11 @@
 #include <Arduino.h>
 #include <string.h>
 
+#include "board_net.h"
+
 // U8g2 없이 소프트웨어 I2C SSD1306(72x40) — 플래시 대폭 절약.
 // 하드웨어 Wire 는 이 보드에서 버스 잠김이 있어 쓰지 않습니다.
+// 중요: pinMode 를 비트마다 부르면 OLED 갱신이 수백 ms~1s 걸려 WS/BLE 가 굶습니다.
 
 static bool enabled = false;
 static bool ready = false;
@@ -116,17 +119,23 @@ static const uint8_t kFont5x7[][5] = {
     {0x08, 0x04, 0x08, 0x10, 0x08},  // ~
 };
 
-static void sdaOut(int sda, bool hi) {
-  pinMode(sda, OUTPUT);
-  digitalWrite(sda, hi ? HIGH : LOW);
+static uint8_t pumpBudget = 0;
+
+static void maybePump() {
+  // 긴 I2C 그리기 중에도 WS 핸드셰이크·핑이 굶지 않게 중간중간 펌프.
+  if (++pumpBudget < 8) return;
+  pumpBudget = 0;
+  boardNetPump();
 }
-static void sclOut(int scl, bool hi) {
-  pinMode(scl, OUTPUT);
-  digitalWrite(scl, hi ? HIGH : LOW);
+
+static void pinsAsOutput() {
+  pinMode(usedSda, OUTPUT);
+  pinMode(usedScl, OUTPUT);
 }
-static void sdaIn(int sda) { pinMode(sda, INPUT_PULLUP); }
-static void sclIn(int scl) { pinMode(scl, INPUT_PULLUP); }
-static void delayHalf() { delayMicroseconds(5); }
+
+static void sdaLevel(bool hi) { digitalWrite(usedSda, hi ? HIGH : LOW); }
+static void sclLevel(bool hi) { digitalWrite(usedScl, hi ? HIGH : LOW); }
+static void delayHalf() { delayMicroseconds(2); }
 
 static bool waitHigh(int pin, uint32_t usCap) {
   uint32_t start = micros();
@@ -136,85 +145,99 @@ static bool waitHigh(int pin, uint32_t usCap) {
   return true;
 }
 
-static bool softStart(int sda, int scl) {
-  sdaIn(sda);
-  sclIn(scl);
-  if (!waitHigh(sda, 200) || !waitHigh(scl, 200)) return false;
+static bool softStart() {
+  pinMode(usedSda, INPUT_PULLUP);
+  pinMode(usedScl, INPUT_PULLUP);
+  if (!waitHigh(usedSda, 120) || !waitHigh(usedScl, 120)) return false;
   delayHalf();
-  sdaOut(sda, false);
+  pinsAsOutput();
+  sdaLevel(false);
   delayHalf();
-  sclOut(scl, false);
+  sclLevel(false);
   delayHalf();
   return true;
 }
 
-static void softStop(int sda, int scl) {
-  sdaOut(sda, false);
+static void softStop() {
+  pinsAsOutput();
+  sdaLevel(false);
   delayHalf();
-  sclOut(scl, true);
-  if (!waitHigh(scl, 200)) return;
+  sclLevel(true);
+  if (!waitHigh(usedScl, 120)) return;
   delayHalf();
-  sdaOut(sda, true);
+  sdaLevel(true);
   delayHalf();
-  sdaIn(sda);
-  sclIn(scl);
+  pinMode(usedSda, INPUT_PULLUP);
+  pinMode(usedScl, INPUT_PULLUP);
 }
 
-static bool softWriteByte(int sda, int scl, uint8_t value) {
+static bool softWriteByte(uint8_t value) {
+  pinsAsOutput();
   for (int i = 7; i >= 0; i--) {
-    sdaOut(sda, (value >> i) & 1);
+    sdaLevel((value >> i) & 1);
     delayHalf();
-    sclOut(scl, true);
-    if (!waitHigh(scl, 200)) return false;
+    sclLevel(true);
+    if (!waitHigh(usedScl, 120)) return false;
     delayHalf();
-    sclOut(scl, false);
+    sclLevel(false);
     delayHalf();
   }
-  sdaIn(sda);
+  pinMode(usedSda, INPUT_PULLUP);
   delayHalf();
-  sclOut(scl, true);
-  if (!waitHigh(scl, 200)) return false;
+  sclLevel(true);
+  if (!waitHigh(usedScl, 120)) return false;
   delayHalf();
-  bool ack = (digitalRead(sda) == LOW);
-  sclOut(scl, false);
+  bool ack = (digitalRead(usedSda) == LOW);
+  sclLevel(false);
   delayHalf();
+  pinsAsOutput();
   return ack;
 }
 
 static bool softProbe(int sda, int scl) {
-  if (!softStart(sda, scl)) {
-    softStop(sda, scl);
+  usedSda = sda;
+  usedScl = scl;
+  if (!softStart()) {
+    softStop();
+    usedSda = -1;
+    usedScl = -1;
     return false;
   }
-  bool ok = softWriteByte(sda, scl, 0x3C << 1);
-  softStop(sda, scl);
+  bool ok = softWriteByte((uint8_t)(0x3C << 1));
+  softStop();
+  if (!ok) {
+    usedSda = -1;
+    usedScl = -1;
+  }
   return ok;
 }
 
-static bool i2cBegin(int sda, int scl) {
-  if (!softStart(sda, scl)) return false;
-  if (!softWriteByte(sda, scl, 0x3C << 1)) {
-    softStop(sda, scl);
+static bool i2cBegin() {
+  if (!softStart()) return false;
+  if (!softWriteByte((uint8_t)(0x3C << 1))) {
+    softStop();
     return false;
   }
   return true;
 }
 
-static bool i2cWrite(int sda, int scl, uint8_t v) { return softWriteByte(sda, scl, v); }
+static bool i2cWrite(uint8_t v) { return softWriteByte(v); }
 
 static void cmd(uint8_t c) {
-  if (!i2cBegin(usedSda, usedScl)) return;
-  i2cWrite(usedSda, usedScl, 0x00);
-  i2cWrite(usedSda, usedScl, c);
-  softStop(usedSda, usedScl);
+  if (!i2cBegin()) return;
+  i2cWrite(0x00);
+  i2cWrite(c);
+  softStop();
+  maybePump();
 }
 
 static void cmd2(uint8_t c, uint8_t a) {
-  if (!i2cBegin(usedSda, usedScl)) return;
-  i2cWrite(usedSda, usedScl, 0x00);
-  i2cWrite(usedSda, usedScl, c);
-  i2cWrite(usedSda, usedScl, a);
-  softStop(usedSda, usedScl);
+  if (!i2cBegin()) return;
+  i2cWrite(0x00);
+  i2cWrite(c);
+  i2cWrite(a);
+  softStop();
+  maybePump();
 }
 
 static bool oledInit() {
@@ -239,16 +262,19 @@ static bool oledInit() {
   return true;
 }
 
+static void clearPage(uint8_t page) {
+  cmd(0xB0 | page);
+  cmd(0x0C);  // 72x40 가로 오프셋
+  cmd(0x11);
+  if (!i2cBegin()) return;
+  i2cWrite(0x40);
+  for (int x = 0; x < 72; x++) i2cWrite(0x00);
+  softStop();
+  maybePump();
+}
+
 static void clearScreen() {
-  for (uint8_t page = 0; page < 5; page++) {
-    cmd(0xB0 | page);
-    cmd(0x0C);  // 72x40 가로 오프셋
-    cmd(0x11);
-    if (!i2cBegin(usedSda, usedScl)) return;
-    i2cWrite(usedSda, usedScl, 0x40);
-    for (int x = 0; x < 72; x++) i2cWrite(usedSda, usedScl, 0x00);
-    softStop(usedSda, usedScl);
-  }
+  for (uint8_t page = 0; page < 5; page++) clearPage(page);
 }
 
 static void drawChar(uint8_t page, uint8_t col, char ch) {
@@ -258,15 +284,18 @@ static void drawChar(uint8_t page, uint8_t col, char ch) {
   uint8_t raw = (uint8_t)(col + 12);  // 72x40 오프셋
   cmd(0x00 | (raw & 0x0F));
   cmd(0x10 | (raw >> 4));
-  if (!i2cBegin(usedSda, usedScl)) return;
-  i2cWrite(usedSda, usedScl, 0x40);
-  for (int i = 0; i < 5; i++) i2cWrite(usedSda, usedScl, g[i]);
-  i2cWrite(usedSda, usedScl, 0x00);
-  softStop(usedSda, usedScl);
+  if (!i2cBegin()) return;
+  i2cWrite(0x40);
+  for (int i = 0; i < 5; i++) i2cWrite(g[i]);
+  i2cWrite(0x00);
+  softStop();
+  maybePump();
 }
 
 static void drawLine(uint8_t page, const char* text) {
   if (text == nullptr) text = "";
+  // 줄 단위로만 지우고 다시 씁니다(전체 clear 반복 금지).
+  clearPage(page);
   uint8_t col = 0;
   for (size_t i = 0; text[i] && col + 6 <= 72; i++) {
     drawChar(page, col, text[i]);
@@ -307,10 +336,11 @@ bool boardOledReady() { return ready; }
 void boardOledShow(const char* line1, const char* line2, const char* line3) {
   if (!ready) return;
 #if defined(BOARD_SLOT_OLED)
-  clearScreen();
+  pumpBudget = 0;
   drawLine(0, line1);
   drawLine(2, line2);
   drawLine(4, line3);
+  boardNetPump();
 #else
   (void)line1;
   (void)line2;
