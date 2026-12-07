@@ -1,47 +1,49 @@
 import SwiftUI
 
-/// 컨트롤러: 연결색·재연결횟수·지연경고 + 조이스틱 deadman. 기존 무대/PTZ 탭과 분리된 시트.
-struct PhoneCamControlScreen: View {
+/// 서류철 Osmo 탭·시트 공용 본체. 연결색·재연결·로닌식 사다리꼴·피사체추적.
+struct PhoneCamDeskPane: View {
     @StateObject private var session = PhoneCamSession()
-    @Environment(\.dismiss) private var dismiss
-    @State private var stick: CGSize = .zero
+    @ObservedObject private var axisLimits = StageAxisLimitsStore.shared
+    @State private var osmoSpeedTier = SpeedTier.normal.rawValue
+    @State private var osmoMoving = false
+    /// 홈(recenter)=0 기준 절대각. RS·SC와 같은 soft 감속 규칙.
+    @State private var osmoYaw = 0.0
+    @State private var osmoPitch = 0.0
+    @State private var osmoRoll = 0.0
+    @State private var osmoLastSent = Date.distantPast
+    /// 시트일 때만 닫기 콜백. 탭 임베드면 nil.
+    var onClose: (() -> Void)? = nil
 
     private let panel = Color(red: 0.10, green: 0.11, blue: 0.13)
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
 
     var body: some View {
-        CompatibleNavigation {
+        GeometryReader { geo in
             ZStack {
-                panel.ignoresSafeArea()
-                HStack(alignment: .top, spacing: 16) {
-                    leftColumn
-                    joystickPad
-                    if session.hostMode {
-                        hostColumn
+                panel
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 8) {
+                        leftColumn
+                            .frame(width: min(300, max(200, geo.size.width * 0.34)))
+                        osmoFanPad
+                            .frame(width: min(420, max(260, geo.size.width * 0.48)))
+                            .frame(minHeight: min(280, max(200, geo.size.height - 16)))
+                        if session.hostMode {
+                            hostColumn
+                                .frame(width: min(240, max(180, geo.size.width * 0.28)))
+                        }
                     }
+                    .padding(8)
+                    .frame(minHeight: geo.size.height)
                 }
-                .padding(16)
                 if session.wake.blackout {
-                    Color.black.ignoresSafeArea()
+                    Color.black
                         .overlay(Text("블랙아웃 · 길게 눌러 해제").foregroundStyle(.white.opacity(0.5)))
                         .onLongPressGesture { session.setBlackout(false); session.wake.setBlackout(false) }
                 }
             }
-            .navigationTitle("폰캠 컨트롤러 · OM")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") {
-                        session.disconnect()
-                        session.stopHostMode()
-                        dismiss()
-                    }
-                }
-            }
-            .onAppear { session.tryAutoReconnectLast() }
         }
+        .onAppear { session.tryAutoReconnectLast() }
     }
 
     private var leftColumn: some View {
@@ -114,15 +116,20 @@ struct PhoneCamControlScreen: View {
             HStack {
                 Button("제자리") { session.recenter() }
                 Button("Lock") { session.setMode(0) }
-                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 0))
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 0 && !session.subjectTracking))
                 Button("Follow") { session.setMode(1) }
-                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 1))
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 1 && !session.subjectTracking))
                 Button("FPV") { session.setMode(2) }
-                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 2))
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 2 && !session.subjectTracking))
             }
             .buttonStyle(DeskButtonStyle())
+            Button(session.subjectTracking ? "피사체추적 ON" : "피사체추적") {
+                session.toggleSubjectTracking()
+            }
+            .buttonStyle(DeskButtonStyle(selected: session.subjectTracking))
+            .accessibilityLabel("피사체추적. 가운데 기준으로 움직이는 물체에 집중.")
             Button("긴급정지") {
-                stick = .zero
+                session.deadman()
                 session.panicStop()
             }
             .buttonStyle(DeskButtonStyle(tone: .stop))
@@ -197,7 +204,6 @@ struct PhoneCamControlScreen: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(minWidth: 280, maxWidth: 360)
     }
 
     private var hostColumn: some View {
@@ -257,53 +263,117 @@ struct PhoneCamControlScreen: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(minWidth: 220, maxWidth: 260)
     }
 
-    private var joystickPad: some View {
-        VStack(spacing: 8) {
-            Text("조이스틱 · LVW · 40ms 스로틀 · 손 떼면 deadman 0×3")
-                .font(.caption)
+    /// 로닌과 같은 사다리꼴 + soft 절대각 감속(RS·SC와 동일 규칙).
+    private var osmoFanPad: some View {
+        let tier = SpeedTier(rawValue: osmoSpeedTier) ?? .normal
+        let status: (String, PadStatusKind) = {
+            if osmoMoving { return ("이동 중", .moving) }
+            switch session.linkState {
+            case .online: return ("연결됨", .connected)
+            case .connecting, .reconnecting, .discovering: return (session.linkState.title, .idle)
+            case .offline: return ("오프라인", .idle)
+            }
+        }()
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("soft ±\(Int(axisLimits.softPanHalf))° · hard ±\(Int(axisLimits.hardPanHalf))° · 공통 감속")
+                .font(.caption2)
                 .foregroundStyle(.secondary)
-            ZStack {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.black.opacity(0.45))
-                    .frame(width: 220, height: 220)
-                Circle()
-                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                    .frame(width: 180, height: 180)
-                Circle()
-                    .fill(Color(red: 0.93, green: 0.78, blue: 0.42))
-                    .frame(width: 44, height: 44)
-                    .offset(stick)
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                let r: CGFloat = 70
-                                var x = value.translation.width
-                                var y = value.translation.height
-                                let m = sqrt(x * x + y * y)
-                                if m > r {
-                                    x = x / m * r
-                                    y = y / m * r
-                                }
-                                stick = CGSize(width: x, height: y)
-                                let pan = Float(x / r)
-                                let tilt = Float(-y / r)
-                                session.setStick(pan: pan, tilt: tilt)
-                            }
-                            .onEnded { _ in
-                                stick = .zero
-                                session.deadman()
-                            }
+                .lineLimit(1)
+            StageFanControl(
+                title: "Osmo · 무대",
+                speedTier: $osmoSpeedTier,
+                statusText: status.0,
+                statusKind: status.1,
+                softPanHalfDegrees: axisLimits.softPanHalf,
+                softTiltUpDegrees: axisLimits.softTiltUp,
+                softTiltDownDegrees: axisLimits.softTiltDown,
+                showZoom: false,
+                showFocus: false,
+                showIris: false,
+                volunteerLock: false,
+                onNudge: { pan, tilt, _ in
+                    driveOsmoAbsolute(
+                        panNorm: pan, tiltNorm: tilt, rollNorm: 0,
+                        panActive: true, tiltActive: true, rollActive: false,
+                        tier: tier
                     )
-            }
-            HStack {
-                Button("정지(deadman)") { stick = .zero; session.deadman() }
-                    .buttonStyle(DeskButtonStyle(tone: .stop))
-            }
+                },
+                onAxes: { pan, tilt, roll, _, panActive, tiltActive, rollActive in
+                    driveOsmoAbsolute(
+                        panNorm: pan, tiltNorm: tilt, rollNorm: roll,
+                        panActive: panActive, tiltActive: tiltActive, rollActive: rollActive,
+                        tier: tier
+                    )
+                },
+                onYawHold: { sign in
+                    driveOsmoAbsolute(
+                        panNorm: 0, tiltNorm: 0, rollNorm: sign,
+                        panActive: false, tiltActive: false, rollActive: true,
+                        tier: tier
+                    )
+                },
+                onStop: {
+                    osmoMoving = false
+                    session.deadman()
+                },
+                onHome: {
+                    osmoYaw = 0
+                    osmoPitch = 0
+                    osmoRoll = 0
+                    session.recenter()
+                }
+            )
         }
-        .frame(maxWidth: .infinity)
+    }
+
+    /// Osmo도 홈 기준 절대각 추정 + soft 감속. 스틱은 슬루 속도 비율로 보냄.
+    private func driveOsmoAbsolute(
+        panNorm: Double,
+        tiltNorm: Double,
+        rollNorm: Double,
+        panActive: Bool,
+        tiltActive: Bool,
+        rollActive: Bool,
+        tier: SpeedTier
+    ) {
+        osmoMoving = true
+        let now = Date()
+        let dt: TimeInterval
+        if osmoLastSent == .distantPast {
+            dt = 0.04
+        } else {
+            dt = min(0.08, max(0.04, now.timeIntervalSince(osmoLastSent)))
+        }
+        osmoLastSent = now
+        let before = RoninSoftAbsolute.Pose(yaw: osmoYaw, pitch: osmoPitch, roll: osmoRoll)
+        let next = RoninSoftAbsolute.step(
+            current: before,
+            panNorm: panNorm,
+            tiltNorm: tiltNorm,
+            rollNorm: rollNorm,
+            panActive: panActive,
+            tiltActive: tiltActive,
+            rollActive: rollActive,
+            panDps: tier.panDpsAtFull,
+            tiltDps: tier.tiltDpsAtFull,
+            yawDps: tier.yawDpsAtFull,
+            dt: dt
+        )
+        osmoYaw = next.yaw
+        osmoPitch = next.pitch
+        osmoRoll = next.roll
+        // 절대 슬루 Δ → 정규화 스틱(±1). soft 감속이 이미 반영됨.
+        func stick(_ delta: Double, _ dps: Double) -> Float {
+            let denom = max(0.001, abs(dps) * dt)
+            return Float(max(-1, min(1, delta / denom)))
+        }
+        session.setStick(
+            pan: stick(next.yaw - before.yaw, tier.panDpsAtFull),
+            tilt: stick(next.pitch - before.pitch, tier.tiltDpsAtFull),
+            roll: stick(next.roll - before.roll, tier.yawDpsAtFull)
+        )
     }
 
     private func metric(_ title: String, _ value: String) -> some View {
@@ -327,6 +397,27 @@ struct PhoneCamControlScreen: View {
             return Color(red: 0.95, green: 0.78, blue: 0.28)
         case .offline:
             return Color.gray.opacity(0.6)
+        }
+    }
+}
+
+
+/// 호환용 시트 래퍼. 본문은 `PhoneCamDeskPane`.
+struct PhoneCamControlScreen: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        CompatibleNavigation {
+            PhoneCamDeskPane(onClose: { dismiss() })
+                .navigationTitle("Osmo Mobile · 폰캠")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("닫기") { dismiss() }
+                    }
+                }
         }
     }
 }

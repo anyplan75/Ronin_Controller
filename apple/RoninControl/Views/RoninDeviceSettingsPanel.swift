@@ -105,9 +105,12 @@ struct RoninDeviceSettingsPanel: View {
         defer { busy = false }
         if let next = await studio.fetchRoninRuntimeConfig(boardId: board.id) {
             cfg = next
-            note = "보드에서 불러옴"
+            await MainActor.run {
+                StageAxisLimitsStore.shared.apply(from: next)
+            }
+            note = "보드에서 불러옴 · 공통 soft/hard 반영"
         } else {
-            note = "불러오기 실패(연결·펌웨어 확인)"
+            note = "불러오기 실패(연결·펌웨어 확인) · 앱 저장값 유지"
         }
     }
 
@@ -115,6 +118,10 @@ struct RoninDeviceSettingsPanel: View {
         busy = true
         defer { busy = false }
         cfg.clampToCeilings()
+        // 앱 공통 soft/hard(RS·SC·Osmo 동일 감속 규칙)에 먼저 반영.
+        await MainActor.run {
+            StageAxisLimitsStore.shared.apply(from: cfg)
+        }
         let reason = await studio.applyRoninRuntimeConfig(cfg, boardId: board.id, persist: persist)
         note = reason
     }

@@ -496,7 +496,7 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 3
         }
     }
-    /// 느림=미세(0.18), 보통(0.5), 빠름(1.0). PTZ 절대각 배율용.
+    /// 느림=미세(0.18), 보통(0.5), 빠름(1.0). PTZ·줌 배율용. 단 간격은 체감이 나게 유지.
     var amount: Double {
         switch self {
         case .slow: return 0.18
@@ -504,31 +504,32 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 1.0
         }
     }
-    /// 로닌 패드 풀스틱 °/s. 끝단 삑·잠김 방지(연속 ≤15°/s 안전).
-    /// TF108: 팬 감은 적절 — **팬 °/s 변경 금지**.
+    /// 로닌 사다리꼴 풀스틱 °/s. TF118: 느림/보통/빠름 간격 복구(뭉개진 14·24·36 대신).
     var panDpsAtFull: Double {
         switch self {
         case .slow: return 8
-        case .normal: return 12
-        case .fast: return 15
+        case .normal: return 20
+        case .fast: return 42
         }
     }
-    /// 틸트 — TF108: 너무 빠름 → 팬 대비 낮춤(느림3·보통5·빠름7).
+    /// 틸트 — 팬 비율에 맞춤.
     var tiltDpsAtFull: Double {
         switch self {
-        case .slow: return 3
-        case .normal: return 5
-        case .fast: return 7
+        case .slow: return 5
+        case .normal: return 12
+        case .fast: return 26
         }
     }
-    /// 요(롤) — TF108: 너무 느림 → 팬과 비슷하게 상향(느림10·보통14·빠름18).
+    /// 요(롤). SC도 속도단이 체감나게 느림↓·빠름↑.
     var yawDpsAtFull: Double {
         switch self {
-        case .slow: return 10
-        case .normal: return 14
-        case .fast: return 18
+        case .slow: return 6
+        case .normal: return 18
+        case .fast: return 48
         }
     }
+    /// RS 줌 홀드 기본 속도(보통 단). 느림/빠름은 amount로 배율.
+    var zoomHoldBase: Double { 120 }
 }
 
 enum PadDir: Int, CaseIterable, Identifiable {
@@ -546,11 +547,11 @@ enum PadDir: Int, CaseIterable, Identifiable {
         case .upLeft: return 315
         }
     }
-    /// TF104: PTZ 팬 좌우 반전 — 왼쪽 버튼=카메라 왼쪽(+).
+    /// TF118: 왼쪽 버튼=카메라 왼쪽(Visca 0x01 ← 음수 pan). TF104 반전은 반대로 가서 원복.
     var pan: Double {
         switch self {
-        case .left, .upLeft, .downLeft: return 1
-        case .right, .upRight, .downRight: return -1
+        case .left, .upLeft, .downLeft: return -1
+        case .right, .upRight, .downRight: return 1
         default: return 0
         }
     }

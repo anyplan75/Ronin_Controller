@@ -1,40 +1,117 @@
 import SwiftUI
 
+/// 무대·로닌 공통 soft/hard(도). UI·보드 setConfig와 동기.
+/// RS·SC·Osmo 모두 이 값을 읽고, soft 감속 규칙은 `RoninSoftAbsolute` 공통.
+final class StageAxisLimitsStore: ObservableObject {
+    static let shared = StageAxisLimitsStore()
+    private let key = "[로닌컨트롤]_stage_axis_limits_v1"
+
+    @Published var softPanHalf: Double = StageAxisLimits.panSoftHalfDefault
+    @Published var hardPanHalf: Double = StageAxisLimits.panHardHalfCap
+    @Published var softYawHalf: Double = StageAxisLimits.yawSoftHalfDefault
+    @Published var hardYawHalf: Double = StageAxisLimits.yawHardHalfCap
+    @Published var softTiltUp: Double = StageAxisLimits.tiltSoftUpDefault
+    @Published var softTiltDown: Double = StageAxisLimits.tiltSoftDownDefault
+    @Published var hardTiltUp: Double = StageAxisLimits.tiltHardUpCap
+    @Published var hardTiltDown: Double = StageAxisLimits.tiltHardDownCap
+
+    private init() { load() }
+
+    /// 보드 decideg 설정을 앱 공통 ° 한계로 반영(모든 로닌 동일).
+    func apply(from cfg: RoninRuntimeConfig) {
+        softPanHalf = cfg.softPan / 10.0
+        hardPanHalf = cfg.hardPan / 10.0
+        softYawHalf = cfg.softRoll / 10.0
+        hardYawHalf = cfg.hardRoll / 10.0
+        let softTilt = cfg.softTilt / 10.0
+        let hardTilt = cfg.hardTilt / 10.0
+        softTiltUp = softTilt
+        softTiltDown = softTilt
+        hardTiltUp = hardTilt
+        hardTiltDown = hardTilt
+        clampSelf()
+        save()
+    }
+
+    func clampSelf() {
+        softPanHalf = min(hardPanHalf, max(8, softPanHalf))
+        hardPanHalf = min(StageAxisLimits.panHardHalfCap, max(softPanHalf, hardPanHalf))
+        softYawHalf = min(hardYawHalf, max(8, softYawHalf))
+        hardYawHalf = min(StageAxisLimits.yawHardHalfCap, max(softYawHalf, hardYawHalf))
+        softTiltUp = min(hardTiltUp, max(5, softTiltUp))
+        softTiltDown = min(hardTiltDown, max(5, softTiltDown))
+        hardTiltUp = min(StageAxisLimits.tiltHardUpCap, max(softTiltUp, hardTiltUp))
+        hardTiltDown = min(StageAxisLimits.tiltHardDownCap, max(softTiltDown, hardTiltDown))
+    }
+
+    private func save() {
+        let box: [String: Double] = [
+            "softPan": softPanHalf, "hardPan": hardPanHalf,
+            "softYaw": softYawHalf, "hardYaw": hardYawHalf,
+            "softTiltUp": softTiltUp, "softTiltDown": softTiltDown,
+            "hardTiltUp": hardTiltUp, "hardTiltDown": hardTiltDown,
+        ]
+        UserDefaults.standard.set(box, forKey: key)
+    }
+
+    private func load() {
+        guard let box = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] else { return }
+        if let v = box["softPan"] { softPanHalf = v }
+        if let v = box["hardPan"] { hardPanHalf = v }
+        if let v = box["softYaw"] { softYawHalf = v }
+        if let v = box["hardYaw"] { hardYawHalf = v }
+        if let v = box["softTiltUp"] { softTiltUp = v }
+        if let v = box["softTiltDown"] { softTiltDown = v }
+        if let v = box["hardTiltUp"] { hardTiltUp = v }
+        if let v = box["hardTiltDown"] { hardTiltDown = v }
+        clampSelf()
+    }
+}
+
 /// 무대 사다리꼴·틸트에 쓰는 soft/hard 한계(도).
-/// soft = 화면에 그리는 가동 범위, hard = 절대 홈 기준 상한.
-/// OLED FW 1.0.100: soft±80 / hard±110 (링크점검·보드 NVS와 맞춤).
-/// 런타임 기기세팅이 오면 soft만 덮어쓰고 hard는 올리지 않습니다(soft 홈 드리프트 금지).
+/// soft = 앱 절대위치 창. hard = 백업 천장.
+/// TF118: soft 감속 후 정지(하드스톱 금지 · 자동홈 금지). UI·보드 설정은 Store.
 enum StageAxisLimits {
-    static let panSoftHalfDefault = 80.0
+    /// 준 TF114: 좁은 절대창(예전 soft±80 → ±45).
+    static let panSoftHalfDefault = 45.0
     static let panHardHalfCap = 110.0
-    /// 요(롤)도 팬과 같은 soft/hard (OLED 1.0.100).
-    static let yawSoftHalfDefault = 80.0
+    /// 요(롤)도 팬과 같은 soft/hard.
+    static let yawSoftHalfDefault = 45.0
     static let yawHardHalfCap = 110.0
-    static let tiltSoftUpDefault = 35.0
-    static let tiltSoftDownDefault = 30.0
+    static let tiltSoftUpDefault = 22.0
+    static let tiltSoftDownDefault = 18.0
     static let tiltHardUpCap = 90.0
     static let tiltHardDownCap = 56.0
 
     static func softPanHalf(_ configured: Double? = nil) -> Double {
-        let raw = configured ?? panSoftHalfDefault
-        return min(panHardHalfCap, max(8, raw))
+        let store = StageAxisLimitsStore.shared
+        let raw = configured ?? store.softPanHalf
+        return min(store.hardPanHalf, max(8, raw))
     }
 
     static func softYawHalf(_ configured: Double? = nil) -> Double {
-        let raw = configured ?? yawSoftHalfDefault
-        return min(yawHardHalfCap, max(8, raw))
+        let store = StageAxisLimitsStore.shared
+        let raw = configured ?? store.softYawHalf
+        return min(store.hardYawHalf, max(8, raw))
     }
 
     static func softTiltUp(_ configured: Double? = nil) -> Double {
-        min(tiltHardUpCap, max(5, configured ?? tiltSoftUpDefault))
+        let store = StageAxisLimitsStore.shared
+        return min(store.hardTiltUp, max(5, configured ?? store.softTiltUp))
     }
 
     static func softTiltDown(_ configured: Double? = nil) -> Double {
-        min(tiltHardDownCap, max(5, configured ?? tiltSoftDownDefault))
+        let store = StageAxisLimitsStore.shared
+        return min(store.hardTiltDown, max(5, configured ?? store.softTiltDown))
     }
 
-    /// soft 근접 여유(도). 뮤뱅·고정이 soft에 닿기 전 멈춤/홈 복귀.
-    static let softApproachMargin = 5.0
+    static var panHardHalfCapLive: Double { StageAxisLimitsStore.shared.hardPanHalf }
+    static var yawHardHalfCapLive: Double { StageAxisLimitsStore.shared.hardYawHalf }
+    static var tiltHardUpCapLive: Double { StageAxisLimitsStore.shared.hardTiltUp }
+    static var tiltHardDownCapLive: Double { StageAxisLimitsStore.shared.hardTiltDown }
+
+    /// soft 근접 여유(도). soft 감속 구간에 사용.
+    static let softApproachMargin = 3.0
 
     /// 절대홈 기준 각을 soft 안에 클램프.
     static func clampPose(pan: Double, tilt: Double) -> (pan: Double, tilt: Double) {
@@ -53,19 +130,122 @@ enum StageAxisLimits {
     }
 
     static func pastHardLimit(pan: Double, tilt: Double) -> Bool {
-        if abs(pan) >= panHardHalfCap { return true }
-        if tilt >= tiltHardUpCap || tilt <= -tiltHardDownCap { return true }
+        if abs(pan) >= panHardHalfCapLive { return true }
+        if tilt >= tiltHardUpCapLive || tilt <= -tiltHardDownCapLive { return true }
         return false
+    }
+}
+
+/// RS·SC·Osmo 공통: 홈 기준 절대각 + soft 감속(하드스톱 금지).
+enum RoninSoftAbsolute {
+    struct Pose: Equatable {
+        var yaw: Double
+        var pitch: Double
+        var roll: Double
+    }
+
+    /// soft 경계로 갈수록 0~1 배율. 최소 8%(확 끊지 않음).
+    static func softSpeedScale(current: Double, target: Double, softLo: Double, softHi: Double) -> Double {
+        let margin = max(4.0, StageAxisLimits.softApproachMargin * 2.5)
+        if target > current {
+            let room = softHi - current
+            if room <= 0 { return 0 }
+            if room >= margin { return 1 }
+            return max(0.08, room / margin)
+        } else {
+            let room = current - softLo
+            if room <= 0 { return 0 }
+            if room >= margin { return 1 }
+            return max(0.08, room / margin)
+        }
+    }
+
+    static func slewSoft(
+        _ current: Double,
+        _ target: Double,
+        dps: Double,
+        dt: TimeInterval,
+        softLo: Double,
+        softHi: Double
+    ) -> Double {
+        let scale = softSpeedScale(current: current, target: target, softLo: softLo, softHi: softHi)
+        let step = abs(dps) * dt * scale
+        if step <= 0.0001 { return current }
+        if abs(target - current) <= step { return target }
+        return current + (target > current ? step : -step)
+    }
+
+    /// 손가락 정규화(-1…1) → soft 안 절대각으로 슬루. 비활성 축 유지.
+    static func step(
+        current: Pose,
+        panNorm: Double,
+        tiltNorm: Double,
+        rollNorm: Double,
+        panActive: Bool,
+        tiltActive: Bool,
+        rollActive: Bool,
+        panDps: Double,
+        tiltDps: Double,
+        yawDps: Double,
+        dt: TimeInterval
+    ) -> Pose {
+        let panSoft = StageAxisLimits.softPanHalf()
+        let yawSoft = StageAxisLimits.softYawHalf()
+        let tiltUp = StageAxisLimits.softTiltUp()
+        let tiltDown = StageAxisLimits.softTiltDown()
+        let panHard = StageAxisLimits.panHardHalfCapLive
+        let yawHard = StageAxisLimits.yawHardHalfCapLive
+        let tiltHardUp = StageAxisLimits.tiltHardUpCapLive
+        let tiltHardDown = StageAxisLimits.tiltHardDownCapLive
+        let softInset = StageAxisLimits.softApproachMargin
+        let panSoftAim = max(1, panSoft - softInset)
+        let yawSoftAim = max(1, yawSoft - softInset)
+        let tiltUpAim = max(1, tiltUp - softInset)
+        let tiltDownAim = max(1, tiltDown - softInset)
+
+        var target = current
+        if panActive {
+            target.yaw = min(panSoftAim, max(-panSoftAim, panNorm * panSoftAim))
+        }
+        if tiltActive {
+            if tiltNorm >= 0 {
+                target.pitch = min(tiltUpAim, max(0, tiltNorm * tiltUpAim))
+            } else {
+                target.pitch = max(-tiltDownAim, min(0, tiltNorm * tiltDownAim))
+            }
+        }
+        if rollActive {
+            target.roll = min(yawSoftAim, max(-yawSoftAim, (rollNorm >= 0 ? 1.0 : -1.0) * yawSoftAim))
+        }
+
+        var next = current
+        if panActive {
+            next.yaw = slewSoft(current.yaw, target.yaw, dps: panDps, dt: dt, softLo: -panSoft, softHi: panSoft)
+        }
+        if tiltActive {
+            next.pitch = slewSoft(current.pitch, target.pitch, dps: tiltDps, dt: dt, softLo: -tiltDown, softHi: tiltUp)
+        }
+        if rollActive {
+            next.roll = slewSoft(current.roll, target.roll, dps: yawDps, dt: dt, softLo: -yawSoft, softHi: yawSoft)
+        }
+        next.yaw = min(panSoft, max(-panSoft, next.yaw))
+        next.pitch = min(tiltUp, max(-tiltDown, next.pitch))
+        next.roll = min(yawSoft, max(-yawSoft, next.roll))
+        next.yaw = min(panHard, max(-panHard, next.yaw))
+        next.pitch = min(tiltHardUp, max(-tiltHardDown, next.pitch))
+        next.roll = min(yawHard, max(-yawHard, next.roll))
+        return next
     }
 }
 
 /// 로닌(RS2/SC) 주 조작판 — **큰 사다리꼴**이 예전 원형 패드 자리를 채웁니다.
 /// PTZ는 원형 패드 유지(이 뷰 미사용).
 ///
-/// # 매핑
-/// - 사다리꼴 가로 → 팬. **줌 버튼=사다리꼴 정중앙**. 홀드+드래그=팬+줌.
-/// - **멀티터치:** 줌 홀드 + 사다리꼴 + **왼쪽 틸트 동시** = 팬+줌+틸트 3축.
-/// - 빗변밖 △: 위=요 · 아래=팬. 요는 **요 영역에서 새로 시작한 터치만**(사다리꼴→요 미끄러짐 금지).
+/// # 매핑 (TF114 손가락 MV)
+/// - 사다리꼴 가로 → 팬(**카메라 좌우에 맞게 부호 반전**). 손가락으로 MV 궤적 직접 그림.
+/// - **오른쪽 세로=줌**(틸트와 대칭). 가운데 줌 버튼 없음.
+/// - **멀티터치:** 사다리꼴 + 왼쪽 틸트 + 오른쪽 줌 = 팬+틸트+줌 동시.
+/// - 빗변밖 △: 위=요 · 아래=팬. 요는 **요 영역에서 새로 시작한 터치만**.
 /// - 왼쪽 세로=틸트.
 struct StageFanControl: View {
     var title: String = "무대"
@@ -82,12 +262,13 @@ struct StageFanControl: View {
 
     var onNudge: (_ pan: Double, _ tilt: Double, _ speed: Double) -> Void
     var onDrive: ((_ pan: Double, _ tilt: Double, _ zoomDir: Int, _ speed: Double) -> Void)? = nil
-    /// 한 패킷에 pan·tilt·roll(요)·줌방향. 멀티터치 3축용.
-    var onAxes: ((_ pan: Double, _ tilt: Double, _ roll: Double, _ zoomDir: Int) -> Void)? = nil
+    /// 한 패킷에 pan·tilt·roll(요)·줌방향 + 축 활성. 로닌은 절대각 매핑용(비활성 축은 유지).
+    var onAxes: ((_ pan: Double, _ tilt: Double, _ roll: Double, _ zoomDir: Int,
+                  _ panActive: Bool, _ tiltActive: Bool, _ rollActive: Bool) -> Void)? = nil
     var onYawHold: (_ sign: Double) -> Void = { _ in }
     var onStop: () -> Void
     var onHome: (() -> Void)? = nil
-    /// 보조: 모터 잠김 수동 해제(prepare+절대홈). 자동홈이 우선.
+    /// 보조: 모터 잠김 수동 해제(prepare+절대홈). 자동홈이 우선이 아님(사다리꼴=한계정지).
     var onUnlock: (() -> Void)? = nil
     var onZoomHold: (Int) -> Void = { _ in }
     var onZoomStop: () -> Void = {}
@@ -99,15 +280,16 @@ struct StageFanControl: View {
     @State private var fanPan: Double = 0
     @State private var fanZoomDir: Int = 0
     @State private var tiltNorm: Double = 0
+    @State private var zoomNorm: Double = 0
     @State private var fanActive = false
     @State private var tiltActive = false
-    @State private var centerHeld = false
-    @State private var fanZoomArmed = false
-    @State private var centerDrivesFan = false
+    @State private var zoomActive = false
     @State private var sideHold: SideAxisHold? = nil
     /// 슬롯 제스처가 어디서 시작됐는지 — 사다리꼴 시작이면 끝까지 사다리꼴 클램프.
     @State private var slotOrigin: SlotGestureOrigin? = nil
     @State private var fingerInFan: CGPoint? = nil
+    /// 손가락 MV 궤적(음악방송식 그리기 잔상).
+    @State private var fingerTrail: [CGPoint] = []
     @State private var holdRefresh: Timer? = nil
     /// 마지막으로 내보낸 줌 방향. 0을 매 틱 보내면 C3가 줌 BLE를 rate보다 우선해 속도가 흔들림.
     @State private var lastZoomDirSent: Int = 0
@@ -118,8 +300,9 @@ struct StageFanControl: View {
     private let failOrange = Color(red: 0.95, green: 0.45, blue: 0.25)
     private let pad = Color(red: 0.16, green: 0.17, blue: 0.19)
     private let ink = Color.white.opacity(0.92)
-    /// C3 BLE gap≈40ms. 20ms 재송신은 UDP/WS 폭주·끊김 유발.
+    /// C3 BLE gap≈40ms. 바로바로 반응하되 폭주는 막음.
     private let holdRefreshSec: TimeInterval = 0.04
+    private let maxTrailPoints = 48
 
     private var tier: SpeedTier { SpeedTier(rawValue: speedTier) ?? .normal }
     private var panHalf: Double { StageAxisLimits.softPanHalf(softPanHalfDegrees) }
@@ -127,13 +310,13 @@ struct StageFanControl: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             headerRow
-            // PTZ 원형 패드와 같이: 카드가 슬롯을 채우고, 가운데 사다리꼴이 주 조작.
             GeometryReader { geo in
-                // 속도·틸트 레일도 조금 좁혀 사다리꼴 슬롯을 키움(사이드 1/4 축소 취지).
+                // 속도·틸트·줌 레일 좁게 → 사다리꼴이 주. 줌=오른쪽(틸트 대칭).
                 let railW: CGFloat = max(54, min(72, geo.size.width * 0.105))
                 let tiltW: CGFloat = max(33, min(42, geo.size.width * 0.0525))
+                let zoomW: CGFloat = showZoom ? tiltW : 0
                 let slotH = max(160, geo.size.height - 4)
-                let slotW = max(200, geo.size.width - railW - tiltW - 6)
+                let slotW = max(180, geo.size.width - railW - tiltW - zoomW - 8)
                 HStack(alignment: .center, spacing: 0) {
                     speedStopRail
                         .frame(width: railW, height: slotH)
@@ -142,6 +325,10 @@ struct StageFanControl: View {
                     mainTrapezoidSlot
                         .frame(width: slotW, height: slotH)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if showZoom {
+                        zoomSlide
+                            .frame(width: zoomW, height: slotH)
+                    }
                 }
                 .padding(4)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
@@ -165,7 +352,7 @@ struct StageFanControl: View {
                 .foregroundStyle(ink)
                 .lineLimit(1)
             statusChip
-            Text("줌+팬+틸트 동시 · △요는 새 터치 · soft±\(Int(panHalf.rounded()))°")
+            Text("손가락 MV · 좌틸트·우줌 · soft±\(Int(panHalf.rounded()))° 감속정지")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -188,7 +375,7 @@ struct StageFanControl: View {
                     .padding(.vertical, 3)
                     .background(failOrange.opacity(0.18), in: Capsule())
                     .buttonStyle(.plain)
-                    .accessibilityLabel("잠금 해제. soft/hard 잠김 후 prepare와 절대홈. 자동홈이 우선이고 이 버튼은 보조.")
+                    .accessibilityLabel("잠금 해제. soft/hard 잠김 후 prepare와 절대홈. 사다리꼴은 한계정지, 이 버튼은 보조.")
             }
             if volunteerLock {
                 Text("잠금")
@@ -275,7 +462,6 @@ struct StageFanControl: View {
         }
     }
 
-    /// 슬롯 전체가 사다리꼴+빗변밖 직각삼각형. 별도 직사각 칼럼 없음.
     private var mainTrapezoidSlot: some View {
         trapezoidSurface
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -307,7 +493,6 @@ struct StageFanControl: View {
                     .position(x: geo.size.width * 0.5, y: min(geo.size.height - 14, max(14, knobY)))
             }
             .contentShape(Rectangle())
-            // 줌·사다리꼴과 동시 멀티터치 가능(exclusive 금지).
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
@@ -315,7 +500,6 @@ struct StageFanControl: View {
                         let span = geo.size.height * 0.42
                         let raw = Double((mid - value.location.y) / span)
                         tiltNorm = min(1, max(-1, raw))
-                        // 틸트만 켬 — sideHold/줌/팬을 끄지 않음(3축 동시).
                         tiltActive = true
                         emitMotion()
                         startHoldRefresh()
@@ -323,8 +507,7 @@ struct StageFanControl: View {
                     .onEnded { _ in
                         tiltActive = false
                         tiltNorm = 0
-                        // 줌·사다리꼴이 살아 있으면 정지/줌0 내지 않음.
-                        if fanActive || centerHeld || sideHold != nil {
+                        if fanActive || zoomActive || sideHold != nil {
                             emitMotion()
                         } else {
                             stopHoldRefresh()
@@ -336,19 +519,75 @@ struct StageFanControl: View {
         }
     }
 
-    /// 슬롯=큰 사다리꼴 + 빗변밖 직각삼각형(위=요 2/3·아래=팬 1/3). 줌=사다리꼴 정중앙.
+    /// 오른쪽 줌 축 — 틸트와 대칭. 위=줌인 · 아래=줌아웃.
+    private var zoomSlide: some View {
+        GeometryReader { geo in
+            let track = RoundedRectangle(cornerRadius: 8)
+            let knobY = geo.size.height * 0.5 - CGFloat(zoomNorm) * (geo.size.height * 0.42)
+            ZStack {
+                track.fill(Color.black.opacity(0.55))
+                track.stroke(zoomActive ? moveAmber : Color.white.opacity(0.25), lineWidth: zoomActive ? 2 : 1)
+                Path { p in
+                    p.move(to: CGPoint(x: 4, y: geo.size.height * 0.5))
+                    p.addLine(to: CGPoint(x: geo.size.width - 4, y: geo.size.height * 0.5))
+                }
+                .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                VStack {
+                    Text("인").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.8))
+                    Spacer()
+                    Text("줌").font(.system(size: 11, weight: .bold)).foregroundStyle(ink)
+                    Spacer()
+                    Text("아웃").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.8))
+                }
+                .padding(.vertical, 6)
+                Circle()
+                    .fill(zoomActive ? moveAmber : Color.white.opacity(0.85))
+                    .frame(width: 22, height: 22)
+                    .position(x: geo.size.width * 0.5, y: min(geo.size.height - 14, max(14, knobY)))
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let mid = geo.size.height * 0.5
+                        let span = geo.size.height * 0.42
+                        let raw = Double((mid - value.location.y) / span)
+                        zoomNorm = min(1, max(-1, raw))
+                        zoomActive = true
+                        if zoomNorm > 0.12 {
+                            fanZoomDir = 1
+                        } else if zoomNorm < -0.12 {
+                            fanZoomDir = -1
+                        } else {
+                            fanZoomDir = 0
+                        }
+                        emitMotion()
+                        startHoldRefresh()
+                    }
+                    .onEnded { _ in
+                        zoomActive = false
+                        zoomNorm = 0
+                        fanZoomDir = 0
+                        emitZoomIfNeeded(0, force: true)
+                        if fanActive || tiltActive || sideHold != nil {
+                            emitMotion()
+                        } else {
+                            stopHoldRefresh()
+                            onStop()
+                        }
+                    }
+            )
+            .accessibilityLabel("줌 세로 슬라이드. 위 줌인, 아래 줌아웃.")
+        }
+    }
+
+    /// 슬롯=큰 사다리꼴 + 빗변밖 직각삼각형(위=요 2/3·아래=팬 1/3). 가운데 줌 버튼 없음.
     private var trapezoidSurface: some View {
         GeometryReader { geo in
             let geom = TrapezoidGeom(size: geo.size)
-            let zoomOn = showZoom && (centerHeld || fanZoomArmed)
-            let zoomBtn = max(52, min(68, min(geo.size.width, geo.size.height) * 0.15))
-            // 준: 줌 버튼은 사다리꼴 **정중앙(중간)**.
-            let zoomPt = geom.center
-            // 준 TF103: 요=높이 2/3 · 팬=높이 1/3.
             let splitY = geom.yawPanSplitY
             ZStack {
                 Color.black.opacity(0.22)
-                // 빗변 밖 직각삼각형 잔여(위=요·아래=팬) — 직사각 칼럼 아님.
                 leftoverTriangleFill(geom: geom, sign: -1, axis: .yaw, splitY: splitY)
                 leftoverTriangleFill(geom: geom, sign: -1, axis: .pan, splitY: splitY)
                 leftoverTriangleFill(geom: geom, sign: 1, axis: .yaw, splitY: splitY)
@@ -362,9 +601,18 @@ struct StageFanControl: View {
                     p.addLine(to: CGPoint(x: geom.apex.x, y: geom.topY))
                 }
                 .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                // 삼각형 라벨
                 triangleLabels(geom: geom, splitY: splitY)
-                Text(zoomOn ? "줌인 ↑" : "팬만 · 정중앙 줌")
+                // 손가락 MV 궤적
+                if fingerTrail.count >= 2 {
+                    Path { p in
+                        p.move(to: fingerTrail[0])
+                        for pt in fingerTrail.dropFirst() {
+                            p.addLine(to: pt)
+                        }
+                    }
+                    .stroke(moveAmber.opacity(0.85), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                }
+                Text(fanActive ? "팬 MV" : "손가락으로 팬 그리기")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(ink.opacity(0.65))
                     .position(x: geom.center.x, y: geom.topY + 14)
@@ -373,38 +621,7 @@ struct StageFanControl: View {
                         .fill(moveAmber)
                         .frame(width: 20, height: 20)
                         .position(finger)
-                }
-                if showZoom {
-                    zoomSelectButton(size: zoomBtn, held: zoomOn)
-                        .position(zoomPt)
-                        .simultaneousGesture(
-                            DragGesture(minimumDistance: 0, coordinateSpace: .named("roninTrap"))
-                                .onChanged { value in
-                                    centerHeld = true
-                                    // 줌 홀드가 틸트·요를 죽이지 않음. 사다리꼴 제스처만 클램프.
-                                    if slotOrigin == nil { slotOrigin = .trap }
-                                    if !fanActive { fanZoomArmed = true }
-                                    if hypot(value.translation.width, value.translation.height) > 10 {
-                                        centerDrivesFan = true
-                                    }
-                                    let clamped = geom.clampIntoTrapezoid(value.location)
-                                    applyTrapTouch(at: clamped, geom: geom, allowZoom: true)
-                                }
-                                .onEnded { _ in
-                                    centerHeld = false
-                                    if centerDrivesFan {
-                                        centerDrivesFan = false
-                                        endFanGesture()
-                                    } else {
-                                        fanZoomArmed = false
-                                        if fanZoomDir != 0 {
-                                            fanZoomDir = 0
-                                            emitZoomIfNeeded(0)
-                                        }
-                                        if fanActive || tiltActive { emitMotion() }
-                                    }
-                                }
-                        )
+                        .shadow(color: moveAmber.opacity(0.55), radius: 6)
                 }
             }
             .contentShape(Rectangle())
@@ -412,14 +629,14 @@ struct StageFanControl: View {
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named("roninTrap"))
                     .onChanged { value in
-                        handleSlotDrag(value: value, geom: geom, zoomPt: zoomPt, zoomBtn: zoomBtn, splitY: splitY)
+                        handleSlotDrag(value: value, geom: geom, splitY: splitY)
                     }
                     .onEnded { _ in
                         let wasSide = sideHold != nil
                         sideHold = nil
                         slotOrigin = nil
                         if wasSide {
-                            if fanActive || tiltActive || centerHeld {
+                            if fanActive || tiltActive || zoomActive {
                                 emitMotion()
                             } else {
                                 stopHoldRefresh()
@@ -430,11 +647,10 @@ struct StageFanControl: View {
                         }
                     }
             )
-            .accessibilityLabel("사다리꼴 팬·정중앙 줌. 빗변 밖 삼각형 위=요 2/3 아래=팬 1/3.")
+            .accessibilityLabel("사다리꼴 팬. 빗변 밖 삼각형 위=요 2/3 아래=팬 1/3. 줌은 오른쪽 축.")
         }
     }
 
-    /// 빗변 밖 직각삼각형 반쪽 칠하기(홀드 하이라이트).
     private func leftoverTriangleFill(geom: TrapezoidGeom, sign: Double, axis: SideAxisKind, splitY: CGFloat) -> some View {
         let held: Bool = {
             guard let sideHold else { return false }
@@ -449,10 +665,8 @@ struct StageFanControl: View {
             .overlay(path.stroke(Color.white.opacity(0.22), lineWidth: 1))
     }
 
-    /// 팬=직선 화살표만, 요=회전 화살표만. 요 아이콘은 요영역(위 2/3)의 **아래 1/3 지점**.
     private func triangleLabels(geom: TrapezoidGeom, splitY: CGFloat) -> some View {
         let yawH = max(1, splitY - geom.topY)
-        // 요 히트존은 위 2/3 유지. 아이콘만 그 영역 높이의 아래쪽 1/3 지점.
         let yawIconY = geom.topY + yawH * (2.0 / 3.0)
         let panIconY = (splitY + geom.bottomY) * 0.5
         let leftYaw = CGPoint(x: max(14, geom.bottomLeft.x * 0.38), y: yawIconY)
@@ -489,12 +703,9 @@ struct StageFanControl: View {
         }
     }
 
-    /// 슬롯 드래그: 시작 위치로 origin 고정. 사다리꼴 시작→끝까지 클램프(요로 미끄러져 요 켜짐 금지).
     private func handleSlotDrag(
         value: DragGesture.Value,
         geom: TrapezoidGeom,
-        zoomPt: CGPoint,
-        zoomBtn: CGFloat,
         splitY: CGFloat
     ) {
         if slotOrigin == nil {
@@ -506,20 +717,16 @@ struct StageFanControl: View {
         }
         switch slotOrigin {
         case .sideYaw, .sidePan:
-            // 요/사이드팬: 그 영역에서 **새로 시작한** 터치만. 밖으로 나가면 홀드 유지·갱신만.
             let pt = value.location
             if let zone = geom.leftoverHit(at: pt, splitY: splitY) {
                 let next: SideAxisHold = zone.axis == .yaw ? .yaw(zone.sign) : .pan(zone.sign)
-                // origin 요인데 팬 삼각형으로 미끄러지면 무시(요 전용 유지).
                 if slotOrigin == .sideYaw, zone.axis != .yaw { return }
                 if slotOrigin == .sidePan, zone.axis != .pan { return }
                 if fanActive {
                     fanActive = false
                     fanPan = 0
-                    fanZoomDir = 0
                     fingerInFan = nil
-                    // 줌 홀드(다른 손가락)는 유지 — centerHeld 면 줌 끄지 않음.
-                    if !centerHeld { emitZoomIfNeeded(0) }
+                    fingerTrail = []
                 }
                 if sideHold != next {
                     sideHold = next
@@ -529,57 +736,23 @@ struct StageFanControl: View {
                     emitMotion()
                 }
             } else if sideHold != nil {
-                // 영역 밖이어도 손가락 떼기 전엔 마지막 sideHold 유지.
                 emitMotion()
                 startHoldRefresh()
             }
         case .trap, .none:
-            // 사다리꼴에서 시작 → 요 삼각형으로 넘어가도 클램프만. 요 켜지 않음.
             sideHold = nil
-            if !fanActive {
-                let sx = value.startLocation.x - zoomPt.x
-                let sy = value.startLocation.y - zoomPt.y
-                let fromZoom = showZoom && hypot(sx, sy) <= zoomBtn * 0.55
-                fanZoomArmed = fromZoom || centerHeld
-            }
             let clamped = geom.clampIntoTrapezoid(value.location)
-            applyTrapTouch(
-                at: clamped,
-                geom: geom,
-                allowZoom: showZoom && (fanZoomArmed || centerHeld)
-            )
+            applyTrapTouch(at: clamped, geom: geom)
         }
-    }
-
-    private func zoomSelectButton(size: CGFloat, held: Bool) -> some View {
-        ZStack {
-            Circle()
-                .fill(held ? moveAmber : Color(red: 0.28, green: 0.29, blue: 0.32))
-            Circle()
-                .stroke(held ? moveAmber : Color.white.opacity(0.6), lineWidth: held ? 3 : 2)
-            VStack(spacing: 1) {
-                Image(systemName: "plus.magnifyingglass")
-                    .font(.system(size: max(14, size * 0.28), weight: .bold))
-                Text("줌")
-                    .font(.system(size: max(11, size * 0.2), weight: .bold))
-            }
-            .foregroundStyle(held ? Color.black : ink)
-        }
-        .frame(width: size, height: size)
-        .accessibilityLabel("줌 선택(사다리꼴 정중앙). 누른 채 끌면 팬과 줌.")
-        .help("사다리꼴 정중앙 버튼을 누른 채 끌면 위치와 줌을 함께 움직입니다.")
     }
 
     private func endFanGesture() {
         fanActive = false
         fanPan = 0
-        fanZoomDir = 0
-        fanZoomArmed = false
-        centerDrivesFan = false
         fingerInFan = nil
+        fingerTrail = []
         if slotOrigin == .trap { slotOrigin = nil }
-        emitZoomIfNeeded(0)
-        if tiltActive || centerHeld || sideHold != nil {
+        if tiltActive || zoomActive || sideHold != nil {
             emitMotion()
         } else {
             stopHoldRefresh()
@@ -633,45 +806,44 @@ struct StageFanControl: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// 사다리꼴 안 터치: 가로→팬, 깊이→줌(게이트 열렸을 때). sideHold 를 건드리지 않음(틸트 병행).
-    private func applyTrapTouch(at point: CGPoint, geom: TrapezoidGeom, allowZoom: Bool) {
+    /// 사다리꼴 안 터치: 가로→팬(왼쪽=음수). 줌은 오른쪽 축.
+    private func applyTrapTouch(at point: CGPoint, geom: TrapezoidGeom) {
         let dx = point.x - geom.apex.x
-        let dy = geom.apex.y - point.y
-        let dist = hypot(dx, dy)
-        let maxDist = max(geom.height, 1)
-        guard dist > 6 else {
+        let dist = hypot(dx, geom.apex.y - point.y)
+        let y = min(geom.apex.y, max(geom.topY, point.y))
+        let halfW = max(8, (geom.rightX(atY: y) - geom.leftX(atY: y)) * 0.5)
+        guard dist > 2 else {
             fanActive = true
             fanPan = 0
-            fanZoomDir = 0
             fingerInFan = geom.apex
+            appendTrail(geom.apex)
             emitMotion()
             startHoldRefresh()
             return
         }
-        // 해당 깊이에서 사다리꼴 반폭으로 팬 정규화(가장자리=±1).
-        let y = min(geom.apex.y, max(geom.topY, point.y))
-        let halfW = max(8, (geom.rightX(atY: y) - geom.leftX(atY: y)) * 0.5)
         let pan = min(1, max(-1, Double(dx) / Double(halfW)))
-        var zoomDir = 0
-        if allowZoom && showZoom {
-            let r = min(1, Double(dist / maxDist))
-            if r < 0.42 {
-                zoomDir = -1
-            } else if r > 0.58 {
-                zoomDir = 1
-            }
-        }
         let clampedX = geom.apex.x + CGFloat(pan) * halfW
-        let clampedY = y
+        let clamped = CGPoint(x: clampedX, y: y)
         fanActive = true
         fanPan = pan
-        fanZoomDir = zoomDir
-        fingerInFan = CGPoint(x: clampedX, y: clampedY)
+        fingerInFan = clamped
+        appendTrail(clamped)
         emitMotion()
         startHoldRefresh()
     }
 
+    private func appendTrail(_ point: CGPoint) {
+        if let last = fingerTrail.last, hypot(last.x - point.x, last.y - point.y) < 2 {
+            return
+        }
+        fingerTrail.append(point)
+        if fingerTrail.count > maxTrailPoints {
+            fingerTrail.removeFirst(fingerTrail.count - maxTrailPoints)
+        }
+    }
+
     private func emitMotion() {
+        // TF118: 손가락/삼각형 왼쪽 → 음수 팬(카메라 왼쪽). TF115 추가 반전은 반대로 가서 제거.
         var pan = fanActive ? fanPan : 0
         var roll = 0.0
         if let sideHold {
@@ -683,15 +855,22 @@ struct StageFanControl: View {
             }
         }
         let tilt = tiltActive ? tiltNorm : 0
-        // 줌 게이트: 정중앙 홀드·무장 중이고 사다리꼴이 깊이를 줄 때.
         let zoomFinal: Int = {
-            guard showZoom, fanActive, (fanZoomArmed || centerHeld) else { return 0 }
+            guard showZoom, zoomActive else { return 0 }
             return fanZoomDir
         }()
 
         if let onAxes {
-            onAxes(pan, tilt, roll, zoomFinal)
-            emitZoomIfNeeded(zoomFinal)
+            let panActive = fanActive || {
+                if case .pan = sideHold { return true }
+                return false
+            }()
+            let rollActive: Bool = {
+                if case .yaw = sideHold { return true }
+                return false
+            }()
+            onAxes(pan, tilt, roll, zoomFinal, panActive, tiltActive, rollActive)
+            emitZoomIfNeeded(zoomFinal, force: false)
             return
         }
         if let onDrive {
@@ -700,15 +879,20 @@ struct StageFanControl: View {
         } else {
             onNudge(pan, tilt, tier.amount)
             if roll != 0 { onYawHold(roll) }
-            emitZoomIfNeeded(zoomFinal)
+            emitZoomIfNeeded(zoomFinal, force: false)
         }
     }
 
-    /// 줌 방향이 바뀔 때만 UDP/WS 전송. 팬-only 틱마다 zoom0 을 뿌리면 C3가 줌을 rate보다 우선해 속도가 끊김.
-    private func emitZoomIfNeeded(_ zoomDir: Int) {
+    /// 줌 홀드 중 속도단을 바꿔도 새 속도가 나가게 함(같은 방향이라도 주기적으로 재전송).
+    private func emitZoomIfNeeded(_ zoomDir: Int, force: Bool) {
         guard showZoom else { return }
         let dir = zoomDir
-        guard dir != lastZoomDirSent else { return }
+        if !force, dir == lastZoomDirSent, dir == 0 { return }
+        if !force, dir == lastZoomDirSent, dir != 0 {
+            // 같은 방향 유지: 속도단 반영을 위해 부모 throttle에 맡기고 재호출.
+            onZoomHold(dir)
+            return
+        }
         lastZoomDirSent = dir
         if dir != 0 {
             onZoomHold(dir)
@@ -720,7 +904,7 @@ struct StageFanControl: View {
     private func startHoldRefresh() {
         if holdRefresh != nil { return }
         let timer = Timer.scheduledTimer(withTimeInterval: holdRefreshSec, repeats: true) { _ in
-            if fanActive || tiltActive || sideHold != nil {
+            if fanActive || tiltActive || zoomActive || sideHold != nil {
                 emitMotion()
             }
         }
@@ -736,21 +920,20 @@ struct StageFanControl: View {
     private func releaseAll() {
         fanActive = false
         tiltActive = false
-        centerHeld = false
-        fanZoomArmed = false
-        centerDrivesFan = false
+        zoomActive = false
         sideHold = nil
         slotOrigin = nil
         fanPan = 0
         tiltNorm = 0
+        zoomNorm = 0
         fanZoomDir = 0
         fingerInFan = nil
+        fingerTrail = []
         stopHoldRefresh()
-        emitZoomIfNeeded(0)
+        emitZoomIfNeeded(0, force: true)
     }
 }
 
-/// 슬롯 제스처 시작 위치. 사다리꼴에서 시작하면 요로 미끄러져도 요 미활성.
 private enum SlotGestureOrigin {
     case trap
     case sideYaw
@@ -758,25 +941,19 @@ private enum SlotGestureOrigin {
 }
 
 /// 아래(카메라) 좁고 위(멀리) 거의 슬롯 폭인 사다리꼴.
-/// 양옆 잔여는 빗변↔슬롯 모서리의 **직각삼각형**(위 요 2/3 · 아래 팬 1/3).
 private struct TrapezoidGeom {
     let size: CGSize
-    /// 아래 변(카메라). 잔여 삼각형이 보이도록 좁게.
     private let bottomRatio: CGFloat = 0.48
-    /// 위 변 — 슬롯에 거의 붙여 잔여를 직각삼각형으로.
     private let topRatio: CGFloat = 1.0
     private let vPad: CGFloat = 0.02
     private let hPad: CGFloat = 0.0
-    /// 요(위) 높이 비율. 나머지=팬.
     private let yawHeightRatio: CGFloat = 2.0 / 3.0
 
     var topY: CGFloat { size.height * vPad }
     var bottomY: CGFloat { size.height * (1 - vPad) }
     var height: CGFloat { bottomY - topY }
-    /// 요/팬 경계 Y (위쪽 yawHeightRatio).
     var yawPanSplitY: CGFloat { topY + height * yawHeightRatio }
     var apex: CGPoint { CGPoint(x: size.width * 0.5, y: bottomY) }
-    /// 사다리꼴 정중앙(줌 버튼 자리).
     var center: CGPoint { CGPoint(x: size.width * 0.5, y: (topY + bottomY) * 0.5) }
 
     var topLeft: CGPoint {
@@ -816,7 +993,6 @@ private struct TrapezoidGeom {
         return bottomRight.x + (topRight.x - bottomRight.x) * t
     }
 
-    /// 사다리꼴 안으로 클램프(빗변 밖·요 삼각형으로 좌표가 나가도 팬 제스처 유지).
     func clampIntoTrapezoid(_ point: CGPoint) -> CGPoint {
         let y = min(bottomY, max(topY, point.y))
         let lx = leftX(atY: y)
@@ -825,11 +1001,9 @@ private struct TrapezoidGeom {
         return CGPoint(x: x, y: y)
     }
 
-    /// 왼쪽/오른쪽 빗변 밖 잔여를 상하로 나눈 직각삼각형 조각(요 2/3 · 팬 1/3).
     func leftoverTriangle(sign: Double, axis: SideAxisKind, splitY: CGFloat) -> Path {
         var p = Path()
         if sign < 0 {
-            // 왼쪽: 슬롯 왼변 + 사다리꼴 왼 빗변.
             if axis == .yaw {
                 p.move(to: CGPoint(x: 0, y: topY))
                 p.addLine(to: CGPoint(x: 0, y: splitY))
@@ -858,16 +1032,15 @@ private struct TrapezoidGeom {
         return p
     }
 
-    /// 빗변 밖이면 (sign, axis), 사다리꼴 안이면 nil.
     func leftoverHit(at point: CGPoint, splitY: CGFloat) -> (sign: Double, axis: SideAxisKind)? {
         guard point.y >= topY - 1, point.y <= bottomY + 1 else { return nil }
         let lx = leftX(atY: point.y)
         let rx = rightX(atY: point.y)
         if point.x < lx {
-            return ( -1, point.y < splitY ? .yaw : .pan )
+            return (-1, point.y < splitY ? .yaw : .pan)
         }
         if point.x > rx {
-            return ( 1, point.y < splitY ? .yaw : .pan )
+            return (1, point.y < splitY ? .yaw : .pan)
         }
         return nil
     }

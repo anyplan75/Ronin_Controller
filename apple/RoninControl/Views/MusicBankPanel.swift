@@ -26,7 +26,7 @@ struct BankSkillRow: Identifiable, Equatable {
     var blurb: String
 }
 
-/// PTZ 뮤뱅 10개 — 한계 안쪽·부드러운 화려한 워킹(휩/크래시 없음).
+/// PTZ 뮤뱅 — 한계 안쪽·**느리고 부드러운** 워킹·푸시·드리프트(휩/크래시 없음).
 enum PtzWalkSkill: Int, CaseIterable, Identifiable {
     case softPanLR = 1
     case softPanRL
@@ -38,6 +38,19 @@ enum PtzWalkSkill: Int, CaseIterable, Identifiable {
     case softArc
     case softReveal
     case softClose
+    // 11–22: 부드러운 워킹·드리프트 추가
+    case softDiagUL
+    case softDiagDR
+    case softDiagDL
+    case softDriftLR
+    case softDriftRL
+    case softWalkIn
+    case softWalkOut
+    case softSway
+    case softRisePush
+    case softSettlePull
+    case softCreepPan
+    case softFloatTilt
 
     var id: Int { rawValue }
     var row: BankSkillRow { BankSkillRow(id: id, title: title, blurb: blurb) }
@@ -54,6 +67,18 @@ enum PtzWalkSkill: Int, CaseIterable, Identifiable {
         case .softArc: return "소프트 원호"
         case .softReveal: return "소프트 리빌(와이드)"
         case .softClose: return "소프트 클로즈"
+        case .softDiagUL: return "소프트 대각(우하→좌상)"
+        case .softDiagDR: return "소프트 대각(좌상→우하)"
+        case .softDiagDL: return "소프트 대각(우상→좌하)"
+        case .softDriftLR: return "드리프트 좌→우"
+        case .softDriftRL: return "드리프트 우→좌"
+        case .softWalkIn: return "워킹 인(푸시)"
+        case .softWalkOut: return "워킹 아웃(풀)"
+        case .softSway: return "스웨이(왕복 팬)"
+        case .softRisePush: return "라이즈+푸시"
+        case .softSettlePull: return "세틀+풀"
+        case .softCreepPan: return "크리프 팬"
+        case .softFloatTilt: return "플로트 틸트"
         }
     }
     var blurb: String {
@@ -68,51 +93,80 @@ enum PtzWalkSkill: Int, CaseIterable, Identifiable {
         case .softArc: return "원호로 부드럽게 훑기"
         case .softReveal: return "와이드 홈으로 부드럽게"
         case .softClose: return "텔레로 부드럽게 고정"
+        case .softDiagUL: return "우하→좌상 대각 워킹"
+        case .softDiagDR: return "좌상→우하 대각 워킹"
+        case .softDiagDL: return "우상→좌하 대각 워킹"
+        case .softDriftLR: return "아주 느린 좌→우 드리프트"
+        case .softDriftRL: return "아주 느린 우→좌 드리프트"
+        case .softWalkIn: return "약한 팬+느린 줌인"
+        case .softWalkOut: return "약한 팬+느린 줌아웃"
+        case .softSway: return "좌우 왕복 스웨이"
+        case .softRisePush: return "올려 보며 천천히 줌인"
+        case .softSettlePull: return "내려 보며 천천히 줌아웃"
+        case .softCreepPan: return "미세 팬(거의 안 움직임)"
+        case .softFloatTilt: return "미세 틸트 업다운"
         }
     }
     var pan: Double {
         switch self {
-        case .softPanLR, .softDiagUR: return 0.22
-        case .softPanRL: return -0.22
-        case .softArc: return 0.2
-        case .softPushIn: return 0.06
+        case .softPanLR, .softDiagUR, .softDiagDR: return 0.18
+        case .softPanRL, .softDiagUL, .softDiagDL: return -0.18
+        case .softArc: return 0.16
+        case .softPushIn, .softWalkIn: return 0.05
+        case .softPullBack, .softWalkOut: return -0.05
+        case .softDriftLR: return 0.10
+        case .softDriftRL: return -0.10
+        case .softSway: return 0.14
+        case .softCreepPan: return 0.06
         default: return 0
         }
     }
     var tilt: Double {
         switch self {
-        case .softTiltUp, .softDiagUR: return 0.16
-        case .softTiltDown: return -0.16
-        case .softArc: return 0.12
+        case .softTiltUp, .softDiagUR, .softDiagUL, .softRisePush: return 0.12
+        case .softTiltDown, .softDiagDR, .softDiagDL, .softSettlePull: return -0.12
+        case .softArc: return 0.10
+        case .softFloatTilt: return 0.08
+        case .softSway: return 0.04
         default: return 0
         }
     }
     var zoom: Double {
         switch self {
-        case .softPushIn: return 0.18
-        case .softPullBack: return -0.18
+        case .softPushIn, .softWalkIn, .softRisePush: return 0.12
+        case .softPullBack, .softWalkOut, .softSettlePull: return -0.12
         default: return 0
         }
     }
     var duration: Double {
         switch self {
         case .softReveal, .softClose: return 0.2
-        case .softArc: return 4.5
-        default: return 3.8
+        case .softArc, .softSway, .softFloatTilt: return 5.5
+        case .softDriftLR, .softDriftRL, .softCreepPan: return 6.0
+        case .softWalkIn, .softWalkOut, .softRisePush, .softSettlePull: return 5.0
+        default: return 4.2
         }
     }
-    /// 준 표 App↔C3 UDP 20ms.
-    var tick: Double { 0.02 }
+    /// PTZ 연속 구동 틱(느리고 부드럽게 — 로닌 휩보다 듬성).
+    var tick: Double {
+        switch self {
+        case .softDriftLR, .softDriftRL, .softCreepPan, .softFloatTilt: return 0.06
+        case .softWalkIn, .softWalkOut, .softRisePush, .softSettlePull: return 0.05
+        default: return 0.04
+        }
+    }
     var isHomeWide: Bool { self == .softReveal }
     var isCloseLock: Bool { self == .softClose }
-    var isOrbit: Bool { self == .softArc }
+    var isOrbit: Bool { self == .softArc || self == .softSway || self == .softFloatTilt }
+    /// 중간에 팬 부호 반전(스웨이·플로트).
+    var reversesPanAtMid: Bool { self == .softSway }
     /// PTZ 상대각 한계(도). 이 안쪽에서만 움직입니다.
     static let yawLimit = 90.0
     static let pitchLimit = 35.0
 }
 
 /// 로닌 뮤뱅 — 빠른 MV + 연계 프리셋. Zeiss 24–70 · RS2 포커스휠 줌.
-/// rate(°/s)×짧은 홀드. **soft±80 / hard±110 · 틸트 soft** (`StageAxisLimits`) 안만.
+/// rate(°/s)×짧은 홀드. **soft±45 / hard±110 · 틸트 soft** (`StageAxisLimits`) 안만.
 enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     case whipPanLR = 1
     case whipPanRL
@@ -160,7 +214,7 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var row: BankSkillRow { BankSkillRow(id: id, title: title, blurb: blurb) }
 
-    /// soft 가드(도). OLED soft±80 · 틸트 soft와 맞춤.
+    /// soft 가드(도). OLED soft±45 · 틸트 soft와 맞춤.
     static var panSoftBudget: Double { StageAxisLimits.softPanHalf() }
     static var tiltSoftBudget: Double { min(StageAxisLimits.softTiltUp(), StageAxisLimits.softTiltDown()) }
 
@@ -209,12 +263,12 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     }
     var blurb: String {
         switch self {
-        case .whipPanLR: return "짧은 rate 휩 ≈28° · soft±80 안"
-        case .whipPanRL: return "짧은 rate 휩 ≈28° · soft±80 안"
+        case .whipPanLR: return "짧은 rate 휩 ≈28° · soft±45 안"
+        case .whipPanRL: return "짧은 rate 휩 ≈28° · soft±45 안"
         case .crashZoomIn: return "포커스휠 줌 · 와이드→텔레(짧은 홀드)"
         case .crashZoomOut: return "포커스휠 줌 · 텔레→와이드(짧은 홀드)"
-        case .pushIn: return "약한 팬+줌인 · soft±80 안"
-        case .pullBack: return "약한 팬+줌아웃 · soft±80 안"
+        case .pushIn: return "약한 팬+줌인 · soft±45 안"
+        case .pullBack: return "약한 팬+줌아웃 · soft±45 안"
         case .orbitSweep: return "원호≈22° · 중반 줌 펄스"
         case .whipZoomIn: return "연계 · 휩+텔레 들이댐"
         case .vertigoCrash: return "줌인+반대 팬 · 짧은 돌리줌"
@@ -303,7 +357,7 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
         default: return 0
         }
     }
-    /// 짧은 홀드 — soft±80 / 틸트 soft 예산 안(목표 ≈15–35°).
+    /// 짧은 홀드 — soft±45 / 틸트 soft 예산 안(목표 ≈15–35°).
     var duration: Double {
         switch self {
         case .snapWhipL, .snapWhipR, .popIn, .popOut: return 0.70

@@ -969,7 +969,8 @@ final class Studio: ObservableObject {
         z: Double? = nil,
         aimYaw: Double? = nil,
         homeYaw: Double? = nil,
-        homePitch: Double? = nil
+        homePitch: Double? = nil,
+        homeZoom: Double? = nil
     ) {
         var spot = stageSpot(for: deviceId)
         if let x { spot.x = min(StageRoom.width * 0.48, max(-StageRoom.width * 0.48, x)) }
@@ -978,6 +979,7 @@ final class Studio: ObservableObject {
         if let aimYaw { spot.aimYaw = min(180, max(-180, aimYaw)) }
         if let homeYaw { spot.homeYaw = RoninTravel.clampYaw(homeYaw) }
         if let homePitch { spot.homePitch = RoninTravel.clampPitch(homePitch) }
+        if let homeZoom { spot.homeZoom = min(1, max(0, homeZoom)) }
         if let index = profile.stageSpots.firstIndex(where: { $0.deviceId == deviceId }) {
             profile.stageSpots[index] = spot
         } else {
@@ -1755,9 +1757,26 @@ final class Studio: ObservableObject {
     }
 
     /// 시선고정=리셋(영점). 지금 각을 기본(0)으로 두고, 이후 제자리는 이 위치로 복귀합니다.
-    func setHomeAim(_ id: UUID, yaw: Double, pitch: Double) {
-        moveStage(deviceId: id, homeYaw: yaw, homePitch: pitch)
-        note("시선고정·리셋 · 기본 \(Int(yaw))°/\(Int(pitch))°. 움직이다 끝나면 여기가 기본, 제자리는 이 위치로 복귀합니다.")
+    func setHomeAim(_ id: UUID, yaw: Double, pitch: Double, zoom: Double? = nil, quiet: Bool = false) {
+        moveStage(deviceId: id, homeYaw: yaw, homePitch: pitch, homeZoom: zoom)
+        if let zoom {
+            rememberPtzAim(id, pan: 0, tilt: 0, zoom: zoom)
+        }
+        if !quiet {
+            note("시선고정·리셋 · 기본 \(Int(yaw))°/\(Int(pitch))°. 움직이다 끝나면 여기가 기본, 제자리는 이 위치로 복귀합니다.")
+        }
+    }
+
+    /// 움직임 완료/정지 시 현재 절대 자세를 시선고정(홈)으로 저장. 다음 시작은 이 위치.
+    func persistAimAfterMotion(deviceId: UUID, absoluteYaw: Double, absolutePitch: Double, zoom: Double? = nil) {
+        let prev = stageSpot(for: deviceId)
+        let yawDelta = abs(RoninTravel.clampYaw(absoluteYaw - prev.homeYaw))
+        let pitchDelta = abs(absolutePitch - prev.homePitch)
+        let zoomDelta = abs((zoom ?? prev.homeZoom) - prev.homeZoom)
+        setHomeAim(deviceId, yaw: absoluteYaw, pitch: absolutePitch, zoom: zoom, quiet: true)
+        // 거의 안 움직였으면 노트 생략(정지 연타 소음 방지).
+        if yawDelta < 0.8 && pitchDelta < 0.8 && zoomDelta < 0.01 { return }
+        note("자세 저장 · \(Int(absoluteYaw))°/\(Int(absolutePitch))° · 다음 시작·제자리 기준")
     }
 
     func toggleShootGroup(_ name: String, deviceId: UUID) {
