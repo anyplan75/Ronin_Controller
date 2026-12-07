@@ -222,7 +222,7 @@
 					"DEBUG=1",
 					"$(inherited)",
 				);
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = auto;
@@ -241,7 +241,7 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				SDKROOT = auto;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -257,20 +257,31 @@
 				CODE_SIGN_ENTITLEMENTS = Support/RoninControl-iOS.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/RoninControl.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 119;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
 				INFOPLIST_FILE = Support/Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "기판 처음 설정과 오즈모·OM 짐벌을 블루투스로 찾습니다. 와이파이 비밀번호는 기판에만 보냅니다.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "고프로 랩스 연결 QR을 읽습니다. 영상 녹화에는 쓰지 않습니다.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "고프로 랩스 연결 QR을 읽습니다. NDI 미리보기는 폰캠 소스만 수신합니다.";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "기판 처음 설정과 오즈모·OM 짐벌을 블루투스로 찾습니다.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 집 망에서 올리멕스, C3, PTZ, NDI Mobile Camera에 연결합니다.";
 				INFOPLIST_KEY_NSBonjourServices = (
 					"_ronin-c3._tcp",
 					"_gopro-web._tcp",
 					"_ronin-phonecam._tcp",
+					"_ndi._tcp",
 				);
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -282,7 +293,22 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.RoninControl;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
@@ -290,6 +316,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -303,20 +330,31 @@
 				CODE_SIGN_ENTITLEMENTS = Support/RoninControl-iOS.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/RoninControl.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 119;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
 				INFOPLIST_FILE = Support/Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "기판 처음 설정과 오즈모·OM 짐벌을 블루투스로 찾습니다. 와이파이 비밀번호는 기판에만 보냅니다.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "고프로 랩스 연결 QR을 읽습니다. 영상 녹화에는 쓰지 않습니다.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "고프로 랩스 연결 QR을 읽습니다. NDI 미리보기는 폰캠 소스만 수신합니다.";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "기판 처음 설정과 오즈모·OM 짐벌을 블루투스로 찾습니다.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 집 망에서 올리멕스, C3, PTZ, NDI Mobile Camera에 연결합니다.";
 				INFOPLIST_KEY_NSBonjourServices = (
 					"_ronin-c3._tcp",
 					"_gopro-web._tcp",
 					"_ronin-phonecam._tcp",
+					"_ndi._tcp",
 				);
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -328,7 +366,22 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.RoninControl;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
@@ -336,6 +389,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -348,10 +402,20 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Support/NDIMobileCamera.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
 				INFOPLIST_FILE = "Support/NDIMobileCamera-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "NDI Mobile Camera";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -364,13 +428,29 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.NDIMobileCamera;
 				PRODUCT_NAME = NDIMobileCamera;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -383,10 +463,20 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Support/NDIMobileCamera.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
 				INFOPLIST_FILE = "Support/NDIMobileCamera-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "NDI Mobile Camera";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -399,13 +489,29 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.NDIMobileCamera;
 				PRODUCT_NAME = NDIMobileCamera;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

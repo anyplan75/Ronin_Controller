@@ -11,13 +11,14 @@
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>OM4/OM5/OM6 짐벌을 블루투스로 찾아 제어합니다.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>같은 LAN에서 컨트롤러와 제어 TCP(9091)로 연결합니다.</string>
+	<string>같은 LAN에서 컨트롤러 제어 TCP(9091)와 NDI 송출에 사용합니다.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ronin-phonecam._tcp</string>
+		<string>_ndi._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>NDI 송출용 카메라 자리입니다. SDK 연동 전에는 미리보기만 준비합니다.</string>
+	<string>NDI 송출용으로 카메라 영상을 같은 LAN에 보냅니다. 제어 TCP와는 분리됩니다.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UIRequiresFullScreen</key>
