@@ -238,8 +238,10 @@ static void pinAddress(const IPAddress& ip) {
 static void startHotspot(int channel) {
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  if (channel >= 1 && channel <= 13) WiFi.softAP("Ronin-C3", nullptr, channel);
-  else WiFi.softAP("Ronin-C3");
+  const char* apName = slotSoftApName(slot);
+  // SoftAP SSID를 슬롯마다 다르게(C3OLED-RS2 / C3-SC / S3-Ulanzi). 예전 Ronin-C3 통합명 대체.
+  if (channel >= 1 && channel <= 13) WiFi.softAP(apName, nullptr, channel);
+  else WiFi.softAP(apName);
 }
 
 /// 랜(STA)에 붙었으면 핫스팟을 끕니다. AP+STA 동시는 C3에서 ping은 되는데 HTTP/WS가 끊기는 원인이었습니다.
@@ -272,6 +274,8 @@ static bool beginStation(const String& ssid, const String& pass, const String& i
   WiFi.setAutoReconnect(true);
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
+  // STA 호스트명도 SoftAP와 같은 슬롯 표기(망에서 보드 구분).
+  WiFi.setHostname(slotSoftApName(slot));
   allowKoreaChannels();
   IPAddress ip;
   if (fixedLan(useIp, &ip)) {
@@ -370,7 +374,9 @@ static void finishJoin() {
   prefs.putString("wifiIp", joinIp);
   prefs.putString("mode", "lan");
   if (!beginStation(joinSsid, joinPass, joinIp)) {
-    tellProvision("{\"ok\":false,\"reason\":\"그 와이파이에 붙지 못했습니다. 핫스팟 Ronin-C3 는 그대로입니다.\"}");
+    tellProvision((String("{\"ok\":false,\"reason\":\"그 와이파이에 붙지 못했습니다. 핫스팟 ") +
+                   slotSoftApName(slot) + " 는 그대로입니다.\"}")
+                      .c_str());
     return;
   }
   const String ip = WiFi.localIP().toString();
@@ -391,7 +397,9 @@ static void banner() {
   Serial.println(FW_VERSION);
   Serial.print("맡은 일: ");
   Serial.println(job == "light" ? "울란지 조명" : "로닌 제어(블루투스)");
-  Serial.println("핫스팟 Ronin-C3 192.168.4.1 웹소켓 82 · OTA http://ip/update");
+  Serial.print("핫스팟 ");
+  Serial.print(slotSoftApName(slot));
+  Serial.println(" 192.168.4.1 웹소켓 82 · OTA http://ip/update");
   Serial.print("같은 와이파이 기본 ");
   Serial.print(slotDefaultIp(slot));
   Serial.println(":82 · rate/zoom/stop UDP 8282. CAN 아님. 조명은 탈리와 별개.");
@@ -416,8 +424,10 @@ static void applyMode(const char* mode) {
     prefs.putString("mode", "ap");
     WiFi.mode(WIFI_AP);
     WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-    WiFi.softAP("Ronin-C3");
-    Serial.println("핫스팟 Ronin-C3 로 바꿨습니다.");
+    WiFi.softAP(slotSoftApName(slot));
+    Serial.print("핫스팟 ");
+    Serial.print(slotSoftApName(slot));
+    Serial.println(" 로 바꿨습니다.");
     return;
   }
   // 준 표: USB 제어 가능 시 WiFi 끄고 BLE 전담(유선 RC 프레임 → 즉시 배출).
@@ -454,8 +464,10 @@ static void applyMode(const char* mode) {
 #else
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  WiFi.softAP("Ronin-C3");
-  Serial.println("저장된 와이파이가 없습니다. 블루투스 Ronin-C3 로 처음 설정을 받으세요.");
+  WiFi.softAP(slotSoftApName(slot));
+  Serial.print("저장된 와이파이가 없습니다. 블루투스 ");
+  Serial.print(slotBleName(slot));
+  Serial.println(" 로 처음 설정을 받으세요.");
 #endif
 }
 

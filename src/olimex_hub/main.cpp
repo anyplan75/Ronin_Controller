@@ -14,8 +14,11 @@
 #include "hub_ota.h"
 
 #ifndef HUB_FW_VERSION
-#define HUB_FW_VERSION "1.0.63"
+#define HUB_FW_VERSION "1.0.64"
 #endif
+
+/// SoftAP·BLE·표시 이름(준 표기). 코드에 Olimex가 있어도 밖으로 보이는 이름은 Olimax-GoPro.
+static constexpr const char* kBoardName = "Olimax-GoPro";
 
 #if __has_include("wifi_local.h")
 #include "wifi_local.h"
@@ -854,7 +857,9 @@ static void startProvision() {
   NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
   advertising->addServiceUUID(kProvService);
   advertising->start();
-  Serial.println("블루투스 이름 Ronin-Olimex. 처음 설정은 이 이름으로 받습니다.");
+  Serial.print("블루투스 이름 ");
+  Serial.print(kBoardName);
+  Serial.println(". 처음 설정은 이 이름으로 받습니다.");
 }
 
 static void allowKoreaChannels() {
@@ -880,8 +885,8 @@ static void pinAddress(const IPAddress& ip) {
 static void startHotspot(int channel) {
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  if (channel >= 1 && channel <= 13) WiFi.softAP("Ronin-Olimex", nullptr, channel);
-  else WiFi.softAP("Ronin-Olimex");
+  if (channel >= 1 && channel <= 13) WiFi.softAP(kBoardName, nullptr, channel);
+  else WiFi.softAP(kBoardName);
 }
 
 /// 핫스팟을 먼저 켜면 라디오가 1번 채널에 고정됩니다. 집 2.4GHz는 다른 채널이라 붙지 못합니다.
@@ -904,6 +909,7 @@ static bool beginStation(const String& ssid, const String& pass, const String& i
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
   WiFi.mode(WIFI_STA);
+  WiFi.setHostname(kBoardName);
   allowKoreaChannels();
   IPAddress ip;
   if (fixedLan(useIp, &ip)) {
@@ -993,7 +999,9 @@ static void finishJoin() {
   wifiStore.putString("ip", joinIp);
   const bool ok = beginStation(joinSsid, joinPass, joinIp);
   if (!ok) {
-    tellProvision("{\"ok\":false,\"reason\":\"그 와이파이에 붙지 못했습니다. 핫스팟 Ronin-Olimex 는 그대로입니다.\"}");
+    tellProvision((String("{\"ok\":false,\"reason\":\"그 와이파이에 붙지 못했습니다. 핫스팟 ") + kBoardName +
+                   " 는 그대로입니다.\"}")
+                      .c_str());
     return;
   }
   const String ip = WiFi.localIP().toString();
@@ -1009,8 +1017,10 @@ static void banner() {
   Serial.print("fw ");
   Serial.println(HUB_FW_VERSION);
   Serial.println("PoE 192.168.10.150 웹소켓 81 · OTA http://ip/update");
-  Serial.println("핫스팟 Ronin-Olimex 192.168.4.1 웹소켓 81");
-  Serial.println("같은 와이파이 기본 192.168.10.151 웹소켓 81. 블루투스 설정이 있으면 그 주소를 씁니다.");
+  Serial.print("핫스팟 ");
+  Serial.print(kBoardName);
+  Serial.println(" 192.168.4.1 웹소켓 81");
+  Serial.println("같은 와이파이 기본 192.168.10.151 웹소켓 81. 블루투스 설정이 않으면 그 주소를 씁니다.");
   Serial.println("주변 고프로 FEA6, 오즈모 FFF0, 인스타360 이름을 스캔해 웹소켓으로 보냅니다.");
 }
 
@@ -1018,7 +1028,7 @@ void setup() {
   Serial.begin(115200);
   delay(400);
   banner();
-  NimBLEDevice::init("Ronin-Olimex");
+  NimBLEDevice::init(kBoardName);
   wifiStore.begin("olimex-wifi", false);
   startProvision();
   const String savedSsid = wifiStore.isKey("ssid") ? wifiStore.getString("ssid", "") : "";
@@ -1031,7 +1041,9 @@ void setup() {
     Serial.println("저장된 설정이 없어 비밀 파일의 와이파이로 붙습니다. 비밀번호는 찍지 않습니다.");
     beginStation(WIFI_SSID_1, WIFI_PASS, "192.168.10.151");
 #else
-    Serial.println("저장된 와이파이가 없습니다. 블루투스 Ronin-Olimex 로 처음 설정을 받으세요.");
+    Serial.print("저장된 와이파이가 없습니다. 블루투스 ");
+    Serial.print(kBoardName);
+    Serial.println(" 로 처음 설정을 받으세요.");
     startHotspot(0);
 #endif
   }

@@ -160,21 +160,21 @@ struct StudioControlScreen: View {
         .foregroundStyle(ink)
         .preferredColorScheme(.dark)
         .confirmationDialog("보드 자리", isPresented: $askC3Job, titleVisibility: .visible) {
-            Button("OLED C3 · 로닌 RS2") {
+            Button("C3OLED-RS2 · 로닌 RS2") {
                 studio.registerBoardSlot(.oled)
                 sideTab = .ronin
                 if let board = studio.profile.c3Boards.first(where: { $0.boardSlot == .oled }) {
                     pick = .c3(board.id)
                 }
             }
-            Button("RMSID C3 · 로닌 SC") {
+            Button("C3-SC · 로닌 SC") {
                 studio.registerBoardSlot(.rmsid)
                 sideTab = .ronin
                 if let board = studio.profile.c3Boards.first(where: { $0.boardSlot == .rmsid }) {
                     pick = .c3(board.id)
                 }
             }
-            Button("S3 · 울란지 조명") {
+            Button("S3-Ulanzi · 울란지 조명") {
                 studio.registerBoardSlot(.s3)
                 sideTab = .light
                 if let board = studio.profile.c3Boards.first(where: { $0.boardSlot == .s3 }) {
@@ -392,7 +392,7 @@ struct StudioControlScreen: View {
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
                 }
                 Menu {
-                    Button("올리멕스 · 고프로·액션5") {
+                    Button("Olimax-GoPro") {
                         studio.registerOlimex()
                         sideTab = .fixedCam
                         pick = .olimex
@@ -1755,7 +1755,7 @@ struct StudioControlScreen: View {
 
     private var olimexInspector: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("올리멕스 · 고프로·액션5", systemImage: "server.rack")
+            Label("Olimax-GoPro", systemImage: "server.rack")
                 .font(.headline)
             Text("역할 고프로·액션5")
                 .font(.caption.weight(.semibold))
@@ -1772,7 +1772,7 @@ struct StudioControlScreen: View {
             Text("공유기에서 고정 주소를 예약할 때 이 MAC을 적습니다. 와이파이는 와이파이 MAC, 랜 케이블은 이더넷 MAC 입니다.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("고프로·액션5만 이 기판입니다. 로닌은 OLED/RMSID C3, 울란지 조명은 S3 입니다.")
+            Text("고프로·액션5만 이 기판입니다. 로닌은 C3OLED-RS2/C3-SC, 울란지 조명은 S3-Ulanzi 입니다.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text("고프로 5 블랙 포함: 카메라 자체 와이파이에 붙이지 않습니다. 올리멕스 블루투스로만 붙습니다.")
