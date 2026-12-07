@@ -878,21 +878,44 @@ final class Studio: ObservableObject {
     }
 
     /// 아직 자리가 없는 장치를 무대 앞쪽에 나눠 둡니다. 이미 둔 자리는 건드리지 않습니다.
+    /// C3(RS2·SC)·PTZ도 넣습니다. devices만 보면 SC·RS가 같은 자리(0)에 겹쳐 SC가 안 보입니다.
     func ensureStageSpots() {
+        let knownIds = Set(profile.devices.map(\.id) + profile.c3Boards.map(\.id) + profile.ptzCameras.map(\.id))
         var spots = profile.stageSpots
-        var changed = spots.contains { spot in
-            !profile.devices.contains { $0.id == spot.deviceId }
+        var changed = spots.contains { !knownIds.contains($0.deviceId) }
+        spots.removeAll { !knownIds.contains($0.deviceId) }
+        let ordered = profile.c3Boards.map(\.id)
+            + profile.ptzCameras.map(\.id)
+            + profile.devices.map(\.id)
+        let unique = ordered.reduce(into: [UUID]()) { rows, id in
+            if !rows.contains(id) { rows.append(id) }
         }
-        spots.removeAll { spot in !profile.devices.contains { $0.id == spot.deviceId } }
-        let count = max(profile.devices.count, 1)
-        for (index, device) in profile.devices.enumerated() where !spots.contains(where: { $0.deviceId == device.id }) {
-            let placed = StageRoom.place(index: index, count: count)
-            spots.append(StageSpot(deviceId: device.id, x: placed.x, y: placed.y, z: placed.z, aimYaw: 0))
+        let count = max(unique.count, 1)
+        for (index, id) in unique.enumerated() where !spots.contains(where: { $0.deviceId == id }) {
+            let placed = defaultStagePlace(for: id, index: index, count: count)
+            spots.append(StageSpot(deviceId: id, x: placed.x, y: placed.y, z: placed.z, aimYaw: 0))
             changed = true
         }
         if changed {
             profile.stageSpots = spots
         }
+    }
+
+    /// 로닌 보드는 슬롯별로 좌우를 벌립니다. RS·SC가 한 점에 겹치지 않게.
+    private func defaultStagePlace(for id: UUID, index: Int, count: Int) -> (x: Double, y: Double, z: Double) {
+        if let board = profile.c3Boards.first(where: { $0.id == id }) {
+            switch board.boardSlot {
+            case .oled:
+                return (-1.8, 0.55, 1.6)
+            case .rmsid:
+                return (1.8, 0.55, 1.6)
+            case .s3:
+                return (0, 0.55, 1.6)
+            case .none:
+                break
+            }
+        }
+        return StageRoom.place(index: index, count: count)
     }
 
     /// 무대 배치 제자리 — 장치 자리·무대 칸을 기본값으로 되돌립니다. 짐벌 홈(패드 중앙)과 다릅니다.
@@ -928,8 +951,14 @@ final class Studio: ObservableObject {
         if let found = profile.stageSpots.first(where: { $0.deviceId == deviceId }) {
             return found
         }
-        let index = profile.devices.firstIndex { $0.id == deviceId } ?? 0
-        let placed = StageRoom.place(index: index, count: max(profile.devices.count, 1))
+        let ordered = profile.c3Boards.map(\.id)
+            + profile.ptzCameras.map(\.id)
+            + profile.devices.map(\.id)
+        let unique = ordered.reduce(into: [UUID]()) { rows, id in
+            if !rows.contains(id) { rows.append(id) }
+        }
+        let index = unique.firstIndex(of: deviceId) ?? 0
+        let placed = defaultStagePlace(for: deviceId, index: index, count: max(unique.count, 1))
         return StageSpot(deviceId: deviceId, x: placed.x, y: placed.y, z: placed.z, aimYaw: 0)
     }
 

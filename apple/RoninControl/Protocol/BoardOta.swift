@@ -5,10 +5,10 @@ enum BoardOta {
     /// 슬롯별 기대 펌웨어. RMSID(SC Force)·OLED(RS2)를 섞어 올리지 않습니다.
     static func expectedFw(slot: String) -> String {
         switch slot {
-        case "rmsid", "sc": return "1.0.106"
-        case "oled", "rs2": return "1.0.104"
+        case "rmsid", "sc": return "1.0.107"
+        case "oled", "rs2": return "1.0.107"
         case "s3", "light": return "1.0.85"
-        default: return "1.0.104"
+        default: return "1.0.107"
         }
     }
 
