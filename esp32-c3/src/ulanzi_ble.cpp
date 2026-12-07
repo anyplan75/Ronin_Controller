@@ -11,6 +11,9 @@
 // 지연 대응 (2026-11-21):
 // - 저장된 2대를 동시에 붙인 채로 유지(칸 전환 재페어 ~3초 제거)
 // - 적용 중이면 칸별 최신값만 덮어쓰고 루프가 40ms 간격으로 비움
+// 편측·느림 대응 (2026-12-07):
+// - 재연결은 저장 MAC 직결(로닌과 동일). 스캔 캐시 없으면 실패·6초 스캔으로
+//   다른 칸까지 끊기던 경로를 피합니다. addrType 도 NVS에 칸별로 둡니다.
 
 static constexpr size_t kMaxFound = 8;
 static UlanziFound found[kMaxFound];
@@ -21,6 +24,7 @@ struct LightLink {
   NimBLERemoteCharacteristic* writeChar = nullptr;
   char name[40] = {};
   char id[24] = {};
+  uint8_t addrType = BLE_ADDR_PUBLIC;
   bool linked = false;
 };
 
@@ -28,6 +32,7 @@ static LightLink links[2];
 static bool busy = false;
 static char savedNames[2][40] = {};
 static char savedIds[2][24] = {};
+static uint8_t savedAddrTypes[2] = {BLE_ADDR_PUBLIC, BLE_ADDR_PUBLIC};
 static uint8_t savedCount = 0;
 static Preferences store;
 
@@ -41,17 +46,21 @@ static PendingLight pending[2];
 static uint32_t lastApplyMs = 0;
 static constexpr uint32_t kMinApplyGapMs = 40;
 
-static void rememberSlot(uint8_t i, const char* name, const char* id) {
+static void rememberSlot(uint8_t i, const char* name, const char* id, uint8_t addrType) {
   if (i >= 2 || name == nullptr) return;
   strncpy(savedNames[i], name, sizeof(savedNames[i]) - 1);
   if (id) strncpy(savedIds[i], id, sizeof(savedIds[i]) - 1);
+  savedAddrTypes[i] = addrType;
   char keyN[16];
   char keyI[16];
+  char keyT[16];
   snprintf(keyN, sizeof(keyN), "lightName%u", (unsigned)i);
   snprintf(keyI, sizeof(keyI), "lightId%u", (unsigned)i);
+  snprintf(keyT, sizeof(keyT), "lightType%u", (unsigned)i);
   store.begin("ronin-c3", false);
   store.putString(keyN, savedNames[i]);
   store.putString(keyI, savedIds[i]);
+  store.putUChar(keyT, addrType);
   store.putUChar("lightCount", savedCount);
   store.end();
 }
@@ -147,12 +156,15 @@ void ulanziBleBegin() {
   for (uint8_t i = 0; i < 2; i++) {
     char keyN[16];
     char keyI[16];
+    char keyT[16];
     snprintf(keyN, sizeof(keyN), "lightName%u", (unsigned)i);
     snprintf(keyI, sizeof(keyI), "lightId%u", (unsigned)i);
+    snprintf(keyT, sizeof(keyT), "lightType%u", (unsigned)i);
     String n = store.getString(keyN, i == 0 ? store.getString("lightName", "") : "");
     String id = store.getString(keyI, i == 0 ? store.getString("lightId", "") : "");
     savedNames[i][0] = 0;
     savedIds[i][0] = 0;
+    savedAddrTypes[i] = store.getUChar(keyT, BLE_ADDR_PUBLIC);
     if (!n.isEmpty()) {
       strncpy(savedNames[i], n.c_str(), sizeof(savedNames[i]) - 1);
       strncpy(savedIds[i], id.c_str(), sizeof(savedIds[i]) - 1);
@@ -251,7 +263,9 @@ static bool connectSlot(uint8_t slot, const char* name, const char* id, char* re
     snprintf(reason, reasonCap, "울란지 칸이 잘못되었습니다.");
     return false;
   }
-  if (linkAlive(slot) && id != nullptr && id[0] && strcasecmp(links[slot].id, id) == 0) {
+  if (linkAlive(slot) &&
+      ((id != nullptr && id[0] && strcasecmp(links[slot].id, id) == 0) ||
+       (id == nullptr || id[0] == 0))) {
     snprintf(reason, reasonCap, "울란지 %s 에 이미 붙어 있습니다.", links[slot].name);
     return true;
   }
@@ -262,8 +276,17 @@ static bool connectSlot(uint8_t slot, const char* name, const char* id, char* re
   char wantId[24] = {};
   if (name != nullptr) strncpy(wantName, name, sizeof(wantName) - 1);
   if (id != nullptr) strncpy(wantId, id, sizeof(wantId) - 1);
+  // 요청 id 가 비면 이 칸 NVS MAC 을 씁니다(광고 sleep·스캔0 대비).
+  if (!wantId[0] && savedIds[slot][0]) {
+    strncpy(wantId, savedIds[slot], sizeof(wantId) - 1);
+  }
+  if (!wantName[0] && savedNames[slot][0]) {
+    strncpy(wantName, savedNames[slot], sizeof(wantName) - 1);
+  }
 
-  if (foundCount == 0) {
+  // MAC 없을 때만 긴 스캔. 이미 다른 칸이 붙어 있으면 스캔이 상대 칸을 흔들 수 있어
+  // 저장 MAC 직결을 먼저 합니다.
+  if (foundCount == 0 && !wantId[0]) {
     UlanziFound scratch[kMaxFound];
     ulanziBleScan(scratch, kMaxFound, false);
   }
@@ -295,25 +318,50 @@ static bool connectSlot(uint8_t slot, const char* name, const char* id, char* re
       }
     }
   }
-  if (hit == nullptr) {
+
+  char connectId[24] = {};
+  char connectName[40] = {};
+  uint8_t connectType = savedAddrTypes[slot];
+  if (hit != nullptr) {
+    strncpy(connectId, hit->id, sizeof(connectId) - 1);
+    strncpy(connectName, hit->name, sizeof(connectName) - 1);
+    connectType = hit->addrType;
+  } else if (wantId[0]) {
+    strncpy(connectId, wantId, sizeof(connectId) - 1);
+    strncpy(connectName, wantName[0] ? wantName : wantId, sizeof(connectName) - 1);
+    if (savedIds[slot][0] && strcasecmp(wantId, savedIds[slot]) == 0) {
+      connectType = savedAddrTypes[slot];
+    } else {
+      connectType = BLE_ADDR_PUBLIC;  // 울란지 실측 기본
+    }
+  } else {
     resumeProvision();
     snprintf(reason, reasonCap, "주변에서 그 울란지 이름을 찾지 못했습니다. 먼저 스캔하세요.");
     return false;
   }
 
-  NimBLEAddress address(std::string(hit->id), hit->addrType);
+  NimBLEAddress address(std::string(connectId), connectType);
   NimBLEClient* next = NimBLEDevice::createClient();
   if (next == nullptr) {
     resumeProvision();
     snprintf(reason, reasonCap, "블루투스 클라이언트를 만들지 못했습니다.");
     return false;
   }
-  next->setConnectTimeout(6);
+  next->setConnectTimeout(4);
+  boardNetPump();
   if (!next->connect(address)) {
-    NimBLEDevice::deleteClient(next);
-    resumeProvision();
-    snprintf(reason, reasonCap, "울란지 블루투스에 붙지 못했습니다. 다른 기기가 붙어 있으면 끊고 다시 누르세요.");
-    return false;
+    boardNetPump();
+    // addrType 오판·미저장 대비로 반대 타입 1회.
+    uint8_t altType = (connectType == BLE_ADDR_PUBLIC) ? BLE_ADDR_RANDOM : BLE_ADDR_PUBLIC;
+    NimBLEAddress alt(std::string(connectId), altType);
+    if (!next->connect(alt)) {
+      NimBLEDevice::deleteClient(next);
+      resumeProvision();
+      snprintf(reason, reasonCap,
+               "울란지 블루투스에 붙지 못했습니다. 전원·다른 기기(폰/패드) 연결을 끊고 다시 누르세요.");
+      return false;
+    }
+    connectType = altType;
   }
   next->updateConnParams(6, 12, 0, 200);
   LightLink& L = links[slot];
@@ -325,9 +373,10 @@ static bool connectSlot(uint8_t slot, const char* name, const char* id, char* re
   }
   L.client = next;
   L.linked = true;
-  strncpy(L.name, hit->name, sizeof(L.name) - 1);
-  strncpy(L.id, hit->id, sizeof(L.id) - 1);
-  rememberSlot(slot, L.name, L.id);
+  L.addrType = connectType;
+  strncpy(L.name, connectName, sizeof(L.name) - 1);
+  strncpy(L.id, connectId, sizeof(L.id) - 1);
+  rememberSlot(slot, L.name, L.id, connectType);
   if (savedCount < slot + 1) savedCount = slot + 1;
   store.begin("ronin-c3", false);
   store.putUChar("lightCount", savedCount);
@@ -529,7 +578,7 @@ bool ulanziBleAutoPair(char* reason, size_t reasonCap) {
   savedCount = 0;
   size_t take = n < 2 ? n : 2;
   for (size_t i = 0; i < take; i++) {
-    rememberSlot((uint8_t)i, rows[i].name, rows[i].id);
+    rememberSlot((uint8_t)i, rows[i].name, rows[i].id, rows[i].addrType);
     savedCount = (uint8_t)(i + 1);
   }
   store.begin("ronin-c3", false);
