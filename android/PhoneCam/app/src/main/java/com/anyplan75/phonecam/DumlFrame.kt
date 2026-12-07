@@ -1,0 +1,112 @@
+package com.anyplan75.phonecam
+
+/**
+ * DJI DUML(SOF 0x55). esp32-c3/include/dji_duml.h · iOS DumlFrame.swift 와 동일.
+ * CmdSet 0x04: stick 0x01 · recenter/mode 0x4C · wake 0x0F · keepalive 0x10.
+ */
+object DumlFrame {
+    const val SENDER_APP: Int = 0x02
+    const val RECV_GIMBAL: Int = 0x04
+
+    fun crc8(data: ByteArray, len: Int = data.size): Int {
+        var crc = 0x77
+        for (i in 0 until len) {
+            crc = crc xor (data[i].toInt() and 0xFF)
+            repeat(8) {
+                crc = if ((crc and 1) != 0) (crc ushr 1) xor 0x8C else crc ushr 1
+                crc = crc and 0xFF
+            }
+        }
+        return crc
+    }
+
+    fun crc16(data: ByteArray, len: Int = data.size): Int {
+        var crc = 0x3692
+        for (i in 0 until len) {
+            crc = crc xor (data[i].toInt() and 0xFF)
+            repeat(8) {
+                crc = if ((crc and 1) != 0) (crc ushr 1) xor 0x8408 else crc ushr 1
+                crc = crc and 0xFFFF
+            }
+        }
+        return crc
+    }
+
+    fun build(
+        seq: Int,
+        flags: Int,
+        cmdSet: Int,
+        cmdId: Int,
+        payload: ByteArray,
+        sender: Int = SENDER_APP,
+        receiver: Int = RECV_GIMBAL,
+    ): ByteArray {
+        val total = 13 + payload.size
+        val out = ByteArray(total)
+        out[0] = 0x55
+        out[1] = (total and 0xFF).toByte()
+        out[2] = (((total ushr 8) and 0x03) or (1 shl 2)).toByte()
+        out[3] = crc8(out, 3).toByte()
+        out[4] = sender.toByte()
+        out[5] = receiver.toByte()
+        out[6] = (seq and 0xFF).toByte()
+        out[7] = ((seq ushr 8) and 0xFF).toByte()
+        out[8] = flags.toByte()
+        out[9] = cmdSet.toByte()
+        out[10] = cmdId.toByte()
+        System.arraycopy(payload, 0, out, 11, payload.size)
+        val c16 = crc16(out, total - 2)
+        out[total - 2] = (c16 and 0xFF).toByte()
+        out[total - 1] = ((c16 ushr 8) and 0xFF).toByte()
+        return out
+    }
+
+    /** 조이스틱 0x04/0x01. center=1024. ±27°/s → Δ±400. */
+    fun stick(seq: Int, panDps: Float, pitchDps: Float, rollDps: Float = 0f): ByteArray {
+        fun axis(dps: Float): Int {
+            var t = dps / 27f
+            if (t > 1f) t = 1f
+            if (t < -1f) t = -1f
+            var v = Math.round(1024f + t * 400f)
+            if (v < 364) v = 364
+            if (v > 1684) v = 1684
+            return v
+        }
+        val tilt = axis(pitchDps)
+        val roll = axis(rollDps)
+        val pan = axis(panDps)
+        val payload = byteArrayOf(
+            (tilt and 0xFF).toByte(), (tilt ushr 8).toByte(),
+            (roll and 0xFF).toByte(), (roll ushr 8).toByte(),
+            (pan and 0xFF).toByte(), (pan ushr 8).toByte(),
+            0x00, 0x00, 0x02,
+        )
+        return build(seq, 0x40, 0x04, 0x01, payload)
+    }
+
+    /** deadman: 세 축 0°/s. */
+    fun deadman(seq: Int): ByteArray = stick(seq, 0f, 0f, 0f)
+
+    fun recenter(seq: Int): ByteArray =
+        build(seq, 0x40, 0x04, 0x4C, byteArrayOf(0xFE.toByte(), 0x01))
+
+    /** 0=lock 1=follow 2=fpv */
+    fun mode(seq: Int, mode: Int): ByteArray =
+        build(seq, 0x40, 0x04, 0x4C, byteArrayOf(mode.toByte(), 0x00))
+
+    fun wake(seq: Int): ByteArray =
+        build(seq, 0x40, 0x04, 0x0F, byteArrayOf(0x23, 0x01, 0x00))
+
+    fun keepalive(seq: Int): ByteArray =
+        build(seq, 0x40, 0x04, 0x10, byteArrayOf(0x12))
+
+    fun isValid(raw: ByteArray): Boolean {
+        if (raw.size < 13 || raw[0] != 0x55.toByte()) return false
+        val total = (raw[1].toInt() and 0xFF) or ((raw[2].toInt() and 0x03) shl 8)
+        if (total != raw.size || total > 1024) return false
+        if (crc8(raw, 3) != (raw[3].toInt() and 0xFF)) return false
+        val expect = crc16(raw, total - 2)
+        val got = (raw[total - 2].toInt() and 0xFF) or ((raw[total - 1].toInt() and 0xFF) shl 8)
+        return expect == got
+    }
+}

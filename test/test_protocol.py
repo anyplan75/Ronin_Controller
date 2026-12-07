@@ -27,6 +27,70 @@ def main():
         "/tmp/test_gopro_frame",
         "고프로 프레임 통과",
     )
+    run(
+        [
+            "g++",
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-o",
+            "/tmp/test_duml_frame",
+            "test/test_duml_frame.cpp",
+        ],
+        "/tmp/test_duml_frame",
+        "DUML 프레임 통과",
+    )
+
+    duml_swift = (ROOT / "apple/RoninControl/PhoneCam/DumlFrame.swift").read_text()
+    for needle in ("0x55", "0x77", "0x3692", "cmdId: 0x01", "0xFE, 0x01"):
+        if needle not in duml_swift:
+            raise SystemExit(f"앱 DumlFrame에 {needle} 가 없습니다")
+
+    android_duml = (
+        ROOT / "android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/DumlFrame.kt"
+    ).read_text()
+    for needle in ("0x55", "0x77", "0x3692", "0x04", "0x01"):
+        if needle not in android_duml:
+            raise SystemExit(f"Android DumlFrame에 {needle} 가 없습니다")
+
+    json_smoke = subprocess.check_output(
+        [sys.executable, str(ROOT / "test/test_phonecam_json.py")],
+        text=True,
+        cwd=str(ROOT),
+    )
+    print(json_smoke.strip())
+    if "폰캠 JSON Heartbeat 스모크 통과" not in json_smoke:
+        raise SystemExit("폰캠 JSON 스모크 결과가 없습니다")
+
+    stick_smoke = subprocess.check_output(
+        [sys.executable, str(ROOT / "test/test_phonecam_stick_path.py")],
+        text=True,
+        cwd=str(ROOT),
+    )
+    print(stick_smoke.strip())
+    if "폰캠 Stick경로(LVW→DUML축) 통과" not in stick_smoke:
+        raise SystemExit("폰캠 Stick경로 스모크 결과가 없습니다")
+
+    if "stickAxes" not in duml_swift:
+        raise SystemExit("앱 DumlFrame.stickAxes 가 없습니다")
+    if "enableLoopback" not in (ROOT / "apple/RoninControl/PhoneCam/PhoneCamBleGimbal.swift").read_text():
+        raise SystemExit("PhoneCamBleGimbal.enableLoopback 가 없습니다")
+    if "startStickPathSmoke" not in (ROOT / "apple/RoninControl/PhoneCam/PhoneCamSession.swift").read_text():
+        raise SystemExit("PhoneCamSession.startStickPathSmoke 가 없습니다")
+
+    cmd_smoke = subprocess.check_output(
+        [sys.executable, str(ROOT / "test/test_phonecam_commands.py")],
+        text=True,
+        cwd=str(ROOT),
+    )
+    print(cmd_smoke.strip())
+    if "폰캠 명령·IP UI 시험 통과" not in cmd_smoke:
+        raise SystemExit("폰캠 명령·IP UI 시험 결과가 없습니다")
+    session_swift = (ROOT / "apple/RoninControl/PhoneCam/PhoneCamSession.swift").read_text()
+    if "connectFromDraft" not in session_swift or "startCommandPathSmoke" not in session_swift:
+        raise SystemExit("PhoneCamSession 명령·IP UI 가 없습니다")
+    if "isRecenter" not in duml_swift or "modeValue" not in duml_swift:
+        raise SystemExit("DumlFrame.isRecenter/modeValue 가 없습니다")
 
     swift = (ROOT / "apple/RoninControl/Protocol/DjiRFrame.swift").read_text()
     hex_line = "aa1b000100000000050057ee1d04000033ff0a01473936f4fae1d0"

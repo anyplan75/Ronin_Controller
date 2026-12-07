@@ -1,0 +1,301 @@
+import SwiftUI
+
+/// 컨트롤러: 연결색·재연결횟수·지연경고 + 조이스틱 deadman. 기존 무대/PTZ 탭과 분리된 시트.
+struct PhoneCamControlScreen: View {
+    @StateObject private var session = PhoneCamSession()
+    @Environment(\.dismiss) private var dismiss
+    @State private var stick: CGSize = .zero
+
+    private let panel = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
+
+    var body: some View {
+        CompatibleNavigation {
+            ZStack {
+                panel.ignoresSafeArea()
+                HStack(alignment: .top, spacing: 16) {
+                    leftColumn
+                    joystickPad
+                    if session.hostMode {
+                        hostColumn
+                    }
+                }
+                .padding(16)
+                if session.wake.blackout {
+                    Color.black.ignoresSafeArea()
+                        .overlay(Text("블랙아웃 · 길게 눌러 해제").foregroundStyle(.white.opacity(0.5)))
+                        .onLongPressGesture { session.setBlackout(false); session.wake.setBlackout(false) }
+                }
+            }
+            .navigationTitle("폰캠 · OM")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") {
+                        session.disconnect()
+                        session.stopHostMode()
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear { session.tryAutoReconnectLast() }
+        }
+    }
+
+    private var leftColumn: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(linkColor)
+                    .frame(width: 12, height: 12)
+                Text(session.linkState.title)
+                    .font(.headline)
+                    .foregroundStyle(ink)
+                Text(session.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            HStack(spacing: 12) {
+                metric("배터리", session.battery.map { "\($0)%" } ?? "—")
+                metric("온도", session.tempC.map { String(format: "%.1f℃", $0) } ?? "—")
+                metric("지연", session.rttMs.map { "\($0)ms" } ?? "—")
+                metric("재연결", "\(session.reconnectCount)")
+            }
+            if !session.linkWarn.isEmpty {
+                Text(session.linkWarn)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.95, green: 0.55, blue: 0.28))
+                    .lineLimit(1)
+            }
+            if !session.ndiName.isEmpty {
+                Text("NDI \(session.ndiName) · 미리보기 자리(제어와 분리)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            TextField("IP 직접 (host 또는 host:port)", text: $session.ipDraft)
+                .textFieldStyle(.roundedBorder)
+                #if os(iOS)
+                .keyboardType(.numbersAndPunctuation)
+                #endif
+            HStack {
+                Text("마지막IP \(session.lastHostLabel)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Toggle("자동재접속", isOn: $session.autoReconnectEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                Text("자동재접속")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("찾기") { session.startDiscover() }
+                Button("접속") { session.connectFromDraft() }
+                Button("마지막IP") { session.reconnectLast() }
+                Button("끊기") { session.disconnect() }
+            }
+            .buttonStyle(DeskButtonStyle())
+            if !session.discovery.found.isEmpty {
+                ForEach(session.discovery.found) { item in
+                    Button("\(item.name) · \(item.host):\(item.port)") {
+                        session.connectFound(item)
+                    }
+                    .buttonStyle(DeskButtonStyle())
+                }
+            } else {
+                Text(session.discovery.phase)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("제자리") { session.recenter() }
+                Button("Lock") { session.setMode(0) }
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 0))
+                Button("Follow") { session.setMode(1) }
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 1))
+                Button("FPV") { session.setMode(2) }
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 2))
+            }
+            .buttonStyle(DeskButtonStyle())
+            HStack {
+                Button(session.blackout || session.wake.blackout ? "블랙아웃 해제" : "블랙아웃/딤") {
+                    let next = !(session.blackout || session.wake.blackout)
+                    session.setBlackout(next)
+                }
+            }
+            .buttonStyle(DeskButtonStyle())
+            if !session.lastCommandNote.isEmpty {
+                Text(session.lastCommandNote)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Toggle("이 기기가 카메라 폰(호스트)", isOn: Binding(
+                get: { session.hostMode },
+                set: { on in
+                    if on { session.startHostMode() } else { session.stopHostMode() }
+                }
+            ))
+            .toggleStyle(.switch)
+            HStack {
+                Button(session.smokeRunning ? "스모크…" : "Heartbeat 스모크") {
+                    session.startHeartbeatSmoke()
+                }
+                .disabled(session.smokeRunning)
+                Button("Stick경로 스모크") {
+                    session.startStickPathSmoke()
+                }
+                .disabled(session.smokeRunning)
+                Button("명령경로 스모크") {
+                    session.startCommandPathSmoke()
+                }
+                .disabled(session.smokeRunning)
+                Button("스모크 중지") { session.stopHeartbeatSmoke() }
+            }
+            .buttonStyle(DeskButtonStyle())
+            if session.ble.loopbackEnabled {
+                Text("DUML tilt/roll/pan \(session.ble.lastTiltAxis)/\(session.ble.lastRollAxis)/\(session.ble.lastPanAxis)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                if session.ble.lastWasRecenter {
+                    Text("마지막 DUML · recenter")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else if let m = session.ble.lastModeValue {
+                    Text("마지막 DUML · mode \(m)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if !session.smokeNote.isEmpty {
+                Text(session.smokeNote)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(
+                        session.smokeNote.contains("OK")
+                            ? Color(red: 0.45, green: 0.85, blue: 0.55)
+                            : (session.smokeNote.contains("실패")
+                                ? Color(red: 0.95, green: 0.45, blue: 0.30)
+                                : .secondary)
+                    )
+                    .lineLimit(2)
+            }
+            if !session.logLine.isEmpty {
+                Text(session.logLine)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minWidth: 280, maxWidth: 360)
+    }
+
+    private var hostColumn: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("호스트 · 클라이언트 \(session.hostClients)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ink)
+            Text(session.ble.note)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(session.wake.note)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(session.ndi.note)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Button(session.ble.phase == .scanning ? "스캔 중…" : "OM 스캔") {
+                session.ble.startScan()
+            }
+            .buttonStyle(DeskButtonStyle())
+            ForEach(session.ble.seen) { item in
+                Button("\(item.kind.title) \(item.name) · \(item.rssi)dBm") {
+                    session.ble.connect(item)
+                }
+                .buttonStyle(DeskButtonStyle(selected: session.ble.linkedName == item.name))
+            }
+            if !session.ble.linkedName.isEmpty {
+                Text("붙음 \(session.ble.linkedKind.title) · \(session.ble.linkedName)")
+                    .font(.caption)
+                    .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 0.55))
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minWidth: 220, maxWidth: 260)
+    }
+
+    private var joystickPad: some View {
+        VStack(spacing: 8) {
+            Text("조이스틱 · Latest-Wins · 손 떼면 deadman 0×3")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ZStack {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.black.opacity(0.45))
+                    .frame(width: 220, height: 220)
+                Circle()
+                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                    .frame(width: 180, height: 180)
+                Circle()
+                    .fill(Color(red: 0.93, green: 0.78, blue: 0.42))
+                    .frame(width: 44, height: 44)
+                    .offset(stick)
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                let r: CGFloat = 70
+                                var x = value.translation.width
+                                var y = value.translation.height
+                                let m = sqrt(x * x + y * y)
+                                if m > r {
+                                    x = x / m * r
+                                    y = y / m * r
+                                }
+                                stick = CGSize(width: x, height: y)
+                                let pan = Float(x / r)
+                                let tilt = Float(-y / r)
+                                session.setStick(pan: pan, tilt: tilt)
+                            }
+                            .onEnded { _ in
+                                stick = .zero
+                                session.deadman()
+                            }
+                    )
+            }
+            HStack {
+                Button("정지(deadman)") { stick = .zero; session.deadman() }
+                    .buttonStyle(DeskButtonStyle(tone: .stop))
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.body.weight(.semibold)).foregroundStyle(ink)
+        }
+    }
+
+    private var linkColor: Color {
+        switch session.linkState {
+        case .online:
+            if let rtt = session.rttMs, rtt >= PhoneCamProto.rttBadMs {
+                return Color(red: 0.95, green: 0.45, blue: 0.30)
+            }
+            if let rtt = session.rttMs, rtt >= PhoneCamProto.rttWarnMs {
+                return Color(red: 0.95, green: 0.72, blue: 0.28)
+            }
+            return Color(red: 0.35, green: 0.82, blue: 0.45)
+        case .connecting, .reconnecting, .discovering:
+            return Color(red: 0.95, green: 0.78, blue: 0.28)
+        case .offline:
+            return Color.gray.opacity(0.6)
+        }
+    }
+}

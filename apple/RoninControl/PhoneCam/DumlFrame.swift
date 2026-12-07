@@ -1,0 +1,146 @@
+import Foundation
+
+/// DJI DUML(SOF 0x55). `esp32-c3/include/dji_duml.h` 와 같은 CRC·프레임.
+/// CmdSet 0x04: stick 0x01 · recenter/mode 0x4C · wake 0x0F · keepalive 0x10.
+enum DumlFrame {
+    static let senderApp: UInt8 = 0x02
+    static let recvGimbal: UInt8 = 0x04
+
+    static func crc8(_ data: [UInt8]) -> UInt8 {
+        var crc: UInt8 = 0x77
+        for byte in data {
+            crc ^= byte
+            for _ in 0..<8 {
+                if crc & 1 != 0 { crc = (crc >> 1) ^ 0x8C }
+                else { crc >>= 1 }
+            }
+        }
+        return crc
+    }
+
+    static func crc16(_ data: [UInt8]) -> UInt16 {
+        var crc: UInt16 = 0x3692
+        for byte in data {
+            crc ^= UInt16(byte)
+            for _ in 0..<8 {
+                if crc & 1 != 0 { crc = (crc >> 1) ^ 0x8408 }
+                else { crc >>= 1 }
+            }
+        }
+        return crc
+    }
+
+    static func build(
+        sender: UInt8 = senderApp,
+        receiver: UInt8 = recvGimbal,
+        seq: UInt16,
+        flags: UInt8,
+        cmdSet: UInt8,
+        cmdId: UInt8,
+        payload: [UInt8]
+    ) -> [UInt8] {
+        let total = 13 + payload.count
+        var out = [UInt8](repeating: 0, count: total)
+        out[0] = 0x55
+        out[1] = UInt8(total & 0xFF)
+        out[2] = UInt8(((total >> 8) & 0x03) | (1 << 2))
+        out[3] = crc8(Array(out.prefix(3)))
+        out[4] = sender
+        out[5] = receiver
+        out[6] = UInt8(seq & 0xFF)
+        out[7] = UInt8((seq >> 8) & 0xFF)
+        out[8] = flags
+        out[9] = cmdSet
+        out[10] = cmdId
+        for (i, b) in payload.enumerated() { out[11 + i] = b }
+        let c16 = crc16(Array(out.prefix(total - 2)))
+        out[total - 2] = UInt8(c16 & 0xFF)
+        out[total - 1] = UInt8((c16 >> 8) & 0xFF)
+        return out
+    }
+
+    /// 조이스틱 0x04/0x01. tilt·roll·pan LE + 00 00 02. center=1024.
+    /// dps 스케일: Assist Force 피크 ±27°/s → Δ±400 (`dji_duml.h` 주석).
+    static func stick(seq: UInt16, panDps: Float, pitchDps: Float, rollDps: Float = 0) -> [UInt8] {
+        func axis(_ dps: Float) -> UInt16 {
+            var t = dps / 27.0
+            if t > 1 { t = 1 }
+            if t < -1 { t = -1 }
+            var v = Int((1024.0 + t * 400.0).rounded())
+            if v < 364 { v = 364 }
+            if v > 1684 { v = 1684 }
+            return UInt16(v)
+        }
+        let tilt = axis(pitchDps)
+        let roll = axis(rollDps)
+        let pan = axis(panDps)
+        let payload: [UInt8] = [
+            UInt8(tilt & 0xFF), UInt8(tilt >> 8),
+            UInt8(roll & 0xFF), UInt8(roll >> 8),
+            UInt8(pan & 0xFF), UInt8(pan >> 8),
+            0x00, 0x00, 0x02
+        ]
+        return build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x01, payload: payload)
+    }
+
+    /// deadman: 세 축 0°/s (center×3).
+    static func deadman(seq: UInt16) -> [UInt8] {
+        stick(seq: seq, panDps: 0, pitchDps: 0, rollDps: 0)
+    }
+
+    /// 제자리 0x04/0x4C FE 01.
+    static func recenter(seq: UInt16) -> [UInt8] {
+        build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x4C, payload: [0xFE, 0x01])
+    }
+
+    /// 모드 0x04/0x4C {mode,0}. 0=lock 1=follow 2=fpv.
+    static func mode(seq: UInt16, mode: UInt8) -> [UInt8] {
+        build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x4C, payload: [mode, 0])
+    }
+
+    /// 깨우기 0x04/0x0F.
+    static func wake(seq: UInt16) -> [UInt8] {
+        build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x0F, payload: [0x23, 0x01, 0x00])
+    }
+
+    /// keepalive 0x04/0x10.
+    static func keepalive(seq: UInt16) -> [UInt8] {
+        build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x10, payload: [0x12])
+    }
+
+    /// CRC가 맞는 프레임인지 빠르게 검사(테스트·수신 스캔용).
+    static func isValid(_ raw: [UInt8]) -> Bool {
+        guard raw.count >= 13, raw[0] == 0x55 else { return false }
+        let total = Int(raw[1]) | (Int(raw[2] & 0x03) << 8)
+        guard total == raw.count, total <= 1024 else { return false }
+        guard crc8(Array(raw.prefix(3))) == raw[3] else { return false }
+        let expect = crc16(Array(raw.prefix(total - 2)))
+        let got = UInt16(raw[total - 2]) | (UInt16(raw[total - 1]) << 8)
+        return expect == got
+    }
+
+
+    /// 제자리 프레임(0x4C + FE 01)인지.
+    static func isRecenter(_ raw: [UInt8]) -> Bool {
+        guard isValid(raw), raw.count >= 15, raw[9] == 0x04, raw[10] == 0x4C else { return false }
+        return raw[11] == 0xFE && raw[12] == 0x01
+    }
+
+    /// 모드 프레임이면 0/1/2, 아니면 nil. recenter(FE 01)는 nil.
+    static func modeValue(_ raw: [UInt8]) -> UInt8? {
+        guard isValid(raw), raw.count >= 15, raw[9] == 0x04, raw[10] == 0x4C else { return nil }
+        if raw[11] == 0xFE { return nil }
+        let m = raw[11]
+        guard m <= 2, raw[12] == 0 else { return nil }
+        return m
+    }
+
+    /// stick(0x04/0x01) 페이로드 tilt·roll·pan (center=1024).
+    static func stickAxes(_ raw: [UInt8]) -> (tilt: UInt16, roll: UInt16, pan: UInt16)? {
+        guard isValid(raw), raw.count >= 22, raw[9] == 0x04, raw[10] == 0x01 else { return nil }
+        let tilt = UInt16(raw[11]) | (UInt16(raw[12]) << 8)
+        let roll = UInt16(raw[13]) | (UInt16(raw[14]) << 8)
+        let pan = UInt16(raw[15]) | (UInt16(raw[16]) << 8)
+        return (tilt, roll, pan)
+    }
+}
