@@ -603,13 +603,17 @@ enum C3Slot: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// SoftAP·BLE와 같은 보드 표시 이름(준 표기).
     var boardTitle: String {
         switch self {
-        case .oled: return "OLED C3"
-        case .rmsid: return "RMSID C3"
-        case .s3: return "S3"
+        case .oled: return "C3OLED-RS2"
+        case .rmsid: return "C3-SC"
+        case .s3: return "S3-Ulanzi"
         }
     }
+
+    /// SoftAP SSID와 동일. 예전 Ronin-OLED 등 통합명 대체.
+    var softApSsid: String { boardTitle }
 
     var listTitle: String { "\(boardTitle) · \(roleTitle)" }
 
@@ -648,12 +652,13 @@ enum C3Slot: String, Codable, CaseIterable, Identifiable, Sendable {
         return allCases.first { $0.defaultHost == h }
     }
 
-    /// 블루투스 광고 이름(Ronin-OLED / Ronin-RMSID / Ronin-S3)으로 슬롯을 읽습니다.
+    /// 블루투스 광고 이름(C3OLED-RS2 / C3-SC / S3-Ulanzi, 예전 Ronin-* 호환)으로 슬롯을 읽습니다.
     static func from(bleName: String) -> C3Slot? {
         let text = bleName.lowercased()
-        if text.contains("oled") || text.contains("rs2") { return .oled }
-        if text.contains("rmsid") || text.contains("-sc") { return .rmsid }
-        if text.contains("s3") || text.contains("ulanzi") || text.contains("light") { return .s3 }
+        if text.contains("c3oled") || text.contains("oled") || text.contains("rs2") { return .oled }
+        if text.contains("rmsid") || text.contains("c3-sc") || text.hasSuffix("-sc") || text.contains("-sc") { return .rmsid }
+        if text.contains("s3-ulanzi") || text.contains("ulanzi") || text.contains("ronin-s3") ||
+            (text.contains("s3") && !text.contains("sc")) { return .s3 }
         return nil
     }
 }

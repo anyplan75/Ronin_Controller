@@ -323,7 +323,7 @@ static bool looksLikeRonin(NimBLEAdvertisedDevice& device) {
   char lower[64];
   lowerCopy(lower, sizeof(lower), name.c_str());
   if (isActionCamName(lower)) return false;
-  // 우리 기판 핫스팟·광고 이름은 짐벌이 아닙니다(Ronin-S3 를 SC 로 오인하지 않음).
+  // 우리 기판 핫스팟·광고 이름은 짐벌이 아닙니다(S3-Ulanzi 등을 SC 로 오인하지 않음).
   if (isOurBoardBleName(lower)) return false;
   if (textHas(lower, "ronin") || textHas(lower, "ronin-sc") || textHas(lower, "ronin_sc") ||
       textHas(lower, "ronin sc") || textHas(lower, "dji rs") || textHas(lower, "rs 2") ||

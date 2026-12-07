@@ -31,9 +31,10 @@ enum BoardMac {
     }
 }
 
-/// 기판이 직접 여는 연결입니다. 집 공유기 없이 이 주소로 카메라 명령을 보냅니다. 비밀번호는 없습니다.
+/// 기판이 직접 여는 연결입니다. SoftAP SSID는 슬롯마다 다릅니다(C3OLED-RS2·C3-SC·S3-Ulanzi). 비밀번호는 없습니다.
 enum DirectBoard {
-    static let ssid = "Ronin-C3"
+    /// 안내 문구용 대표 표기. 실제 핫스팟은 보드 슬롯 SoftAP 이름을 씁니다.
+    static let ssid = "C3OLED-RS2"
     static let host = "192.168.100.200"
     static let port = 80
 }
