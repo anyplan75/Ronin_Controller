@@ -504,7 +504,7 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 1.0
         }
     }
-    /// 로닌 사다리꼴 풀스틱 °/s. TF121: 빠름·요 체감↑.
+    /// 로닌 사다리꼴 풀스틱 °/s. TF122: 틸트도 속도단 체감·연속 적분.
     var panDpsAtFull: Double {
         switch self {
         case .slow: return 10
@@ -512,15 +512,15 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 70
         }
     }
-    /// 틸트 — 팬 비율에 맞춤.
+    /// 틸트 — 팬에 가깝게(너무 느림·속도단 미반영 피드백).
     var tiltDpsAtFull: Double {
         switch self {
-        case .slow: return 6
-        case .normal: return 16
-        case .fast: return 36
+        case .slow: return 10
+        case .normal: return 26
+        case .fast: return 58
         }
     }
-    /// 요(롤). TF121: 빠름 요↑.
+    /// 요(롤).
     var yawDpsAtFull: Double {
         switch self {
         case .slow: return 8

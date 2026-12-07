@@ -1500,6 +1500,7 @@ struct StudioControlScreen: View {
             meters: cameraMeters,
             selected: selectedMark,
             lens: LensLook(name: fov),
+            // 화각 부채 = 실기 시선. liveYaw는 홈 기준 상대각(패드와 동일 부호).
             liveYaw: yaw,
             livePitch: pitch,
             camerasOnline: link.state == .online,
@@ -2418,8 +2419,8 @@ struct StudioControlScreen: View {
     private func aimOnStage(_ id: String, heading: Double) {
         guard let uuid = UUID(uuidString: id) else { return }
         let spot = studio.stageSpot(for: uuid)
-        // TF121: 무대 터치 aim도 팬과 같이 카메라 좌우에 맞게 부호 반전.
-        let relative = wrapDegrees(-(heading - spot.homeYaw))
+        // TF122: 화각·패드와 같은 부호(실기 기준). TF121 추가 반전 제거.
+        let relative = wrapDegrees(heading - spot.homeYaw)
         if let camera = studio.profile.ptzCameras.first(where: { $0.id == uuid }) {
             setPose(uuid, yaw: relative)
             sendAbsolute(camera)
@@ -2558,15 +2559,24 @@ struct StudioControlScreen: View {
     ) {
         if roninAutoHomeBusy { return }
         if let id = selectedRoninId {
-            let sock = c3Bag.socket(for: id)
-            // FW softHome 중이면 앱 추정각을 홈(0)에 맞추고 바깥 절대각 전송 중단.
-            if sock.limitHome || sock.limitHomeCool {
+            let sock = c3Link.socket(for: id)
+            // FW softHome 직후: 추정각만 홈에 맞추고, cool이 끝나면 다시 패드 입력 받음(SC 끊김 방지).
+            if sock.limitHome {
                 if abs(yaw) > 0.01 || abs(pitch) > 0.01 || abs(rollYaw) > 0.01 {
                     yaw = 0
                     pitch = 0
                     rollYaw = 0
                 }
                 return
+            }
+            if sock.limitHomeCool {
+                // 쿨다운 중에도 안쪽(홈 방향) 입력은 받아 soft 끝단에서 영구 정지하지 않음.
+                let inwardPan = (panActive && abs(panNorm) > 0.001 && ((yaw > 0 && panNorm < 0) || (yaw < 0 && panNorm > 0) || abs(yaw) < 1))
+                let inwardTilt = (tiltActive && abs(tiltNorm) > 0.001 && ((pitch > 0 && tiltNorm < 0) || (pitch < 0 && tiltNorm > 0) || abs(pitch) < 1))
+                let inwardRoll = (rollActive && abs(rollNorm) > 0.001 && ((rollYaw > 0 && rollNorm < 0) || (rollYaw < 0 && rollNorm > 0) || abs(rollYaw) < 1))
+                if !(inwardPan || inwardTilt || inwardRoll) {
+                    return
+                }
             }
         }
         let now = Date()

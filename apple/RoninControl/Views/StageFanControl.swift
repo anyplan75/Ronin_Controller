@@ -145,20 +145,26 @@ enum RoninSoftAbsolute {
         var roll: Double
     }
 
-    /// soft 경계로 갈수록 0~1 배율. 최소 8%(확 끊지 않음).
-    static func softSpeedScale(current: Double, target: Double, softLo: Double, softHi: Double) -> Double {
-        let margin = max(4.0, StageAxisLimits.softApproachMargin * 2.5)
-        if target > current {
+    /// 진행 방향 soft 여유에 따른 0~1 배율. 최소 12%(중간에 끊기지 않음).
+    static func softSpeedScale(current: Double, direction: Double, softLo: Double, softHi: Double) -> Double {
+        let margin = max(6.0, StageAxisLimits.softApproachMargin * 3.0)
+        if direction > 0 {
             let room = softHi - current
             if room <= 0 { return 0 }
             if room >= margin { return 1 }
-            return max(0.08, room / margin)
-        } else {
+            return max(0.12, room / margin)
+        } else if direction < 0 {
             let room = current - softLo
             if room <= 0 { return 0 }
             if room >= margin { return 1 }
-            return max(0.08, room / margin)
+            return max(0.12, room / margin)
         }
+        return 0
+    }
+
+    /// 호환: target 쪽으로의 감속 슬루.
+    static func softSpeedScale(current: Double, target: Double, softLo: Double, softHi: Double) -> Double {
+        softSpeedScale(current: current, direction: target - current, softLo: softLo, softHi: softHi)
     }
 
     static func slewSoft(
@@ -176,7 +182,8 @@ enum RoninSoftAbsolute {
         return current + (target > current ? step : -step)
     }
 
-    /// 손가락 정규화(-1…1) → soft 안 절대각으로 슬루. 비활성 축 유지.
+    /// 손가락 정규화(-1…1) = **속도 비율**. soft 근처 감속, soft 밖·hard는 클램프.
+    /// (위치 스냅이면 중간에서 멈추고 속도단이 안 느껴짐 → TF122 속도 적분.)
     static func step(
         current: Pose,
         panNorm: Double,
@@ -198,36 +205,19 @@ enum RoninSoftAbsolute {
         let yawHard = StageAxisLimits.yawHardHalfCapLive
         let tiltHardUp = StageAxisLimits.tiltHardUpCapLive
         let tiltHardDown = StageAxisLimits.tiltHardDownCapLive
-        let softInset = StageAxisLimits.softApproachMargin
-        let panSoftAim = max(1, panSoft - softInset)
-        let yawSoftAim = max(1, yawSoft - softInset)
-        let tiltUpAim = max(1, tiltUp - softInset)
-        let tiltDownAim = max(1, tiltDown - softInset)
-
-        var target = current
-        if panActive {
-            target.yaw = min(panSoftAim, max(-panSoftAim, panNorm * panSoftAim))
-        }
-        if tiltActive {
-            if tiltNorm >= 0 {
-                target.pitch = min(tiltUpAim, max(0, tiltNorm * tiltUpAim))
-            } else {
-                target.pitch = max(-tiltDownAim, min(0, tiltNorm * tiltDownAim))
-            }
-        }
-        if rollActive {
-            target.roll = min(yawSoftAim, max(-yawSoftAim, (rollNorm >= 0 ? 1.0 : -1.0) * yawSoftAim))
-        }
 
         var next = current
-        if panActive {
-            next.yaw = slewSoft(current.yaw, target.yaw, dps: panDps, dt: dt, softLo: -panSoft, softHi: panSoft)
+        if panActive, abs(panNorm) > 0.001 {
+            let scale = softSpeedScale(current: current.yaw, direction: panNorm, softLo: -panSoft, softHi: panSoft)
+            next.yaw = current.yaw + panNorm * panDps * dt * scale
         }
-        if tiltActive {
-            next.pitch = slewSoft(current.pitch, target.pitch, dps: tiltDps, dt: dt, softLo: -tiltDown, softHi: tiltUp)
+        if tiltActive, abs(tiltNorm) > 0.001 {
+            let scale = softSpeedScale(current: current.pitch, direction: tiltNorm, softLo: -tiltDown, softHi: tiltUp)
+            next.pitch = current.pitch + tiltNorm * tiltDps * dt * scale
         }
-        if rollActive {
-            next.roll = slewSoft(current.roll, target.roll, dps: yawDps, dt: dt, softLo: -yawSoft, softHi: yawSoft)
+        if rollActive, abs(rollNorm) > 0.001 {
+            let scale = softSpeedScale(current: current.roll, direction: rollNorm, softLo: -yawSoft, softHi: yawSoft)
+            next.roll = current.roll + rollNorm * yawDps * dt * scale
         }
         next.yaw = min(panSoft, max(-panSoft, next.yaw))
         next.pitch = min(tiltUp, max(-tiltDown, next.pitch))
@@ -844,16 +834,16 @@ struct StageFanControl: View {
     }
 
     private func emitMotion() {
-        // TF121: 손가락/삼각형 왼쪽 → 카메라 왼쪽(+). 무대 팬 반대 피드백으로 부호 맞춤.
-        var pan = fanActive ? -fanPan : 0
+        // TF122: 실기·화각과 맞춤. TF121 추가 반전은 패드/화각만 반대로 가서 제거.
+        // 사다리꼴 왼쪽(fanPan−) → 음수 팬(카메라 왼쪽). 요/팬 삼각형 부호도 동일.
+        var pan = fanActive ? fanPan : 0
         var roll = 0.0
         if let sideHold {
             switch sideHold {
             case .yaw(let sign):
-                // SC 요 반대 피드백: 삼각형 부호도 카메라 기준으로 반전.
-                roll = -sign
+                roll = sign
             case .pan(let sign):
-                pan = -sign
+                pan = sign
             }
         }
         let tilt = tiltActive ? tiltNorm : 0

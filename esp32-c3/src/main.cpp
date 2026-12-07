@@ -930,7 +930,8 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     if (strcmp(action, "all") == 0) {
       ok = ulanziBleApplyAll(brightness, kelvin, on, reason, sizeof(reason));
     } else {
-      // id가 있으면 칸을 id로 먼저 맞춤(2번=칸1 무반응 방지). 없으면 index.
+      // id → 칸 우선. 붙어 있으면 바로 적용(매 set마다 pair/스캔 금지 — 끊김·느림 원인).
+      // 끊긴 칸만 ApplyIndex 안에서 저장 MAC 직결 재연결.
       const char* name = doc["name"] | "";
       const char* id = doc["id"] | "";
       int idx = doc["index"].is<int>() ? (doc["index"] | -1) : -1;
@@ -939,11 +940,6 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
         idx = known;
       }
       if (idx >= 0 && idx < 2) {
-        // 끊겼으면 해당 칸만 저장 MAC으로 다시 붙인 뒤 적용.
-        if (id[0] || name[0]) {
-          char pairReason[160];
-          (void)ulanziBlePair(name, id, pairReason, sizeof(pairReason));
-        }
         ok = ulanziBleApplyIndex((uint8_t)idx, brightness, kelvin, on, reason, sizeof(reason));
       } else if (id[0] || name[0]) {
         char pairReason[160];
