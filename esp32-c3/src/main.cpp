@@ -469,35 +469,44 @@ static void applyMode(const char* mode) {
     return;
   }
   prefs.putString("mode", "lan");
-  if (prefs.isKey("wifiSsid")) {
-    String savedIp = prefs.getString("wifiIp", "");
-    if (savedIp.isEmpty() || savedIp == "192.168.10.205") {
-      savedIp = slotDefaultIp(slot);
-    }
-    // 슬롯 기본 IP가 바뀌었거나 다른 보드 IP를 물려받은 경우 교정
-    if (slot == BoardSlot::RmsidSc && (savedIp == "192.168.10.152" || savedIp == "192.168.10.153")) {
-      savedIp = slotDefaultIp(slot);
-    }
-    if (slot == BoardSlot::OledRs2 && (savedIp == "192.168.10.153" || savedIp == "192.168.10.154")) {
-      savedIp = slotDefaultIp(slot);
-    }
-    if (slot == BoardSlot::S3Light && (savedIp == "192.168.10.152" || savedIp == "192.168.10.154")) {
-      savedIp = slotDefaultIp(slot);
-    }
-    beginStation(prefs.getString("wifiSsid", ""), prefs.getString("wifiPass", ""), savedIp);
-    return;
+  String savedSsid = prefs.isKey("wifiSsid") ? prefs.getString("wifiSsid", "") : "";
+  String savedPass = prefs.isKey("wifiPass") ? prefs.getString("wifiPass", "") : "";
+  String savedIp = prefs.isKey("wifiIp") ? prefs.getString("wifiIp", "") : "";
+  if (savedIp.isEmpty() || savedIp == "192.168.10.205") {
+    savedIp = slotDefaultIp(slot);
+  }
+  // 슬롯 기본 IP가 바뀌었거나 다른 보드 IP를 물려받은 경우 교정
+  if (slot == BoardSlot::RmsidSc && (savedIp == "192.168.10.152" || savedIp == "192.168.10.153")) {
+    savedIp = slotDefaultIp(slot);
+  }
+  if (slot == BoardSlot::OledRs2 && (savedIp == "192.168.10.153" || savedIp == "192.168.10.154")) {
+    savedIp = slotDefaultIp(slot);
+  }
+  if (slot == BoardSlot::S3Light && (savedIp == "192.168.10.152" || savedIp == "192.168.10.154")) {
+    savedIp = slotDefaultIp(slot);
   }
 #if C3_HAS_WIFI
-  Serial.println("저장된 설정이 없어 비밀 파일의 와이파이로 붙습니다. 비밀번호는 찍지 않습니다.");
-  beginStation(WIFI_SSID_1, WIFI_PASS, slotDefaultIp(slot));
-#else
+  // SSID가 비어 있으면 SoftAP에 갇히지 않게 비밀 파일로 복구(비밀번호는 시리얼에 안 찍음).
+  if (savedSsid.isEmpty()) {
+    Serial.println("저장된 와이파이가 없어 비밀 파일로 붙습니다. 비밀번호는 찍지 않습니다.");
+    prefs.putString("wifiSsid", WIFI_SSID_1);
+    prefs.putString("wifiPass", WIFI_PASS);
+    prefs.putString("wifiIp", slotDefaultIp(slot));
+    savedSsid = WIFI_SSID_1;
+    savedPass = WIFI_PASS;
+    savedIp = slotDefaultIp(slot);
+  }
+#endif
+  if (!savedSsid.isEmpty()) {
+    beginStation(savedSsid, savedPass, savedIp);
+    return;
+  }
   startHotspot(0);
   Serial.print("저장된 와이파이가 없습니다. SoftAP=");
   Serial.print(WiFi.softAPSSID());
   Serial.print(" · 블루투스 ");
   Serial.print(slotBleName(slot));
   Serial.println(" 로 처음 설정을 받으세요.");
-#endif
 }
 
 static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
