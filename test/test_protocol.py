@@ -78,6 +78,20 @@ def main():
     if "startStickPathSmoke" not in (ROOT / "apple/RoninControl/PhoneCam/PhoneCamSession.swift").read_text():
         raise SystemExit("PhoneCamSession.startStickPathSmoke 가 없습니다")
 
+    cmd_smoke = subprocess.check_output(
+        [sys.executable, str(ROOT / "test/test_phonecam_commands.py")],
+        text=True,
+        cwd=str(ROOT),
+    )
+    print(cmd_smoke.strip())
+    if "폰캠 명령·IP UI 시험 통과" not in cmd_smoke:
+        raise SystemExit("폰캠 명령·IP UI 시험 결과가 없습니다")
+    session_swift = (ROOT / "apple/RoninControl/PhoneCam/PhoneCamSession.swift").read_text()
+    if "connectFromDraft" not in session_swift or "startCommandPathSmoke" not in session_swift:
+        raise SystemExit("PhoneCamSession 명령·IP UI 가 없습니다")
+    if "isRecenter" not in duml_swift or "modeValue" not in duml_swift:
+        raise SystemExit("DumlFrame.isRecenter/modeValue 가 없습니다")
+
     swift = (ROOT / "apple/RoninControl/Protocol/DjiRFrame.swift").read_text()
     hex_line = "aa1b000100000000050057ee1d04000033ff0a01473936f4fae1d0"
     if hex_line not in swift:

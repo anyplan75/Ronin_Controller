@@ -12,7 +12,7 @@ final class PhoneCamHost {
     /// Latest-Wins 적용 직후 (pan,tilt,roll,seq). 스모크·로그용.
     var onCtrlApplied: ((Float, Float, Float, Int) -> Void)?
 
-    fileprivate let workQueue = DispatchQueue(label: "ronin.phonecam.host")
+    fileprivate let workQueue = DispatchQueue(label: PhoneCamProto.hostQueueLabel)
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: PhoneCamHostClient] = [:]
     private let deviceId: String

@@ -12,6 +12,12 @@ enum PhoneCamProto {
     static let missLimit = 3
     /// BLE write 주기(초). C3 보드 40ms 큐와 같은 원칙.
     static let bleWriteInterval: TimeInterval = 0.04
+    /// 지연 경고(ms). Soft/hard·NDI와 무관. Heartbeat RTT만.
+    static let rttWarnMs = 200
+    static let rttBadMs = 500
+    /// 제어 전용 큐 라벨. NDI 브릿지는 이 라벨·소켓을 쓰지 않음.
+    static let controlQueueLabel = "ronin.phonecam.control"
+    static let hostQueueLabel = "ronin.phonecam.host"
 }
 
 enum PhoneCamLinkState: Equatable {

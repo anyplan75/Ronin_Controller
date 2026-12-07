@@ -8,8 +8,11 @@ final class PhoneCamControlSocket {
     var onStatus: ((_ batt: Int?, _ tempC: Double?, _ rttMs: Int?, _ blackout: Bool, _ detail: String) -> Void)?
     var onHello: ((_ deviceId: String, _ name: String, _ ndiName: String) -> Void)?
     var onLog: ((String) -> Void)?
+    /// 재연결 시도 횟수(워치독·실패). 수동 connect 시 0으로 리셋.
+    var onReconnectCount: ((Int) -> Void)?
 
-    private let queue = DispatchQueue(label: "ronin.phonecam.control")
+    /// 제어 전용 큐. NDI 브릿지·영상 스레드는 절대 이 큐/소켓을 쓰지 않음.
+    private let queue = DispatchQueue(label: PhoneCamProto.controlQueueLabel)
     private var connection: NWConnection?
     private var host = ""
     private var port: UInt16 = UInt16(PhoneCamProto.controlPort)
@@ -23,6 +26,7 @@ final class PhoneCamControlSocket {
     private var lastPingTs = 0
     private var reconnectDelay: TimeInterval = 0.5
     private var reconnectWork: DispatchWorkItem?
+    private(set) var reconnectCount = 0
     private let ctrlQueue = PhoneCamLatestQueue()
     private var ctrlFlush: DispatchSourceTimer?
     private var buffer = Data()
@@ -34,6 +38,8 @@ final class PhoneCamControlSocket {
             self.host = host
             self.port = UInt16(port)
             self.reconnectDelay = 0.5
+            self.reconnectCount = 0
+            self.publishReconnectCount()
             self.open(reason: "connect")
         }
     }
@@ -267,7 +273,9 @@ final class PhoneCamControlSocket {
             setState(.offline, detail: "오프라인")
             return
         }
-        setState(.reconnecting, detail: "\(Int(reconnectDelay * 1000))ms 후 재시도")
+        reconnectCount += 1
+        publishReconnectCount()
+        setState(.reconnecting, detail: "재시도 #\(reconnectCount) · \(Int(reconnectDelay * 1000))ms")
         let work = DispatchWorkItem { [weak self] in
             self?.open(reason: "watchdog")
         }

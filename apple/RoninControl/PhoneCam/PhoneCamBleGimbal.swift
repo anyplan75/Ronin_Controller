@@ -32,6 +32,10 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @Published private(set) var lastTiltAxis: UInt16 = 1024
     @Published private(set) var lastRollAxis: UInt16 = 1024
     @Published private(set) var lastPanAxis: UInt16 = 1024
+    /// 마지막 one-shot이 recenter 였는지(루프백·스모크).
+    @Published private(set) var lastWasRecenter = false
+    /// 마지막 mode 값(0/1/2). recenter면 nil 유지.
+    @Published private(set) var lastModeValue: UInt8?
     @Published private(set) var loopbackEnabled = false
 
     private var central: CBCentralManager!
@@ -179,10 +183,20 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     private func remember(_ frame: [UInt8]) {
         lastDumlHex = frame.map { String(format: "%02x", $0) }.joined()
+        if DumlFrame.isRecenter(frame) {
+            lastWasRecenter = true
+            return
+        }
+        if let m = DumlFrame.modeValue(frame) {
+            lastModeValue = m
+            lastWasRecenter = false
+            return
+        }
         if let axes = DumlFrame.stickAxes(frame) {
             lastTiltAxis = axes.tilt
             lastRollAxis = axes.roll
             lastPanAxis = axes.pan
+            lastWasRecenter = false
         }
     }
 

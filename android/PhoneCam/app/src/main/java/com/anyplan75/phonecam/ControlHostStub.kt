@@ -3,6 +3,7 @@ package com.anyplan75.phonecam
 /**
  * TCP 9091 제어 서버 스텁. 실 ServerSocket/mDNS는 다음 단계.
  * JSON 줄단위 · Latest-Wins · Heartbeat — iOS PhoneCamHost 와 동일 계약.
+ * NDI 브릿지와 소켓/스레드 공유 금지. deadman=pan/tilt/roll 0×3.
  */
 class ControlHostStub(
     private val deviceId: String,

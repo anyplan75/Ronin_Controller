@@ -119,6 +119,22 @@ enum DumlFrame {
         return expect == got
     }
 
+
+    /// 제자리 프레임(0x4C + FE 01)인지.
+    static func isRecenter(_ raw: [UInt8]) -> Bool {
+        guard isValid(raw), raw.count >= 15, raw[9] == 0x04, raw[10] == 0x4C else { return false }
+        return raw[11] == 0xFE && raw[12] == 0x01
+    }
+
+    /// 모드 프레임이면 0/1/2, 아니면 nil. recenter(FE 01)는 nil.
+    static func modeValue(_ raw: [UInt8]) -> UInt8? {
+        guard isValid(raw), raw.count >= 15, raw[9] == 0x04, raw[10] == 0x4C else { return nil }
+        if raw[11] == 0xFE { return nil }
+        let m = raw[11]
+        guard m <= 2, raw[12] == 0 else { return nil }
+        return m
+    }
+
     /// stick(0x04/0x01) 페이로드 tilt·roll·pan (center=1024).
     static func stickAxes(_ raw: [UInt8]) -> (tilt: UInt16, roll: UInt16, pan: UInt16)? {
         guard isValid(raw), raw.count >= 22, raw[9] == 0x04, raw[10] == 0x01 else { return nil }

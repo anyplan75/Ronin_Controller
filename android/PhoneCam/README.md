@@ -18,7 +18,7 @@ android/PhoneCam/
     GimbalProtocolAdapter.kt
     ControlHostStub.kt
     BleGimbalStub.kt
-    NdiBridgeStub.kt
+    NdiBridgeStub.kt · WakeLockStub.kt
   app/src/main/AndroidManifest.xml
 ```
 

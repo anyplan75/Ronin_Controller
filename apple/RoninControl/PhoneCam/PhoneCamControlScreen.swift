@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 컨트롤러: 연결색·배터리·온도·지연 + 조이스틱. 기존 무대/PTZ 탭과 분리된 시트.
+/// 컨트롤러: 연결색·재연결횟수·지연경고 + 조이스틱 deadman. 기존 무대/PTZ 탭과 분리된 시트.
 struct PhoneCamControlScreen: View {
     @StateObject private var session = PhoneCamSession()
     @Environment(\.dismiss) private var dismiss
@@ -40,6 +40,7 @@ struct PhoneCamControlScreen: View {
                     }
                 }
             }
+            .onAppear { session.tryAutoReconnectLast() }
         }
     }
 
@@ -61,24 +62,39 @@ struct PhoneCamControlScreen: View {
                 metric("배터리", session.battery.map { "\($0)%" } ?? "—")
                 metric("온도", session.tempC.map { String(format: "%.1f℃", $0) } ?? "—")
                 metric("지연", session.rttMs.map { "\($0)ms" } ?? "—")
+                metric("재연결", "\(session.reconnectCount)")
+            }
+            if !session.linkWarn.isEmpty {
+                Text(session.linkWarn)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.95, green: 0.55, blue: 0.28))
+                    .lineLimit(1)
             }
             if !session.ndiName.isEmpty {
-                Text("NDI \(session.ndiName) · 미리보기 자리")
+                Text("NDI \(session.ndiName) · 미리보기 자리(제어와 분리)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            TextField("IP 직접", text: $session.ipDraft)
+            TextField("IP 직접 (host 또는 host:port)", text: $session.ipDraft)
                 .textFieldStyle(.roundedBorder)
                 #if os(iOS)
-                .keyboardType(.decimalPad)
+                .keyboardType(.numbersAndPunctuation)
                 #endif
             HStack {
+                Text("마지막IP \(session.lastHostLabel)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Toggle("자동재접속", isOn: $session.autoReconnectEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                Text("자동재접속")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
                 Button("찾기") { session.startDiscover() }
-                Button("접속") {
-                    let host = session.ipDraft.trimmingCharacters(in: .whitespaces)
-                    guard !host.isEmpty else { return }
-                    session.connect(host: host)
-                }
+                Button("접속") { session.connectFromDraft() }
                 Button("마지막IP") { session.reconnectLast() }
                 Button("끊기") { session.disconnect() }
             }
@@ -97,13 +113,27 @@ struct PhoneCamControlScreen: View {
             }
             HStack {
                 Button("제자리") { session.recenter() }
-                Button("Follow") { session.setMode(1) }
                 Button("Lock") { session.setMode(0) }
-                Button(session.blackout ? "블랙아웃 해제" : "블랙아웃") {
-                    session.setBlackout(!session.blackout)
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 0))
+                Button("Follow") { session.setMode(1) }
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 1))
+                Button("FPV") { session.setMode(2) }
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 2))
+            }
+            .buttonStyle(DeskButtonStyle())
+            HStack {
+                Button(session.blackout || session.wake.blackout ? "블랙아웃 해제" : "블랙아웃/딤") {
+                    let next = !(session.blackout || session.wake.blackout)
+                    session.setBlackout(next)
                 }
             }
             .buttonStyle(DeskButtonStyle())
+            if !session.lastCommandNote.isEmpty {
+                Text(session.lastCommandNote)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             Toggle("이 기기가 카메라 폰(호스트)", isOn: Binding(
                 get: { session.hostMode },
                 set: { on in
@@ -120,6 +150,10 @@ struct PhoneCamControlScreen: View {
                     session.startStickPathSmoke()
                 }
                 .disabled(session.smokeRunning)
+                Button("명령경로 스모크") {
+                    session.startCommandPathSmoke()
+                }
+                .disabled(session.smokeRunning)
                 Button("스모크 중지") { session.stopHeartbeatSmoke() }
             }
             .buttonStyle(DeskButtonStyle())
@@ -127,6 +161,15 @@ struct PhoneCamControlScreen: View {
                 Text("DUML tilt/roll/pan \(session.ble.lastTiltAxis)/\(session.ble.lastRollAxis)/\(session.ble.lastPanAxis)")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
+                if session.ble.lastWasRecenter {
+                    Text("마지막 DUML · recenter")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else if let m = session.ble.lastModeValue {
+                    Text("마지막 DUML · mode \(m)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
             if !session.smokeNote.isEmpty {
                 Text(session.smokeNote)
@@ -148,7 +191,7 @@ struct PhoneCamControlScreen: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(minWidth: 280, maxWidth: 340)
+        .frame(minWidth: 280, maxWidth: 360)
     }
 
     private var hostColumn: some View {
@@ -159,6 +202,13 @@ struct PhoneCamControlScreen: View {
             Text(session.ble.note)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+            Text(session.wake.note)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(session.ndi.note)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
             Button(session.ble.phase == .scanning ? "스캔 중…" : "OM 스캔") {
                 session.ble.startScan()
             }
@@ -181,7 +231,7 @@ struct PhoneCamControlScreen: View {
 
     private var joystickPad: some View {
         VStack(spacing: 8) {
-            Text("조이스틱 · 손 떼면 deadman 0×3")
+            Text("조이스틱 · Latest-Wins · 손 떼면 deadman 0×3")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             ZStack {
@@ -218,7 +268,7 @@ struct PhoneCamControlScreen: View {
                     )
             }
             HStack {
-                Button("정지") { stick = .zero; session.deadman() }
+                Button("정지(deadman)") { stick = .zero; session.deadman() }
                     .buttonStyle(DeskButtonStyle(tone: .stop))
             }
         }
@@ -234,9 +284,18 @@ struct PhoneCamControlScreen: View {
 
     private var linkColor: Color {
         switch session.linkState {
-        case .online: return Color(red: 0.35, green: 0.82, blue: 0.45)
-        case .connecting, .reconnecting, .discovering: return Color(red: 0.95, green: 0.78, blue: 0.28)
-        case .offline: return Color.gray.opacity(0.6)
+        case .online:
+            if let rtt = session.rttMs, rtt >= PhoneCamProto.rttBadMs {
+                return Color(red: 0.95, green: 0.45, blue: 0.30)
+            }
+            if let rtt = session.rttMs, rtt >= PhoneCamProto.rttWarnMs {
+                return Color(red: 0.95, green: 0.72, blue: 0.28)
+            }
+            return Color(red: 0.35, green: 0.82, blue: 0.45)
+        case .connecting, .reconnecting, .discovering:
+            return Color(red: 0.95, green: 0.78, blue: 0.28)
+        case .offline:
+            return Color.gray.opacity(0.6)
         }
     }
 }

@@ -64,6 +64,16 @@ int main() {
   expect(frame_valid(buf, n), "mode CRC");
   expect(buf[10] == 0x4C && buf[11] == 0x01 && buf[12] == 0x00, "mode follow payload");
 
+  // mode lock=0
+  n = dumlSetMode(buf, sizeof(buf), 0x0202, 0);
+  expect(frame_valid(buf, n), "mode lock CRC");
+  expect(buf[11] == 0x00 && buf[12] == 0x00, "mode lock payload");
+
+  // mode fpv=2
+  n = dumlSetMode(buf, sizeof(buf), 0x0203, 2);
+  expect(frame_valid(buf, n), "mode fpv CRC");
+  expect(buf[11] == 0x02 && buf[12] == 0x00, "mode fpv payload");
+
   // wake
   n = dumlSleepWake(buf, sizeof(buf), 0x0300, true);
   expect(frame_valid(buf, n), "wake CRC");
