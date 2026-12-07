@@ -1,0 +1,213 @@
+import SwiftUI
+
+/// 컨트롤러: 연결색·배터리·온도·지연 + 조이스틱. 기존 무대/PTZ 탭과 분리된 시트.
+struct PhoneCamControlScreen: View {
+    @StateObject private var session = PhoneCamSession()
+    @Environment(\.dismiss) private var dismiss
+    @State private var stick: CGSize = .zero
+
+    private let panel = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
+
+    var body: some View {
+        CompatibleNavigation {
+            ZStack {
+                panel.ignoresSafeArea()
+                HStack(alignment: .top, spacing: 16) {
+                    leftColumn
+                    joystickPad
+                    if session.hostMode {
+                        hostColumn
+                    }
+                }
+                .padding(16)
+                if session.wake.blackout {
+                    Color.black.ignoresSafeArea()
+                        .overlay(Text("블랙아웃 · 길게 눌러 해제").foregroundStyle(.white.opacity(0.5)))
+                        .onLongPressGesture { session.setBlackout(false); session.wake.setBlackout(false) }
+                }
+            }
+            .navigationTitle("폰캠 · OM")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") {
+                        session.disconnect()
+                        session.stopHostMode()
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+
+    private var leftColumn: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(linkColor)
+                    .frame(width: 12, height: 12)
+                Text(session.linkState.title)
+                    .font(.headline)
+                    .foregroundStyle(ink)
+                Text(session.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            HStack(spacing: 12) {
+                metric("배터리", session.battery.map { "\($0)%" } ?? "—")
+                metric("온도", session.tempC.map { String(format: "%.1f℃", $0) } ?? "—")
+                metric("지연", session.rttMs.map { "\($0)ms" } ?? "—")
+            }
+            if !session.ndiName.isEmpty {
+                Text("NDI \(session.ndiName) · 미리보기 자리")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            TextField("IP 직접", text: $session.ipDraft)
+                .textFieldStyle(.roundedBorder)
+                #if os(iOS)
+                .keyboardType(.decimalPad)
+                #endif
+            HStack {
+                Button("찾기") { session.startDiscover() }
+                Button("접속") {
+                    let host = session.ipDraft.trimmingCharacters(in: .whitespaces)
+                    guard !host.isEmpty else { return }
+                    session.connect(host: host)
+                }
+                Button("마지막IP") { session.reconnectLast() }
+                Button("끊기") { session.disconnect() }
+            }
+            .buttonStyle(DeskButtonStyle())
+            if !session.discovery.found.isEmpty {
+                ForEach(session.discovery.found) { item in
+                    Button("\(item.name) · \(item.host):\(item.port)") {
+                        session.connectFound(item)
+                    }
+                    .buttonStyle(DeskButtonStyle())
+                }
+            } else {
+                Text(session.discovery.phase)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("제자리") { session.recenter() }
+                Button("Follow") { session.setMode(1) }
+                Button("Lock") { session.setMode(0) }
+                Button(session.blackout ? "블랙아웃 해제" : "블랙아웃") {
+                    session.setBlackout(!session.blackout)
+                }
+            }
+            .buttonStyle(DeskButtonStyle())
+            Toggle("이 기기가 카메라 폰(호스트)", isOn: Binding(
+                get: { session.hostMode },
+                set: { on in
+                    if on { session.startHostMode() } else { session.stopHostMode() }
+                }
+            ))
+            .toggleStyle(.switch)
+            if !session.logLine.isEmpty {
+                Text(session.logLine)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minWidth: 280, maxWidth: 340)
+    }
+
+    private var hostColumn: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("호스트 · 클라이언트 \(session.hostClients)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ink)
+            Text(session.ble.note)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Button(session.ble.phase == .scanning ? "스캔 중…" : "OM 스캔") {
+                session.ble.startScan()
+            }
+            .buttonStyle(DeskButtonStyle())
+            ForEach(session.ble.seen) { item in
+                Button("\(item.kind.title) \(item.name) · \(item.rssi)dBm") {
+                    session.ble.connect(item)
+                }
+                .buttonStyle(DeskButtonStyle(selected: session.ble.linkedName == item.name))
+            }
+            if !session.ble.linkedName.isEmpty {
+                Text("붙음 \(session.ble.linkedKind.title) · \(session.ble.linkedName)")
+                    .font(.caption)
+                    .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 0.55))
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minWidth: 220, maxWidth: 260)
+    }
+
+    private var joystickPad: some View {
+        VStack(spacing: 8) {
+            Text("조이스틱 · 손 떼면 deadman 0×3")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ZStack {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.black.opacity(0.45))
+                    .frame(width: 220, height: 220)
+                Circle()
+                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                    .frame(width: 180, height: 180)
+                Circle()
+                    .fill(Color(red: 0.93, green: 0.78, blue: 0.42))
+                    .frame(width: 44, height: 44)
+                    .offset(stick)
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                let r: CGFloat = 70
+                                var x = value.translation.width
+                                var y = value.translation.height
+                                let m = sqrt(x * x + y * y)
+                                if m > r {
+                                    x = x / m * r
+                                    y = y / m * r
+                                }
+                                stick = CGSize(width: x, height: y)
+                                let pan = Float(x / r)
+                                let tilt = Float(-y / r)
+                                session.setStick(pan: pan, tilt: tilt)
+                            }
+                            .onEnded { _ in
+                                stick = .zero
+                                session.deadman()
+                            }
+                    )
+            }
+            HStack {
+                Button("정지") { stick = .zero; session.deadman() }
+                    .buttonStyle(DeskButtonStyle(tone: .stop))
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.body.weight(.semibold)).foregroundStyle(ink)
+        }
+    }
+
+    private var linkColor: Color {
+        switch session.linkState {
+        case .online: return Color(red: 0.35, green: 0.82, blue: 0.45)
+        case .connecting, .reconnecting, .discovering: return Color(red: 0.95, green: 0.78, blue: 0.28)
+        case .offline: return Color.gray.opacity(0.6)
+        }
+    }
+}

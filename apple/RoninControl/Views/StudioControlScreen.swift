@@ -27,6 +27,7 @@ struct StudioControlScreen: View {
     /// 울란지 대별 무대 자리(키: "보드UUID-칸index"). 보드 한 덩어리로 묶지 않습니다.
     @State private var lightMeters: [String: CGPoint] = [:]
     @State private var showJoin = false
+    @State private var showPhoneCam = false
     @State private var showPtz = false
     @State private var ptzHost = "192.168.10.203"
     @State private var ptzName = "PTZ"
@@ -238,6 +239,9 @@ struct StudioControlScreen: View {
         .sheet(isPresented: $showPtz) {
             ptzSheet
         }
+        .sheet(isPresented: $showPhoneCam) {
+            PhoneCamControlScreen()
+        }
     }
 
     private func bottomStageHeight(_ total: CGFloat) -> CGFloat {
@@ -420,6 +424,8 @@ struct StudioControlScreen: View {
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
                 }
                 Button("처음 연결") { showJoin = true }
+                    .buttonStyle(DeskButtonStyle())
+                Button("폰캠") { showPhoneCam = true }
                     .buttonStyle(DeskButtonStyle())
             }
             Toggle("잠금", isOn: $volunteerLock)
