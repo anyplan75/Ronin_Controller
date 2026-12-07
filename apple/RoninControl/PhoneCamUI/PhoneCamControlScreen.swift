@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// 서류철 Osmo 탭·시트 공용 본체. 연결색·재연결·조이스틱 deadman.
+/// 서류철 Osmo 탭·시트 공용 본체. 연결색·재연결·로닌식 사다리꼴·피사체추적.
 struct PhoneCamDeskPane: View {
     @StateObject private var session = PhoneCamSession()
-    @State private var stick: CGSize = .zero
+    @State private var osmoSpeedTier = SpeedTier.normal.rawValue
+    @State private var osmoMoving = false
     /// 시트일 때만 닫기 콜백. 탭 임베드면 nil.
     var onClose: (() -> Void)? = nil
 
@@ -12,16 +13,15 @@ struct PhoneCamDeskPane: View {
 
     var body: some View {
         GeometryReader { geo in
-            let pad = min(geo.size.width, geo.size.height)
-            let stickSide = min(200, max(120, pad * 0.55))
             ZStack {
                 panel
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 8) {
                         leftColumn
-                            .frame(width: min(300, max(200, geo.size.width * 0.36)))
-                        joystickPad(side: stickSide)
-                            .frame(width: stickSide + 16)
+                            .frame(width: min(300, max(200, geo.size.width * 0.34)))
+                        osmoFanPad
+                            .frame(width: min(420, max(260, geo.size.width * 0.48)))
+                            .frame(minHeight: min(280, max(200, geo.size.height - 16)))
                         if session.hostMode {
                             hostColumn
                                 .frame(width: min(240, max(180, geo.size.width * 0.28)))
@@ -110,15 +110,20 @@ struct PhoneCamDeskPane: View {
             HStack {
                 Button("제자리") { session.recenter() }
                 Button("Lock") { session.setMode(0) }
-                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 0))
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 0 && !session.subjectTracking))
                 Button("Follow") { session.setMode(1) }
-                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 1))
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 1 && !session.subjectTracking))
                 Button("FPV") { session.setMode(2) }
-                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 2))
+                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 2 && !session.subjectTracking))
             }
             .buttonStyle(DeskButtonStyle())
+            Button(session.subjectTracking ? "피사체추적 ON" : "피사체추적") {
+                session.toggleSubjectTracking()
+            }
+            .buttonStyle(DeskButtonStyle(selected: session.subjectTracking))
+            .accessibilityLabel("피사체추적. 가운데 기준으로 움직이는 물체에 집중.")
             Button("긴급정지") {
-                stick = .zero
+                session.deadman()
                 session.panicStop()
             }
             .buttonStyle(DeskButtonStyle(tone: .stop))
@@ -254,52 +259,51 @@ struct PhoneCamDeskPane: View {
         }
     }
 
-    private func joystickPad(side: CGFloat) -> some View {
-        let ring = side * 0.82
-        let knob = max(28, side * 0.2)
-        let reach = side * 0.32
-        return VStack(spacing: 6) {
-            Text("조이스틱 · deadman")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            ZStack {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.black.opacity(0.45))
-                    .frame(width: side, height: side)
-                Circle()
-                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                    .frame(width: ring, height: ring)
-                Circle()
-                    .fill(Color(red: 0.93, green: 0.78, blue: 0.42))
-                    .frame(width: knob, height: knob)
-                    .offset(stick)
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                var x = value.translation.width
-                                var y = value.translation.height
-                                let m = sqrt(x * x + y * y)
-                                if m > reach {
-                                    x = x / m * reach
-                                    y = y / m * reach
-                                }
-                                stick = CGSize(width: x, height: y)
-                                let pan = Float(x / reach)
-                                let tilt = Float(-y / reach)
-                                session.setStick(pan: pan, tilt: tilt)
-                            }
-                            .onEnded { _ in
-                                stick = .zero
-                                session.deadman()
-                            }
-                    )
+    /// 로닌과 같은 사다리꼴 조작(팬·틸트·요). 줌 자리 없음(OM).
+    private var osmoFanPad: some View {
+        let tier = SpeedTier(rawValue: osmoSpeedTier) ?? .normal
+        let status: (String, PadStatusKind) = {
+            if osmoMoving { return ("이동 중", .moving) }
+            switch session.linkState {
+            case .online: return ("연결됨", .connected)
+            case .connecting, .reconnecting, .discovering: return (session.linkState.title, .idle)
+            case .offline: return ("오프라인", .idle)
             }
-            Button("정지(deadman)") { stick = .zero; session.deadman() }
-                .buttonStyle(DeskButtonStyle(tone: .stop))
-        }
-        .frame(maxWidth: .infinity)
+        }()
+        return StageFanControl(
+            title: "Osmo · 무대",
+            speedTier: $osmoSpeedTier,
+            statusText: status.0,
+            statusKind: status.1,
+            showZoom: false,
+            showFocus: false,
+            showIris: false,
+            volunteerLock: false,
+            onNudge: { pan, tilt, speed in
+                osmoMoving = true
+                session.setStick(pan: Float(pan * speed), tilt: Float(tilt * speed))
+            },
+            onAxes: { pan, tilt, roll, _, panActive, tiltActive, rollActive in
+                osmoMoving = true
+                let scale = tier.amount
+                session.setStick(
+                    pan: Float((panActive ? pan : 0) * scale),
+                    tilt: Float((tiltActive ? tilt : 0) * scale),
+                    roll: Float((rollActive ? roll : 0) * scale)
+                )
+            },
+            onYawHold: { sign in
+                osmoMoving = true
+                session.setStick(pan: 0, tilt: 0, roll: Float(sign * tier.amount))
+            },
+            onStop: {
+                osmoMoving = false
+                session.deadman()
+            },
+            onHome: {
+                session.recenter()
+            }
+        )
     }
 
     private func metric(_ title: String, _ value: String) -> some View {

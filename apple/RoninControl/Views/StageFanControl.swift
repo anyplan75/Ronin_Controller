@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 무대 사다리꼴·틸트에 쓰는 soft/hard 한계(도).
 /// soft = 앱 절대위치 창(그 안에서만 팬·줌). hard = FW 백업 천장.
-/// TF114 피드백: soft를 더 좁히고, 사다리꼴 모드는 한계에서 **정지**(자동홈 금지).
+/// TF118: soft 창 안에서 감속·조절 후 정지(확 하드스톱 금지 · 자동홈 금지).
 /// hard 캡은 FW 1.0.100 백업(±110 등). 런타임 기기세팅이 오면 soft만 덮어씀.
 enum StageAxisLimits {
     /// 준 TF114: 좁은 절대창(예전 soft±80 → ±45).
@@ -84,8 +84,9 @@ struct StageFanControl: View {
 
     var onNudge: (_ pan: Double, _ tilt: Double, _ speed: Double) -> Void
     var onDrive: ((_ pan: Double, _ tilt: Double, _ zoomDir: Int, _ speed: Double) -> Void)? = nil
-    /// 한 패킷에 pan·tilt·roll(요)·줌방향. 멀티터치 3축용.
-    var onAxes: ((_ pan: Double, _ tilt: Double, _ roll: Double, _ zoomDir: Int) -> Void)? = nil
+    /// 한 패킷에 pan·tilt·roll(요)·줌방향 + 축 활성. 로닌은 절대각 매핑용(비활성 축은 유지).
+    var onAxes: ((_ pan: Double, _ tilt: Double, _ roll: Double, _ zoomDir: Int,
+                  _ panActive: Bool, _ tiltActive: Bool, _ rollActive: Bool) -> Void)? = nil
     var onYawHold: (_ sign: Double) -> Void = { _ in }
     var onStop: () -> Void
     var onHome: (() -> Void)? = nil
@@ -173,7 +174,7 @@ struct StageFanControl: View {
                 .foregroundStyle(ink)
                 .lineLimit(1)
             statusChip
-            Text("손가락 MV · 좌틸트·우줌 · soft±\(Int(panHalf.rounded()))° 한계정지")
+            Text("손가락 MV · 좌틸트·우줌 · soft±\(Int(panHalf.rounded()))° 감속정지")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -389,7 +390,7 @@ struct StageFanControl: View {
                         zoomActive = false
                         zoomNorm = 0
                         fanZoomDir = 0
-                        emitZoomIfNeeded(0)
+                        emitZoomIfNeeded(0, force: true)
                         if fanActive || tiltActive || sideHold != nil {
                             emitMotion()
                         } else {
@@ -627,7 +628,7 @@ struct StageFanControl: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// 사다리꼴 안 터치: 가로→팬(카메라 좌우 맞춤은 emit에서 반전). 줌은 오른쪽 축.
+    /// 사다리꼴 안 터치: 가로→팬(왼쪽=음수). 줌은 오른쪽 축.
     private func applyTrapTouch(at point: CGPoint, geom: TrapezoidGeom) {
         let dx = point.x - geom.apex.x
         let dist = hypot(dx, geom.apex.y - point.y)
@@ -664,15 +665,15 @@ struct StageFanControl: View {
     }
 
     private func emitMotion() {
-        // 카메라 좌우에 맞게 팬 부호 반전(손가락 왼쪽 → 카메라 왼쪽).
-        var pan = fanActive ? -fanPan : 0
+        // TF118: 손가락/삼각형 왼쪽 → 음수 팬(카메라 왼쪽). TF115 추가 반전은 반대로 가서 제거.
+        var pan = fanActive ? fanPan : 0
         var roll = 0.0
         if let sideHold {
             switch sideHold {
             case .yaw(let sign):
                 roll = sign
             case .pan(let sign):
-                pan = -sign
+                pan = sign
             }
         }
         let tilt = tiltActive ? tiltNorm : 0
@@ -682,8 +683,16 @@ struct StageFanControl: View {
         }()
 
         if let onAxes {
-            onAxes(pan, tilt, roll, zoomFinal)
-            emitZoomIfNeeded(zoomFinal)
+            let panActive = fanActive || {
+                if case .pan = sideHold { return true }
+                return false
+            }()
+            let rollActive: Bool = {
+                if case .yaw = sideHold { return true }
+                return false
+            }()
+            onAxes(pan, tilt, roll, zoomFinal, panActive, tiltActive, rollActive)
+            emitZoomIfNeeded(zoomFinal, force: false)
             return
         }
         if let onDrive {
@@ -692,14 +701,20 @@ struct StageFanControl: View {
         } else {
             onNudge(pan, tilt, tier.amount)
             if roll != 0 { onYawHold(roll) }
-            emitZoomIfNeeded(zoomFinal)
+            emitZoomIfNeeded(zoomFinal, force: false)
         }
     }
 
-    private func emitZoomIfNeeded(_ zoomDir: Int) {
+    /// 줌 홀드 중 속도단을 바꿔도 새 속도가 나가게 함(같은 방향이라도 주기적으로 재전송).
+    private func emitZoomIfNeeded(_ zoomDir: Int, force: Bool) {
         guard showZoom else { return }
         let dir = zoomDir
-        guard dir != lastZoomDirSent else { return }
+        if !force, dir == lastZoomDirSent, dir == 0 { return }
+        if !force, dir == lastZoomDirSent, dir != 0 {
+            // 같은 방향 유지: 속도단 반영을 위해 부모 throttle에 맡기고 재호출.
+            onZoomHold(dir)
+            return
+        }
         lastZoomDirSent = dir
         if dir != 0 {
             onZoomHold(dir)
@@ -737,7 +752,7 @@ struct StageFanControl: View {
         fingerInFan = nil
         fingerTrail = []
         stopHoldRefresh()
-        emitZoomIfNeeded(0)
+        emitZoomIfNeeded(0, force: true)
     }
 }
 

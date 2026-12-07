@@ -20,6 +20,8 @@ final class PhoneCamSession: ObservableObject {
     @Published var hostClients = 0
     /// 0=lock 1=follow 2=fpv. UI 선택 표시용.
     @Published var selectedMode = 1
+    /// 피사체추적(가운데 기준). 검증된 DUML은 Follow(1)로 진입. ActiveTrack 전용 프레임은 자리만.
+    @Published private(set) var subjectTracking = false
     @Published var lastCommandNote = ""
     /// 워치독·실패 재연결 횟수.
     @Published private(set) var reconnectCount = 0
@@ -196,13 +198,32 @@ final class PhoneCamSession: ObservableObject {
 
     func setMode(_ mode: Int) {
         let m = max(0, min(2, mode))
+        subjectTracking = false
         selectedMode = m
         socket.sendMode(m)
-        if ble.loopbackEnabled {
+        if ble.loopbackEnabled || hostMode {
             ble.setMode(UInt8(m))
         }
         let name = m == 0 ? "Lock" : (m == 1 ? "Follow" : "FPV")
         lastCommandNote = "모드 \(name)(\(m)) 보냄"
+    }
+
+    /// 피사체추적 토글. 가운데 프레임 기준 움직이는 피사체 집중 → Follow 모드 진입.
+    func toggleSubjectTracking() {
+        if subjectTracking {
+            subjectTracking = false
+            setMode(0)
+            lastCommandNote = "피사체추적 끔 · Lock"
+            return
+        }
+        subjectTracking = true
+        selectedMode = 1
+        socket.sendMode(1)
+        socket.setControl(["track": 1, "trackCenter": 1])
+        if ble.loopbackEnabled || hostMode {
+            ble.setMode(1)
+        }
+        lastCommandNote = "피사체추적 ON · 가운데 기준 Follow"
     }
 
     static func parseHostPort(_ text: String) -> (host: String?, port: Int) {

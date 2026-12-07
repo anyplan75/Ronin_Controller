@@ -157,10 +157,7 @@ struct StudioControlScreen: View {
                 }
                 .background(StudioFolderChrome.board)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(StudioFolderChrome.stroke.opacity(0.9), lineWidth: 1.5)
-                )
+                // TF118: 탭 뒤·서류철 흰 테두리 제거(준 피드백).
                 .padding(.horizontal, 6)
                 .padding(.bottom, 4)
                 .padding(.top, 2)
@@ -259,7 +256,8 @@ struct StudioControlScreen: View {
             // 예전 max 380·min 280은 짧은 가로에서 위·아래를 잘라먹음 → 상한·하한 완화.
             return min(300, max(210, usable * 0.42))
         case .light:
-            return min(180, max(130, usable * 0.28))
+            // TF118: 조명 슬라이더가 아래서 잘리지 않게 하단 비중↑ + 스크롤.
+            return min(260, max(170, usable * 0.38))
         }
     }
 
@@ -1039,18 +1037,21 @@ struct StudioControlScreen: View {
                     .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
                     .clipped()
             case .light:
-                VStack(alignment: .leading, spacing: 8) {
-                    if case .c3(let id) = pick,
-                       let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .light }) {
-                        lightControlStage(board)
-                    } else {
-                        Text("왼쪽에서 조명 보드를 고르면 아래에 울란지 제어가 열립니다.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(12)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if case .c3(let id) = pick,
+                           let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .light }) {
+                            lightControlStage(board)
+                        } else {
+                            Text("왼쪽에서 조명 보드를 고르면 아래에 울란지 제어가 열립니다.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(12)
+                        }
                     }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .padding(10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(panel)
                 .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
@@ -1278,20 +1279,29 @@ struct StudioControlScreen: View {
                 padHeldDirection = nil
                 padMoving = true
                 padFailed = false
-                steerRoninAxes(pan: pan, tilt: tilt, roll: 0)
+                steerRoninAbsolute(
+                    panNorm: pan, tiltNorm: tilt, rollNorm: 0,
+                    panActive: true, tiltActive: true, rollActive: false
+                )
             },
-            onAxes: { pan, tilt, roll, _ in
-                // 멀티터치 3축: 팬+틸트+요를 한 rate 패킷. 줌은 onZoomHold 경로.
+            onAxes: { pan, tilt, roll, _, panActive, tiltActive, rollActive in
+                // TF118: 사다리꼴=홈 기준 절대각. rate 적분 드리프트 금지.
                 padHeldDirection = nil
                 padMoving = true
                 padFailed = false
-                steerRoninAxes(pan: pan, tilt: tilt, roll: roll)
+                steerRoninAbsolute(
+                    panNorm: pan, tiltNorm: tilt, rollNorm: roll,
+                    panActive: panActive, tiltActive: tiltActive, rollActive: rollActive
+                )
             },
             onYawHold: { sign in
                 padHeldDirection = nil
                 padMoving = true
                 padFailed = false
-                steerRoninAxes(pan: 0, tilt: 0, roll: sign)
+                steerRoninAbsolute(
+                    panNorm: 0, tiltNorm: 0, rollNorm: sign,
+                    panActive: false, tiltActive: false, rollActive: true
+                )
             },
             onStop: {
                 padHeldDirection = nil
@@ -1301,6 +1311,8 @@ struct StudioControlScreen: View {
                 roninRateSent = .distantPast
                 roninZoomSent = .distantPast
                 stopBankMotion()
+                let id = board.id
+                Task { await studio.stopRonin(boardId: id, quiet: true) }
                 if wasMoving {
                     persistRoninAimAfterStop(boardId: board.id)
                 }
@@ -1320,7 +1332,8 @@ struct StudioControlScreen: View {
                 roninZoomSent = now
                 padMoving = true
                 let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
-                let step = Int((Double(dir) * 70 * tier.amount / 0.5).rounded())
+                // TF118: 줌 기본↑ · 속도단(amount) 배율 유지.
+                let step = Int((Double(dir) * tier.zoomHoldBase * tier.amount / 0.5).rounded())
                 Task(priority: .userInitiated) {
                     await studio.zoomRonin(speed: step, boardId: board.id, quiet: true)
                 }
@@ -2523,13 +2536,27 @@ struct StudioControlScreen: View {
         }
     }
 
-    /// 팬·틸트·요 한 패킷. soft 절대창 넘김 금지. **한계에서는 해당 축 정지**(자동홈 금지).
-    private func steerRoninAxes(pan: Double, tilt: Double, roll: Double) {
+    /// 사다리꼴 패드: 홈(시선고정)=0 기준 **절대각**.
+    /// 손가락 위치 → soft 창 안 목표각. 속도단=그 목표로 가는 슬루(°/s).
+    /// rate 개루프 적분 금지(빠른 입력 드리프트). soft/hard 클램프 · 한계 정지 · 자동홈 금지.
+    private func steerRoninAbsolute(
+        panNorm: Double,
+        tiltNorm: Double,
+        rollNorm: Double,
+        panActive: Bool,
+        tiltActive: Bool,
+        rollActive: Bool
+    ) {
         if roninAutoHomeBusy { return }
-        // FW softHome/쿨다운 중 outbound rate 스팸 금지(1.0.101 limitHomeCool≈1.2s).
         if let id = selectedRoninId {
             let sock = c3Bag.socket(for: id)
+            // FW softHome 중이면 앱 추정각을 홈(0)에 맞추고 바깥 절대각 전송 중단.
             if sock.limitHome || sock.limitHomeCool {
+                if abs(yaw) > 0.01 || abs(pitch) > 0.01 || abs(rollYaw) > 0.01 {
+                    yaw = 0
+                    pitch = 0
+                    rollYaw = 0
+                }
                 return
             }
         }
@@ -2547,42 +2574,131 @@ struct StudioControlScreen: View {
         let yawSoft = StageAxisLimits.softYawHalf()
         let tiltUp = StageAxisLimits.softTiltUp()
         let tiltDown = StageAxisLimits.softTiltDown()
+        let panHard = StageAxisLimits.panHardHalfCap
+        let yawHard = StageAxisLimits.yawHardHalfCap
+        let tiltHardUp = StageAxisLimits.tiltHardUpCap
+        let tiltHardDown = StageAxisLimits.tiltHardDownCap
 
-        var panDps = pan * tier.panDpsAtFull
-        var pitchDps = tilt * tier.tiltDpsAtFull
-        var rollDps = roll * tier.yawDpsAtFull
+        // 목표 절대각(홈=0). 비활성 축은 현재값 유지.
+        // soft 창 **안쪽**만 목표로 삼아 한계에서 확 멈추지 않고 감속 진입.
+        let softInset = StageAxisLimits.softApproachMargin
+        let panSoftAim = max(1, panSoft - softInset)
+        let yawSoftAim = max(1, yawSoft - softInset)
+        let tiltUpAim = max(1, tiltUp - softInset)
+        let tiltDownAim = max(1, tiltDown - softInset)
 
-        // soft 창 바깥으로 미는 축만 0 — 홈 강제 금지. 안쪽으로는 계속.
-        if (yaw >= panSoft - 0.5 && panDps > 0) || (yaw <= -panSoft + 0.5 && panDps < 0) {
-            panDps = 0
+        var targetYaw = yaw
+        var targetPitch = pitch
+        var targetRoll = rollYaw
+        if panActive {
+            targetYaw = min(panSoftAim, max(-panSoftAim, panNorm * panSoftAim))
         }
-        if (rollYaw >= yawSoft - 0.5 && rollDps > 0) || (rollYaw <= -yawSoft + 0.5 && rollDps < 0) {
-            rollDps = 0
+        if tiltActive {
+            if tiltNorm >= 0 {
+                targetPitch = min(tiltUpAim, max(0, tiltNorm * tiltUpAim))
+            } else {
+                targetPitch = max(-tiltDownAim, min(0, tiltNorm * tiltDownAim))
+            }
         }
-        if (pitch >= tiltUp - 0.5 && pitchDps > 0) || (pitch <= -tiltDown + 0.5 && pitchDps < 0) {
-            pitchDps = 0
+        if rollActive {
+            // 요 삼각형= soft 안쪽 목표로 슬루(홀드). 손 떼면 절대각 유지.
+            targetRoll = min(yawSoftAim, max(-yawSoftAim, (rollNorm >= 0 ? 1.0 : -1.0) * yawSoftAim))
         }
 
-        yaw = min(panSoft, max(-panSoft, yaw + panDps * dt))
-        rollYaw = min(yawSoft, max(-yawSoft, rollYaw + rollDps * dt))
-        pitch = min(tiltUp, max(-tiltDown, pitch + pitchDps * dt))
+        /// soft 경계 근처로 갈수록 속도 배율↓(0~1). 하드스톱 금지 — 감속 후 정지.
+        func softSpeedScale(current: Double, target: Double, softLo: Double, softHi: Double) -> Double {
+            let margin = max(4.0, softInset * 2.5)
+            let headingOut = target > current
+            if headingOut {
+                let room = softHi - current
+                if room <= 0 { return 0 }
+                if room >= margin { return 1 }
+                return max(0.08, room / margin)
+            } else {
+                let room = current - softLo
+                if room <= 0 { return 0 }
+                if room >= margin { return 1 }
+                return max(0.08, room / margin)
+            }
+        }
+
+        func slewSoft(
+            _ current: Double,
+            _ target: Double,
+            _ dps: Double,
+            softLo: Double,
+            softHi: Double
+        ) -> Double {
+            let scale = softSpeedScale(current: current, target: target, softLo: softLo, softHi: softHi)
+            let step = abs(dps) * dt * scale
+            if step <= 0.0001 { return current }
+            if abs(target - current) <= step { return target }
+            return current + (target > current ? step : -step)
+        }
+
+        var nextYaw = panActive
+            ? slewSoft(yaw, targetYaw, tier.panDpsAtFull, softLo: -panSoft, softHi: panSoft)
+            : yaw
+        var nextPitch = tiltActive
+            ? slewSoft(pitch, targetPitch, tier.tiltDpsAtFull, softLo: -tiltDown, softHi: tiltUp)
+            : pitch
+        var nextRoll = rollActive
+            ? slewSoft(rollYaw, targetRoll, tier.yawDpsAtFull, softLo: -yawSoft, softHi: yawSoft)
+            : rollYaw
+
+        // soft 창 안에 유지. hard는 최후 천장만(평소 soft 감속으로 안 닿게).
+        nextYaw = min(panSoft, max(-panSoft, nextYaw))
+        nextPitch = min(tiltUp, max(-tiltDown, nextPitch))
+        nextRoll = min(yawSoft, max(-yawSoft, nextRoll))
+        nextYaw = min(panHard, max(-panHard, nextYaw))
+        nextPitch = min(tiltHardUp, max(-tiltHardDown, nextPitch))
+        nextRoll = min(yawHard, max(-yawHard, nextRoll))
+
+        yaw = nextYaw
+        pitch = nextPitch
+        rollYaw = nextRoll
 
         let boardId = selectedRoninId
+        let absYaw = yaw
+        let absPitch = pitch
+        let absRoll = rollYaw
         Task(priority: .userInitiated) {
-            await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, rollDps: rollDps, boardId: boardId)
+            // 절대각 명령(홈 기준). rate 적분 경로 사용 안 함 → 위치 추정=보낸 절대값.
+            await studio.nudgeRonin(
+                yaw: absYaw,
+                pitch: absPitch,
+                quiet: true,
+                home: false,
+                boardId: boardId,
+                roll: absRoll
+            )
         }
     }
 
-    /// 호환: 팬+틸트만.
+    /// 호환: 팬+틸트만(절대).
     private func steerRoninPad(pan: Double, tilt: Double) {
-        steerRoninAxes(pan: pan, tilt: tilt, roll: 0)
+        steerRoninAbsolute(
+            panNorm: pan, tiltNorm: tilt, rollNorm: 0,
+            panActive: true, tiltActive: true, rollActive: false
+        )
     }
 
     private func steerRoninYaw(sign: Double) {
-        steerRoninAxes(pan: 0, tilt: 0, roll: sign)
+        steerRoninAbsolute(
+            panNorm: 0, tiltNorm: 0, rollNorm: sign,
+            panActive: false, tiltActive: false, rollActive: true
+        )
     }
 
-    /// 뮤뱅·이동 프리셋용 rate. soft 예산 넘김 → 해당 축 0(클램프/스킵). 자동홈은 자유조작 우선.
+    /// 구 rate API 호환(뮤뱅 등). 사다리꼴 패드는 steerRoninAbsolute 사용.
+    private func steerRoninAxes(pan: Double, tilt: Double, roll: Double) {
+        steerRoninAbsolute(
+            panNorm: pan, tiltNorm: tilt, rollNorm: roll,
+            panActive: abs(pan) > 0.001, tiltActive: abs(tilt) > 0.001, rollActive: abs(roll) > 0.001
+        )
+    }
+
+    /// 뮤뱅·이동 프리셋용. soft 근처 감속 후 정지(하드스톱 금지). 자동홈 안 함.
     private func steerRoninSkillRate(panDps: Double, pitchDps: Double, boardId: UUID?) {
         let now = Date()
         if now.timeIntervalSince(roninRateSent) < roninPadThrottle { return }
@@ -2594,21 +2710,28 @@ struct StudioControlScreen: View {
         }
         roninRateSent = now
         let panSoft = StageAxisLimits.softPanHalf()
-        let panHard = StageAxisLimits.panHardHalfCap
         let tiltUp = StageAxisLimits.softTiltUp()
         let tiltDown = StageAxisLimits.softTiltDown()
-        let tiltHardUp = StageAxisLimits.tiltHardUpCap
-        let tiltHardDown = StageAxisLimits.tiltHardDownCap
+        let margin = max(4.0, StageAxisLimits.softApproachMargin * 2.5)
         var pan = max(-22, min(22, panDps))
         var pitchRate = max(-18, min(18, pitchDps))
-        if abs(yaw) >= panHard { pan = 0 }
-        else if (yaw >= panSoft - 2 && pan > 0) || (yaw <= -panSoft + 2 && pan < 0) { pan = 0 }
-        if pitch >= tiltHardUp || pitch <= -tiltHardDown { pitchRate = 0 }
-        else if (pitch >= tiltUp - 2 && pitchRate > 0) || (pitch <= -tiltDown + 2 && pitchRate < 0) {
-            pitchRate = 0
+        // soft 경계로 나갈수록 배율↓(최소 8%). 확 0으로 끊지 않음.
+        if pan > 0 {
+            let room = panSoft - yaw
+            pan *= room <= 0 ? 0 : (room >= margin ? 1 : max(0.08, room / margin))
+        } else if pan < 0 {
+            let room = yaw + panSoft
+            pan *= room <= 0 ? 0 : (room >= margin ? 1 : max(0.08, room / margin))
         }
-        yaw = min(panHard, max(-panHard, yaw + pan * dt))
-        self.pitch = min(tiltHardUp, max(-tiltHardDown, self.pitch + pitchRate * dt))
+        if pitchRate > 0 {
+            let room = tiltUp - pitch
+            pitchRate *= room <= 0 ? 0 : (room >= margin ? 1 : max(0.08, room / margin))
+        } else if pitchRate < 0 {
+            let room = pitch + tiltDown
+            pitchRate *= room <= 0 ? 0 : (room >= margin ? 1 : max(0.08, room / margin))
+        }
+        yaw = min(panSoft, max(-panSoft, yaw + pan * dt))
+        self.pitch = min(tiltUp, max(-tiltDown, self.pitch + pitchRate * dt))
         let clamped = StageAxisLimits.clampPose(pan: yaw, tilt: self.pitch)
         yaw = clamped.pan
         self.pitch = clamped.tilt

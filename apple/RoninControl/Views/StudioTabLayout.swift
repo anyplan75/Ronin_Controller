@@ -86,7 +86,10 @@ struct DeviceThumbCard: View {
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
-                        .stroke(borderColor, lineWidth: recording || failed ? 2.5 : 1)
+                        .stroke(
+                            recording || failed ? borderColor : Color.clear,
+                            lineWidth: recording || failed ? 2.5 : 0
+                        )
                 )
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {

@@ -158,6 +158,12 @@ final class PhoneCamHost {
         case "ctrl":
             if let keys = msg.fields["keys"] as? [String: Any] {
                 ctrlQueue.merge(keys)
+                if let track = keys["track"] as? Int, track != 0 {
+                    Task { @MainActor in
+                        self.ble?.setMode(1)
+                        self.onLog?("피사체추적 · Follow(가운데 기준)")
+                    }
+                }
             }
         case "recenter":
             Task { @MainActor in self.ble?.recenter() }
