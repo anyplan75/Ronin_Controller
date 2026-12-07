@@ -18,6 +18,9 @@ final class PhoneCamSession: ObservableObject {
     @Published var logLine = ""
     @Published var hostMode = false
     @Published var hostClients = 0
+    /// 127.0.0.1 루프백 Heartbeat 스모크 결과. NDI와 무관.
+    @Published var smokeNote = ""
+    @Published private(set) var smokeRunning = false
 
     let discovery = PhoneCamDiscovery()
     let ble = PhoneCamBleGimbal()
@@ -27,6 +30,7 @@ final class PhoneCamSession: ObservableObject {
     private let socket = PhoneCamControlSocket()
     private var host: PhoneCamHost?
     private let shortId: String
+    private var smokeTask: Task<Void, Never>?
 
     init() {
         let id = String(UUID().uuidString.prefix(4)).uppercased()
@@ -120,7 +124,12 @@ final class PhoneCamSession: ObservableObject {
 
     // MARK: - 폰 호스트 모드
 
-    func startHostMode() {
+    func startHostMode(scanBle: Bool = true) {
+        if host != nil {
+            hostMode = true
+            if scanBle { ble.startScan() }
+            return
+        }
         hostMode = true
         let name = "PhoneCam-\(shortId)"
         ndi.startPlaceholder()
@@ -135,11 +144,12 @@ final class PhoneCamSession: ObservableObject {
         h.attach(ble: ble, wake: wake, ndi: ndi)
         h.start()
         host = h
-        ble.startScan()
+        if scanBle { ble.startScan() }
         detail = "호스트 \(name) · :\(PhoneCamProto.controlPort)"
     }
 
     func stopHostMode() {
+        stopHeartbeatSmoke(keepHost: false)
         host?.stop()
         host = nil
         ble.disconnect()
@@ -150,5 +160,54 @@ final class PhoneCamSession: ObservableObject {
         hostMode = false
         hostClients = 0
         detail = "호스트 중지"
+    }
+
+    // MARK: - Heartbeat 로컬 스모크 (NDI 자리 유지 · soft/hard 무관)
+
+    /// 같은 기기에서 호스트를 켠 뒤 127.0.0.1 로 붙어 helloOk·pong RTT를 확인합니다.
+    func startHeartbeatSmoke() {
+        smokeTask?.cancel()
+        smokeRunning = true
+        smokeNote = "스모크 시작 · 호스트 + 127.0.0.1"
+        rttMs = nil
+        startHostMode(scanBle: false)
+        smokeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            self.connect(host: "127.0.0.1", port: PhoneCamProto.controlPort)
+            let deadline = Date().addingTimeInterval(6)
+            while Date() < deadline {
+                if Task.isCancelled { return }
+                if self.linkState == .online, let rtt = self.rttMs {
+                    self.smokeNote = "스모크 OK · helloOk · Heartbeat RTT \(rtt)ms"
+                    self.smokeRunning = false
+                    self.logLine = self.smokeNote
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            self.smokeNote = "스모크 실패 · \(self.linkState.title) · \(self.detail)"
+            self.smokeRunning = false
+            self.logLine = self.smokeNote
+        }
+    }
+
+    func stopHeartbeatSmoke(keepHost: Bool = true) {
+        smokeTask?.cancel()
+        smokeTask = nil
+        smokeRunning = false
+        disconnect()
+        if smokeNote.contains("OK") == false {
+            smokeNote = "스모크 중지"
+        }
+        if !keepHost {
+            host?.stop()
+            host = nil
+            hostMode = false
+            hostClients = 0
+            wake.setWake(false)
+            ndi.stop()
+        }
     }
 }

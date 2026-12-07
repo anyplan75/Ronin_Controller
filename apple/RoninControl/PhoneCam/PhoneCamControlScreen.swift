@@ -111,6 +111,26 @@ struct PhoneCamControlScreen: View {
                 }
             ))
             .toggleStyle(.switch)
+            HStack {
+                Button(session.smokeRunning ? "스모크…" : "Heartbeat 스모크") {
+                    session.startHeartbeatSmoke()
+                }
+                .disabled(session.smokeRunning)
+                Button("스모크 중지") { session.stopHeartbeatSmoke() }
+            }
+            .buttonStyle(DeskButtonStyle())
+            if !session.smokeNote.isEmpty {
+                Text(session.smokeNote)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(
+                        session.smokeNote.contains("OK")
+                            ? Color(red: 0.45, green: 0.85, blue: 0.55)
+                            : (session.smokeNote.contains("실패")
+                                ? Color(red: 0.95, green: 0.45, blue: 0.30)
+                                : .secondary)
+                    )
+                    .lineLimit(2)
+            }
             if !session.logLine.isEmpty {
                 Text(session.logLine)
                     .font(.caption2)

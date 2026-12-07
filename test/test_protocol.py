@@ -53,6 +53,15 @@ def main():
         if needle not in android_duml:
             raise SystemExit(f"Android DumlFrame에 {needle} 가 없습니다")
 
+    json_smoke = subprocess.check_output(
+        [sys.executable, str(ROOT / "test/test_phonecam_json.py")],
+        text=True,
+        cwd=str(ROOT),
+    )
+    print(json_smoke.strip())
+    if "폰캠 JSON Heartbeat 스모크 통과" not in json_smoke:
+        raise SystemExit("폰캠 JSON 스모크 결과가 없습니다")
+
     swift = (ROOT / "apple/RoninControl/Protocol/DjiRFrame.swift").read_text()
     hex_line = "aa1b000100000000050057ee1d04000033ff0a01473936f4fae1d0"
     if hex_line not in swift:
