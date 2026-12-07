@@ -929,22 +929,32 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     // action=all 일 때만 묶음입니다.
     if (strcmp(action, "all") == 0) {
       ok = ulanziBleApplyAll(brightness, kelvin, on, reason, sizeof(reason));
-    } else if (doc["index"].is<int>()) {
-      int idx = doc["index"] | -1;
-      ok = (idx >= 0 && idx < 2)
-               ? ulanziBleApplyIndex((uint8_t)idx, brightness, kelvin, on, reason, sizeof(reason))
-               : false;
-      if (!ok && reason[0] == 0) snprintf(reason, sizeof(reason), "울란지 칸 번호가 잘못되었습니다.");
     } else {
+      // id가 있으면 칸을 id로 먼저 맞춤(2번=칸1 무반응 방지). 없으면 index.
       const char* name = doc["name"] | "";
       const char* id = doc["id"] | "";
-      if (id[0] || name[0]) {
+      int idx = doc["index"].is<int>() ? (doc["index"] | -1) : -1;
+      int known = (id[0]) ? ulanziBleSlotForId(id) : -1;
+      if (known >= 0) {
+        idx = known;
+      }
+      if (idx >= 0 && idx < 2) {
+        // 끊겼으면 해당 칸만 저장 MAC으로 다시 붙인 뒤 적용.
+        if (id[0] || name[0]) {
+          char pairReason[160];
+          (void)ulanziBlePair(name, id, pairReason, sizeof(pairReason));
+        }
+        ok = ulanziBleApplyIndex((uint8_t)idx, brightness, kelvin, on, reason, sizeof(reason));
+      } else if (id[0] || name[0]) {
         char pairReason[160];
         if (!ulanziBlePair(name, id, pairReason, sizeof(pairReason))) {
           snprintf(reason, sizeof(reason), "%s", pairReason);
           ok = false;
         } else {
-          ok = ulanziBleApply(brightness, kelvin, on, reason, sizeof(reason));
+          int after = id[0] ? ulanziBleSlotForId(id) : -1;
+          ok = (after >= 0)
+                   ? ulanziBleApplyIndex((uint8_t)after, brightness, kelvin, on, reason, sizeof(reason))
+                   : ulanziBleApply(brightness, kelvin, on, reason, sizeof(reason));
         }
       } else if (ulanziBleSavedCount() == 1) {
         ok = ulanziBleApplyIndex(0, brightness, kelvin, on, reason, sizeof(reason));

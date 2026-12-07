@@ -1423,7 +1423,7 @@ struct StudioControlScreen: View {
         // 칸 번호가 아니라 BLE id 로 상태를 나눠, 두 슬라이더가 같이 움직이지 않게 합니다.
         let key = lightKey(boardId, light)
         return VStack(alignment: .leading, spacing: 4) {
-            Text("칸 \(light.index) · \(light.name)")
+            Text("\(light.index + 1)번 · \(light.name)")
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
             Text("밝기 \(Int(lightLevel[key] ?? 40))")
@@ -2418,14 +2418,19 @@ struct StudioControlScreen: View {
     private func aimOnStage(_ id: String, heading: Double) {
         guard let uuid = UUID(uuidString: id) else { return }
         let spot = studio.stageSpot(for: uuid)
-        let relative = wrapDegrees(heading - spot.homeYaw)
+        // TF121: 무대 터치 aim도 팬과 같이 카메라 좌우에 맞게 부호 반전.
+        let relative = wrapDegrees(-(heading - spot.homeYaw))
         if let camera = studio.profile.ptzCameras.first(where: { $0.id == uuid }) {
             setPose(uuid, yaw: relative)
             sendAbsolute(camera)
             return
         }
-        if studio.roninC3?.id == uuid {
+        // 선택 로닌(RS·SC) 모두 — roninC3 한 대만 보면 SC aim이 빠짐.
+        if studio.profile.c3Boards.contains(where: { $0.id == uuid && $0.duty == .ronin }) {
             yaw = relative
+            let clamped = StageAxisLimits.clampPose(pan: yaw, tilt: pitch)
+            yaw = clamped.pan
+            pitch = clamped.tilt
             queueRonin(yaw: yaw, pitch: pitch)
         }
     }

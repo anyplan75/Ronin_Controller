@@ -146,7 +146,14 @@ static int slotForId(const char* id) {
   for (uint8_t i = 0; i < savedCount; i++) {
     if (strcasecmp(savedIds[i], id) == 0) return (int)i;
   }
+  for (uint8_t i = 0; i < 2; i++) {
+    if (links[i].id[0] && strcasecmp(links[i].id, id) == 0) return (int)i;
+  }
   return -1;
+}
+
+int ulanziBleSlotForId(const char* id) {
+  return slotForId(id);
 }
 
 void ulanziBleBegin() {

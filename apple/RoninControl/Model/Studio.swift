@@ -1587,18 +1587,22 @@ final class Studio: ObservableObject {
             if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
             return
         }
-        // id를 함께 보내 칸 번호가 꼬여도 다른 대가 같이 움직이지 않게 합니다.
+        // 칸 index(0·1) + BLE id. 2번(칸1)은 id로 슬롯을 다시 맞춥니다.
+        let slot = max(0, min(1, index))
         var payload: [String: Any] = [
             "op": "light",
             "action": "set",
-            "index": index,
+            "index": slot,
             "brightness": brightness,
             "kelvin": kelvin,
             "on": on,
         ]
         let trimmedId = lightId.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedId.isEmpty { payload["id"] = trimmedId }
+        // "1-이름" 같은 가짜 id는 보내지 않음(MAC만).
+        if trimmedId.count >= 11, trimmedId.contains(":") {
+            payload["id"] = trimmedId
+        }
         if !trimmedName.isEmpty { payload["name"] = trimmedName }
         // 슬라이더(quiet)는 ack 대기 없이 바로 보냅니다. 펌웨어가 최신값만 남깁니다.
         if quiet {

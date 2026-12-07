@@ -4,7 +4,8 @@ import SwiftUI
 /// RS·SC·Osmo 모두 이 값을 읽고, soft 감속 규칙은 `RoninSoftAbsolute` 공통.
 final class StageAxisLimitsStore: ObservableObject {
     static let shared = StageAxisLimitsStore()
-    private let key = "[로닌컨트롤]_stage_axis_limits_v1"
+    /// v2: 기본 soft/hard를 여유 있게(옛 ±45 저장값 폐기).
+    private let key = "[로닌컨트롤]_stage_axis_limits_v2"
 
     @Published var softPanHalf: Double = StageAxisLimits.panSoftHalfDefault
     @Published var hardPanHalf: Double = StageAxisLimits.panHardHalfCap
@@ -72,14 +73,14 @@ final class StageAxisLimitsStore: ObservableObject {
 /// soft = 앱 절대위치 창. hard = 백업 천장.
 /// TF118: soft 감속 후 정지(하드스톱 금지 · 자동홈 금지). UI·보드 설정은 Store.
 enum StageAxisLimits {
-    /// 준 TF114: 좁은 절대창(예전 soft±80 → ±45).
-    static let panSoftHalfDefault = 45.0
+    /// TF121: 기본 soft를 여유 있게(±45는 너무 좁다는 피드백).
+    static let panSoftHalfDefault = 80.0
     static let panHardHalfCap = 110.0
     /// 요(롤)도 팬과 같은 soft/hard.
-    static let yawSoftHalfDefault = 45.0
+    static let yawSoftHalfDefault = 80.0
     static let yawHardHalfCap = 110.0
-    static let tiltSoftUpDefault = 22.0
-    static let tiltSoftDownDefault = 18.0
+    static let tiltSoftUpDefault = 40.0
+    static let tiltSoftDownDefault = 35.0
     static let tiltHardUpCap = 90.0
     static let tiltHardDownCap = 56.0
 
@@ -843,15 +844,16 @@ struct StageFanControl: View {
     }
 
     private func emitMotion() {
-        // TF118: 손가락/삼각형 왼쪽 → 음수 팬(카메라 왼쪽). TF115 추가 반전은 반대로 가서 제거.
-        var pan = fanActive ? fanPan : 0
+        // TF121: 손가락/삼각형 왼쪽 → 카메라 왼쪽(+). 무대 팬 반대 피드백으로 부호 맞춤.
+        var pan = fanActive ? -fanPan : 0
         var roll = 0.0
         if let sideHold {
             switch sideHold {
             case .yaw(let sign):
-                roll = sign
+                // SC 요 반대 피드백: 삼각형 부호도 카메라 기준으로 반전.
+                roll = -sign
             case .pan(let sign):
-                pan = sign
+                pan = -sign
             }
         }
         let tilt = tiltActive ? tiltNorm : 0

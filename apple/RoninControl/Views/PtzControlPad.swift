@@ -504,28 +504,28 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 1.0
         }
     }
-    /// 로닌 사다리꼴 풀스틱 °/s. TF118: 느림/보통/빠름 간격 복구(뭉개진 14·24·36 대신).
+    /// 로닌 사다리꼴 풀스틱 °/s. TF121: 빠름·요 체감↑.
     var panDpsAtFull: Double {
         switch self {
-        case .slow: return 8
-        case .normal: return 20
-        case .fast: return 42
+        case .slow: return 10
+        case .normal: return 28
+        case .fast: return 70
         }
     }
     /// 틸트 — 팬 비율에 맞춤.
     var tiltDpsAtFull: Double {
         switch self {
-        case .slow: return 5
-        case .normal: return 12
-        case .fast: return 26
+        case .slow: return 6
+        case .normal: return 16
+        case .fast: return 36
         }
     }
-    /// 요(롤). SC도 속도단이 체감나게 느림↓·빠름↑.
+    /// 요(롤). TF121: 빠름 요↑.
     var yawDpsAtFull: Double {
         switch self {
-        case .slow: return 6
-        case .normal: return 18
-        case .fast: return 48
+        case .slow: return 8
+        case .normal: return 24
+        case .fast: return 80
         }
     }
     /// RS 줌 홀드 기본 속도(보통 단). 느림/빠름은 amount로 배율.
