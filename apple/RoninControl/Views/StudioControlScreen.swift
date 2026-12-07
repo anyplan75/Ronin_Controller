@@ -208,7 +208,7 @@ struct StudioControlScreen: View {
                 if !sock.wifiMac.isEmpty {
                     studio.rememberC3(board.id, wifi: sock.wifiMac, hotspot: sock.apMac)
                 }
-                if !sock.lastSlot.isEmpty {
+                if !sock.lastSlot.isEmpty, studio.boardLanAlive[sock.lastSlot] != true {
                     studio.boardLanAlive[sock.lastSlot] = true
                 }
             }

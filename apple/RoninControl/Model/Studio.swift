@@ -322,11 +322,13 @@ final class Studio: ObservableObject {
 
     private func sortBoardRoles() {
         let order: [C3Slot?] = [.oled, .rmsid, .s3, nil]
-        profile.c3Boards.sort { left, right in
-            let li = order.firstIndex(of: left.boardSlot) ?? order.count
-            let ri = order.firstIndex(of: right.boardSlot) ?? order.count
-            return li < ri
+        let rank: (C3BoardRecord) -> Int = { board in
+            order.firstIndex(of: board.boardSlot) ?? order.count
         }
+        let current = profile.c3Boards.map(rank)
+        let wanted = current.sorted()
+        guard current != wanted else { return }
+        profile.c3Boards.sort { rank($0) < rank($1) }
     }
 
     /// 웹소켓 hello 의 슬롯·MAC·주소로 해당 보드를 맞춥니다.
@@ -342,10 +344,29 @@ final class Studio: ObservableObject {
         }
         let id = upsertKnownSlot(inferred)
         if let index = profile.c3Boards.firstIndex(where: { $0.id == id }) {
-            if !host.isEmpty { profile.c3Boards[index].lanHost = host }
-            if BoardMac.isFull(wifi) { profile.c3Boards[index].wifiMac = BoardMac.normalize(wifi) }
-            profile.c3Boards[index].slot = inferred.rawValue
-            profile.c3Boards[index].job = inferred.job.rawValue
+            // 값이 같을 때 대입하면 profile didSet→save()가 메인에서 매 패킷마다 돕니다.
+            var board = profile.c3Boards[index]
+            var changed = false
+            if !host.isEmpty, board.lanHost != host {
+                board.lanHost = host
+                changed = true
+            }
+            if BoardMac.isFull(wifi) {
+                let mac = BoardMac.normalize(wifi)
+                if board.wifiMac != mac {
+                    board.wifiMac = mac
+                    changed = true
+                }
+            }
+            if board.slot != inferred.rawValue {
+                board.slot = inferred.rawValue
+                changed = true
+            }
+            if board.job != inferred.job.rawValue {
+                board.job = inferred.job.rawValue
+                changed = true
+            }
+            if changed { profile.c3Boards[index] = board }
         }
         if let boardId, boardId != id {
             profile.c3Boards.removeAll { $0.id == boardId && $0.boardSlot == nil }
@@ -382,6 +403,9 @@ final class Studio: ObservableObject {
         guard let index = profile.c3Boards.firstIndex(where: { $0.id == id }) else { return }
         if !wifi.isEmpty {
             let mac = BoardMac.normalize(wifi)
+            guard profile.c3Boards[index].wifiMac != mac || (!hotspot.isEmpty && profile.c3Boards[index].apMac != hotspot) else {
+                return
+            }
             profile.c3Boards[index].wifiMac = mac
             if let slot = C3Slot.from(mac: mac) {
                 profile.c3Boards[index].slot = slot.rawValue
@@ -396,7 +420,9 @@ final class Studio: ObservableObject {
                 }
             }
         }
-        if !hotspot.isEmpty { profile.c3Boards[index].apMac = hotspot }
+        if !hotspot.isEmpty, profile.c3Boards[index].apMac != hotspot {
+            profile.c3Boards[index].apMac = hotspot
+        }
     }
 
     func rememberPtzMac(_ id: UUID, _ mac: String) {

@@ -820,15 +820,16 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
     private func ingest(_ text: String) {
         guard let data = text.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        if let mac = object["wifiMac"] as? String, !mac.isEmpty { wifiMac = mac }
-        if let mac = object["apMac"] as? String, !mac.isEmpty { apMac = mac }
+        if let mac = object["wifiMac"] as? String, !mac.isEmpty, mac != wifiMac { wifiMac = mac }
+        if let mac = object["apMac"] as? String, !mac.isEmpty, mac != apMac { apMac = mac }
         if let host = object["host"] as? String, !host.isEmpty {
-            lastHost = host
-            detail = state == .online ? "연결됨 \(host)" : detail
+            if host != lastHost { lastHost = host }
+            let nextDetail = state == .online ? "연결됨 \(host)" : detail
+            if nextDetail != detail { detail = nextDetail }
         }
-        if let slot = object["slot"] as? String, !slot.isEmpty { lastSlot = slot }
-        if let fw = object["fw"] as? String, !fw.isEmpty { lastFw = fw }
-        if let paired = object["paired"] as? String, !paired.isEmpty {
+        if let slot = object["slot"] as? String, !slot.isEmpty, slot != lastSlot { lastSlot = slot }
+        if let fw = object["fw"] as? String, !fw.isEmpty, fw != lastFw { lastFw = fw }
+        if let paired = object["paired"] as? String, !paired.isEmpty, paired != pairedName {
             pairedName = paired
         }
         maybeStartOta()
@@ -975,8 +976,8 @@ final class C3SocketBag: ObservableObject {
         let next = C3JobSocket()
         map[id] = next
         watches[id] = next.objectWillChange.sink { [weak self] _ in
+            // pulse 대입이 objectWillChange 를 이미 보냅니다. 한 번 더 보내면 화면이 두 번 돕니다.
             self?.pulse &+= 1
-            self?.objectWillChange.send()
         }
         return next
     }
