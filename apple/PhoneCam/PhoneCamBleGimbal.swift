@@ -2,7 +2,8 @@ import CoreBluetooth
 import Foundation
 
 /// 카메라 폰이 OM4/5/6/Osmo 에 직접 붙는 BLE Central.
-/// GATT: FFF0 / write FFF5 WwR / notify FFF4. DUML은 `DumlFrame` + `GimbalProtocolAdapter`.
+/// GATT: FFF0 / write FFF5 WwR / notify FFF4.
+/// BLE Write는 `bleWriteQueue`(40ms) — NDI·제어 TCP와 비블로킹 분리.
 @MainActor
 final class PhoneCamBleGimbal: NSObject, ObservableObject {
     enum Phase: String {
@@ -25,18 +26,19 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @Published private(set) var seen: [Seen] = []
     @Published private(set) var linkedName = ""
     @Published private(set) var linkedKind: OsmoMobileKind = .unknown
+    @Published private(set) var linkedRssi: Int?
     @Published private(set) var note = "블루투스 대기"
     @Published private(set) var lastNotifyHex = ""
-    /// 마지막 조립 DUML stick/deadman (루프백·실 BLE 공통). soft/hard 추측 없음.
     @Published private(set) var lastDumlHex = ""
     @Published private(set) var lastTiltAxis: UInt16 = 1024
     @Published private(set) var lastRollAxis: UInt16 = 1024
     @Published private(set) var lastPanAxis: UInt16 = 1024
-    /// 마지막 one-shot이 recenter 였는지(루프백·스모크).
     @Published private(set) var lastWasRecenter = false
-    /// 마지막 mode 값(0/1/2). recenter면 nil 유지.
     @Published private(set) var lastModeValue: UInt8?
     @Published private(set) var loopbackEnabled = false
+    @Published private(set) var handshakeDone = false
+    @Published private(set) var lastPanicAt: Date?
+    @Published private(set) var connectFailCount = 0
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -47,9 +49,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var stickPan: Float = 0
     private var stickTilt: Float = 0
     private var stickRoll: Float = 0
-    private var writeTimer: Timer?
-    private var pendingOneShot: [UInt8]?
+    private let bleWriteQueue = DispatchQueue(label: PhoneCamProto.bleWriteQueueLabel)
+    private var writeTimer: DispatchSourceTimer?
+    private var pendingOneShots: [[UInt8]] = []
     private var peripherals: [UUID: CBPeripheral] = [:]
+    private var stickLock = NSLock()
 
     override init() {
         super.init()
@@ -66,15 +70,15 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
     }
 
-    /// GATT 없이 stick→DUML 경로만 돌립니다(로컬 루프백·시뮬).
     func enableLoopback(kind: OsmoMobileKind = .om5) {
         linkedKind = kind
         adapter = GimbalProtocolAdapters.make(kind)
         loopbackEnabled = true
         phase = .ready
-        note = "루프백 · \(kind.title) · DUML stick/deadman"
+        handshakeDone = true
+        note = "루프백 · \(kind.title) · DUML 40ms 스로틀 · NDI큐 분리"
         startWriteLoop()
-        _ = emitStickFrame()
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
 
     func disableLoopback() {
@@ -111,6 +115,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
         linkedName = item.name
         linkedKind = item.kind
+        linkedRssi = item.rssi
         adapter = GimbalProtocolAdapters.make(item.kind)
         peripheral = p
         p.delegate = self
@@ -127,129 +132,164 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         notifyChar = nil
         phase = .idle
         linkedName = ""
+        linkedRssi = nil
+        handshakeDone = false
         note = "끊음"
     }
 
-    /// 정규화 조이스틱 [-1,1]. Latest 값만 보관 → emit/타이머가 DUML stick·deadman.
+    /// Latest만 보관. 즉시 write 안 함 — 40ms 스로틀만 송신.
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
+        stickLock.lock()
         stickPan = pan
         stickTilt = tilt
         stickRoll = roll
-        if loopbackEnabled || writeChar != nil {
-            _ = emitStickFrame()
-        }
+        stickLock.unlock()
     }
 
     func deadman() {
         setStick(pan: 0, tilt: 0, roll: 0)
     }
 
+    func panicStop() {
+        deadman()
+        enqueueOneShot(DumlFrame.deadman(seq: nextSeq()))
+        enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
+        lastPanicAt = Date()
+        note = "패닉스톱 · 0×3 + recenter"
+        bleWriteQueue.async { [weak self] in
+            self?.tickWriteLocked()
+            self?.tickWriteLocked()
+        }
+    }
+
     func recenter() {
-        let frame = DumlFrame.recenter(seq: nextSeq())
-        pendingOneShot = frame
-        remember(frame)
-        flushOneShotIfPossible()
+        enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
     }
 
     func setMode(_ mode: UInt8) {
-        let frame = DumlFrame.mode(seq: nextSeq(), mode: mode)
-        pendingOneShot = frame
-        remember(frame)
-        flushOneShotIfPossible()
+        enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: mode))
     }
 
-    /// Host/스모크용: 지금 stick 목표로 DUML 한 프레임 조립(실 BLE면 WwR).
     @discardableResult
     func emitStickFrame() -> [UInt8] {
-        let dps = adapter.clampStick(pan: stickPan, tilt: stickTilt, roll: stickRoll)
+        stickLock.lock()
+        let pan = stickPan, tilt = stickTilt, roll = stickRoll
+        stickLock.unlock()
+        let dps = adapter.clampStick(pan: pan, tilt: tilt, roll: roll)
         let frame = DumlFrame.stick(seq: nextSeq(), panDps: dps.panDps, pitchDps: dps.pitchDps, rollDps: dps.rollDps)
         remember(frame)
-        if let ch = writeChar, let p = peripheral {
-            p.writeValue(Data(frame), for: ch, type: .withoutResponse)
-            phase = .writing
-        } else if loopbackEnabled {
-            phase = .ready
-        }
+        writeFrame(frame)
         return frame
+    }
+
+    func registerConnectFail(_ reason: String) {
+        connectFailCount += 1
+        phase = .failed
+        note = "연결 실패 #\(connectFailCount) · \(reason)"
+        if connectFailCount >= PhoneCamProto.bleConnectFailRefreshLimit {
+            note = "실패 \(connectFailCount)회 · GATT 캐시 refresh 자리 + 재스캔"
+            linkedRssi = nil
+            handshakeDone = false
+            startScan()
+        }
     }
 
     // MARK: - 내부
 
     private func nextSeq() -> UInt16 {
+        stickLock.lock()
         let s = seq
         seq &+= 1
+        stickLock.unlock()
         return s
     }
 
-    private func remember(_ frame: [UInt8]) {
-        lastDumlHex = frame.map { String(format: "%02x", $0) }.joined()
-        if DumlFrame.isRecenter(frame) {
-            lastWasRecenter = true
-            return
-        }
-        if let m = DumlFrame.modeValue(frame) {
-            lastModeValue = m
-            lastWasRecenter = false
-            return
-        }
-        if let axes = DumlFrame.stickAxes(frame) {
-            lastTiltAxis = axes.tilt
-            lastRollAxis = axes.roll
-            lastPanAxis = axes.pan
-            lastWasRecenter = false
+    private func enqueueOneShot(_ frame: [UInt8]) {
+        remember(frame)
+        bleWriteQueue.async { [weak self] in
+            self?.pendingOneShots.append(frame)
         }
     }
 
-    private func flushOneShotIfPossible() {
-        guard let one = pendingOneShot else { return }
+    private func remember(_ frame: [UInt8]) {
+        Task { @MainActor in
+            lastDumlHex = frame.map { String(format: "%02x", $0) }.joined()
+            if DumlFrame.isRecenter(frame) {
+                lastWasRecenter = true
+                return
+            }
+            if let m = DumlFrame.modeValue(frame) {
+                lastModeValue = m
+                lastWasRecenter = false
+                return
+            }
+            if let axes = DumlFrame.stickAxes(frame) {
+                lastTiltAxis = axes.tilt
+                lastRollAxis = axes.roll
+                lastPanAxis = axes.pan
+                lastWasRecenter = false
+            }
+        }
+    }
+
+    private func writeFrame(_ frame: [UInt8]) {
         if let ch = writeChar, let p = peripheral {
-            pendingOneShot = nil
-            p.writeValue(Data(one), for: ch, type: .withoutResponse)
-            phase = .writing
+            DispatchQueue.main.async {
+                p.writeValue(Data(frame), for: ch, type: .withoutResponse)
+                self.phase = .writing
+            }
         } else if loopbackEnabled {
-            pendingOneShot = nil
+            Task { @MainActor in self.phase = .ready }
         }
     }
 
     private func startWriteLoop() {
         stopWriteLoop()
-        let t = Timer.scheduledTimer(withTimeInterval: PhoneCamProto.bleWriteInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tickWrite() }
-        }
+        let t = DispatchSource.makeTimerSource(queue: bleWriteQueue)
+        t.schedule(deadline: .now() + PhoneCamProto.bleWriteInterval,
+                   repeating: PhoneCamProto.bleWriteInterval)
+        t.setEventHandler { [weak self] in self?.tickWriteLocked() }
+        t.resume()
         writeTimer = t
     }
 
     private func stopWriteLoop() {
-        writeTimer?.invalidate()
+        writeTimer?.cancel()
         writeTimer = nil
     }
 
-    private func tickWrite() {
-        if let one = pendingOneShot {
-            flushOneShotIfPossible()
-            if pendingOneShot == nil { return }
-            // 실 BLE 없으면 one-shot만 기억에 남김
-            if loopbackEnabled {
-                pendingOneShot = nil
-            }
+    /// bleWriteQueue 전용. stick은 40ms당 최대 1회.
+    private func tickWriteLocked() {
+        if !pendingOneShots.isEmpty {
+            let one = pendingOneShots.removeFirst()
+            writeFrame(one)
             return
         }
         guard writeChar != nil || loopbackEnabled else { return }
         _ = emitStickFrame()
-        if writeChar != nil { phase = .ready }
+        if writeChar != nil {
+            Task { @MainActor in self.phase = .ready }
+        }
     }
 
     private func finishReady() {
+        handshakeDone = false
         var s = seq
         let frames = adapter.handshakeFrames(startingSeq: &s)
         seq = s
-        if let ch = writeChar, let p = peripheral {
+        bleWriteQueue.async { [weak self] in
+            guard let self else { return }
             for f in frames {
-                p.writeValue(Data(f), for: ch, type: .withoutResponse)
+                self.remember(f)
+                self.writeFrame(f)
+            }
+            DispatchQueue.main.async {
+                self.handshakeDone = true
+                self.connectFailCount = 0
+                self.phase = .ready
+                self.note = "\(self.linkedKind.title) 준비 · 핸드셰이크 \(frames.count)프레임 · FFF5 40ms"
             }
         }
-        phase = .ready
-        note = "\(linkedKind.title) 준비 · FFF5 WwR"
         startWriteLoop()
     }
 }
@@ -296,8 +336,7 @@ extension PhoneCamBleGimbal: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
-            phase = .failed
-            note = error?.localizedDescription ?? "연결 실패"
+            self.registerConnectFail(error?.localizedDescription ?? "연결 실패")
         }
     }
 
@@ -306,6 +345,7 @@ extension PhoneCamBleGimbal: CBCentralManagerDelegate {
             stopWriteLoop()
             writeChar = nil
             notifyChar = nil
+            handshakeDone = false
             phase = error == nil ? .idle : .failed
             note = error?.localizedDescription ?? "BLE 끊김"
         }
@@ -316,13 +356,11 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         Task { @MainActor in
             if let error {
-                phase = .failed
-                note = error.localizedDescription
+                registerConnectFail(error.localizedDescription)
                 return
             }
             guard let service = peripheral.services?.first(where: { $0.uuid == CBUUID(string: "FFF0") }) else {
-                phase = .failed
-                note = "FFF0 없음"
+                registerConnectFail("FFF0 없음")
                 return
             }
             peripheral.discoverCharacteristics(
@@ -335,20 +373,17 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         Task { @MainActor in
             if let error {
-                phase = .failed
-                note = error.localizedDescription
+                registerConnectFail(error.localizedDescription)
                 return
             }
             writeChar = service.characteristics?.first(where: { $0.uuid == CBUUID(string: "FFF5") })
             notifyChar = service.characteristics?.first(where: { $0.uuid == CBUUID(string: "FFF4") })
             guard writeChar != nil else {
-                phase = .failed
-                note = "FFF5 없음"
+                registerConnectFail("FFF5 없음")
                 return
             }
             if let n = notifyChar {
                 peripheral.setNotifyValue(true, for: n)
-                // 페어 트리거 [0x01,0x00] — ronin_ble.cpp 와 동일 자리.
                 peripheral.writeValue(Data([0x01, 0x00]), for: n, type: .withoutResponse)
             }
             finishReady()

@@ -97,6 +97,9 @@ object DumlFrame {
     fun wake(seq: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x0F, byteArrayOf(0x23, 0x01, 0x00))
 
+    fun statusQuery(seq: Int, receiver: Int = RECV_GIMBAL): ByteArray =
+        build(seq = seq, flags = 0x00, cmdSet = 0x00, cmdId = 0x01, payload = byteArrayOf(), receiver = receiver)
+
     fun keepalive(seq: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x10, byteArrayOf(0x12))
 

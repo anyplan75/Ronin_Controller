@@ -84,6 +84,13 @@ final class PhoneCamControlSocket {
         }
     }
 
+    func sendPanic() {
+        queue.async {
+            self.ctrlQueue.merge(["pan": Float(0), "tilt": Float(0), "roll": Float(0)])
+            self.send(PhoneCamMessage.panic())
+        }
+    }
+
     // MARK: - 내부
 
     private func open(reason: String) {

@@ -178,6 +178,14 @@ final class PhoneCamSession: ObservableObject {
         setStick(pan: 0, tilt: 0, roll: 0)
     }
 
+    func panicStop() {
+        socket.sendPanic()
+        if ble.loopbackEnabled || hostMode {
+            ble.panicStop()
+        }
+        lastCommandNote = "패닉스톱 · 0×3 + recenter"
+    }
+
     func recenter() {
         socket.sendRecenter()
         if ble.loopbackEnabled {
@@ -232,7 +240,7 @@ final class PhoneCamSession: ObservableObject {
             return
         }
         hostMode = true
-        let name = "PhoneCam-\(shortId)"
+        let name = "\(PhoneCamNdiBridge.appDisplayName)-\(shortId)"
         ndi.startPlaceholder()
         wake.setWake(true)
         let h = PhoneCamHost(deviceId: shortId, displayName: name)

@@ -27,7 +27,7 @@ struct PhoneCamControlScreen: View {
                         .onLongPressGesture { session.setBlackout(false); session.wake.setBlackout(false) }
                 }
             }
-            .navigationTitle("폰캠 · OM")
+            .navigationTitle("폰캠 컨트롤러 · OM")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -121,6 +121,12 @@ struct PhoneCamControlScreen: View {
                     .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 2))
             }
             .buttonStyle(DeskButtonStyle())
+            Button("긴급정지") {
+                stick = .zero
+                session.panicStop()
+            }
+            .buttonStyle(DeskButtonStyle(tone: .stop))
+            .frame(maxWidth: .infinity)
             HStack {
                 Button(session.blackout || session.wake.blackout ? "블랙아웃 해제" : "블랙아웃/딤") {
                     let next = !(session.blackout || session.wake.blackout)
@@ -199,6 +205,31 @@ struct PhoneCamControlScreen: View {
             Text("호스트 · 클라이언트 \(session.hostClients)")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(ink)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("카메라 오버레이")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(ink.opacity(0.85))
+                Text("모델 \(session.ble.linkedKind.title)\(session.ble.linkedName.isEmpty ? "" : " · \(session.ble.linkedName)")")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text("RSSI \(session.ble.linkedRssi.map { "\($0)dBm" } ?? "—")")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text("NDI \(session.ndi.resolutionText ?? "—") · \(session.ndi.fpsText ?? "—") fps · SDK 자리")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text("제어 RTT \(session.rttMs.map { "\($0)ms" } ?? "—")")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                if session.ble.handshakeDone {
+                    Text("핸드셰이크 OK · BLE Write 40ms")
+                        .font(.caption2)
+                        .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 0.55))
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.black.opacity(0.35))
             Text(session.ble.note)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -231,7 +262,7 @@ struct PhoneCamControlScreen: View {
 
     private var joystickPad: some View {
         VStack(spacing: 8) {
-            Text("조이스틱 · Latest-Wins · 손 떼면 deadman 0×3")
+            Text("조이스틱 · LVW · 40ms 스로틀 · 손 떼면 deadman 0×3")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             ZStack {

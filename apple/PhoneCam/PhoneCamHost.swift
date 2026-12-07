@@ -161,6 +161,11 @@ final class PhoneCamHost {
             }
         case "recenter":
             Task { @MainActor in self.ble?.recenter() }
+        case "panic":
+            Task { @MainActor in
+                self.ble?.panicStop()
+                self.onLog?("패닉스톱 적용 · 0×3 + recenter")
+            }
         case "mode":
             let m = (msg.fields["mode"] as? Int) ?? 1
             Task { @MainActor in self.ble?.setMode(UInt8(clamping: m)) }

@@ -75,6 +75,11 @@ int main() {
   expect(buf[11] == 0x02 && buf[12] == 0x00, "mode fpv payload");
 
   // wake
+  n = dumlAssistEmptyPing(buf, sizeof(buf), 0x01F0, 0x04);
+  expect(n == 13, "status query 길이 13");
+  expect(frame_valid(buf, n), "status query CRC");
+  expect(buf[9] == 0x00 && buf[10] == 0x01, "status query cmd 0x00/0x01");
+
   n = dumlSleepWake(buf, sizeof(buf), 0x0300, true);
   expect(frame_valid(buf, n), "wake CRC");
   expect(buf[10] == 0x0F && buf[11] == 0x23 && buf[12] == 0x01 && buf[13] == 0x00, "wake payload");

@@ -59,9 +59,10 @@ extension GimbalProtocolAdapter {
         return (unit(pan) * m, unit(tilt) * m, unit(roll) * m)
     }
 
-    /// 공통 핸드셰이크 자리: wake + keepalive (`dji_duml.h` / ronin_ble 패턴).
+    /// 첫 연결 핸드셰이크: 상태조회 → 깨우기 → 제어권한 keepalive.
     func commonHandshake(startingSeq seq: inout UInt16) -> [[UInt8]] {
         var frames: [[UInt8]] = []
+        frames.append(DumlFrame.statusQuery(seq: seq)); seq &+= 1
         frames.append(DumlFrame.wake(seq: seq)); seq &+= 1
         frames.append(DumlFrame.keepalive(seq: seq)); seq &+= 1
         return frames

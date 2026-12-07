@@ -15,7 +15,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
-    <application android:label="Ronin PhoneCam Stub">
+    <application android:label="NDI Mobile Camera">
         <!-- Activity / NDI·BLE 서비스는 Gradle 연결 시 추가 -->
     </application>
 </manifest>

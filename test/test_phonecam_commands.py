@@ -59,12 +59,12 @@ def main() -> int:
     assert parse_host_port(" 10.0.0.1:1234 ") == ("10.0.0.1", 1234)
     assert parse_host_port("") == (None, PORT)
 
-    proto = (ROOT / "apple/RoninControl/PhoneCam/PhoneCamProtocol.swift").read_text()
+    proto = (ROOT / "apple/PhoneCam/PhoneCamProtocol.swift").read_text()
     assert LAST_HOST in proto and LAST_PORT in proto
     assert "rttWarnMs" in proto and "rttBadMs" in proto
     assert "controlQueueLabel" in proto and "hostQueueLabel" in proto
 
-    session = (ROOT / "apple/RoninControl/PhoneCam/PhoneCamSession.swift").read_text()
+    session = (ROOT / "apple/PhoneCam/PhoneCamSession.swift").read_text()
     for needle in (
         "connectFromDraft",
         "reconnectLast",
@@ -77,7 +77,7 @@ def main() -> int:
     ):
         assert needle in session, needle
 
-    screen = (ROOT / "apple/RoninControl/PhoneCam/PhoneCamControlScreen.swift").read_text()
+    screen = (ROOT / "apple/RoninControl/PhoneCamUI/PhoneCamControlScreen.swift").read_text()
     for needle in (
         "IP 직접",
         "마지막IP",
@@ -94,20 +94,20 @@ def main() -> int:
     ):
         assert needle in screen, needle
 
-    socket = (ROOT / "apple/RoninControl/PhoneCam/PhoneCamControlSocket.swift").read_text()
+    socket = (ROOT / "apple/PhoneCam/PhoneCamControlSocket.swift").read_text()
     assert "reconnectCount" in socket and "onReconnectCount" in socket
     assert "PhoneCamProto.controlQueueLabel" in socket
     assert "PhoneCamLatestQueue" in socket
 
-    ndi = (ROOT / "apple/RoninControl/PhoneCam/PhoneCamNdiBridge.swift").read_text()
+    ndi = (ROOT / "apple/PhoneCam/PhoneCamNdiBridge.swift").read_text()
     assert "isolationNote" in ndi
     assert "ronin.phonecam.control" not in ndi  # NDI가 제어 큐 라벨을 쓰면 안 됨
     assert "NWConnection" not in ndi
 
-    wake = (ROOT / "apple/RoninControl/PhoneCam/PhoneCamWakeLock.swift").read_text()
+    wake = (ROOT / "apple/PhoneCam/PhoneCamWakeLock.swift").read_text()
     assert "brightness" in wake and "송출유지" in wake
 
-    duml = (ROOT / "apple/RoninControl/PhoneCam/DumlFrame.swift").read_text()
+    duml = (ROOT / "apple/PhoneCam/DumlFrame.swift").read_text()
     assert "isRecenter" in duml and "modeValue" in duml
     assert "0xFE, 0x01" in duml
 

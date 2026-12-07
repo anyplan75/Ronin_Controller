@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>NDI Mobile Camera</string>
+	<key>CFBundleName</key>
+	<string>NDI Mobile Camera</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>OM4/OM5/OM6 짐벌을 블루투스로 찾아 제어합니다.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>OM4/OM5/OM6 짐벌을 블루투스로 찾아 제어합니다.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>같은 LAN에서 컨트롤러와 제어 TCP(9091)로 연결합니다.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ronin-phonecam._tcp</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>NDI 송출용 카메라 자리입니다. SDK 연동 전에는 미리보기만 준비합니다.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+</dict>
+</plist>

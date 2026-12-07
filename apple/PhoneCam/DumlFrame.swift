@@ -98,14 +98,29 @@ enum DumlFrame {
         build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x4C, payload: [mode, 0])
     }
 
+    /// 상태조회 자리: CmdSet 0x00 / CmdId 0x01 빈 핑 (`dumlAssistEmptyPing`).
+    static func statusQuery(seq: UInt16, receiver: UInt8 = recvGimbal) -> [UInt8] {
+        build(sender: senderApp, receiver: receiver, seq: seq, flags: 0x00, cmdSet: 0x00, cmdId: 0x01, payload: [])
+    }
+
     /// 깨우기 0x04/0x0F.
     static func wake(seq: UInt16) -> [UInt8] {
         build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x0F, payload: [0x23, 0x01, 0x00])
     }
 
-    /// keepalive 0x04/0x10.
+    /// 제어권한 keepalive 0x04/0x10.
     static func keepalive(seq: UInt16) -> [UInt8] {
         build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x10, payload: [0x12])
+    }
+
+    static func isStatusQuery(_ raw: [UInt8]) -> Bool {
+        guard isValid(raw), raw.count >= 13, raw[9] == 0x00, raw[10] == 0x01 else { return false }
+        return raw.count == 13
+    }
+
+    static func isKeepalive(_ raw: [UInt8]) -> Bool {
+        guard isValid(raw), raw.count >= 14, raw[9] == 0x04, raw[10] == 0x10 else { return false }
+        return raw[11] == 0x12
     }
 
     /// CRC가 맞는 프레임인지 빠르게 검사(테스트·수신 스캔용).

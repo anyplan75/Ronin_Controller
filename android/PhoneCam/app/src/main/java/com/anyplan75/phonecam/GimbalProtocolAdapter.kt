@@ -38,6 +38,7 @@ interface GimbalProtocolAdapter {
     fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
         var seq = startSeq
         val frames = listOf(
+            DumlFrame.statusQuery(seq++),
             DumlFrame.wake(seq++),
             DumlFrame.keepalive(seq++),
         )

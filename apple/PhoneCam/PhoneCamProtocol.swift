@@ -18,6 +18,12 @@ enum PhoneCamProto {
     /// 제어 전용 큐 라벨. NDI 브릿지는 이 라벨·소켓을 쓰지 않음.
     static let controlQueueLabel = "ronin.phonecam.control"
     static let hostQueueLabel = "ronin.phonecam.host"
+    /// BLE Write 전용 큐. NDI·제어 TCP와 분리. 40ms(25Hz) 스로틀.
+    static let bleWriteQueueLabel = "ronin.phonecam.blewrite"
+    /// NDI 자리 전용 라벨. BLE Write와 공유 금지.
+    static let ndiQueueLabel = "ronin.phonecam.ndi"
+    /// Android: GATT 연결 실패 N회 후 캐시 refresh+재스캔.
+    static let bleConnectFailRefreshLimit = 3
 }
 
 enum PhoneCamLinkState: Equatable {
@@ -151,6 +157,13 @@ struct PhoneCamMessage {
     static func wake(_ on: Bool) -> PhoneCamMessage {
         PhoneCamMessage(op: "wake", fields: [
             "on": on,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
+    }
+
+    /// 패닉스톱: 전 축 속도0 + recenter.
+    static func panic() -> PhoneCamMessage {
+        PhoneCamMessage(op: "panic", fields: [
             "ts": Int(Date().timeIntervalSince1970 * 1000)
         ])
     }
