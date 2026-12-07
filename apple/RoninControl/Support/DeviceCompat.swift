@@ -3,21 +3,7 @@ import SwiftUI
 import UIKit
 #endif
 
-/// 구형 iOS에서도 Navigation을 열 수 있게 맞춥니다. iOS 16+ 는 NavigationStack, 그 아래는 NavigationView.
-struct CompatibleNavigation<Content: View>: View {
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        if #available(iOS 16.0, macOS 13.0, *) {
-            NavigationStack { content() }
-        } else {
-            NavigationView { content() }
-            #if os(iOS)
-                .navigationViewStyle(.stack)
-            #endif
-        }
-    }
-}
+/// CompatibleNavigation 은 PhoneCam/PhoneCamNavigation.swift (공유).
 
 /// 실행 기기·OS를 한 줄로 적습니다. 구형 iPad 문제 추적에 씁니다.
 enum DeviceBootLog {

@@ -305,6 +305,13 @@ final class PhoneCamControlSocket {
         }
     }
 
+    private func publishReconnectCount() {
+        let n = reconnectCount
+        DispatchQueue.main.async {
+            self.onReconnectCount?(n)
+        }
+    }
+
     private func publishStatus(batt: Int?, tempC: Double?, rttMs: Int?) {
         let bo = blackout
         let detail = state.title

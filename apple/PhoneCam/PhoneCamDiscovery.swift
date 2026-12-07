@@ -142,11 +142,18 @@ private final class PhoneCamResolver: NSObject, NetServiceDelegate {
         for data in addrs {
             var storage = sockaddr_storage()
             let size = min(MemoryLayout<sockaddr_storage>.size, data.count)
-            data.copyBytes(to: UnsafeMutableRawPointer(&storage).assumingMemoryBound(to: UInt8.self), count: size)
+            data.withUnsafeBytes { src in
+                guard let base = src.baseAddress else { return }
+                withUnsafeMutableBytes(of: &storage) { dest in
+                    memcpy(dest.baseAddress, base, size)
+                }
+            }
             if storage.ss_family == sa_family_t(AF_INET) {
                 var addr = sockaddr_in()
                 withUnsafeBytes(of: storage) { raw in
-                    raw.copyBytes(to: UnsafeMutableRawPointer(&addr).assumingMemoryBound(to: UInt8.self), count: MemoryLayout<sockaddr_in>.size)
+                    withUnsafeMutableBytes(of: &addr) { dest in
+                        memcpy(dest.baseAddress, raw.baseAddress, MemoryLayout<sockaddr_in>.size)
+                    }
                 }
                 var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
                 var sin = addr.sin_addr

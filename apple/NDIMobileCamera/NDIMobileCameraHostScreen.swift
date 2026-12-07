@@ -8,7 +8,7 @@ struct NDIMobileCameraHostScreen: View {
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
 
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             ZStack {
                 panel.ignoresSafeArea()
                 VStack(alignment: .leading, spacing: 12) {
