@@ -8,7 +8,7 @@
 // SoftAP·BLE·표시 이름은 슬롯마다 다르게 둡니다(예전 Ronin-C3 통합명 대체).
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.0.102"
+#define FW_VERSION "1.0.104"
 #endif
 
 enum class BoardSlot : uint8_t { OledRs2 = 0, RmsidSc = 1, S3Light = 2 };

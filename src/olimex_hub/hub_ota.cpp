@@ -6,7 +6,7 @@
 #include <ETH.h>
 
 #ifndef HUB_FW_VERSION
-#define HUB_FW_VERSION "1.0.64"
+#define HUB_FW_VERSION "1.0.66"
 #endif
 
 static WebServer http(80);
@@ -29,7 +29,9 @@ void hubOtaBegin() {
   if (WiFi.status() != WL_CONNECTED && !ETH.linkUp()) return;
 
   http.on("/version", HTTP_GET, []() {
-    String body = String("{\"fw\":\"") + HUB_FW_VERSION + "\"}";
+    String body = String("{\"fw\":\"") + HUB_FW_VERSION +
+                  "\",\"softAp\":\"Olimax-GoPro\",\"softApLive\":\"" + WiFi.softAPSSID() +
+                  "\",\"wifiMode\":" + String((int)WiFi.getMode()) + "}";
     http.send(200, "application/json", body);
   });
   http.on("/update", HTTP_GET, []() {
