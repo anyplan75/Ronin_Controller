@@ -124,33 +124,34 @@ struct StudioControlScreen: View {
     private static let emptyC3Id = UUID(uuidString: "00000000-0000-0000-0000-0000000000C3")!
 
     var body: some View {
-        VStack(spacing: 0) {
-            transport
-            GeometryReader { geo in
-                // 서류철 한 장: 직사각 탭이 판 위에 붙어 있고, 아래 왼·중·오가 같은 판.
+        // iPad 가로: safe area 안쪽. 5탭(Osmo)·하단판이 잘리지 않게 비율 조정.
+        GeometryReader { root in
+            let safe = root.safeAreaInsets
+            let workH = max(320, root.size.height - safe.top - safe.bottom)
+            let workW = max(640, root.size.width - safe.leading - safe.trailing)
+            VStack(spacing: 0) {
+                transport
                 VStack(spacing: 0) {
+                    // 탭은 판 전체 폭을 5등분(고정 폭 금지 → 잘림 방지).
+                    StudioTabBar(tab: $sideTab)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
                     HStack(spacing: 0) {
-                        StudioTabBar(tab: $sideTab)
-                            .frame(width: min(520, max(340, geo.size.width * 0.52)))
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6)
-                    HStack(spacing: 0) {
-                        // TF104: 좌·우 사이드 각 1/4 축소 → 중앙 사다리꼴/조작 확대.
                         tabRail
-                            .frame(width: min(225, max(165, geo.size.width * 0.18)))
+                            .frame(width: min(200, max(148, workW * 0.16)))
                         Rectangle().fill(line).frame(width: 1)
                         VStack(spacing: 0) {
                             floor
                                 .frame(maxHeight: .infinity)
                                 .clipped()
                             bottomStage
-                                .frame(height: bottomStageHeight(geo.size.height))
+                                .frame(height: bottomStageHeight(workH))
+                                .clipped()
                         }
                         Rectangle().fill(line).frame(width: 1)
                         inspector
-                            .frame(width: min(255, max(180, geo.size.width * 0.195)))
+                            .frame(width: min(220, max(160, workW * 0.17)))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -160,10 +161,15 @@ struct StudioControlScreen: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(StudioFolderChrome.stroke.opacity(0.9), lineWidth: 1.5)
                 )
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
-                .padding(.top, 4)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 4)
+                .padding(.top, 2)
             }
+            .frame(width: workW, height: workH, alignment: .top)
+            .padding(.leading, safe.leading)
+            .padding(.trailing, safe.trailing)
+            .padding(.top, safe.top)
+            .padding(.bottom, safe.bottom)
         }
         .background(canvas)
         .foregroundStyle(ink)
@@ -244,14 +250,16 @@ struct StudioControlScreen: View {
     }
 
     private func bottomStageHeight(_ total: CGFloat) -> CGFloat {
+        // transport(~44)+탭(~42)+패딩 제외한 가용 높이 기준. 짧은 iPad에서 평면도가 안 사라지게.
+        let usable = max(280, total - 96)
         switch sideTab {
         case .fixedCam:
-            return liveReady.isEmpty ? 64 : min(220, max(140, total * 0.24))
+            return liveReady.isEmpty ? 56 : min(180, max(120, usable * 0.28))
         case .ptz, .ronin, .osmo:
-            // 여백 없이 버튼·패드로 채움
-            return min(380, max(280, total * 0.40))
+            // 예전 max 380·min 280은 짧은 가로에서 위·아래를 잘라먹음 → 상한·하한 완화.
+            return min(300, max(210, usable * 0.42))
         case .light:
-            return min(220, max(160, total * 0.26))
+            return min(180, max(130, usable * 0.28))
         }
     }
 
@@ -319,7 +327,8 @@ struct StudioControlScreen: View {
     }
 
     private var transport: some View {
-        // 헤더는 낮게. 녹화 버튼만 그 안에서 세로로 채움.
+        // 헤더는 낮게. 가로 넘치면 스크롤(잘림 방지).
+        ScrollView(.horizontal, showsIndicators: false) {
         HStack(alignment: .center, spacing: 6) {
             Text("로닌 컨트롤")
                 .font(.headline.weight(.bold))
@@ -427,8 +436,6 @@ struct StudioControlScreen: View {
                 }
                 Button("처음 연결") { showJoin = true }
                     .buttonStyle(DeskButtonStyle())
-                Button("Osmo") { sideTab = .osmo }
-                    .buttonStyle(DeskButtonStyle())
             }
             Toggle("잠금", isOn: $volunteerLock)
                 .toggleStyle(.switch)
@@ -439,9 +446,10 @@ struct StudioControlScreen: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
         }
+        }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .frame(height: 44)
+        .frame(height: 40)
         .background(panel)
         .overlay(alignment: .bottom) { Rectangle().fill(line).frame(height: 1) }
         .alert("장소 이름", isPresented: $askVenueSave) {
@@ -1121,7 +1129,7 @@ struct StudioControlScreen: View {
                     sceneRenameDraft = name
                 }
             )
-            .frame(width: 280)
+            .frame(width: 220)
             .frame(maxHeight: .infinity)
         }
         .accessibilityLabel("PTZ 조종 \(camera.name) 팬 \(Int(pose.yaw)) 틸트 \(Int(pose.pitch))")
@@ -1246,7 +1254,7 @@ struct StudioControlScreen: View {
                     sceneRenameDraft = name
                 }
             )
-            .frame(width: 280)
+            .frame(width: 220)
             .frame(maxHeight: .infinity)
         }
     }
@@ -1678,7 +1686,7 @@ struct StudioControlScreen: View {
                 mode: $ptzBankMode,
                 twoStep: $ptzTwoStep,
                 skills: PtzWalkSkill.allCases.map(\.row),
-                skillCaption: "PTZ · 소프트 워킹 10",
+                skillCaption: "PTZ · 소프트 워킹 \(PtzWalkSkill.allCases.count)",
                 selectedSkill: ptzSelectedSkill[camera.id],
                 selectedMove: ptzSelectedMove[camera.id],
                 recalling: bankRunning,
@@ -1794,8 +1802,10 @@ struct StudioControlScreen: View {
             var flip = false
             let tickNs = UInt64(max(0.03, skill.tick) * 1_000_000_000)
             while Date() < end && !Task.isCancelled {
-                if skill.isOrbit, Date() >= mid { flip = true }
+                let now = Date()
+                if skill.isOrbit, now >= mid { flip = true }
                 var pan = skill.pan
+                if skill.reversesPanAtMid, now >= mid { pan = -pan }
                 var tilt = skill.isOrbit && flip ? -skill.tilt : skill.tilt
                 let pose = ptzPose[camera.id] ?? start
                 // 시작각 기준 상대 한계 — 넘기기 직전 해당 축만 멈춥니다.
@@ -1812,6 +1822,7 @@ struct StudioControlScreen: View {
                 try? await Task.sleep(nanoseconds: tickNs)
             }
             halt(camera)
+            persistPtzAimAfterStop(camera)
             bankRunning = false
             padMoving = false
             studio.note("PTZ 스킬 끝 · \(skill.title)")
@@ -1905,9 +1916,7 @@ struct StudioControlScreen: View {
                 homedForLimit = true
                 await studio.stopRonin(boardId: boardId, quiet: true)
                 if canZoom { await studio.zoomRonin(speed: 0, boardId: boardId, quiet: true) }
-                if let boardId {
-                    persistRoninAimAfterStop(boardId: boardId)
-                }
+                persistRoninAimAfterStop(boardId: boardId)
                 await studio.note("한계 정지 · 자세 저장 (\(reason))")
             }
 
@@ -1958,7 +1967,7 @@ struct StudioControlScreen: View {
             if canZoom, skill.needsFocusWheelZoom {
                 await studio.zoomRonin(speed: 0, boardId: boardId, quiet: true)
             }
-            if !homedForLimit, let boardId {
+            if !homedForLimit {
                 persistRoninAimAfterStop(boardId: boardId)
             }
             bankRunning = false

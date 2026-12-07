@@ -204,23 +204,24 @@ private struct RectFolderTabShape: Shape {
 }
 
 /// 직사각 서류철 탭. 떠 있지 않고 아래 판에 붙습니다. 흰 테두리 없음.
+/// 5칸(Osmo 포함) — 폭을 균등 분배·글자 축소로 잘림 방지.
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 3) {
+        HStack(alignment: .bottom, spacing: 2) {
             ForEach(StudioSideTab.allCases) { item in
                 let on = tab == item
                 Button {
                     tab = item
                 } label: {
                     Text(item.title)
-                        .font(.system(size: on ? 16 : 13, weight: .bold))
+                        .font(.system(size: on ? 14 : 11, weight: .bold))
                         .foregroundStyle(on ? StudioFolderChrome.selectedInk : StudioFolderChrome.idleInk)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                        .minimumScaleFactor(0.55)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 2)
                         .background(
                             RectFolderTabShape(selected: on)
                                 .fill(on ? StudioFolderChrome.board : StudioFolderChrome.idleTab)
@@ -228,13 +229,13 @@ struct StudioTabBar: View {
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
-                .frame(height: on ? 42 : 30)
+                .frame(height: on ? 36 : 26)
                 .zIndex(on ? 2 : 0)
                 .accessibilityLabel("\(item.title) 탭")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .frame(height: 42, alignment: .bottom)
+        .frame(height: 36, alignment: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("장치 서류철 탭")
     }

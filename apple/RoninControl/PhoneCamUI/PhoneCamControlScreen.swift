@@ -11,20 +11,30 @@ struct PhoneCamDeskPane: View {
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
 
     var body: some View {
-        ZStack {
-            panel.ignoresSafeArea()
-            HStack(alignment: .top, spacing: 12) {
-                leftColumn
-                joystickPad
-                if session.hostMode {
-                    hostColumn
+        GeometryReader { geo in
+            let pad = min(geo.size.width, geo.size.height)
+            let stickSide = min(200, max(120, pad * 0.55))
+            ZStack {
+                panel
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 8) {
+                        leftColumn
+                            .frame(width: min(300, max(200, geo.size.width * 0.36)))
+                        joystickPad(side: stickSide)
+                            .frame(width: stickSide + 16)
+                        if session.hostMode {
+                            hostColumn
+                                .frame(width: min(240, max(180, geo.size.width * 0.28)))
+                        }
+                    }
+                    .padding(8)
+                    .frame(minHeight: geo.size.height)
                 }
-            }
-            .padding(10)
-            if session.wake.blackout {
-                Color.black.ignoresSafeArea()
-                    .overlay(Text("블랙아웃 · 길게 눌러 해제").foregroundStyle(.white.opacity(0.5)))
-                    .onLongPressGesture { session.setBlackout(false); session.wake.setBlackout(false) }
+                if session.wake.blackout {
+                    Color.black
+                        .overlay(Text("블랙아웃 · 길게 눌러 해제").foregroundStyle(.white.opacity(0.5)))
+                        .onLongPressGesture { session.setBlackout(false); session.wake.setBlackout(false) }
+                }
             }
         }
         .onAppear { session.tryAutoReconnectLast() }
@@ -183,7 +193,6 @@ struct PhoneCamDeskPane: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(minWidth: 280, maxWidth: 360)
     }
 
     private var hostColumn: some View {
@@ -243,39 +252,42 @@ struct PhoneCamDeskPane: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(minWidth: 220, maxWidth: 260)
     }
 
-    private var joystickPad: some View {
-        VStack(spacing: 8) {
-            Text("조이스틱 · LVW · 40ms 스로틀 · 손 떼면 deadman 0×3")
-                .font(.caption)
+    private func joystickPad(side: CGFloat) -> some View {
+        let ring = side * 0.82
+        let knob = max(28, side * 0.2)
+        let reach = side * 0.32
+        return VStack(spacing: 6) {
+            Text("조이스틱 · deadman")
+                .font(.caption2)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             ZStack {
                 RoundedRectangle(cornerRadius: 12)
                     .fill(Color.black.opacity(0.45))
-                    .frame(width: 220, height: 220)
+                    .frame(width: side, height: side)
                 Circle()
                     .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                    .frame(width: 180, height: 180)
+                    .frame(width: ring, height: ring)
                 Circle()
                     .fill(Color(red: 0.93, green: 0.78, blue: 0.42))
-                    .frame(width: 44, height: 44)
+                    .frame(width: knob, height: knob)
                     .offset(stick)
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { value in
-                                let r: CGFloat = 70
                                 var x = value.translation.width
                                 var y = value.translation.height
                                 let m = sqrt(x * x + y * y)
-                                if m > r {
-                                    x = x / m * r
-                                    y = y / m * r
+                                if m > reach {
+                                    x = x / m * reach
+                                    y = y / m * reach
                                 }
                                 stick = CGSize(width: x, height: y)
-                                let pan = Float(x / r)
-                                let tilt = Float(-y / r)
+                                let pan = Float(x / reach)
+                                let tilt = Float(-y / reach)
                                 session.setStick(pan: pan, tilt: tilt)
                             }
                             .onEnded { _ in
@@ -284,10 +296,8 @@ struct PhoneCamDeskPane: View {
                             }
                     )
             }
-            HStack {
-                Button("정지(deadman)") { stick = .zero; session.deadman() }
-                    .buttonStyle(DeskButtonStyle(tone: .stop))
-            }
+            Button("정지(deadman)") { stick = .zero; session.deadman() }
+                .buttonStyle(DeskButtonStyle(tone: .stop))
         }
         .frame(maxWidth: .infinity)
     }
