@@ -1340,7 +1340,8 @@ struct StudioControlScreen: View {
 
     private var floor: some View {
         FloorPlan(
-            gimbal: studio.roninC3,
+            // RS2·SC를 무대에 같이 그립니다. 예전엔 roninC3 한 대만 나와 SC가 사라졌습니다.
+            gimbals: studio.profile.c3Boards.filter { $0.duty == .ronin },
             cameras: link.cameras,
             meters: cameraMeters,
             selected: selectedMark,
@@ -1348,7 +1349,11 @@ struct StudioControlScreen: View {
             liveYaw: yaw,
             livePitch: pitch,
             camerasOnline: link.state == .online,
-            liveC3: c3Link.state == .online ? c3Link.boardId : nil,
+            liveC3Ids: Set(
+                studio.profile.c3Boards
+                    .filter { $0.duty == .ronin && studio.c3Bag.state(for: $0.id) == .online }
+                    .map(\.id)
+            ),
             onMoveCamera: { id, x, y in cameraMeters[id] = CGPoint(x: x, y: y) },
             onMoveGimbal: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
             ptz: studio.profile.ptzCameras,
@@ -2149,10 +2154,12 @@ struct StudioControlScreen: View {
             sendAbsolute(camera)
             return
         }
-        if studio.roninC3?.id == uuid {
-            yaw = relative
-            queueRonin(yaw: yaw, pitch: pitch)
+        // 누른 로닌 보드로 보냅니다. roninC3(온라인 우선 1대)만 보면 SC·선택 불일치로 무반응이 납니다.
+        guard let board = studio.profile.c3Boards.first(where: { $0.id == uuid && $0.duty == .ronin }) else {
+            return
         }
+        yaw = relative
+        queueRonin(yaw: yaw, pitch: pitch, boardId: board.id)
     }
 
     private func sendAbsolute(_ camera: PtzRecord) {
@@ -2278,21 +2285,21 @@ struct StudioControlScreen: View {
             }
     }
 
-    private func queueRonin(yaw: Double, pitch: Double, home: Bool = false) {
+    private func queueRonin(yaw: Double, pitch: Double, home: Bool = false, boardId: UUID? = nil) {
         roninPending = (yaw, pitch)
         let sendHome = home
-        let boardId = selectedRoninId
+        let targetId = boardId ?? selectedRoninId
         guard roninTask == nil else { return }
         roninTask = Task {
             while let next = roninPending {
                 roninPending = nil
-                await studio.nudgeRonin(yaw: next.0, pitch: next.1, quiet: true, home: sendHome && next.0 == 0 && next.1 == 0, boardId: boardId)
+                await studio.nudgeRonin(yaw: next.0, pitch: next.1, quiet: true, home: sendHome && next.0 == 0 && next.1 == 0, boardId: targetId)
                 // 최신값 덮어쓰기와 맞춤 — 큐 대기 최소화.
                 try? await Task.sleep(nanoseconds: 8_000_000)
             }
             roninTask = nil
             if let pending = roninPending {
-                queueRonin(yaw: pending.0, pitch: pending.1)
+                queueRonin(yaw: pending.0, pitch: pending.1, boardId: targetId)
             }
         }
     }
@@ -2545,7 +2552,8 @@ private struct LensLook {
 /// 가로 14m, 깊이 18m. 화면 위=무대, FOH 없음. 카메라는 무대 위에만. 0°는 객석(+Y, 화면 아래).
 private struct FloorPlan: View {
     @EnvironmentObject private var studio: Studio
-    var gimbal: C3BoardRecord?
+    /// RS2·SC 등 로닌 보드 전부(한 대만 그리면 SC가 무대에서 사라짐).
+    var gimbals: [C3BoardRecord]
     var cameras: [BoardCamera]
     var meters: [String: CGPoint]
     var selected: String?
@@ -2553,7 +2561,7 @@ private struct FloorPlan: View {
     var liveYaw: Double
     var livePitch: Double
     var camerasOnline: Bool
-    var liveC3: UUID?
+    var liveC3Ids: Set<UUID>
     var onMoveCamera: (String, Double, Double) -> Void
     var onMoveGimbal: (UUID, Double, Double) -> Void
     var ptz: [PtzRecord]
@@ -2583,11 +2591,12 @@ private struct FloorPlan: View {
                 context.stroke(Path(room), with: .color(.white.opacity(0.35)), lineWidth: 1.5)
                 paintZone(context: context, size: size, mark: stageMark, title: "무대", fill: Color(red: 0.45, green: 0.62, blue: 0.78).opacity(0.28), stroke: Color(red: 0.62, green: 0.78, blue: 0.9))
                 context.draw(Text("객석").font(.caption2).foregroundColor(.white.opacity(0.7)), at: CGPoint(x: size.width / 2, y: size.height - 12), anchor: .center)
-                if let gimbal {
+                for gimbal in gimbals {
                     let spot = studio.stageSpot(for: gimbal.id)
                     let chosen = selected == gimbal.id.uuidString
-                    let aim = spot.homeYaw + liveYaw
-                    let pitch = spot.homePitch + livePitch
+                    // 고른 로닌만 liveYaw/Pitch(패드 추정)를 붙입니다. 나머지는 자리 홈만.
+                    let aim = spot.homeYaw + (chosen ? liveYaw : 0)
+                    let pitch = spot.homePitch + (chosen ? livePitch : 0)
                     paint(
                         context: context,
                         size: size,
@@ -2600,7 +2609,7 @@ private struct FloorPlan: View {
                         chosen: chosen,
                         useLens: chosen,
                         toRoomEdge: chosen,
-                        online: liveC3 == gimbal.id
+                        online: liveC3Ids.contains(gimbal.id)
                     )
                 }
                 let lightRows = lightUnits.isEmpty
@@ -2619,7 +2628,7 @@ private struct FloorPlan: View {
                         mark: "lightbulb.fill",
                         chosen: selected == unit.id || selected == unit.boardId.uuidString,
                         useLens: false,
-                        online: liveC3 == unit.boardId
+                        online: liveC3Ids.contains(unit.boardId)
                     )
                 }
                 for camera in ptz {
@@ -2692,7 +2701,7 @@ private struct FloorPlan: View {
                         }
                         if lightUnits.contains(where: { $0.id == drag }) {
                             onMoveLight?(drag, room.x, room.y)
-                        } else if let id = UUID(uuidString: drag), gimbal?.id == id {
+                        } else if let id = UUID(uuidString: drag), gimbals.contains(where: { $0.id == id }) {
                             onMoveGimbal(id, room.x, room.y)
                         } else if let id = UUID(uuidString: drag), ptz.contains(where: { $0.id == id }) {
                             onMovePtz(id, room.x, room.y)
@@ -2906,7 +2915,7 @@ private struct FloorPlan: View {
 
     private func canAim(_ id: String) -> Bool {
         guard let uuid = UUID(uuidString: id) else { return false }
-        if gimbal?.id == uuid { return true }
+        if gimbals.contains(where: { $0.id == uuid }) { return true }
         return ptz.contains { $0.id == uuid }
     }
 
@@ -2917,7 +2926,7 @@ private struct FloorPlan: View {
     }
 
     private func hit(_ point: CGPoint, size: CGSize) -> String? {
-        if let gimbal {
+        for gimbal in gimbals {
             let spot = studio.stageSpot(for: gimbal.id)
             let at = plan(x: spot.x, y: spot.y, size: size)
             if hypot(at.x - point.x, at.y - point.y) < 28 { return gimbal.id.uuidString }
