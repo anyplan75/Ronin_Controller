@@ -14,8 +14,11 @@
 #include "hub_ota.h"
 
 #ifndef HUB_FW_VERSION
-#define HUB_FW_VERSION "1.0.63"
+#define HUB_FW_VERSION "1.0.66"
 #endif
+
+/// SoftAP·BLE·표시 이름(준 표기). 코드에 Olimex가 있어도 밖으로 보이는 이름은 Olimax-GoPro.
+static constexpr const char* kBoardName = "Olimax-GoPro";
 
 #if __has_include("wifi_local.h")
 #include "wifi_local.h"
@@ -854,7 +857,9 @@ static void startProvision() {
   NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
   advertising->addServiceUUID(kProvService);
   advertising->start();
-  Serial.println("블루투스 이름 Ronin-Olimex. 처음 설정은 이 이름으로 받습니다.");
+  Serial.print("블루투스 이름 ");
+  Serial.print(kBoardName);
+  Serial.println(". 처음 설정은 이 이름으로 받습니다.");
 }
 
 static void allowKoreaChannels() {
@@ -877,11 +882,44 @@ static void pinAddress(const IPAddress& ip) {
   esp_netif_set_ip_info(netif, &info);
 }
 
-static void startHotspot(int channel) {
+/// NVS에 남은 Ronin-Olimex SoftAP SSID를 Olimax-GoPro로 덮어씁니다.
+static void scrubSoftApNvs() {
+  WiFi.persistent(true);
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  if (channel >= 1 && channel <= 13) WiFi.softAP("Ronin-Olimex", nullptr, channel);
-  else WiFi.softAP("Ronin-Olimex");
+  WiFi.softAP(kBoardName);
+  delay(30);
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  WiFi.persistent(false);
+  Serial.print("SoftAP NVS 세척 Olimax-GoPro → softApLive=");
+  Serial.println(WiFi.softAPSSID());
+}
+
+/// SoftAP SSID를 Olimax-GoPro로 강제. NVS에 남은 Ronin-Olimex 가 다시 뜨지 않게 라디오를 리셋합니다.
+static void startHotspot(int channel) {
+  WiFi.persistent(true);
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_OFF);
+  delay(40);
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
+  bool ok = false;
+  if (channel >= 1 && channel <= 13) ok = WiFi.softAP(kBoardName, nullptr, channel);
+  else ok = WiFi.softAP(kBoardName);
+  WiFi.persistent(false);
+  Serial.print("SoftAP 강제 ");
+  Serial.print(kBoardName);
+  Serial.print(" → 실제=");
+  Serial.print(WiFi.softAPSSID());
+  Serial.print(ok ? " ok" : " fail");
+  Serial.println();
+}
+
+/// 랜(STA) 성공 시 핫스팟을 끕니다. C3와 같이 SoftAP 잔상이 폰에 안 남게 합니다.
+static void stopHotspotKeepStation() {
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
 }
 
 /// 핫스팟을 먼저 켜면 라디오가 1번 채널에 고정됩니다. 집 2.4GHz는 다른 채널이라 붙지 못합니다.
@@ -904,6 +942,7 @@ static bool beginStation(const String& ssid, const String& pass, const String& i
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
   WiFi.mode(WIFI_STA);
+  WiFi.setHostname(kBoardName);
   allowKoreaChannels();
   IPAddress ip;
   if (fixedLan(useIp, &ip)) {
@@ -945,7 +984,6 @@ static bool beginStation(const String& ssid, const String& pass, const String& i
   const uint32_t start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 15000) delay(200);
   bool ok = WiFi.status() == WL_CONNECTED;
-  startHotspot(bestChannel);
   IPAddress wanted;
   if (fixedLan(useIp, &wanted)) {
     Serial.print("USEIP ");
@@ -969,11 +1007,17 @@ static bool beginStation(const String& ssid, const String& pass, const String& i
   }
   wifiStore.putString("ip", useIp);
   if (ok) {
+    // 예전엔 랜 붙인 뒤에도 SoftAP를 켜 둬 Ronin-Olimex 잔상이 섞일 수 있었음 → 끔.
+    stopHotspotKeepStation();
+    if (fixedLan(useIp, &wanted)) pinAddress(wanted);
     Serial.print("같은 와이파이 주소 ");
     Serial.println(WiFi.localIP());
+    Serial.println("핫스팟 끔(랜 전용). SoftAP는 실패·처음연결 때만.");
   } else if (WiFi.status() == WL_CONNECT_FAILED) {
+    startHotspot(bestChannel);
     Serial.println("2.4GHz에 비밀번호가 맞지 않습니다. 처음 연결에서 다시 넣으세요.");
   } else {
+    startHotspot(bestChannel);
     Serial.println("2.4GHz에 붙지 못했습니다. 핫스팟은 켜 둡니다.");
   }
   nextStaTry = millis() + 15000;
@@ -993,7 +1037,9 @@ static void finishJoin() {
   wifiStore.putString("ip", joinIp);
   const bool ok = beginStation(joinSsid, joinPass, joinIp);
   if (!ok) {
-    tellProvision("{\"ok\":false,\"reason\":\"그 와이파이에 붙지 못했습니다. 핫스팟 Ronin-Olimex 는 그대로입니다.\"}");
+    tellProvision((String("{\"ok\":false,\"reason\":\"그 와이파이에 붙지 못했습니다. 핫스팟 ") + kBoardName +
+                   " 는 그대로입니다.\"}")
+                      .c_str());
     return;
   }
   const String ip = WiFi.localIP().toString();
@@ -1009,8 +1055,10 @@ static void banner() {
   Serial.print("fw ");
   Serial.println(HUB_FW_VERSION);
   Serial.println("PoE 192.168.10.150 웹소켓 81 · OTA http://ip/update");
-  Serial.println("핫스팟 Ronin-Olimex 192.168.4.1 웹소켓 81");
-  Serial.println("같은 와이파이 기본 192.168.10.151 웹소켓 81. 블루투스 설정이 있으면 그 주소를 씁니다.");
+  Serial.print("핫스팟 ");
+  Serial.print(kBoardName);
+  Serial.println(" 192.168.4.1 웹소켓 81");
+  Serial.println("같은 와이파이 기본 192.168.10.151 웹소켓 81. 블루투스 설정이 않으면 그 주소를 씁니다.");
   Serial.println("주변 고프로 FEA6, 오즈모 FFF0, 인스타360 이름을 스캔해 웹소켓으로 보냅니다.");
 }
 
@@ -1018,9 +1066,11 @@ void setup() {
   Serial.begin(115200);
   delay(400);
   banner();
-  NimBLEDevice::init("Ronin-Olimex");
+  NimBLEDevice::init(kBoardName);
   wifiStore.begin("olimex-wifi", false);
   startProvision();
+  // 예전 SoftAP SSID(Ronin-Olimex) NVS 잔상 제거.
+  scrubSoftApNvs();
   const String savedSsid = wifiStore.isKey("ssid") ? wifiStore.getString("ssid", "") : "";
   if (!savedSsid.isEmpty()) {
     String savedIp = wifiStore.getString("ip", "");
@@ -1031,7 +1081,9 @@ void setup() {
     Serial.println("저장된 설정이 없어 비밀 파일의 와이파이로 붙습니다. 비밀번호는 찍지 않습니다.");
     beginStation(WIFI_SSID_1, WIFI_PASS, "192.168.10.151");
 #else
-    Serial.println("저장된 와이파이가 없습니다. 블루투스 Ronin-Olimex 로 처음 설정을 받으세요.");
+    Serial.print("저장된 와이파이가 없습니다. 블루투스 ");
+    Serial.print(kBoardName);
+    Serial.println(" 로 처음 설정을 받으세요.");
     startHotspot(0);
 #endif
   }

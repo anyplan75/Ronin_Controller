@@ -5,9 +5,10 @@
 // oled  = 로닌 RS2 전용 (+ OLED 상태)
 // rmsid = 로닌 SC 전용
 // s3    = 울란지 VL200BI 두 대(조명)
+// SoftAP·BLE·표시 이름은 슬롯마다 다르게 둡니다(예전 Ronin-C3 통합명 대체).
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.0.99"
+#define FW_VERSION "1.0.104"
 #endif
 
 enum class BoardSlot : uint8_t { OledRs2 = 0, RmsidSc = 1, S3Light = 2 };
@@ -31,14 +32,17 @@ inline const char* slotId(BoardSlot s) {
   return "oled";
 }
 
-inline const char* slotTitle(BoardSlot s) {
+/// SoftAP SSID · BLE 광고 · 화면/시리얼에 보이는 보드 이름(준 표기).
+inline const char* slotSoftApName(BoardSlot s) {
   switch (s) {
-    case BoardSlot::OledRs2: return "OLED·RS2";
-    case BoardSlot::RmsidSc: return "RMSID·SC";
-    case BoardSlot::S3Light: return "S3·울란지";
+    case BoardSlot::OledRs2: return "C3OLED-RS2";
+    case BoardSlot::RmsidSc: return "C3-SC";
+    case BoardSlot::S3Light: return "S3-Ulanzi";
   }
-  return "OLED·RS2";
+  return "C3OLED-RS2";
 }
+
+inline const char* slotTitle(BoardSlot s) { return slotSoftApName(s); }
 
 inline BoardSlot slotFromText(const char* text, BoardSlot fallback = kDefaultSlot) {
   if (text == nullptr) return fallback;
@@ -50,15 +54,8 @@ inline BoardSlot slotFromText(const char* text, BoardSlot fallback = kDefaultSlo
 
 inline bool slotIsLight(BoardSlot s) { return s == BoardSlot::S3Light; }
 
-/// 처음 연결 블루투스 광고 이름. 세 보드가 같은 Ronin-C3 로 뭉개지지 않게 합니다.
-inline const char* slotBleName(BoardSlot s) {
-  switch (s) {
-    case BoardSlot::OledRs2: return "Ronin-OLED";
-    case BoardSlot::RmsidSc: return "Ronin-RMSID";
-    case BoardSlot::S3Light: return "Ronin-S3";
-  }
-  return "Ronin-OLED";
-}
+/// 처음 연결 블루투스 광고 이름. SoftAP와 같은 표기로 헷갈리지 않게 합니다.
+inline const char* slotBleName(BoardSlot s) { return slotSoftApName(s); }
 
 // OLED=.152, S3=.153, RMSID=.154 — 서로 겹치지 않게.
 inline const char* slotDefaultIp(BoardSlot s) {
@@ -70,11 +67,13 @@ inline const char* slotDefaultIp(BoardSlot s) {
   return "192.168.10.152";
 }
 
-/// 우리 기판 핫스팟·광고 이름. 짐벌 스캔에 넣지 않습니다.
+/// 우리 기판 핫스팟·광고 이름. 짐벌 스캔에 넣지 않습니다(새 이름 + 예전 Ronin-* 호환).
 inline bool isOurBoardBleName(const char* lower) {
   if (lower == nullptr) return false;
-  return strstr(lower, "ronin-oled") || strstr(lower, "ronin-rmsid") || strstr(lower, "ronin-s3") ||
-         strstr(lower, "ronin-olimex") || strstr(lower, "ronin-c3");
+  return strstr(lower, "c3oled-rs2") || strstr(lower, "c3-sc") || strstr(lower, "s3-ulanzi") ||
+         strstr(lower, "olimax-gopro") || strstr(lower, "ronin-oled") || strstr(lower, "ronin-rmsid") ||
+         strstr(lower, "ronin-s3") || strstr(lower, "ronin-olimex") || strstr(lower, "ronin-c3") ||
+         strstr(lower, "olimex");
 }
 
 inline bool nameMatchesRs2(const char* lower) {

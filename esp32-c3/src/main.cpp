@@ -235,11 +235,44 @@ static void pinAddress(const IPAddress& ip) {
   esp_netif_set_ip_info(netif, &info);
 }
 
-static void startHotspot(int channel) {
+/// NVS에 남은 예전 SoftAP SSID(Ronin-C3 등)를 새 슬롯 이름으로 덮어씁니다.
+/// STA만 켜져 있어도 softAPSSID() 에 옛 이름이 남아 폰 목록에 잔상이 났습니다.
+static void scrubSoftApNvs() {
+  const char* apName = slotSoftApName(slot);
+  WiFi.persistent(true);  // SoftAP 설정을 플래시 NVS에 기록
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  if (channel >= 1 && channel <= 13) WiFi.softAP("Ronin-C3", nullptr, channel);
-  else WiFi.softAP("Ronin-C3");
+  WiFi.softAP(apName);
+  delay(30);
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  WiFi.persistent(false);
+  Serial.print("SoftAP NVS 세척 ");
+  Serial.print(apName);
+  Serial.print(" → softApLive=");
+  Serial.println(WiFi.softAPSSID());
+}
+
+/// SoftAP SSID를 슬롯 표기로 강제합니다. NVS에 남은 예전 Ronin-C3 가 떠오르지 않게
+/// 라디오를 잠깐 끄고 다시 켭니다. 실제 softAPSSID 를 시리얼에 찍습니다.
+static void startHotspot(int channel) {
+  const char* apName = slotSoftApName(slot);
+  WiFi.persistent(true);
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_OFF);
+  delay(40);
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
+  bool ok = false;
+  if (channel >= 1 && channel <= 13) ok = WiFi.softAP(apName, nullptr, channel);
+  else ok = WiFi.softAP(apName);
+  WiFi.persistent(false);
+  Serial.print("SoftAP 강제 ");
+  Serial.print(apName);
+  Serial.print(" → 실제=");
+  Serial.print(WiFi.softAPSSID());
+  Serial.print(ok ? " ok" : " fail");
+  Serial.println();
 }
 
 /// 랜(STA)에 붙었으면 핫스팟을 끕니다. AP+STA 동시는 C3에서 ping은 되는데 HTTP/WS가 끊기는 원인이었습니다.
@@ -272,6 +305,8 @@ static bool beginStation(const String& ssid, const String& pass, const String& i
   WiFi.setAutoReconnect(true);
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
+  // STA 호스트명도 SoftAP와 같은 슬롯 표기(망에서 보드 구분).
+  WiFi.setHostname(slotSoftApName(slot));
   allowKoreaChannels();
   IPAddress ip;
   if (fixedLan(useIp, &ip)) {
@@ -370,7 +405,9 @@ static void finishJoin() {
   prefs.putString("wifiIp", joinIp);
   prefs.putString("mode", "lan");
   if (!beginStation(joinSsid, joinPass, joinIp)) {
-    tellProvision("{\"ok\":false,\"reason\":\"그 와이파이에 붙지 못했습니다. 핫스팟 Ronin-C3 는 그대로입니다.\"}");
+    tellProvision((String("{\"ok\":false,\"reason\":\"그 와이파이에 붙지 못했습니다. 핫스팟 ") +
+                   slotSoftApName(slot) + " 는 그대로입니다.\"}")
+                      .c_str());
     return;
   }
   const String ip = WiFi.localIP().toString();
@@ -391,7 +428,9 @@ static void banner() {
   Serial.println(FW_VERSION);
   Serial.print("맡은 일: ");
   Serial.println(job == "light" ? "울란지 조명" : "로닌 제어(블루투스)");
-  Serial.println("핫스팟 Ronin-C3 192.168.4.1 웹소켓 82 · OTA http://ip/update");
+  Serial.print("핫스팟 ");
+  Serial.print(slotSoftApName(slot));
+  Serial.println(" 192.168.4.1 웹소켓 82 · OTA http://ip/update");
   Serial.print("같은 와이파이 기본 ");
   Serial.print(slotDefaultIp(slot));
   Serial.println(":82 · rate/zoom/stop UDP 8282. CAN 아님. 조명은 탈리와 별개.");
@@ -414,10 +453,10 @@ static void applyMode(const char* mode) {
   if (mode != nullptr && strcmp(mode, "ap") == 0) {
     staWanted = false;
     prefs.putString("mode", "ap");
-    WiFi.mode(WIFI_AP);
-    WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-    WiFi.softAP("Ronin-C3");
-    Serial.println("핫스팟 Ronin-C3 로 바꿨습니다.");
+    startHotspot(0);
+    Serial.print("핫스팟 ");
+    Serial.print(WiFi.softAPSSID());
+    Serial.println(" 로 바꿨습니다.");
     return;
   }
   // 준 표: USB 제어 가능 시 WiFi 끄고 BLE 전담(유선 RC 프레임 → 즉시 배출).
@@ -430,33 +469,44 @@ static void applyMode(const char* mode) {
     return;
   }
   prefs.putString("mode", "lan");
-  if (prefs.isKey("wifiSsid")) {
-    String savedIp = prefs.getString("wifiIp", "");
-    if (savedIp.isEmpty() || savedIp == "192.168.10.205") {
-      savedIp = slotDefaultIp(slot);
-    }
-    // 슬롯 기본 IP가 바뀌었거나 다른 보드 IP를 물려받은 경우 교정
-    if (slot == BoardSlot::RmsidSc && (savedIp == "192.168.10.152" || savedIp == "192.168.10.153")) {
-      savedIp = slotDefaultIp(slot);
-    }
-    if (slot == BoardSlot::OledRs2 && (savedIp == "192.168.10.153" || savedIp == "192.168.10.154")) {
-      savedIp = slotDefaultIp(slot);
-    }
-    if (slot == BoardSlot::S3Light && (savedIp == "192.168.10.152" || savedIp == "192.168.10.154")) {
-      savedIp = slotDefaultIp(slot);
-    }
-    beginStation(prefs.getString("wifiSsid", ""), prefs.getString("wifiPass", ""), savedIp);
-    return;
+  String savedSsid = prefs.isKey("wifiSsid") ? prefs.getString("wifiSsid", "") : "";
+  String savedPass = prefs.isKey("wifiPass") ? prefs.getString("wifiPass", "") : "";
+  String savedIp = prefs.isKey("wifiIp") ? prefs.getString("wifiIp", "") : "";
+  if (savedIp.isEmpty() || savedIp == "192.168.10.205") {
+    savedIp = slotDefaultIp(slot);
+  }
+  // 슬롯 기본 IP가 바뀌었거나 다른 보드 IP를 물려받은 경우 교정
+  if (slot == BoardSlot::RmsidSc && (savedIp == "192.168.10.152" || savedIp == "192.168.10.153")) {
+    savedIp = slotDefaultIp(slot);
+  }
+  if (slot == BoardSlot::OledRs2 && (savedIp == "192.168.10.153" || savedIp == "192.168.10.154")) {
+    savedIp = slotDefaultIp(slot);
+  }
+  if (slot == BoardSlot::S3Light && (savedIp == "192.168.10.152" || savedIp == "192.168.10.154")) {
+    savedIp = slotDefaultIp(slot);
   }
 #if C3_HAS_WIFI
-  Serial.println("저장된 설정이 없어 비밀 파일의 와이파이로 붙습니다. 비밀번호는 찍지 않습니다.");
-  beginStation(WIFI_SSID_1, WIFI_PASS, slotDefaultIp(slot));
-#else
-  WiFi.mode(WIFI_AP_STA);
-  WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  WiFi.softAP("Ronin-C3");
-  Serial.println("저장된 와이파이가 없습니다. 블루투스 Ronin-C3 로 처음 설정을 받으세요.");
+  // SSID가 비어 있으면 SoftAP에 갇히지 않게 비밀 파일로 복구(비밀번호는 시리얼에 안 찍음).
+  if (savedSsid.isEmpty()) {
+    Serial.println("저장된 와이파이가 없어 비밀 파일로 붙습니다. 비밀번호는 찍지 않습니다.");
+    prefs.putString("wifiSsid", WIFI_SSID_1);
+    prefs.putString("wifiPass", WIFI_PASS);
+    prefs.putString("wifiIp", slotDefaultIp(slot));
+    savedSsid = WIFI_SSID_1;
+    savedPass = WIFI_PASS;
+    savedIp = slotDefaultIp(slot);
+  }
 #endif
+  if (!savedSsid.isEmpty()) {
+    beginStation(savedSsid, savedPass, savedIp);
+    return;
+  }
+  startHotspot(0);
+  Serial.print("저장된 와이파이가 없습니다. SoftAP=");
+  Serial.print(WiFi.softAPSSID());
+  Serial.print(" · 블루투스 ");
+  Serial.print(slotBleName(slot));
+  Serial.println(" 로 처음 설정을 받으세요.");
 }
 
 static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
@@ -902,7 +952,15 @@ void setup() {
   startProvision();
   applySlot(slot);
   banner();
+  // 예전 SoftAP SSID(Ronin-C3) NVS 잔상 제거. 폰 SoftAP 목록에 옛 이름이 남는 원인.
+  scrubSoftApNvs();
   String mode = prefs.isKey("mode") ? prefs.getString("mode", "lan") : "lan";
+  // 와이파이 비번이 있으면 SoftAP 고정모드에 갇히지 않게 lan 으로 되돌립니다.
+  if (mode == "ap" && prefs.isKey("wifiSsid") && prefs.getString("wifiSsid", "").length() > 0) {
+    mode = "lan";
+    prefs.putString("mode", "lan");
+    Serial.println("mode=ap 이지만 저장된 와이파이가 있어 lan 으로 복귀합니다.");
+  }
   applyMode(mode.c_str());
   // OLED I2C 는 와이파이 뒤에 켠다. 버스가 멈춰도 망·웹소켓은 이미 열린 뒤다.
   boardOledBegin(slot == BoardSlot::OledRs2);

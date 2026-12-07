@@ -16,7 +16,7 @@ struct RoninScanDiag {
   uint16_t adsRaw;        // NimBLE 이 받은 광고 수(이름 무관)
   uint16_t adsFff0;       // 서비스 FFF0 광고
   uint16_t adsDjiMfg;     // 제조사 0x08AA
-  uint16_t adsOurBoard;   // Ronin-OLED/RMSID 등 우리 보드
+  uint16_t adsOurBoard;   // C3OLED-RS2 / C3-SC 등 우리 보드
   uint16_t adsLooksDrop;  // looksLikeRonin 탈락
   uint16_t adsTargetDrop; // RS2/SC 슬롯 필터 탈락
   uint16_t adsMatched;    // 후보로 남긴 수

@@ -33,7 +33,7 @@ enum BoardLane: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .lan: return "192.168.10.151:81"
         case .poe: return "192.168.10.150:81"
-        case .ap: return "Ronin-Olimex · 192.168.4.1:81"
+        case .ap: return "Olimax-GoPro · 192.168.4.1:81"
         case .usb: return "플래시와 시리얼. 촬영 명령은 나가지 않습니다."
         }
     }
@@ -41,8 +41,8 @@ enum BoardLane: String, Codable, CaseIterable, Identifiable {
     /// C3 제어 소켓입니다. PoE는 올리멕스만 씁니다. 실제 주소는 보드 슬롯 고정 IP를 씁니다.
     var c3Detail: String {
         switch self {
-        case .lan: return "집 망 · 슬롯 고정 IP:82 (OLED .152 / S3 .153 / RMSID .154)"
-        case .ap: return "Ronin-C3 · 192.168.4.1:82"
+        case .lan: return "집 망 · 슬롯 고정 IP:82 (C3OLED-RS2 .152 / S3-Ulanzi .153 / C3-SC .154)"
+        case .ap: return "보드 SoftAP(C3OLED-RS2·C3-SC·S3-Ulanzi) · 192.168.4.1:82"
         case .usb, .poe: return "USB는 펌웨어와 점검입니다. 촬영 명령은 나가지 않습니다."
         }
     }

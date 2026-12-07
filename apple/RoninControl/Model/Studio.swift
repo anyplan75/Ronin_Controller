@@ -201,9 +201,9 @@ final class Studio: ObservableObject {
         }
         profile.olimexRegistered = true
         if profile.olimexName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            profile.olimexName = "올리멕스 · 고프로·액션5"
+            profile.olimexName = "Olimax-GoPro"
         }
-        note("올리멕스 ESP32-PoE 를 등록했습니다. 고프로·액션5는 이 기판, 로닌은 OLED/RMSID C3, 조명은 S3 가 맡습니다.")
+        note("Olimax-GoPro 를 등록했습니다. 고프로·액션5는 이 기판, 로닌은 C3OLED-RS2/C3-SC, 조명은 S3-Ulanzi 가 맡습니다.")
     }
 
     /// 예전 등록 창용. 슬롯 없이 job만 고르면 기본 슬롯으로 맞춥니다.
@@ -355,7 +355,7 @@ final class Studio: ObservableObject {
 
     var olimexTitle: String {
         let name = profile.olimexName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? "올리멕스 · 고프로·액션5" : name
+        return name.isEmpty ? "Olimax-GoPro" : name
     }
 
     func renameOlimex(_ name: String) {
@@ -1960,7 +1960,7 @@ final class Studio: ObservableObject {
         guard reportMiss else { return }
         if bridgeLinks[id]?.commandHost.isEmpty == false { return }
         bridgePhase[id] = "기판이 대답하지 않았습니다."
-        note("와이파이와 직접 연결 모두 대답이 없습니다. 집 공유기가 없으면 이 기기를 Ronin-C3 에 붙이세요.")
+        note("와이파이와 직접 연결 모두 대답이 없습니다. 집 공유기가 없으면 이 기기를 C3OLED-RS2·C3-SC·S3-Ulanzi SoftAP 에 붙이세요.")
     }
 
     private static func bridgeRole(_ name: String) -> BridgeCameraRole {
@@ -1977,7 +1977,7 @@ final class Studio: ObservableObject {
         let door = commandDoor(device)
         guard !door.host.isEmpty else {
             bridgePhase[id] = "기판이 아직 대답하지 않았습니다."
-            note("와이파이와 직접 연결 모두 대답이 없습니다. 집 공유기가 없으면 이 기기를 Ronin-C3 에 붙이세요.")
+            note("와이파이와 직접 연결 모두 대답이 없습니다. 집 공유기가 없으면 이 기기를 C3OLED-RS2·C3-SC·S3-Ulanzi SoftAP 에 붙이세요.")
             return
         }
         do {

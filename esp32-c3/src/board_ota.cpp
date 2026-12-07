@@ -39,7 +39,10 @@ void boardOtaBegin(const char* /*hostname*/) {
   if (started) return;
 
   http.on("/version", HTTP_GET, []() {
-    String body = String("{\"fw\":\"") + FW_VERSION + "\"}";
+    // SoftAP 실제 SSID도 같이 보내 폰·시리얼과 맞춰 봅니다(맥 SoftAP 붙지 않음).
+    String body = String("{\"fw\":\"") + FW_VERSION + "\",\"slot\":\"" + slotId(kDefaultSlot) +
+                  "\",\"softAp\":\"" + slotSoftApName(kDefaultSlot) + "\",\"softApLive\":\"" +
+                  WiFi.softAPSSID() + "\",\"wifiMode\":" + String((int)WiFi.getMode()) + "}";
     http.send(200, "application/json", body);
   });
   http.on("/update", HTTP_GET, []() {

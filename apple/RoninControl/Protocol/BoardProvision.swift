@@ -16,7 +16,7 @@ struct SeenBoard: Identifiable {
 
         var title: String {
             switch self {
-            case .olimex: return "올리멕스"
+            case .olimex: return "Olimax-GoPro"
             case .c3: return "C3"
             }
         }
@@ -30,7 +30,7 @@ struct SeenBoard: Identifiable {
     }
 
     var listTitle: String {
-        if kind == .olimex { return "올리멕스 · 고프로·액션5" }
+        if kind == .olimex { return "Olimax-GoPro" }
         if let hintSlot { return hintSlot.listTitle }
         return "C3 기판"
     }
@@ -161,16 +161,19 @@ final class BoardProvision: NSObject, ObservableObject, CBCentralManagerDelegate
     }
 
     private func scan() {
-        phase = "Ronin-Olimex · Ronin-OLED · Ronin-RMSID · Ronin-S3 를 찾는 중입니다."
+        phase = "Olimax-GoPro · C3OLED-RS2 · C3-SC · S3-Ulanzi 를 찾는 중입니다."
         manager?.scanForPeripherals(withServices: [Self.service], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? ""
         let kind: SeenBoard.Kind?
-        if name.contains("Olimex") {
+        // 새 SoftAP/BLE 표기 + 예전 Ronin-Olimex / Ronin-C3 호환.
+        if name.contains("Olimax") || name.contains("Olimex") || name.contains("Olimax-GoPro") {
             kind = .olimex
-        } else if name.contains("C3") || name.contains("OLED") || name.contains("RMSID") || name.contains("Ronin-S3") || name.hasSuffix("-S3") {
+        } else if name.contains("C3OLED") || name.contains("C3-SC") || name.contains("S3-Ulanzi") ||
+                    name.contains("C3") || name.contains("OLED") || name.contains("RMSID") ||
+                    name.contains("Ronin-S3") || name.hasSuffix("-S3") || name.contains("Ulanzi") {
             kind = .c3
         } else {
             kind = nil
@@ -467,7 +470,7 @@ struct FirstJoinSheet: View {
         editing = board.id
         let radios = radio.radiosByBoard[board.id] ?? BoardRadios()
         let slot = radios.resolvedSlot ?? board.hintSlot
-        boardName = slot?.listTitle ?? (board.kind == .olimex ? "올리멕스 · 고프로·액션5" : board.listTitle)
+        boardName = slot?.listTitle ?? (board.kind == .olimex ? "Olimax-GoPro" : board.listTitle)
         ip = board.suggestedIP(for: radios)
         password = ""
         reading = true
