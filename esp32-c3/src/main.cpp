@@ -37,8 +37,14 @@ static BoardSlot slot = kDefaultSlot;
 static String job = "ronin";
 static bool clientUp = false;
 static uint32_t nextAutoPairAt = 0;
+static bool socketStarted = false;
 
 void boardNetPump() {
+  // setup 중(OLED begin 등) socket.begin 전이면 loop 호출 금지 — 재부팅 루프 원인이었습니다.
+  if (!socketStarted) {
+    yield();
+    return;
+  }
   socket.loop();
   yield();
 }
@@ -67,7 +73,8 @@ static void applySlot(BoardSlot next) {
   prefs.putString("job", job);
 }
 
-// OLED/I2C 는 BLE 를 밀 수 있어, 내용이 바뀌거나 150~200ms 마다만 갱신.
+// OLED/I2C 는 BLE·WS 를 밀 수 있어, 내용이 바뀌거나 드물게만 갱신.
+// WS 클라이언트가 붙어 있으면 더 길게 쉬어 핸드셰이크·rate 가 굶지 않게 합니다.
 static uint32_t lastOledMs = 0;
 static char lastOledSig[72] = {};
 
@@ -93,11 +100,29 @@ static void refreshOled(bool force = false) {
   snprintf(sig, sizeof(sig), "%s|%s|%s", l1, l2, l3);
   uint32_t now = millis();
   bool changed = strcmp(sig, lastOledSig) != 0;
-  if (!force && !changed && (now - lastOledMs) < 180) return;
-  if (!force && changed && (now - lastOledMs) < 120) return;  // 제어 중 과다 I2C 억제
+  // 제어 중(WS up): 변화 없어도 2초, 변화 있어도 800ms. 유휴는 예전처럼 120~180ms.
+  const uint32_t idleGap = clientUp ? 2000u : 180u;
+  const uint32_t changeGap = clientUp ? 800u : 120u;
+  if (!force && !changed && (now - lastOledMs) < idleGap) return;
+  if (!force && changed && (now - lastOledMs) < changeGap) return;
   strncpy(lastOledSig, sig, sizeof(lastOledSig) - 1);
   lastOledMs = now;
   boardOledShow(l1, l2, l3);
+}
+
+static void replySlim(uint8_t num, JsonDocument& doc) {
+  // ping/hello: 상태 전체(1KB+)를 붙이지 않습니다. 응답 지연·지터를 줄입니다.
+  doc["job"] = job;
+  doc["slot"] = slotId(slot);
+  doc["fw"] = FW_VERSION;
+  if (WiFi.status() == WL_CONNECTED) {
+    doc["host"] = WiFi.localIP().toString();
+    doc["wifiRssi"] = WiFi.RSSI();
+  }
+  if (slot == BoardSlot::OledRs2) doc["oledReady"] = boardOledReady() ? 1 : 0;
+  String out;
+  serializeJson(doc, out);
+  socket.sendTXT(num, out);
 }
 
 static void replyDoc(uint8_t num, JsonDocument& doc) {
@@ -106,7 +131,10 @@ static void replyDoc(uint8_t num, JsonDocument& doc) {
   doc["fw"] = FW_VERSION;
   doc["wifiMac"] = WiFi.macAddress();
   doc["apMac"] = WiFi.softAPmacAddress();
-  if (WiFi.status() == WL_CONNECTED) doc["host"] = WiFi.localIP().toString();
+  if (WiFi.status() == WL_CONNECTED) {
+    doc["host"] = WiFi.localIP().toString();
+    doc["wifiRssi"] = WiFi.RSSI();
+  }
   if (slot == BoardSlot::OledRs2) doc["oledReady"] = boardOledReady() ? 1 : 0;
   if (job == "ronin") {
 #if defined(BOARD_HAS_RONIN)
@@ -512,15 +540,19 @@ static void applyMode(const char* mode) {
 static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
   if (type == WStype_CONNECTED) {
     clientUp = true;
+    // 클라이언트가 붙어 있으면 WiFi 쪽에 조금 더 양보(제어 지터↓). 끊기면 다시 BLE 우선.
+    esp_coex_preference_set(ESP_COEX_PREFER_BALANCE);
     // hello 에 ack 를 넣지 않습니다. ack:false 가 앱의 대기 중인 명령을 가로채 무반응처럼 보였습니다.
+    // 상태 전체는 붙이지 않습니다(핸드셰이크 지연 방지).
     JsonDocument hello;
     hello["hello"] = true;
     hello["reason"] = "연결만 되었습니다. 아직 명령을 수행하지 않았습니다.";
-    replyDoc(num, hello);
+    replySlim(num, hello);
     return;
   }
   if (type == WStype_DISCONNECTED) {
     clientUp = false;
+    esp_coex_preference_set(ESP_COEX_PREFER_BT);
     return;
   }
   if (type != WStype_TEXT || payload == nullptr) return;
@@ -531,10 +563,10 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
   }
   const char* op = doc["op"] | "";
   if (strcmp(op, "ping") == 0) {
-    // ack 없이 pong 만. 대기 중인 명령을 가로채지 않습니다.
+    // ack 없이 짧은 pong 만. 전체 status 를 붙이면 OLED 보드에서 0.5~1s 지터가 났습니다.
     JsonDocument pong;
     pong["pong"] = true;
-    replyDoc(num, pong);
+    replySlim(num, pong);
     return;
   }
   if (strcmp(op, "slot") == 0) {
@@ -971,6 +1003,7 @@ void setup() {
   socket.onEvent(onEvent);
   // 앱 keepalive 와 맞춥니다. 스캔 라운드(2초)보다 여유 있게.
   socket.enableHeartbeat(20000, 8000, 3);
+  socketStarted = true;
   Serial.println("웹소켓 82번을 열었습니다.");
 #if defined(BOARD_HAS_RONIN)
   if (job == "ronin") roninUdpBegin();
