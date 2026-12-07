@@ -68,8 +68,10 @@ enum Onvif {
 
     /// 스틱이 누르는 동안 연속으로 움직입니다. 성공 응답이 있을 때만 빈 실패 문장이 아닙니다.
     static func drive(host: String, endpoint: String, user: String, password: String, pan: Double, tilt: Double, zoom: Double, viscaPort: Int = 1259) async -> (String, String) {
+        // 팬만 뒤집습니다. 패드 오른쪽이 카메라가 보는 오른쪽. 위(틸트)는 그대로입니다.
+        let cameraPan = -pan
         if let token = await profileToken(host: host, endpoint: endpoint, user: user, password: password) {
-            let x = max(-1, min(1, pan))
+            let x = max(-1, min(1, cameraPan))
             let y = max(-1, min(1, tilt))
             let z = max(-1, min(1, zoom))
             let body = """
@@ -81,7 +83,7 @@ enum Onvif {
             }
         }
         let visca = UInt16(viscaPort)
-        if await Visca.drive(host: host, port: visca, pan: pan, tilt: tilt, zoom: zoom) {
+        if await Visca.drive(host: host, port: visca, pan: cameraPan, tilt: tilt, zoom: zoom) {
             return ("\(host) Visca \(viscaPort)가 조이스틱 명령을 받았습니다.", endpoint)
         }
         return ("\(host) ONVIF와 Visca가 조이스틱을 받지 않았습니다. 움직이지 않은 것으로 둡니다.", "")
@@ -111,8 +113,10 @@ enum Onvif {
 
     /// 슬라이더의 절대 각도입니다. 카메라가 받았을 때만 성공 문장입니다.
     static func move(host: String, endpoint: String, user: String, password: String, pan: Double, tilt: Double, zoom: Double, viscaPort: Int = 1259) async -> (String, String) {
+        // 절대각도 팬도 연속 조작과 같은 부호. 틸트는 뒤집지 않습니다.
+        let cameraPan = -pan
         if let token = await profileToken(host: host, endpoint: endpoint, user: user, password: password) {
-            let x = max(-1, min(1, pan / 180))
+            let x = max(-1, min(1, cameraPan / 180))
             let y = max(-1, min(1, tilt / 45))
             let z = max(0, min(1, zoom))
             let body = """
@@ -123,7 +127,7 @@ enum Onvif {
                 return ("\(host) 가 팬 \(Int(pan))°, 틸트 \(Int(tilt))°, 줌 \(Int(z * 100))% 명령을 받았습니다.", token.device)
             }
         }
-        if await Visca.absolute(host: host, port: UInt16(viscaPort), pan: pan, tilt: tilt, zoom: zoom) {
+        if await Visca.absolute(host: host, port: UInt16(viscaPort), pan: cameraPan, tilt: tilt, zoom: zoom) {
             return ("\(host) Visca \(viscaPort)가 팬 \(Int(pan))°, 틸트 \(Int(tilt))° 명령을 받았습니다.", endpoint)
         }
         return ("\(host) 가 그 절대각을 받지 않았습니다. 움직이지 않은 것으로 둡니다.", "")
