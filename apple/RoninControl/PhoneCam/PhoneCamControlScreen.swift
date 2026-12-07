@@ -116,9 +116,18 @@ struct PhoneCamControlScreen: View {
                     session.startHeartbeatSmoke()
                 }
                 .disabled(session.smokeRunning)
+                Button("Stick경로 스모크") {
+                    session.startStickPathSmoke()
+                }
+                .disabled(session.smokeRunning)
                 Button("스모크 중지") { session.stopHeartbeatSmoke() }
             }
             .buttonStyle(DeskButtonStyle())
+            if session.ble.loopbackEnabled {
+                Text("DUML tilt/roll/pan \(session.ble.lastTiltAxis)/\(session.ble.lastRollAxis)/\(session.ble.lastPanAxis)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
             if !session.smokeNote.isEmpty {
                 Text(session.smokeNote)
                     .font(.caption2.weight(.semibold))

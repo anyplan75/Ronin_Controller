@@ -9,6 +9,8 @@ import UIKit
 final class PhoneCamHost {
     var onLog: ((String) -> Void)?
     var onClientCount: ((Int) -> Void)?
+    /// Latest-Wins 적용 직후 (pan,tilt,roll,seq). 스모크·로그용.
+    var onCtrlApplied: ((Float, Float, Float, Int) -> Void)?
 
     fileprivate let workQueue = DispatchQueue(label: "ronin.phonecam.host")
     private var listener: NWListener?
@@ -117,8 +119,11 @@ final class PhoneCamHost {
         let pan = Self.floatVal(snap.keys["pan"])
         let tilt = Self.floatVal(snap.keys["tilt"])
         let roll = Self.floatVal(snap.keys["roll"])
+        let seq = snap.seq
         Task { @MainActor in
+            // Latest-Wins 스냅샷 → BLE/루프백 DUML stick·deadman(0×3).
             self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
+            self.onCtrlApplied?(pan, tilt, roll, seq)
         }
     }
 

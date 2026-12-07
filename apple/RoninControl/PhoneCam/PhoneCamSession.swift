@@ -170,6 +170,7 @@ final class PhoneCamSession: ObservableObject {
         smokeRunning = true
         smokeNote = "스모크 시작 · 호스트 + 127.0.0.1"
         rttMs = nil
+        ble.enableLoopback(kind: .om5)
         startHostMode(scanBle: false)
         smokeTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -193,6 +194,69 @@ final class PhoneCamSession: ObservableObject {
         }
     }
 
+    /// 조이스틱 Latest-Wins → Host → DUML stick/deadman 끝까지(루프백).
+    func startStickPathSmoke() {
+        smokeTask?.cancel()
+        smokeRunning = true
+        smokeNote = "Stick경로 스모크 · LVW→Host→DUML"
+        ble.enableLoopback(kind: .om5)
+        startHostMode(scanBle: false)
+        host?.onCtrlApplied = { [weak self] pan, tilt, roll, seq in
+            Task { @MainActor in
+                self?.logLine = String(format: "ctrl 적용 seq=%d pan=%.2f tilt=%.2f roll=%.2f", seq, pan, tilt, roll)
+            }
+        }
+        smokeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            self.connect(host: "127.0.0.1", port: PhoneCamProto.controlPort)
+            let onlineDeadline = Date().addingTimeInterval(6)
+            while Date() < onlineDeadline {
+                if Task.isCancelled { return }
+                if self.linkState == .online { break }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            guard self.linkState == .online else {
+                self.smokeNote = "Stick경로 실패 · 온라인 안 됨 · \(self.detail)"
+                self.smokeRunning = false
+                return
+            }
+            // speed: pan=+1 → ±27°/s 스케일 → pan axis 1424
+            self.setStick(pan: 1, tilt: 0, roll: 0)
+            let speedOk = await self.waitAxes(pan: 1424, tilt: 1024, roll: 1024, seconds: 3)
+            guard speedOk else {
+                self.smokeNote = "Stick경로 실패 · speed pan=\(self.ble.lastPanAxis) (기대 1424)"
+                self.smokeRunning = false
+                return
+            }
+            // deadman 0×3 → center 1024×3
+            self.deadman()
+            let deadOk = await self.waitAxes(pan: 1024, tilt: 1024, roll: 1024, seconds: 3)
+            guard deadOk else {
+                self.smokeNote = "Stick경로 실패 · deadman pan=\(self.ble.lastPanAxis) (기대 1024)"
+                self.smokeRunning = false
+                return
+            }
+            let hexShort = String(self.ble.lastDumlHex.prefix(24))
+            self.smokeNote = "Stick경로 OK · speed→deadman · DUML \(hexShort)…"
+            self.smokeRunning = false
+            self.logLine = self.smokeNote
+        }
+    }
+
+    private func waitAxes(pan: UInt16, tilt: UInt16, roll: UInt16, seconds: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if Task.isCancelled { return false }
+            if ble.lastPanAxis == pan, ble.lastTiltAxis == tilt, ble.lastRollAxis == roll {
+                return true
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return ble.lastPanAxis == pan && ble.lastTiltAxis == tilt && ble.lastRollAxis == roll
+    }
+
     func stopHeartbeatSmoke(keepHost: Bool = true) {
         smokeTask?.cancel()
         smokeTask = nil
@@ -202,10 +266,12 @@ final class PhoneCamSession: ObservableObject {
             smokeNote = "스모크 중지"
         }
         if !keepHost {
+            host?.onCtrlApplied = nil
             host?.stop()
             host = nil
             hostMode = false
             hostClients = 0
+            ble.disableLoopback()
             wake.setWake(false)
             ndi.stop()
         }

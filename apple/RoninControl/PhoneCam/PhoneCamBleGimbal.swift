@@ -27,6 +27,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @Published private(set) var linkedKind: OsmoMobileKind = .unknown
     @Published private(set) var note = "블루투스 대기"
     @Published private(set) var lastNotifyHex = ""
+    /// 마지막 조립 DUML stick/deadman (루프백·실 BLE 공통). soft/hard 추측 없음.
+    @Published private(set) var lastDumlHex = ""
+    @Published private(set) var lastTiltAxis: UInt16 = 1024
+    @Published private(set) var lastRollAxis: UInt16 = 1024
+    @Published private(set) var lastPanAxis: UInt16 = 1024
+    @Published private(set) var loopbackEnabled = false
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -47,11 +53,32 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     }
 
     var bleStatusText: String {
+        if loopbackEnabled { return "loopback" }
         switch phase {
         case .ready, .writing: return "online"
         case .connecting, .scanning: return "linking"
         case .failed: return "fail"
         case .idle: return "idle"
+        }
+    }
+
+    /// GATT 없이 stick→DUML 경로만 돌립니다(로컬 루프백·시뮬).
+    func enableLoopback(kind: OsmoMobileKind = .om5) {
+        linkedKind = kind
+        adapter = GimbalProtocolAdapters.make(kind)
+        loopbackEnabled = true
+        phase = .ready
+        note = "루프백 · \(kind.title) · DUML stick/deadman"
+        startWriteLoop()
+        _ = emitStickFrame()
+    }
+
+    func disableLoopback() {
+        loopbackEnabled = false
+        if writeChar == nil {
+            stopWriteLoop()
+            phase = .idle
+            note = "루프백 끔"
         }
     }
 
@@ -99,11 +126,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         note = "끊음"
     }
 
-    /// 정규화 조이스틱 [-1,1]. Latest 값만 보관, 타이머가 stick/deadman 전송.
+    /// 정규화 조이스틱 [-1,1]. Latest 값만 보관 → emit/타이머가 DUML stick·deadman.
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         stickPan = pan
         stickTilt = tilt
         stickRoll = roll
+        if loopbackEnabled || writeChar != nil {
+            _ = emitStickFrame()
+        }
     }
 
     func deadman() {
@@ -111,11 +141,32 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     }
 
     func recenter() {
-        pendingOneShot = DumlFrame.recenter(seq: nextSeq())
+        let frame = DumlFrame.recenter(seq: nextSeq())
+        pendingOneShot = frame
+        remember(frame)
+        flushOneShotIfPossible()
     }
 
     func setMode(_ mode: UInt8) {
-        pendingOneShot = DumlFrame.mode(seq: nextSeq(), mode: mode)
+        let frame = DumlFrame.mode(seq: nextSeq(), mode: mode)
+        pendingOneShot = frame
+        remember(frame)
+        flushOneShotIfPossible()
+    }
+
+    /// Host/스모크용: 지금 stick 목표로 DUML 한 프레임 조립(실 BLE면 WwR).
+    @discardableResult
+    func emitStickFrame() -> [UInt8] {
+        let dps = adapter.clampStick(pan: stickPan, tilt: stickTilt, roll: stickRoll)
+        let frame = DumlFrame.stick(seq: nextSeq(), panDps: dps.panDps, pitchDps: dps.pitchDps, rollDps: dps.rollDps)
+        remember(frame)
+        if let ch = writeChar, let p = peripheral {
+            p.writeValue(Data(frame), for: ch, type: .withoutResponse)
+            phase = .writing
+        } else if loopbackEnabled {
+            phase = .ready
+        }
+        return frame
     }
 
     // MARK: - 내부
@@ -124,6 +175,26 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let s = seq
         seq &+= 1
         return s
+    }
+
+    private func remember(_ frame: [UInt8]) {
+        lastDumlHex = frame.map { String(format: "%02x", $0) }.joined()
+        if let axes = DumlFrame.stickAxes(frame) {
+            lastTiltAxis = axes.tilt
+            lastRollAxis = axes.roll
+            lastPanAxis = axes.pan
+        }
+    }
+
+    private func flushOneShotIfPossible() {
+        guard let one = pendingOneShot else { return }
+        if let ch = writeChar, let p = peripheral {
+            pendingOneShot = nil
+            p.writeValue(Data(one), for: ch, type: .withoutResponse)
+            phase = .writing
+        } else if loopbackEnabled {
+            pendingOneShot = nil
+        }
     }
 
     private func startWriteLoop() {
@@ -140,17 +211,18 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     }
 
     private func tickWrite() {
-        guard let ch = writeChar, let p = peripheral else { return }
         if let one = pendingOneShot {
-            pendingOneShot = nil
-            p.writeValue(Data(one), for: ch, type: .withoutResponse)
-            phase = .writing
+            flushOneShotIfPossible()
+            if pendingOneShot == nil { return }
+            // 실 BLE 없으면 one-shot만 기억에 남김
+            if loopbackEnabled {
+                pendingOneShot = nil
+            }
             return
         }
-        let dps = adapter.clampStick(pan: stickPan, tilt: stickTilt, roll: stickRoll)
-        let frame = DumlFrame.stick(seq: nextSeq(), panDps: dps.panDps, pitchDps: dps.pitchDps, rollDps: dps.rollDps)
-        p.writeValue(Data(frame), for: ch, type: .withoutResponse)
-        phase = .ready
+        guard writeChar != nil || loopbackEnabled else { return }
+        _ = emitStickFrame()
+        if writeChar != nil { phase = .ready }
     }
 
     private func finishReady() {

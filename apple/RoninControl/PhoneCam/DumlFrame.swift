@@ -118,4 +118,13 @@ enum DumlFrame {
         let got = UInt16(raw[total - 2]) | (UInt16(raw[total - 1]) << 8)
         return expect == got
     }
+
+    /// stick(0x04/0x01) 페이로드 tilt·roll·pan (center=1024).
+    static func stickAxes(_ raw: [UInt8]) -> (tilt: UInt16, roll: UInt16, pan: UInt16)? {
+        guard isValid(raw), raw.count >= 22, raw[9] == 0x04, raw[10] == 0x01 else { return nil }
+        let tilt = UInt16(raw[11]) | (UInt16(raw[12]) << 8)
+        let roll = UInt16(raw[13]) | (UInt16(raw[14]) << 8)
+        let pan = UInt16(raw[15]) | (UInt16(raw[16]) << 8)
+        return (tilt, roll, pan)
+    }
 }
