@@ -18,6 +18,7 @@
 		<string>_ronin-c3._tcp</string>
 		<string>_gopro-web._tcp</string>
 		<string>_ronin-phonecam._tcp</string>
+		<string>_ndi._tcp</string>
 	</array>
 	<key>RoninC3BoardMAC</key>
 	<string>9C:CC:01:7B:CC:A4</string>

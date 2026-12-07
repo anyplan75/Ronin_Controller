@@ -19,6 +19,8 @@ def main():
     assert "writeValue" not in ss and "emitStickFrame" not in ss
     ndi=(ROOT/"apple/PhoneCam/PhoneCamNdiBridge.swift").read_text()
     assert "NDI Mobile Camera" in ndi and "ronin.phonecam.blewrite" not in ndi
+    assert "RoninPhoneCam" in ndi and "startSending" in ndi and "startReceiving" in ndi
+    assert "NWConnection" not in ndi
     ad=(ROOT/"apple/PhoneCam/GimbalProtocolAdapter.swift").read_text()
     hs=ad.split("commonHandshake",1)[1].split("func clampStick",1)[0]
     assert hs.find("statusQuery") < hs.find("wake") < hs.find("keepalive")

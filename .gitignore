@@ -25,3 +25,9 @@ apple/**/xcuserdata/
 apple/**/DerivedData/
 *.xcuserstate
 build/
+
+# NDI SDK는 재배포 금지(라이선스). 로컬만 Vendor에 두고 fetch 스크립트로 채움.
+apple/Vendor/NDI/lib/
+apple/Vendor/NDI/include/
+apple/Vendor/NDI/licenses/
+apple/Vendor/NDI/VERSION.txt

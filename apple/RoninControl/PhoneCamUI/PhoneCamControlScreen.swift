@@ -73,10 +73,19 @@ struct PhoneCamDeskPane: View {
                     .lineLimit(1)
             }
             if !session.ndiName.isEmpty {
-                Text("NDI \(session.ndiName) · 미리보기 자리(제어와 분리)")
+                Text("NDI \(session.ndiName) · 제어와 분리")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
+            ndiPreviewBox
+            HStack {
+                Button(session.ndi.receiving ? "수신 중…" : "NDI 수신") {
+                    session.ndi.startReceiving(nameHint: session.ndiName.isEmpty ? nil : session.ndiName)
+                }
+                .disabled(session.ndi.receiving)
+                Button("NDI 중지") { session.ndi.stop() }
+            }
+            .buttonStyle(DeskButtonStyle())
             TextField("IP 직접 (host 또는 host:port)", text: $session.ipDraft)
                 .textFieldStyle(.roundedBorder)
                 #if os(iOS)
@@ -221,7 +230,7 @@ struct PhoneCamDeskPane: View {
                 Text("RSSI \(session.ble.linkedRssi.map { "\($0)dBm" } ?? "—")")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
-                Text("NDI \(session.ndi.resolutionText ?? "—") · \(session.ndi.fpsText ?? "—") fps · SDK 자리")
+                Text("NDI \(session.ndi.resolutionText ?? "—") · \(session.ndi.fpsText ?? "—") fps\(session.ndi.sdkLinked ? "" : " · SDK미링크")")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Text("제어 RTT \(session.rttMs.map { "\($0)ms" } ?? "—")")
@@ -374,6 +383,31 @@ struct PhoneCamDeskPane: View {
             tilt: stick(next.pitch - before.pitch, tier.tiltDpsAtFull),
             roll: stick(next.roll - before.roll, tier.yawDpsAtFull)
         )
+    }
+
+    private var ndiPreviewBox: some View {
+        ZStack {
+            Color.black.opacity(0.55)
+            if let img = session.ndi.previewImage {
+                Image(decorative: img, scale: 1.0)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Text(session.ndi.note)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(6)
+            }
+        }
+        .frame(height: 120)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(alignment: .topLeading) {
+            Text("NDI 미리보기 · 제어분리")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(6)
+        }
     }
 
     private func metric(_ title: String, _ value: String) -> some View {

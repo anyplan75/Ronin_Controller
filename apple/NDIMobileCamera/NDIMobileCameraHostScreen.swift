@@ -15,9 +15,35 @@ struct NDIMobileCameraHostScreen: View {
                     Text(PhoneCamNdiBridge.appDisplayName)
                         .font(.title2.weight(.bold))
                         .foregroundStyle(ink)
-                    Text("카메라 폰 호스트 · 제어 TCP :\(PhoneCamProto.controlPort)")
+                    Text("카메라 폰 호스트 · 제어 TCP :\(PhoneCamProto.controlPort) · NDI 송출 분리")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+
+                    ZStack {
+                        Color.black.opacity(0.55)
+                        if let img = session.ndi.previewImage {
+                            Image(decorative: img, scale: 1.0)
+                                .resizable()
+                                .scaledToFit()
+                        } else {
+                            Text(session.ndi.note)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(8)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 180)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                    HStack {
+                        Button(session.ndi.sending ? "송출 중…" : "NDI 송출") {
+                            session.ndi.startSending()
+                        }
+                        .disabled(session.ndi.sending)
+                        Button("송출 중지") { session.ndi.stop() }
+                    }
 
                     overlayCard
 
@@ -83,7 +109,7 @@ struct NDIMobileCameraHostScreen: View {
             Text("오버레이").font(.caption.weight(.semibold)).foregroundStyle(ink)
             Text("모델 \(session.ble.linkedKind.title)\(session.ble.linkedName.isEmpty ? "" : " · \(session.ble.linkedName)")")
             Text("RSSI \(session.ble.linkedRssi.map { "\($0)dBm" } ?? "—")")
-            Text("NDI \(session.ndi.resolutionText ?? "—") · \(session.ndi.fpsText ?? "—") fps · SDK 자리")
+            Text("NDI \(session.ndi.resolutionText ?? "—") · \(session.ndi.fpsText ?? "—") fps\(session.ndi.sdkLinked ? "" : " · SDK미링크")")
             Text("제어 RTT \(session.rttMs.map { "\($0)ms" } ?? "—") · 클라이언트 \(session.hostClients)")
             if session.ble.handshakeDone {
                 Text("핸드셰이크 OK · BLE Write 40ms")

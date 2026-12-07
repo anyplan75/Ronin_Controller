@@ -76,6 +76,10 @@ final class PhoneCamSession: ObservableObject {
             Task { @MainActor in
                 self?.deviceName = name
                 self?.ndiName = ndiName
+                // 컨트롤러: NDI 미리보기만 수신. 제어 TCP와 큐 분리.
+                if !(self?.hostMode ?? true), !ndiName.isEmpty {
+                    self?.ndi.startReceiving(nameHint: ndiName)
+                }
             }
         }
         socket.onLog = { [weak self] line in

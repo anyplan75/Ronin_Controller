@@ -99,6 +99,16 @@ def main():
     print(ops_smoke.strip())
     if "폰캠 운영" not in ops_smoke:
         raise SystemExit("폰캠 운영 시험 결과가 없습니다")
+
+    ndi_smoke = subprocess.check_output(
+        [sys.executable, str(ROOT / "test/test_phonecam_ndi.py")],
+        text=True,
+        cwd=str(ROOT),
+    )
+    print(ndi_smoke.strip())
+    if "폰캠 NDI" not in ndi_smoke:
+        raise SystemExit("폰캠 NDI 시험 결과가 없습니다")
+
     if "statusQuery" not in duml_swift:
         raise SystemExit("DumlFrame.statusQuery 가 없습니다")
 
