@@ -956,7 +956,11 @@ struct StudioControlScreen: View {
             Slider(value: Binding(get: { rollYaw }, set: { next in
                 rollYaw = next
                 Task { await studio.nudgeRoninYaw(roll: next, boardId: board.id, quiet: true) }
-            }), in: -30...30, step: 1)
+            }), in: -StageAxisLimits.softYawHalf()...StageAxisLimits.softYawHalf(), step: 1)
+            // soft/hard UI — RS·SC·Osmo 공통 Store에 반영.
+            if !volunteerLock {
+                RoninDeviceSettingsPanel(studio: studio, board: board)
+            }
         }
         .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1268,9 +1272,9 @@ struct StudioControlScreen: View {
             speedTier: $roninSpeedTier,
             statusText: status.0,
             statusKind: status.1,
-            softPanHalfDegrees: StageAxisLimits.softPanHalf(),
-            softTiltUpDegrees: StageAxisLimits.softTiltUp(),
-            softTiltDownDegrees: StageAxisLimits.softTiltDown(),
+            softPanHalfDegrees: StageAxisLimitsStore.shared.softPanHalf,
+            softTiltUpDegrees: StageAxisLimitsStore.shared.softTiltUp,
+            softTiltDownDegrees: StageAxisLimitsStore.shared.softTiltDown,
             showZoom: canZoom,
             showFocus: false,
             showIris: false,
@@ -2570,93 +2574,23 @@ struct StudioControlScreen: View {
         }
         roninRateSent = now
         let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
-        let panSoft = StageAxisLimits.softPanHalf()
-        let yawSoft = StageAxisLimits.softYawHalf()
-        let tiltUp = StageAxisLimits.softTiltUp()
-        let tiltDown = StageAxisLimits.softTiltDown()
-        let panHard = StageAxisLimits.panHardHalfCap
-        let yawHard = StageAxisLimits.yawHardHalfCap
-        let tiltHardUp = StageAxisLimits.tiltHardUpCap
-        let tiltHardDown = StageAxisLimits.tiltHardDownCap
-
-        // 목표 절대각(홈=0). 비활성 축은 현재값 유지.
-        // soft 창 **안쪽**만 목표로 삼아 한계에서 확 멈추지 않고 감속 진입.
-        let softInset = StageAxisLimits.softApproachMargin
-        let panSoftAim = max(1, panSoft - softInset)
-        let yawSoftAim = max(1, yawSoft - softInset)
-        let tiltUpAim = max(1, tiltUp - softInset)
-        let tiltDownAim = max(1, tiltDown - softInset)
-
-        var targetYaw = yaw
-        var targetPitch = pitch
-        var targetRoll = rollYaw
-        if panActive {
-            targetYaw = min(panSoftAim, max(-panSoftAim, panNorm * panSoftAim))
-        }
-        if tiltActive {
-            if tiltNorm >= 0 {
-                targetPitch = min(tiltUpAim, max(0, tiltNorm * tiltUpAim))
-            } else {
-                targetPitch = max(-tiltDownAim, min(0, tiltNorm * tiltDownAim))
-            }
-        }
-        if rollActive {
-            // 요 삼각형= soft 안쪽 목표로 슬루(홀드). 손 떼면 절대각 유지.
-            targetRoll = min(yawSoftAim, max(-yawSoftAim, (rollNorm >= 0 ? 1.0 : -1.0) * yawSoftAim))
-        }
-
-        /// soft 경계 근처로 갈수록 속도 배율↓(0~1). 하드스톱 금지 — 감속 후 정지.
-        func softSpeedScale(current: Double, target: Double, softLo: Double, softHi: Double) -> Double {
-            let margin = max(4.0, softInset * 2.5)
-            let headingOut = target > current
-            if headingOut {
-                let room = softHi - current
-                if room <= 0 { return 0 }
-                if room >= margin { return 1 }
-                return max(0.08, room / margin)
-            } else {
-                let room = current - softLo
-                if room <= 0 { return 0 }
-                if room >= margin { return 1 }
-                return max(0.08, room / margin)
-            }
-        }
-
-        func slewSoft(
-            _ current: Double,
-            _ target: Double,
-            _ dps: Double,
-            softLo: Double,
-            softHi: Double
-        ) -> Double {
-            let scale = softSpeedScale(current: current, target: target, softLo: softLo, softHi: softHi)
-            let step = abs(dps) * dt * scale
-            if step <= 0.0001 { return current }
-            if abs(target - current) <= step { return target }
-            return current + (target > current ? step : -step)
-        }
-
-        var nextYaw = panActive
-            ? slewSoft(yaw, targetYaw, tier.panDpsAtFull, softLo: -panSoft, softHi: panSoft)
-            : yaw
-        var nextPitch = tiltActive
-            ? slewSoft(pitch, targetPitch, tier.tiltDpsAtFull, softLo: -tiltDown, softHi: tiltUp)
-            : pitch
-        var nextRoll = rollActive
-            ? slewSoft(rollYaw, targetRoll, tier.yawDpsAtFull, softLo: -yawSoft, softHi: yawSoft)
-            : rollYaw
-
-        // soft 창 안에 유지. hard는 최후 천장만(평소 soft 감속으로 안 닿게).
-        nextYaw = min(panSoft, max(-panSoft, nextYaw))
-        nextPitch = min(tiltUp, max(-tiltDown, nextPitch))
-        nextRoll = min(yawSoft, max(-yawSoft, nextRoll))
-        nextYaw = min(panHard, max(-panHard, nextYaw))
-        nextPitch = min(tiltHardUp, max(-tiltHardDown, nextPitch))
-        nextRoll = min(yawHard, max(-yawHard, nextRoll))
-
-        yaw = nextYaw
-        pitch = nextPitch
-        rollYaw = nextRoll
+        // RS·SC·Osmo 공통 soft 절대각 슬루.
+        let next = RoninSoftAbsolute.step(
+            current: .init(yaw: yaw, pitch: pitch, roll: rollYaw),
+            panNorm: panNorm,
+            tiltNorm: tiltNorm,
+            rollNorm: rollNorm,
+            panActive: panActive,
+            tiltActive: tiltActive,
+            rollActive: rollActive,
+            panDps: tier.panDpsAtFull,
+            tiltDps: tier.tiltDpsAtFull,
+            yawDps: tier.yawDpsAtFull,
+            dt: dt
+        )
+        yaw = next.yaw
+        pitch = next.pitch
+        rollYaw = next.roll
 
         let boardId = selectedRoninId
         let absYaw = yaw

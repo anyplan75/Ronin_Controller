@@ -3,8 +3,14 @@ import SwiftUI
 /// 서류철 Osmo 탭·시트 공용 본체. 연결색·재연결·로닌식 사다리꼴·피사체추적.
 struct PhoneCamDeskPane: View {
     @StateObject private var session = PhoneCamSession()
+    @ObservedObject private var axisLimits = StageAxisLimitsStore.shared
     @State private var osmoSpeedTier = SpeedTier.normal.rawValue
     @State private var osmoMoving = false
+    /// 홈(recenter)=0 기준 절대각. RS·SC와 같은 soft 감속 규칙.
+    @State private var osmoYaw = 0.0
+    @State private var osmoPitch = 0.0
+    @State private var osmoRoll = 0.0
+    @State private var osmoLastSent = Date.distantPast
     /// 시트일 때만 닫기 콜백. 탭 임베드면 nil.
     var onClose: (() -> Void)? = nil
 
@@ -259,7 +265,7 @@ struct PhoneCamDeskPane: View {
         }
     }
 
-    /// 로닌과 같은 사다리꼴 조작(팬·틸트·요). 줌 자리 없음(OM).
+    /// 로닌과 같은 사다리꼴 + soft 절대각 감속(RS·SC와 동일 규칙).
     private var osmoFanPad: some View {
         let tier = SpeedTier(rawValue: osmoSpeedTier) ?? .normal
         let status: (String, PadStatusKind) = {
@@ -270,39 +276,103 @@ struct PhoneCamDeskPane: View {
             case .offline: return ("오프라인", .idle)
             }
         }()
-        return StageFanControl(
-            title: "Osmo · 무대",
-            speedTier: $osmoSpeedTier,
-            statusText: status.0,
-            statusKind: status.1,
-            showZoom: false,
-            showFocus: false,
-            showIris: false,
-            volunteerLock: false,
-            onNudge: { pan, tilt, speed in
-                osmoMoving = true
-                session.setStick(pan: Float(pan * speed), tilt: Float(tilt * speed))
-            },
-            onAxes: { pan, tilt, roll, _, panActive, tiltActive, rollActive in
-                osmoMoving = true
-                let scale = tier.amount
-                session.setStick(
-                    pan: Float((panActive ? pan : 0) * scale),
-                    tilt: Float((tiltActive ? tilt : 0) * scale),
-                    roll: Float((rollActive ? roll : 0) * scale)
-                )
-            },
-            onYawHold: { sign in
-                osmoMoving = true
-                session.setStick(pan: 0, tilt: 0, roll: Float(sign * tier.amount))
-            },
-            onStop: {
-                osmoMoving = false
-                session.deadman()
-            },
-            onHome: {
-                session.recenter()
-            }
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("soft ±\(Int(axisLimits.softPanHalf))° · hard ±\(Int(axisLimits.hardPanHalf))° · 공통 감속")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            StageFanControl(
+                title: "Osmo · 무대",
+                speedTier: $osmoSpeedTier,
+                statusText: status.0,
+                statusKind: status.1,
+                softPanHalfDegrees: axisLimits.softPanHalf,
+                softTiltUpDegrees: axisLimits.softTiltUp,
+                softTiltDownDegrees: axisLimits.softTiltDown,
+                showZoom: false,
+                showFocus: false,
+                showIris: false,
+                volunteerLock: false,
+                onNudge: { pan, tilt, _ in
+                    driveOsmoAbsolute(
+                        panNorm: pan, tiltNorm: tilt, rollNorm: 0,
+                        panActive: true, tiltActive: true, rollActive: false,
+                        tier: tier
+                    )
+                },
+                onAxes: { pan, tilt, roll, _, panActive, tiltActive, rollActive in
+                    driveOsmoAbsolute(
+                        panNorm: pan, tiltNorm: tilt, rollNorm: roll,
+                        panActive: panActive, tiltActive: tiltActive, rollActive: rollActive,
+                        tier: tier
+                    )
+                },
+                onYawHold: { sign in
+                    driveOsmoAbsolute(
+                        panNorm: 0, tiltNorm: 0, rollNorm: sign,
+                        panActive: false, tiltActive: false, rollActive: true,
+                        tier: tier
+                    )
+                },
+                onStop: {
+                    osmoMoving = false
+                    session.deadman()
+                },
+                onHome: {
+                    osmoYaw = 0
+                    osmoPitch = 0
+                    osmoRoll = 0
+                    session.recenter()
+                }
+            )
+        }
+    }
+
+    /// Osmo도 홈 기준 절대각 추정 + soft 감속. 스틱은 슬루 속도 비율로 보냄.
+    private func driveOsmoAbsolute(
+        panNorm: Double,
+        tiltNorm: Double,
+        rollNorm: Double,
+        panActive: Bool,
+        tiltActive: Bool,
+        rollActive: Bool,
+        tier: SpeedTier
+    ) {
+        osmoMoving = true
+        let now = Date()
+        let dt: TimeInterval
+        if osmoLastSent == .distantPast {
+            dt = 0.04
+        } else {
+            dt = min(0.08, max(0.04, now.timeIntervalSince(osmoLastSent)))
+        }
+        osmoLastSent = now
+        let before = RoninSoftAbsolute.Pose(yaw: osmoYaw, pitch: osmoPitch, roll: osmoRoll)
+        let next = RoninSoftAbsolute.step(
+            current: before,
+            panNorm: panNorm,
+            tiltNorm: tiltNorm,
+            rollNorm: rollNorm,
+            panActive: panActive,
+            tiltActive: tiltActive,
+            rollActive: rollActive,
+            panDps: tier.panDpsAtFull,
+            tiltDps: tier.tiltDpsAtFull,
+            yawDps: tier.yawDpsAtFull,
+            dt: dt
+        )
+        osmoYaw = next.yaw
+        osmoPitch = next.pitch
+        osmoRoll = next.roll
+        // 절대 슬루 Δ → 정규화 스틱(±1). soft 감속이 이미 반영됨.
+        func stick(_ delta: Double, _ dps: Double) -> Float {
+            let denom = max(0.001, abs(dps) * dt)
+            return Float(max(-1, min(1, delta / denom)))
+        }
+        session.setStick(
+            pan: stick(next.yaw - before.yaw, tier.panDpsAtFull),
+            tilt: stick(next.pitch - before.pitch, tier.tiltDpsAtFull),
+            roll: stick(next.roll - before.roll, tier.yawDpsAtFull)
         )
     }
 

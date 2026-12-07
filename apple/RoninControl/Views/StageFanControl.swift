@@ -1,9 +1,76 @@
 import SwiftUI
 
+/// 무대·로닌 공통 soft/hard(도). UI·보드 setConfig와 동기.
+/// RS·SC·Osmo 모두 이 값을 읽고, soft 감속 규칙은 `RoninSoftAbsolute` 공통.
+final class StageAxisLimitsStore: ObservableObject {
+    static let shared = StageAxisLimitsStore()
+    private let key = "[로닌컨트롤]_stage_axis_limits_v1"
+
+    @Published var softPanHalf: Double = StageAxisLimits.panSoftHalfDefault
+    @Published var hardPanHalf: Double = StageAxisLimits.panHardHalfCap
+    @Published var softYawHalf: Double = StageAxisLimits.yawSoftHalfDefault
+    @Published var hardYawHalf: Double = StageAxisLimits.yawHardHalfCap
+    @Published var softTiltUp: Double = StageAxisLimits.tiltSoftUpDefault
+    @Published var softTiltDown: Double = StageAxisLimits.tiltSoftDownDefault
+    @Published var hardTiltUp: Double = StageAxisLimits.tiltHardUpCap
+    @Published var hardTiltDown: Double = StageAxisLimits.tiltHardDownCap
+
+    private init() { load() }
+
+    /// 보드 decideg 설정을 앱 공통 ° 한계로 반영(모든 로닌 동일).
+    func apply(from cfg: RoninRuntimeConfig) {
+        softPanHalf = cfg.softPan / 10.0
+        hardPanHalf = cfg.hardPan / 10.0
+        softYawHalf = cfg.softRoll / 10.0
+        hardYawHalf = cfg.hardRoll / 10.0
+        let softTilt = cfg.softTilt / 10.0
+        let hardTilt = cfg.hardTilt / 10.0
+        softTiltUp = softTilt
+        softTiltDown = softTilt
+        hardTiltUp = hardTilt
+        hardTiltDown = hardTilt
+        clampSelf()
+        save()
+    }
+
+    func clampSelf() {
+        softPanHalf = min(hardPanHalf, max(8, softPanHalf))
+        hardPanHalf = min(StageAxisLimits.panHardHalfCap, max(softPanHalf, hardPanHalf))
+        softYawHalf = min(hardYawHalf, max(8, softYawHalf))
+        hardYawHalf = min(StageAxisLimits.yawHardHalfCap, max(softYawHalf, hardYawHalf))
+        softTiltUp = min(hardTiltUp, max(5, softTiltUp))
+        softTiltDown = min(hardTiltDown, max(5, softTiltDown))
+        hardTiltUp = min(StageAxisLimits.tiltHardUpCap, max(softTiltUp, hardTiltUp))
+        hardTiltDown = min(StageAxisLimits.tiltHardDownCap, max(softTiltDown, hardTiltDown))
+    }
+
+    private func save() {
+        let box: [String: Double] = [
+            "softPan": softPanHalf, "hardPan": hardPanHalf,
+            "softYaw": softYawHalf, "hardYaw": hardYawHalf,
+            "softTiltUp": softTiltUp, "softTiltDown": softTiltDown,
+            "hardTiltUp": hardTiltUp, "hardTiltDown": hardTiltDown,
+        ]
+        UserDefaults.standard.set(box, forKey: key)
+    }
+
+    private func load() {
+        guard let box = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] else { return }
+        if let v = box["softPan"] { softPanHalf = v }
+        if let v = box["hardPan"] { hardPanHalf = v }
+        if let v = box["softYaw"] { softYawHalf = v }
+        if let v = box["hardYaw"] { hardYawHalf = v }
+        if let v = box["softTiltUp"] { softTiltUp = v }
+        if let v = box["softTiltDown"] { softTiltDown = v }
+        if let v = box["hardTiltUp"] { hardTiltUp = v }
+        if let v = box["hardTiltDown"] { hardTiltDown = v }
+        clampSelf()
+    }
+}
+
 /// 무대 사다리꼴·틸트에 쓰는 soft/hard 한계(도).
-/// soft = 앱 절대위치 창(그 안에서만 팬·줌). hard = FW 백업 천장.
-/// TF118: soft 창 안에서 감속·조절 후 정지(확 하드스톱 금지 · 자동홈 금지).
-/// hard 캡은 FW 1.0.100 백업(±110 등). 런타임 기기세팅이 오면 soft만 덮어씀.
+/// soft = 앱 절대위치 창. hard = 백업 천장.
+/// TF118: soft 감속 후 정지(하드스톱 금지 · 자동홈 금지). UI·보드 설정은 Store.
 enum StageAxisLimits {
     /// 준 TF114: 좁은 절대창(예전 soft±80 → ±45).
     static let panSoftHalfDefault = 45.0
@@ -17,24 +84,33 @@ enum StageAxisLimits {
     static let tiltHardDownCap = 56.0
 
     static func softPanHalf(_ configured: Double? = nil) -> Double {
-        let raw = configured ?? panSoftHalfDefault
-        return min(panHardHalfCap, max(8, raw))
+        let store = StageAxisLimitsStore.shared
+        let raw = configured ?? store.softPanHalf
+        return min(store.hardPanHalf, max(8, raw))
     }
 
     static func softYawHalf(_ configured: Double? = nil) -> Double {
-        let raw = configured ?? yawSoftHalfDefault
-        return min(yawHardHalfCap, max(8, raw))
+        let store = StageAxisLimitsStore.shared
+        let raw = configured ?? store.softYawHalf
+        return min(store.hardYawHalf, max(8, raw))
     }
 
     static func softTiltUp(_ configured: Double? = nil) -> Double {
-        min(tiltHardUpCap, max(5, configured ?? tiltSoftUpDefault))
+        let store = StageAxisLimitsStore.shared
+        return min(store.hardTiltUp, max(5, configured ?? store.softTiltUp))
     }
 
     static func softTiltDown(_ configured: Double? = nil) -> Double {
-        min(tiltHardDownCap, max(5, configured ?? tiltSoftDownDefault))
+        let store = StageAxisLimitsStore.shared
+        return min(store.hardTiltDown, max(5, configured ?? store.softTiltDown))
     }
 
-    /// soft 근접 여유(도). 뮤뱅·고정이 soft에 닿기 전 해당 축 정지.
+    static var panHardHalfCapLive: Double { StageAxisLimitsStore.shared.hardPanHalf }
+    static var yawHardHalfCapLive: Double { StageAxisLimitsStore.shared.hardYawHalf }
+    static var tiltHardUpCapLive: Double { StageAxisLimitsStore.shared.hardTiltUp }
+    static var tiltHardDownCapLive: Double { StageAxisLimitsStore.shared.hardTiltDown }
+
+    /// soft 근접 여유(도). soft 감속 구간에 사용.
     static let softApproachMargin = 3.0
 
     /// 절대홈 기준 각을 soft 안에 클램프.
@@ -54,9 +130,111 @@ enum StageAxisLimits {
     }
 
     static func pastHardLimit(pan: Double, tilt: Double) -> Bool {
-        if abs(pan) >= panHardHalfCap { return true }
-        if tilt >= tiltHardUpCap || tilt <= -tiltHardDownCap { return true }
+        if abs(pan) >= panHardHalfCapLive { return true }
+        if tilt >= tiltHardUpCapLive || tilt <= -tiltHardDownCapLive { return true }
         return false
+    }
+}
+
+/// RS·SC·Osmo 공통: 홈 기준 절대각 + soft 감속(하드스톱 금지).
+enum RoninSoftAbsolute {
+    struct Pose: Equatable {
+        var yaw: Double
+        var pitch: Double
+        var roll: Double
+    }
+
+    /// soft 경계로 갈수록 0~1 배율. 최소 8%(확 끊지 않음).
+    static func softSpeedScale(current: Double, target: Double, softLo: Double, softHi: Double) -> Double {
+        let margin = max(4.0, StageAxisLimits.softApproachMargin * 2.5)
+        if target > current {
+            let room = softHi - current
+            if room <= 0 { return 0 }
+            if room >= margin { return 1 }
+            return max(0.08, room / margin)
+        } else {
+            let room = current - softLo
+            if room <= 0 { return 0 }
+            if room >= margin { return 1 }
+            return max(0.08, room / margin)
+        }
+    }
+
+    static func slewSoft(
+        _ current: Double,
+        _ target: Double,
+        dps: Double,
+        dt: TimeInterval,
+        softLo: Double,
+        softHi: Double
+    ) -> Double {
+        let scale = softSpeedScale(current: current, target: target, softLo: softLo, softHi: softHi)
+        let step = abs(dps) * dt * scale
+        if step <= 0.0001 { return current }
+        if abs(target - current) <= step { return target }
+        return current + (target > current ? step : -step)
+    }
+
+    /// 손가락 정규화(-1…1) → soft 안 절대각으로 슬루. 비활성 축 유지.
+    static func step(
+        current: Pose,
+        panNorm: Double,
+        tiltNorm: Double,
+        rollNorm: Double,
+        panActive: Bool,
+        tiltActive: Bool,
+        rollActive: Bool,
+        panDps: Double,
+        tiltDps: Double,
+        yawDps: Double,
+        dt: TimeInterval
+    ) -> Pose {
+        let panSoft = StageAxisLimits.softPanHalf()
+        let yawSoft = StageAxisLimits.softYawHalf()
+        let tiltUp = StageAxisLimits.softTiltUp()
+        let tiltDown = StageAxisLimits.softTiltDown()
+        let panHard = StageAxisLimits.panHardHalfCapLive
+        let yawHard = StageAxisLimits.yawHardHalfCapLive
+        let tiltHardUp = StageAxisLimits.tiltHardUpCapLive
+        let tiltHardDown = StageAxisLimits.tiltHardDownCapLive
+        let softInset = StageAxisLimits.softApproachMargin
+        let panSoftAim = max(1, panSoft - softInset)
+        let yawSoftAim = max(1, yawSoft - softInset)
+        let tiltUpAim = max(1, tiltUp - softInset)
+        let tiltDownAim = max(1, tiltDown - softInset)
+
+        var target = current
+        if panActive {
+            target.yaw = min(panSoftAim, max(-panSoftAim, panNorm * panSoftAim))
+        }
+        if tiltActive {
+            if tiltNorm >= 0 {
+                target.pitch = min(tiltUpAim, max(0, tiltNorm * tiltUpAim))
+            } else {
+                target.pitch = max(-tiltDownAim, min(0, tiltNorm * tiltDownAim))
+            }
+        }
+        if rollActive {
+            target.roll = min(yawSoftAim, max(-yawSoftAim, (rollNorm >= 0 ? 1.0 : -1.0) * yawSoftAim))
+        }
+
+        var next = current
+        if panActive {
+            next.yaw = slewSoft(current.yaw, target.yaw, dps: panDps, dt: dt, softLo: -panSoft, softHi: panSoft)
+        }
+        if tiltActive {
+            next.pitch = slewSoft(current.pitch, target.pitch, dps: tiltDps, dt: dt, softLo: -tiltDown, softHi: tiltUp)
+        }
+        if rollActive {
+            next.roll = slewSoft(current.roll, target.roll, dps: yawDps, dt: dt, softLo: -yawSoft, softHi: yawSoft)
+        }
+        next.yaw = min(panSoft, max(-panSoft, next.yaw))
+        next.pitch = min(tiltUp, max(-tiltDown, next.pitch))
+        next.roll = min(yawSoft, max(-yawSoft, next.roll))
+        next.yaw = min(panHard, max(-panHard, next.yaw))
+        next.pitch = min(tiltHardUp, max(-tiltHardDown, next.pitch))
+        next.roll = min(yawHard, max(-yawHard, next.roll))
+        return next
     }
 }
 
