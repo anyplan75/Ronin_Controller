@@ -112,7 +112,7 @@ enum PtzWalkSkill: Int, CaseIterable, Identifiable {
 }
 
 /// 로닌 뮤뱅 — 빠른 MV + 연계 프리셋. Zeiss 24–70 · RS2 포커스휠 줌.
-/// rate(°/s)×짧은 홀드. **soft±80 / hard±110 · 틸트 soft** (`StageAxisLimits`) 안만.
+/// rate(°/s)×짧은 홀드. **soft±45 / hard±110 · 틸트 soft** (`StageAxisLimits`) 안만.
 enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     case whipPanLR = 1
     case whipPanRL
@@ -160,7 +160,7 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var row: BankSkillRow { BankSkillRow(id: id, title: title, blurb: blurb) }
 
-    /// soft 가드(도). OLED soft±80 · 틸트 soft와 맞춤.
+    /// soft 가드(도). OLED soft±45 · 틸트 soft와 맞춤.
     static var panSoftBudget: Double { StageAxisLimits.softPanHalf() }
     static var tiltSoftBudget: Double { min(StageAxisLimits.softTiltUp(), StageAxisLimits.softTiltDown()) }
 
@@ -209,12 +209,12 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
     }
     var blurb: String {
         switch self {
-        case .whipPanLR: return "짧은 rate 휩 ≈28° · soft±80 안"
-        case .whipPanRL: return "짧은 rate 휩 ≈28° · soft±80 안"
+        case .whipPanLR: return "짧은 rate 휩 ≈28° · soft±45 안"
+        case .whipPanRL: return "짧은 rate 휩 ≈28° · soft±45 안"
         case .crashZoomIn: return "포커스휠 줌 · 와이드→텔레(짧은 홀드)"
         case .crashZoomOut: return "포커스휠 줌 · 텔레→와이드(짧은 홀드)"
-        case .pushIn: return "약한 팬+줌인 · soft±80 안"
-        case .pullBack: return "약한 팬+줌아웃 · soft±80 안"
+        case .pushIn: return "약한 팬+줌인 · soft±45 안"
+        case .pullBack: return "약한 팬+줌아웃 · soft±45 안"
         case .orbitSweep: return "원호≈22° · 중반 줌 펄스"
         case .whipZoomIn: return "연계 · 휩+텔레 들이댐"
         case .vertigoCrash: return "줌인+반대 팬 · 짧은 돌리줌"
@@ -303,7 +303,7 @@ enum RoninWalkSkill: Int, CaseIterable, Identifiable {
         default: return 0
         }
     }
-    /// 짧은 홀드 — soft±80 / 틸트 soft 예산 안(목표 ≈15–35°).
+    /// 짧은 홀드 — soft±45 / 틸트 soft 예산 안(목표 ≈15–35°).
     var duration: Double {
         switch self {
         case .snapWhipL, .snapWhipR, .popIn, .popOut: return 0.70

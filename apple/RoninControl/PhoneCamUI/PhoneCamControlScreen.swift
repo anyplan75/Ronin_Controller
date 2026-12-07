@@ -1,47 +1,33 @@
 import SwiftUI
 
-/// 컨트롤러: 연결색·재연결횟수·지연경고 + 조이스틱 deadman. 기존 무대/PTZ 탭과 분리된 시트.
-struct PhoneCamControlScreen: View {
+/// 서류철 Osmo 탭·시트 공용 본체. 연결색·재연결·조이스틱 deadman.
+struct PhoneCamDeskPane: View {
     @StateObject private var session = PhoneCamSession()
-    @Environment(\.dismiss) private var dismiss
     @State private var stick: CGSize = .zero
+    /// 시트일 때만 닫기 콜백. 탭 임베드면 nil.
+    var onClose: (() -> Void)? = nil
 
     private let panel = Color(red: 0.10, green: 0.11, blue: 0.13)
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
 
     var body: some View {
-        CompatibleNavigation {
-            ZStack {
-                panel.ignoresSafeArea()
-                HStack(alignment: .top, spacing: 16) {
-                    leftColumn
-                    joystickPad
-                    if session.hostMode {
-                        hostColumn
-                    }
-                }
-                .padding(16)
-                if session.wake.blackout {
-                    Color.black.ignoresSafeArea()
-                        .overlay(Text("블랙아웃 · 길게 눌러 해제").foregroundStyle(.white.opacity(0.5)))
-                        .onLongPressGesture { session.setBlackout(false); session.wake.setBlackout(false) }
+        ZStack {
+            panel.ignoresSafeArea()
+            HStack(alignment: .top, spacing: 12) {
+                leftColumn
+                joystickPad
+                if session.hostMode {
+                    hostColumn
                 }
             }
-            .navigationTitle("폰캠 컨트롤러 · OM")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") {
-                        session.disconnect()
-                        session.stopHostMode()
-                        dismiss()
-                    }
-                }
+            .padding(10)
+            if session.wake.blackout {
+                Color.black.ignoresSafeArea()
+                    .overlay(Text("블랙아웃 · 길게 눌러 해제").foregroundStyle(.white.opacity(0.5)))
+                    .onLongPressGesture { session.setBlackout(false); session.wake.setBlackout(false) }
             }
-            .onAppear { session.tryAutoReconnectLast() }
         }
+        .onAppear { session.tryAutoReconnectLast() }
     }
 
     private var leftColumn: some View {
@@ -327,6 +313,27 @@ struct PhoneCamControlScreen: View {
             return Color(red: 0.95, green: 0.78, blue: 0.28)
         case .offline:
             return Color.gray.opacity(0.6)
+        }
+    }
+}
+
+
+/// 호환용 시트 래퍼. 본문은 `PhoneCamDeskPane`.
+struct PhoneCamControlScreen: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        CompatibleNavigation {
+            PhoneCamDeskPane(onClose: { dismiss() })
+                .navigationTitle("Osmo Mobile · 폰캠")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("닫기") { dismiss() }
+                    }
+                }
         }
     }
 }

@@ -534,8 +534,10 @@ struct StageSpot: Codable, Equatable, Sendable, Identifiable {
     /// 짐벌에 보내는 제자리 요·피치입니다. 없으면 0입니다.
     var homeYaw: Double
     var homePitch: Double
+    /// PTZ 등 줌 있는 장치의 제자리 줌(0…1). 없으면 0.
+    var homeZoom: Double
 
-    init(deviceId: UUID, x: Double, y: Double, z: Double, aimYaw: Double, homeYaw: Double = 0, homePitch: Double = 0) {
+    init(deviceId: UUID, x: Double, y: Double, z: Double, aimYaw: Double, homeYaw: Double = 0, homePitch: Double = 0, homeZoom: Double = 0) {
         self.deviceId = deviceId
         self.x = x
         self.y = y
@@ -543,10 +545,11 @@ struct StageSpot: Codable, Equatable, Sendable, Identifiable {
         self.aimYaw = aimYaw
         self.homeYaw = homeYaw
         self.homePitch = homePitch
+        self.homeZoom = homeZoom
     }
 
     enum CodingKeys: String, CodingKey {
-        case deviceId, x, y, z, aimYaw, homeYaw, homePitch
+        case deviceId, x, y, z, aimYaw, homeYaw, homePitch, homeZoom
     }
 
     init(from decoder: Decoder) throws {
@@ -558,6 +561,7 @@ struct StageSpot: Codable, Equatable, Sendable, Identifiable {
         aimYaw = try box.decode(Double.self, forKey: .aimYaw)
         homeYaw = try box.decodeIfPresent(Double.self, forKey: .homeYaw) ?? 0
         homePitch = try box.decodeIfPresent(Double.self, forKey: .homePitch) ?? 0
+        homeZoom = try box.decodeIfPresent(Double.self, forKey: .homeZoom) ?? 0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -569,6 +573,7 @@ struct StageSpot: Codable, Equatable, Sendable, Identifiable {
         try box.encode(aimYaw, forKey: .aimYaw)
         try box.encode(homeYaw, forKey: .homeYaw)
         try box.encode(homePitch, forKey: .homePitch)
+        try box.encode(homeZoom, forKey: .homeZoom)
     }
 }
 

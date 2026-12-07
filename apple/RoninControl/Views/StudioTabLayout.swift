@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// 왼쪽 큰 탭 네 칸입니다. 순서: PTZ · 로닌 · 고정 · 조명. 아래 기기 목록이 탭에 맞춰집니다.
+/// 왼쪽 큰 탭. 순서: PTZ · 로닌 · Osmo · 고정 · 조명. 아래 기기 목록이 탭에 맞춰집니다.
 enum StudioSideTab: String, CaseIterable, Identifiable {
     case ptz
     case ronin
+    case osmo
     case fixedCam
     case light
 
@@ -13,6 +14,7 @@ enum StudioSideTab: String, CaseIterable, Identifiable {
         switch self {
         case .ptz: return "PTZ"
         case .ronin: return "로닌"
+        case .osmo: return "Osmo"
         case .fixedCam: return "고정"
         case .light: return "조명"
         }
@@ -35,13 +37,14 @@ struct RoleBadge: View {
 }
 
 enum RoleBadgeTone {
-    case ptz, actionCam, rs2, sc, light, neutral
+    case ptz, actionCam, rs2, sc, osmo, light, neutral
     var fg: Color {
         switch self {
         case .ptz: return Color(red: 0.55, green: 0.78, blue: 1.0)
         case .actionCam: return Color(red: 0.95, green: 0.75, blue: 0.45)
         case .rs2: return Color(red: 0.55, green: 0.90, blue: 0.70)
         case .sc: return Color(red: 0.70, green: 0.85, blue: 0.55)
+        case .osmo: return Color(red: 0.55, green: 0.82, blue: 0.95)
         case .light: return Color(red: 1.0, green: 0.88, blue: 0.45)
         case .neutral: return Color.white.opacity(0.85)
         }
