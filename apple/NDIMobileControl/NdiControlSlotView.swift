@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// 한 칸: 카메라 선택 · 미리보기(상단·비율 유지) · 패드. 군더더기 문구 최소.
+/// 한 칸: NDI 선택 · 미리보기 · 패드. IP는 고급(TCP 수동)만.
 struct NdiControlSlotView: View {
     @ObservedObject var slot: NdiControlSlotModel
     let index: Int
     @ObservedObject var ndiSources: PhoneCamNdiSourceBrowser
+    @State private var showTcpAdvanced = false
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let board = Color(red: 0.12, green: 0.13, blue: 0.15)
@@ -25,19 +26,18 @@ struct NdiControlSlotView: View {
                 .frame(maxWidth: .infinity)
                 .frame(maxHeight: 168)
                 .layoutPriority(1)
-            connectBar
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+            if showTcpAdvanced {
+                tcpAdvancedBar
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            }
         }
         .background(board)
         .overlay(
             Rectangle()
                 .stroke(Color.white.opacity(0.08), lineWidth: 1)
         )
-        .onAppear {
-            scrubLoopbackDraft()
-            slot.session.startDiscover()
-        }
+        .onAppear { scrubLoopbackDraft() }
     }
 
     /// 스모크/루프백으로 남은 127.0.0.1·localhost 표시 제거.
@@ -96,6 +96,9 @@ struct NdiControlSlotView: View {
                     }
                 }
             }
+            Circle()
+                .fill(linkColor)
+                .frame(width: 8, height: 8)
             Menu {
                 Section("NDI") {
                     if ndiSources.items.isEmpty { Text("소스 없음") }
@@ -103,17 +106,14 @@ struct NdiControlSlotView: View {
                         Button(item.name) { selectNdi(item.name) }
                     }
                 }
-                Section("TCP") {
-                    let found = slot.session.discovery.found.filter { !isLoopback($0.host) }
-                    if found.isEmpty { Text("찾는 중") }
-                    ForEach(found) { item in
-                        Button("\(item.name) · \(item.host)") { selectHost(item) }
-                    }
-                }
                 Button("해제", role: .destructive) {
                     slot.session.ndi.stop()
                     slot.session.ndiName = ""
                     slot.session.disconnect()
+                }
+                Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
+                    showTcpAdvanced.toggle()
+                    if showTcpAdvanced { slot.session.startDiscover() }
                 }
             } label: {
                 Text("선택")
@@ -147,16 +147,10 @@ struct NdiControlSlotView: View {
         return h.contains("127.0.0.1") || h == "localhost" || h.hasPrefix("localhost:")
     }
 
+    /// NDI만. TCP/IP는 고급 경로에서만.
     private func selectNdi(_ name: String) {
         slot.session.ndiName = name
         slot.session.ndi.startReceiving(nameHint: name)
-        if let hit = slot.session.discovery.found.first(where: {
-            !isLoopback($0.host)
-                && ($0.name.localizedCaseInsensitiveContains(name)
-                    || name.localizedCaseInsensitiveContains($0.name))
-        }) {
-            slot.session.connectFound(hit)
-        }
     }
 
     private func selectHost(_ item: PhoneCamDiscovery.Found) {
@@ -225,26 +219,38 @@ struct NdiControlSlotView: View {
         }
     }
 
-    private var connectBar: some View {
-        HStack(spacing: 6) {
-            TextField("IP", text: Binding(
-                get: { slot.session.ipDraft },
-                set: { slot.session.ipDraft = $0 }
-            ))
-            .textFieldStyle(.roundedBorder)
-            #if os(iOS)
-            .keyboardType(.numbersAndPunctuation)
-            .textInputAutocapitalization(.never)
-            #endif
-            Button("연결") { slot.session.connectFromDraft() }
-                .buttonStyle(.borderedProminent)
-            Button("찾기") { slot.session.startDiscover() }
-                .buttonStyle(.bordered)
-            Circle()
-                .fill(linkColor)
-                .frame(width: 8, height: 8)
+    /// NDI 기본 경로에는 안 보임. TCP 수동만.
+    private var tcpAdvancedBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                TextField("TCP IP", text: Binding(
+                    get: { slot.session.ipDraft },
+                    set: { slot.session.ipDraft = $0 }
+                ))
+                .textFieldStyle(.roundedBorder)
+                #if os(iOS)
+                .keyboardType(.numbersAndPunctuation)
+                .textInputAutocapitalization(.never)
+                #endif
+                Button("연결") { slot.session.connectFromDraft() }
+                    .buttonStyle(.borderedProminent)
+                Button("찾기") { slot.session.startDiscover() }
+                    .buttonStyle(.bordered)
+            }
+            .font(.caption)
+            let found = slot.session.discovery.found.filter { !isLoopback($0.host) }
+            if !found.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(found) { item in
+                            Button("\(shortName(item.name)) \(item.host)") { selectHost(item) }
+                                .font(.caption2)
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                }
+            }
         }
-        .font(.caption)
     }
 
     private var linkColor: Color {
