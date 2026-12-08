@@ -18,18 +18,45 @@ enum OsmoMobileKind: String, Equatable {
         }
     }
 
-    /// BLE 광고 이름 → 기종. 필터 후보: OM4/OM5/OM6/Osmo.
+    /// BLE 광고 이름 → 기종. 필터 후보: OM4/OM5/OM6/Osmo/HG2xx.
     static func detect(name: String) -> OsmoMobileKind? {
         let t = name.uppercased()
-        if t.contains("OM6") || t.contains("MOBILE 6") { return .om6 }
-        if t.contains("OM5") || t.contains("MOBILE 5") { return .om5 }
-        if t.contains("OM4") || t.contains("MOBILE 4") { return .om4 }
-        if t.contains("OSMO") { return .osmoOther }
+        if t.isEmpty { return nil }
+        if t.contains("OM6") || t.contains("MOBILE 6") || t.contains("MOBILE6") { return .om6 }
+        if t.contains("OM5") || t.contains("MOBILE 5") || t.contains("MOBILE5") { return .om5 }
+        if t.contains("OM4") || t.contains("MOBILE 4") || t.contains("MOBILE4") { return .om4 }
+        if t.contains("OSMO") || t.contains("HG210") || t.contains("HG211") || t.contains("HG212") {
+            return .osmoOther
+        }
+        // DJI 광고에 "DJI"만 있고 Osmo 문자열이 빠진 경우(가까운 이름).
+        if t.contains("DJI") && (t.contains("MOBILE") || t.contains("GIMBAL")) {
+            return .osmoOther
+        }
         return nil
     }
 
+    /// 이름 · FFF0 · DJI 제조사바이트면 후보.
+    static func isCandidate(name: String, hasFFF0: Bool, looksLikeDji: Bool = false) -> Bool {
+        if hasFFF0 || looksLikeDji { return true }
+        return detect(name: name) != nil
+    }
+
     static func isCandidate(name: String) -> Bool {
-        detect(name: name) != nil
+        isCandidate(name: name, hasFFF0: false, looksLikeDji: false)
+    }
+
+    /// FFF0/DJI 바이트만 있고 이름이 비면 osmoOther로 잡고 연결 후 확인.
+    static func detect(name: String, hasFFF0: Bool, looksLikeDji: Bool = false) -> OsmoMobileKind? {
+        if let k = detect(name: name) { return k }
+        if hasFFF0 || looksLikeDji { return .osmoOther }
+        return nil
+    }
+
+    /// RoninControl OsmoRadio와 동일 DJI 제조사 패턴(0xAA 0x08 … 0xFA).
+    static func looksLikeDjiManufacturer(_ data: Data?) -> Bool {
+        guard let data, data.count > 4 else { return false }
+        let raw = [UInt8](data)
+        return raw[0] == 0xAA && raw[1] == 0x08 && raw[4] == 0xFA
     }
 }
 

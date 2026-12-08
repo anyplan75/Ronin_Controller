@@ -7,21 +7,30 @@
 	<key>CFBundleName</key>
 	<string>NDI Mobile Camera</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>OM4/OM5/OM6 짐벌을 블루투스로 찾아 제어합니다.</string>
+	<string>OM4/OM5/OM6 짐벌을 블루투스로 찾아 제어합니다. NDI 송출과는 분리됩니다.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>OM4/OM5/OM6 짐벌을 블루투스로 찾아 제어합니다.</string>
+	<string>OM4/OM5/OM6 짐벌을 블루투스로 찾아 제어합니다. NDI 송출과는 분리됩니다.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>같은 LAN에서 컨트롤러와 제어 TCP(9091)로 연결합니다.</string>
+	<string>같은 LAN에서 NDI 송출(_ndi._tcp)과 제어 TCP(9091)에 사용합니다. 클라우드는 없습니다.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ronin-phonecam._tcp</string>
+		<string>_ndi._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>NDI 송출용 카메라 자리입니다. SDK 연동 전에는 미리보기만 준비합니다.</string>
+	<string>같은 LAN으로 NDI 영상을 보내기 위해 카메라를 켭니다. 제어 TCP·BLE와는 분리됩니다.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>필요 시 NDI 오디오 자리용입니다. 지금은 영상만 보냅니다.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>미리보기 스틸을 앨범에 저장합니다. 클라우드 업로드는 없습니다.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UIRequiresFullScreen</key>
 	<true/>
+	<key>UIStatusBarHidden</key>
+	<true/>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<false/>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

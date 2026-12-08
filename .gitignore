@@ -32,3 +32,10 @@ android/Vendor/NDI/
 android/PhoneCam/app/src/main/jniLibs/
 **/*.so
 
+
+# NDI SDK 바이너리(대용량·라이선스)
+apple/Vendor/
+
+android/MobileControl/.gradle/
+android/MobileControl/local.properties
+android/MobileControl/app/build/

@@ -119,10 +119,14 @@ final class PhoneCamHost {
         let pan = Self.floatVal(snap.keys["pan"])
         let tilt = Self.floatVal(snap.keys["tilt"])
         let roll = Self.floatVal(snap.keys["roll"])
+        let zoom = snap.keys["zoom"] != nil ? Self.floatVal(snap.keys["zoom"]) : nil
         let seq = snap.seq
         Task { @MainActor in
             // Latest-Wins 스냅샷 → BLE/루프백 DUML stick·deadman(0×3).
             self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
+            if let zoom {
+                self.ndi?.setZoom(CGFloat(zoom))
+            }
             self.onCtrlApplied?(pan, tilt, roll, seq)
         }
     }
@@ -139,21 +143,14 @@ final class PhoneCamHost {
         switch msg.op {
         case "hello":
             Task { @MainActor in
-                let gimbal = self.ble?.linkedKind.title ?? "?"
-                let bleSt = self.ble?.bleStatusText ?? "idle"
-                let ndiName = self.ndi?.sourceName ?? "RoninPhoneCam-\(self.deviceId)"
-                client.send(PhoneCamMessage.helloOk(
-                    deviceId: self.deviceId,
-                    name: self.displayName,
-                    ndiName: ndiName,
-                    gimbal: gimbal,
-                    ble: bleSt
-                ))
+                client.send(self.makeHelloOk())
             }
         case "ping":
             let echo = msg.fields["ts"] as? Int ?? 0
             Task { @MainActor in
+                // Heartbeat마다 짐벌/BLE 상태를 같이 밀어 Control 칸이 즉시 갱신.
                 client.send(PhoneCamMessage.pong(echoTs: echo, batt: Self.batteryPercent(), tempC: nil))
+                client.send(self.makeStatus())
             }
         case "ctrl":
             if let keys = msg.fields["keys"] as? [String: Any] {
@@ -162,6 +159,24 @@ final class PhoneCamHost {
                     Task { @MainActor in
                         self.ble?.setMode(1)
                         self.onLog?("피사체추적 · Follow(가운데 기준)")
+                    }
+                }
+                if keys["still"] != nil {
+                    Task { @MainActor in
+                        self.ndi?.captureStillToPhotos()
+                        self.onLog?("스틸(폰 카메라 프레임) · BLE 촬영 아님")
+                    }
+                }
+                if keys["portrait"] != nil {
+                    let on: Bool = {
+                        if let b = keys["portrait"] as? Bool { return b }
+                        if let i = keys["portrait"] as? Int { return i != 0 }
+                        if let n = keys["portrait"] as? NSNumber { return n.intValue != 0 }
+                        return false
+                    }()
+                    Task { @MainActor in
+                        self.ndi?.setSendPortrait(on)
+                        self.onLog?(on ? "세로 송출" : "가로 송출")
                     }
                 }
             }
@@ -184,6 +199,49 @@ final class PhoneCamHost {
         default:
             break
         }
+    }
+
+    /// Control에 Osmo 연결 변화를 바로 알림(hello 이후에도).
+    func broadcastGimbalStatus() {
+        workQueue.async {
+            Task { @MainActor in
+                let msg = self.makeStatus()
+                self.workQueue.async {
+                    for c in self.connections.values { c.send(msg) }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    fileprivate func makeHelloOk() -> PhoneCamMessage {
+        PhoneCamMessage.helloOk(
+            deviceId: deviceId,
+            name: displayName,
+            ndiName: ndi?.sourceName ?? "RoninPhoneCam-\(deviceId)",
+            gimbal: gimbalLabel(),
+            ble: ble?.bleStatusText ?? "idle"
+        )
+    }
+
+    @MainActor
+    fileprivate func makeStatus() -> PhoneCamMessage {
+        PhoneCamMessage.status(
+            batt: Self.batteryPercent(),
+            tempC: nil,
+            awake: true,
+            blackout: wake?.blackout ?? false,
+            ndiName: ndi?.sourceName ?? "",
+            gimbal: gimbalLabel(),
+            ble: ble?.bleStatusText ?? "idle"
+        )
+    }
+
+    @MainActor
+    private func gimbalLabel() -> String {
+        let n = ble?.linkedName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !n.isEmpty { return n }
+        return ble?.linkedKind.title ?? "?"
     }
 
     @MainActor

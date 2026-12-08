@@ -24,7 +24,6 @@ struct StudioControlScreen: View {
     /// 울란지 대별 무대 자리(키: "보드UUID-칸index"). 보드 한 덩어리로 묶지 않습니다.
     @State private var lightMeters: [String: CGPoint] = [:]
     @State private var showJoin = false
-    @State private var showPhoneCam = false
     @State private var showPtz = false
     @State private var ptzHost = "192.168.10.203"
     @State private var ptzName = "PTZ"
@@ -124,7 +123,7 @@ struct StudioControlScreen: View {
     private static let emptyC3Id = UUID(uuidString: "00000000-0000-0000-0000-0000000000C3")!
 
     var body: some View {
-        // iPad 가로: safe area 안쪽. 5탭(Osmo)·하단판이 잘리지 않게 비율 조정.
+        // iPad 가로: safe area 안쪽. 4탭·하단판이 잘리지 않게 비율 조정.
         GeometryReader { root in
             let safe = root.safeAreaInsets
             let workH = max(320, root.size.height - safe.top - safe.bottom)
@@ -241,9 +240,6 @@ struct StudioControlScreen: View {
         .sheet(isPresented: $showPtz) {
             ptzSheet
         }
-        .sheet(isPresented: $showPhoneCam) {
-            PhoneCamControlScreen()
-        }
     }
 
     private func bottomStageHeight(_ total: CGFloat) -> CGFloat {
@@ -252,7 +248,7 @@ struct StudioControlScreen: View {
         switch sideTab {
         case .fixedCam:
             return liveReady.isEmpty ? 56 : min(180, max(120, usable * 0.28))
-        case .ptz, .ronin, .osmo:
+        case .ptz, .ronin:
             // 예전 max 380·min 280은 짧은 가로에서 위·아래를 잘라먹음 → 상한·하한 완화.
             return min(300, max(210, usable * 0.42))
         case .light:
@@ -282,9 +278,6 @@ struct StudioControlScreen: View {
             if let first = studio.profile.c3Boards.first(where: { $0.duty == .ronin }) {
                 pick = .c3(first.id)
             }
-        case .osmo:
-            // Osmo 탭은 자체 세션. pick 유지.
-            return
         case .light:
             if case .c3(let id) = pick,
                studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .light }) {
@@ -494,8 +487,6 @@ struct StudioControlScreen: View {
                         fixedCamTabDevices
                     case .ronin:
                         roninTabDevices
-                    case .osmo:
-                        osmoTabDevices
                     case .light:
                         lightTabDevices
                     }
@@ -533,11 +524,6 @@ struct StudioControlScreen: View {
             case .ronin:
                 Button("로닌 보드 등록") { askC3Job = true }
                     .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-            case .osmo:
-                Text("폰에서 NDI Mobile Camera · 컨트롤러는 이 탭")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             case .light:
                 Button("조명 보드 등록") {
                     studio.registerBoardSlot(.s3)
@@ -768,28 +754,6 @@ struct StudioControlScreen: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private var osmoTabDevices: some View {
-        DeviceThumbCard(
-            title: "Osmo Mobile",
-            subtitle: "폰캠 · OM BLE",
-            detail: showTabDetails
-                ? "NDI Mobile Camera 송신 · 이 탭이 컨트롤러"
-                : "조이스틱·제자리·모드",
-            symbol: "iphone.gen3",
-            online: nil,
-            selected: sideTab == .osmo,
-            role: "OM",
-            roleTone: .osmo
-        ) {
-            sideTab = .osmo
-        }
-        Text("아래 판에서 IP 접속·OM 스캔·조이스틱. 손 떼면 deadman.")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .padding(.vertical, 2)
     }
 
     @ViewBuilder
@@ -1034,12 +998,6 @@ struct StudioControlScreen: View {
                 .background(panel)
                 .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
                 .clipped()
-            case .osmo:
-                PhoneCamDeskPane()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(panel)
-                    .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
-                    .clipped()
             case .light:
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -1624,20 +1582,6 @@ struct StudioControlScreen: View {
                     roninMusicBank(board)
                 } else {
                     bankPlaceholder("왼쪽에서 로닌을 고르세요.")
-                }
-            case .osmo:
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Osmo Mobile")
-                            .font(.headline.weight(.bold))
-                        Text("폰캠·OM BLE 제어는 아래 판. NDI 미리보기는 제어와 분리. 자세는 정지 시 저장·다음 시작에 복원(자리).")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        LogList()
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             case .fixedCam, .light:
                 ScrollView {

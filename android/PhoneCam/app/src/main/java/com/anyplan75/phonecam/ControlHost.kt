@@ -124,7 +124,7 @@ class ControlHost(
     private fun handle(msg: JSONObject, client: Client) {
         when (msg.optString("op")) {
             "hello" -> {
-                val gimbal = ble?.linkedKind?.title ?: "?"
+                val gimbal = ble?.linkedName?.takeIf { it.isNotBlank() } ?: (ble?.linkedKind?.title ?: "?")
                 val bleSt = ble?.bleStatusText ?: "idle"
                 val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
                 client.send(helloOkJson(gimbal, bleSt, ndiName))
@@ -132,6 +132,8 @@ class ControlHost(
             "ping" -> {
                 val echo = msg.optLong("ts", 0L)
                 client.send(pongJson(echo, batteryPercent()))
+                // Control 칸 Osmo 상태 즉시 갱신
+                client.send(statusJson())
             }
             "ctrl" -> {
                 val keys = msg.optJSONObject("keys") ?: return
@@ -152,6 +154,15 @@ class ControlHost(
             "blackout" -> wake?.setBlackout(msg.optBoolean("on", false))
             "wake" -> wake?.setWake(msg.optBoolean("on", true))
         }
+    }
+
+    
+    fun statusJson(): String {
+        val ts = System.currentTimeMillis()
+        val gimbal = ble?.linkedName?.takeIf { it.isNotBlank() } ?: (ble?.linkedKind?.title ?: "?")
+        val bleSt = ble?.bleStatusText ?: "idle"
+        val ndiName = ndi?.sourceName ?: ""
+        return """{"v":${PhoneCamProto.VERSION},"op":"status","awake":true,"blackout":false,"ndiName":"$ndiName","gimbal":"$gimbal","ble":"$bleSt","ts":$ts}"""
     }
 
     fun helloOkJson(gimbal: String, ble: String, ndiName: String): String {

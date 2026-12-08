@@ -48,11 +48,24 @@ final class PhoneCamSession: ObservableObject {
     private var host: PhoneCamHost?
     private let shortId: String
     private var smokeTask: Task<Void, Never>?
+    private var bleForward: AnyCancellable?
 
     init() {
         let id = String(UUID().uuidString.prefix(4)).uppercased()
         shortId = id
         ndi = PhoneCamNdiBridge(deviceId: id)
+        // Osmo BLE 연결·phase가 바뀌면 Session이 즉시 다시 알림(재진입/새로고침 없이).
+        // writing 깜빡임은 미러하지 않음(패드 드래그 유지).
+        bleForward = Publishers.CombineLatest3(ble.$phase, ble.$linkedName, ble.$handshakeDone)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] phase, name, _ in
+                guard phase != .writing else { return }
+                self?.applyBleMirror(phase: phase, name: name)
+                // Camera 호스트면 접속 중인 Control에 Osmo 상태 즉시 푸시.
+                if self?.hostMode == true {
+                    self?.host?.broadcastGimbalStatus()
+                }
+            }
         socket.onState = { [weak self] st in
             Task { @MainActor in
                 self?.linkState = st
@@ -72,10 +85,14 @@ final class PhoneCamSession: ObservableObject {
                 self?.refreshLinkWarn()
             }
         }
-        socket.onHello = { [weak self] _, name, ndiName in
+        socket.onHello = { [weak self] _, name, ndiName, gimbal, ble in
             Task { @MainActor in
-                self?.deviceName = name
-                self?.ndiName = ndiName
+                // 폰 경유 Osmo 상태(helloOk·status). 빈 필드는 덮지 않음.
+                if !name.isEmpty { self?.deviceName = name }
+                if !ndiName.isEmpty { self?.ndiName = ndiName }
+                if !gimbal.isEmpty { self?.gimbalName = gimbal }
+                if !ble.isEmpty { self?.bleStatus = ble }
+                self?.objectWillChange.send()
             }
         }
         socket.onLog = { [weak self] line in
@@ -84,6 +101,75 @@ final class PhoneCamSession: ObservableObject {
         if let last = PhoneCamControlSocket.lastHost {
             let port = PhoneCamControlSocket.lastPort
             ipDraft = port == PhoneCamProto.controlPort ? last : "\(last):\(port)"
+        }
+    }
+
+    /// 로컬 BLE(호스트·Control 직접) 미러. 폰 경유는 hello/status의 bleStatus·gimbalName.
+    private func applyBleMirror(phase: PhoneCamBleGimbal.Phase, name: String) {
+        objectWillChange.send()
+        // Control이 TCP로 붙인 원격 상태를 로컬 idle이 덮어쓰지 않음.
+        if !hostMode, linkState == .online, !bleStatus.isEmpty {
+            return
+        }
+        switch phase {
+        case .ready, .writing:
+            let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !n.isEmpty { gimbalName = n }
+            bleStatus = "online"
+            lastCommandNote = n.isEmpty ? "연결됨 · Osmo" : "연결됨 · \(n)"
+        case .scanning:
+            bleStatus = "linking"
+        case .connecting:
+            bleStatus = "linking"
+        case .failed:
+            bleStatus = "fail"
+            lastCommandNote = "실패 · 다시 스캔"
+        case .idle:
+            bleStatus = "idle"
+        }
+    }
+
+    /// 폰 경유(TCP) Osmo 한 줄. Control 칸·패드가 씀.
+    var wifiOsmoLine: String {
+        switch linkState {
+        case .online:
+            let g = gimbalName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let b = bleStatus.lowercased()
+            if b.contains("online") || b.contains("연결") || b == "ready" || b == "writing" {
+                return "WiFi · 연결됨 · \(g.isEmpty ? "Osmo" : g)"
+            }
+            if b.contains("link") || b.contains("연결 중") || b.contains("스캔") {
+                return "WiFi · Osmo 연결 중"
+            }
+            if b.contains("fail") || b.contains("실패") {
+                return "WiFi · Osmo 실패"
+            }
+            if b.contains("idle") || b.contains("끊") || b.isEmpty {
+                return "WiFi · 폰연결 · Osmo 없음"
+            }
+            return "WiFi · \(b)\(g.isEmpty ? "" : " · \(g)")"
+        case .connecting, .reconnecting:
+            return "WiFi · 연결 중"
+        case .discovering:
+            return "WiFi · 폰 찾는 중"
+        case .offline:
+            return "WiFi · 끊김"
+        }
+    }
+
+    /// 폰캠 NDI 선택 시 TCP 자동 시도(마지막 IP → 발견 목록).
+    func ensurePhoneCamTcpLink() {
+        if linkState == .online || linkState == .connecting || linkState == .reconnecting {
+            return
+        }
+        if PhoneCamControlSocket.lastHost != nil {
+            tryAutoReconnectLast()
+            return
+        }
+        startDiscover()
+        let found = discovery.found
+        if let first = found.first {
+            connectFound(first)
         }
     }
 
@@ -171,9 +257,46 @@ final class PhoneCamSession: ObservableObject {
         detail = "끊음"
     }
 
+    /// 로컬 Osmo BLE가 붙었거나 Camera 호스트 모드면 이 기기에서 DUML 직접.
+    private var drivesLocalBle: Bool {
+        ble.isDriveReady || hostMode
+    }
+
     /// 조이스틱 정규화. 손 떼면 0,0,0 deadman.
+    /// TCP(카메라 폰 경유) + 로컬 BLE(Control에 짐벌이 붙을 때) 병행.
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         socket.setControl(["pan": pan, "tilt": tilt, "roll": roll])
+        if drivesLocalBle {
+            ble.setStick(pan: pan, tilt: tilt, roll: roll)
+        }
+    }
+
+    /// 폰 카메라 디지털 줌(1…). 짐벌 BLE 줌 명령 없음.
+    func setZoom(_ factor: Float) {
+        let z = max(1, factor)
+        socket.setControl(["zoom": z])
+        if hostMode || ble.loopbackEnabled {
+            ndi.setZoom(CGFloat(z))
+        }
+        lastCommandNote = String(format: "줌 ×%.1f", z)
+    }
+
+    /// NDI 송출 가로↔세로. Camera 호스트가 keys.portrait 로 적용.
+    func setSendPortrait(_ portrait: Bool) {
+        socket.setControl(["portrait": portrait ? 1 : 0])
+        if hostMode || ble.loopbackEnabled {
+            ndi.setSendPortrait(portrait)
+        }
+        lastCommandNote = portrait ? "세로 송출 요청" : "가로 송출 요청"
+    }
+
+    /// 미리보기 스틸 → 앨범. BLE 셔터 아님.
+    func captureStill() {
+        socket.setControl(["still": 1])
+        if hostMode || ble.loopbackEnabled {
+            ndi.captureStillToPhotos()
+        }
+        lastCommandNote = "스틸 요청 · 폰 카메라"
     }
 
     func deadman() {
@@ -182,7 +305,7 @@ final class PhoneCamSession: ObservableObject {
 
     func panicStop() {
         socket.sendPanic()
-        if ble.loopbackEnabled || hostMode {
+        if drivesLocalBle {
             ble.panicStop()
         }
         lastCommandNote = "패닉스톱 · 0×3 + recenter"
@@ -190,7 +313,7 @@ final class PhoneCamSession: ObservableObject {
 
     func recenter() {
         socket.sendRecenter()
-        if ble.loopbackEnabled {
+        if drivesLocalBle {
             ble.recenter()
         }
         lastCommandNote = "제자리(recenter) 보냄"
@@ -201,14 +324,14 @@ final class PhoneCamSession: ObservableObject {
         subjectTracking = false
         selectedMode = m
         socket.sendMode(m)
-        if ble.loopbackEnabled || hostMode {
+        if drivesLocalBle {
             ble.setMode(UInt8(m))
         }
         let name = m == 0 ? "Lock" : (m == 1 ? "Follow" : "FPV")
         lastCommandNote = "모드 \(name)(\(m)) 보냄"
     }
 
-    /// 피사체추적 토글. 가운데 프레임 기준 움직이는 피사체 집중 → Follow 모드 진입.
+    /// 피사체추적 토글. 가운데 프레임 기준 → Follow(1). ActiveTrack 전용 DUML 없음.
     func toggleSubjectTracking() {
         if subjectTracking {
             subjectTracking = false
@@ -220,7 +343,7 @@ final class PhoneCamSession: ObservableObject {
         selectedMode = 1
         socket.sendMode(1)
         socket.setControl(["track": 1, "trackCenter": 1])
-        if ble.loopbackEnabled || hostMode {
+        if drivesLocalBle {
             ble.setMode(1)
         }
         lastCommandNote = "피사체추적 ON · 가운데 기준 Follow"
@@ -261,7 +384,8 @@ final class PhoneCamSession: ObservableObject {
             return
         }
         hostMode = true
-        let name = "\(PhoneCamNdiBridge.appDisplayName)-\(shortId)"
+        // 표시/제어 이름은 사용자가 저장한 NDI 이름을 우선.
+        let name = ndi.sourceName
         ndi.startPlaceholder()
         wake.setWake(true)
         let h = PhoneCamHost(deviceId: shortId, displayName: name)
