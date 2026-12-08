@@ -160,7 +160,7 @@ class MainActivity : Activity() {
             if (ndi.sending) ndi.stop() else ndi.start(preview)
             refreshUi()
         }
-        sleepBtn = tileButton("절전", cardBg) {
+        sleepBtn = tileButton("화면 절전", cardBg) {
             wake.setBlackout(!wake.blackout)
             refreshUi()
         }
@@ -240,16 +240,49 @@ class MainActivity : Activity() {
         detach(meterView)
 
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        // 영상 위 버튼 금지 — gear는 사이드/하단 설정만
-        gearBtn.visibility = View.GONE
+        // 목업: 세로만 영상 위 설정 기어. 가로 HUD는 뷰파인더 좌상단.
+        gearBtn.visibility = if (landscape) View.GONE else View.VISIBLE
+        gearBtn.text = "⚙"
 
-        // overlay = 격자·미터만 (버튼 없음)
         overlay.addView(gridView, matchParentFrame())
         overlay.addView(
             meterView,
-            FrameLayout.LayoutParams(dp(14), dp(96), Gravity.END or Gravity.CENTER_VERTICAL).also {
-                it.rightMargin = dp(8)
+            FrameLayout.LayoutParams(dp(16), dp(120), Gravity.END or Gravity.CENTER_VERTICAL).also {
+                it.rightMargin = dp(10)
             },
+        )
+        // HUD on viewfinder (목업)
+        val hudText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(nameLabel)
+            addView(techLabel)
+        }
+        val hudInner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundColor(0x6B000000)
+            addView(liveChip)
+            addView(hudText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
+                it.leftMargin = dp(8)
+            })
+        }
+        val hudRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            setPadding(dp(12), if (landscape) dp(12) else statusPad(), dp(12), 0)
+            addView(hudInner, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (!landscape) {
+                addView(gearBtn, LinearLayout.LayoutParams(dp(36), dp(36)).also { it.leftMargin = dp(8) })
+            }
+        }
+        overlay.addView(
+            hudRow,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ),
         )
 
         val controls = if (landscape) buildLandscapePanel() else buildPortraitPanel()
@@ -260,21 +293,7 @@ class MainActivity : Activity() {
         previewStack.addView(overlay, matchParentFrame())
 
         if (landscape) {
-            // 좌~68% / 우~32% · HUD는 사이드바에
             val side = (resources.displayMetrics.widthPixels * 0.32f).toInt()
-            val sideHead = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, 0, 0, dp(8))
-                addView(liveChip)
-                addView(nameLabel, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).also { it.topMargin = dp(6) })
-                addView(techLabel)
-            }
-            // inject header into landscape panel top
-            (controls as? LinearLayout)?.addView(sideHead, 0)
-
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(bg)
@@ -283,37 +302,17 @@ class MainActivity : Activity() {
             row.addView(controlHost, LinearLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT))
             root.addView(row, matchParentFrame())
         } else {
-            // LIVE+이름+해상도 는 영상 밖
-            val header = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), statusPad(), dp(14), dp(10))
-                setBackgroundColor(bg)
-                val textCol = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(nameLabel)
-                    addView(techLabel)
-                }
-                addView(liveChip)
-                addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
-                    it.leftMargin = dp(10)
-                })
-            }
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(bg)
             }
-            col.addView(header)
-            // 16:9 뷰파인더
+            // 16:9 뷰파인더(HUD 포함)
             val vfHost = FrameLayout(this)
             vfHost.addView(previewStack, matchParentFrame())
             col.addView(vfHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
             vfHost.post {
-                val w = vfHost.width.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels - dp(28))
-                vfHost.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (w * 9 / 16)).also {
-                    it.leftMargin = dp(14)
-                    it.rightMargin = dp(14)
-                }
+                val w = resources.displayMetrics.widthPixels
+                vfHost.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (w * 9 / 16))
                 vfHost.requestLayout()
             }
             col.addView(
@@ -362,7 +361,7 @@ class MainActivity : Activity() {
     private fun buildPortraitPanel(): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(panelBg)
+            setBackgroundColor(bg)
             setPadding(dp(14), dp(14), dp(14), dp(18))
         }
         box.addView(statusCard())
