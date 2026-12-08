@@ -27,9 +27,9 @@
 - **탭으로 3대 중 선택**
 
 ### Android
-- Control `android/MobileControl` APK **1.1**: 칸마다 카메라 선택 · NDI 저대역 미리보기(fit·위정렬) · TCP 패드. LOCALHOST 문구 제거.
+- Control `android/MobileControl` APK **1.2**(TF17): 탭=카메라명 · NDI 시트 · 16:9 · 남는사각 원·모서리 줌/요 · 프리셋 2열(탭/길게) · Osmo 즉시 · 장소 · TCP 고급 숨김 · LOCALHOST 없음.
 - Camera `android/PhoneCam` APK **1.4**: 송출 기본 가로 1280×720 · 세로 송출 토글(송출만) · 커스텀 NDI 이름 유지.
-- 보관: `EXE/안드로이드/NDIMobileCamera-안드로이드-1.4.apk` · `NDIMobileControl-안드로이드-1.1.apk`
+- 보관: `EXE/안드로이드/NDIMobileCamera-안드로이드-1.4.apk` · `NDIMobileControl-안드로이드-1.2.apk`
 
 ## 제어·영상 규칙
 
