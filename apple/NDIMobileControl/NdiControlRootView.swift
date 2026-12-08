@@ -3,8 +3,7 @@ import SwiftUI
 import UIKit
 #endif
 
-/// DJI Mimo 감각: 소스 목록·선택·미리보기(비율)·연결 상태. 과한 대시보드 없음.
-/// Mac·iPad: 세로 3등분. iPhone: 한 칸 + 탭.
+/// 슬롯별 카메라 선택 · 미리보기 · 패드. 전역 리스트만으로 다른 칸에 넣지 않음.
 struct NdiControlRootView: View {
     @StateObject private var slots = NdiControlSlotStore()
     @StateObject private var ndiSources = PhoneCamNdiSourceBrowser()
@@ -19,7 +18,6 @@ struct NdiControlRootView: View {
             panel.ignoresSafeArea()
             VStack(spacing: 0) {
                 header
-                sourceStrip
                 #if os(iOS)
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     phoneLayout
@@ -33,12 +31,7 @@ struct NdiControlRootView: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showOsmo) { osmoSheet }
-        .onAppear {
-            ndiSources.start()
-            #if os(iOS)
-            PhoneCamOrientationLock.shared.applyDefaultLandscapeIfPhone()
-            #endif
-        }
+        .onAppear { ndiSources.start() }
         .onDisappear { ndiSources.stop() }
     }
 
@@ -48,18 +41,15 @@ struct NdiControlRootView: View {
                 Text("NDI Mobile Control")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(ink)
-                Text("수신·목록·프리뷰 · 제어 TCP 9091")
+                Text("칸마다 카메라 선택 · \(ndiSources.items.count)소스")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            #if os(iOS)
-            PhoneCamOrientationToggleButton()
-            #endif
             Button("오즈모") { showOsmo = true }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-            Button("다시") { ndiSources.start() }
+            Button(ndiSources.scanning ? "갱신…" : "NDI 다시") { ndiSources.start() }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
         }
@@ -68,67 +58,15 @@ struct NdiControlRootView: View {
         .background(Color.black.opacity(0.4))
     }
 
-    /// Mimo식 기기 칩 목록 — 탭하면 현재 칸 수신.
-    private var sourceStrip: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if ndiSources.items.isEmpty {
-                Text(ndiSources.scanning ? "NDI 찾는 중…" : "소스 없음 · 같은 Wi‑Fi · Camera 송출 ON")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(ndiSources.items) { item in
-                            let active = slots.slot(phoneSlot).session.ndiName == item.name
-                            Button {
-                                let s = slots.slot(phoneSlot).session
-                                s.ndiName = item.name
-                                s.ndi.startReceiving(nameHint: item.name)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.name)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(ink)
-                                        .lineLimit(1)
-                                    Text(item.status)
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(active
-                                            ? Color(red: 0.35, green: 0.85, blue: 0.45)
-                                            : Color.secondary)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .fill(active ? Color.white.opacity(0.18) : Color.white.opacity(0.07))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(active ? Color.red.opacity(0.7) : Color.clear, lineWidth: 1.5)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                }
-            }
-            Text(ndiSources.multicastLimitLine)
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-        }
-        .padding(.vertical, 6)
-        .background(Color.black.opacity(0.28))
-    }
-
     private var threeColumnLayout: some View {
         HStack(spacing: 2) {
             ForEach(0..<3, id: \.self) { index in
-                NdiControlSlotView(slot: slots.slot(index), index: index)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                NdiControlSlotView(
+                    slot: slots.slot(index),
+                    index: index,
+                    ndiSources: ndiSources
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(2)
@@ -136,21 +74,25 @@ struct NdiControlRootView: View {
 
     private var phoneLayout: some View {
         VStack(spacing: 0) {
-            Picker("카메라", selection: $phoneSlot) {
+            Picker("칸", selection: $phoneSlot) {
                 ForEach(0..<3, id: \.self) { i in
-                    Text("Cam \(i + 1)").tag(i)
+                    let name = slots.slot(i).session.ndiName
+                    Text(name.isEmpty ? "Cam \(i + 1)" : "Cam\(i + 1)·\(name)").tag(i)
                 }
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            NdiControlSlotView(slot: slots.slot(phoneSlot), index: phoneSlot)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            NdiControlSlotView(
+                slot: slots.slot(phoneSlot),
+                index: phoneSlot,
+                ndiSources: ndiSources
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     private var osmoSheet: some View {
-        // 현재 Cam 칸 세션의 BLE — 패드와 같은 연결을 씀.
         let session = slots.slot(phoneSlot).session
         let ble = session.ble
         return NavigationStack {
@@ -191,11 +133,6 @@ struct NdiControlRootView: View {
                             session.bleStatus = "linking"
                         }
                     }
-                }
-                Section {
-                    Text("조작: 패드 팬/틸트·요·홈·Lock/Follow/FPV·느림/보통/빠름. ActiveTrack·녹화≠BLE.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("오즈모 BLE")

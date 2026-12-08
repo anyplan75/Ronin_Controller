@@ -1,15 +1,17 @@
 import SwiftUI
 
-/// 한 칸: 위 NDI 구도 미리보기 → 프리셋 → 아래 패드.
+/// 한 칸: 이 칸에서 카메라 직접 선택 · 미리보기 · 패드.
 struct NdiControlSlotView: View {
     @ObservedObject var slot: NdiControlSlotModel
     let index: Int
+    @ObservedObject var ndiSources: PhoneCamNdiSourceBrowser
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let board = Color(red: 0.12, green: 0.13, blue: 0.15)
 
     var body: some View {
         VStack(spacing: 0) {
+            camPickBar
             ndiPreview
                 .frame(maxWidth: .infinity)
                 .layoutPriority(2)
@@ -29,10 +31,126 @@ struct NdiControlSlotView: View {
             Rectangle()
                 .stroke(Color.white.opacity(0.08), lineWidth: 1)
         )
-        .onAppear { slot.session.tryAutoReconnectLast() }
+        .onAppear {
+            slot.session.startDiscover()
+        }
     }
 
-    /// NDI 미리보기: 소스 화면비 유지(레터박스·스트레치 금지).
+    /// 이 Cam 칸 전용 카메라 선택(전역 리스트로 다른 칸에 넣지 않음).
+    private var camPickBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("Cam \(index + 1)")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(ink)
+                Text(selectedLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Menu {
+                    Section("NDI 소스") {
+                        if ndiSources.items.isEmpty {
+                            Text("소스 없음 · 헤더「다시」")
+                        }
+                        ForEach(ndiSources.items) { item in
+                            Button {
+                                selectNdi(item.name)
+                            } label: {
+                                Label(
+                                    item.name,
+                                    systemImage: slot.session.ndiName == item.name ? "checkmark" : "video"
+                                )
+                            }
+                        }
+                    }
+                    Section("카메라 폰(TCP)") {
+                        let found = slot.session.discovery.found
+                        if found.isEmpty {
+                            Text("찾기 중… · IP 직접도 가능")
+                        }
+                        ForEach(found) { item in
+                            Button {
+                                selectHost(item)
+                            } label: {
+                                Text("\(item.name) · \(item.host)")
+                            }
+                        }
+                    }
+                    Button("선택 해제", role: .destructive) {
+                        slot.session.ndi.stop()
+                        slot.session.ndiName = ""
+                        slot.session.disconnect()
+                        slot.session.lastCommandNote = "Cam \(index + 1) 선택 해제"
+                    }
+                } label: {
+                    Text("카메라 선택")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+            if !ndiSources.items.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(ndiSources.items) { item in
+                            let on = slot.session.ndiName == item.name
+                            Button {
+                                selectNdi(item.name)
+                            } label: {
+                                Text(item.name)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(ink)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .fill(on ? Color.white.opacity(0.2) : Color.white.opacity(0.07))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .stroke(on ? Color.red.opacity(0.75) : Color.clear, lineWidth: 1.2)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(0.35))
+    }
+
+    private var selectedLabel: String {
+        if !slot.session.ndiName.isEmpty { return slot.session.ndiName }
+        if !slot.session.deviceName.isEmpty { return slot.session.deviceName }
+        return "미선택"
+    }
+
+    private func selectNdi(_ name: String) {
+        slot.session.ndiName = name
+        slot.session.ndi.startReceiving(nameHint: name)
+        // 같은 이름 호스트가 보이면 TCP도 이 칸에 연결.
+        if let hit = slot.session.discovery.found.first(where: {
+            $0.name.localizedCaseInsensitiveContains(name)
+                || name.localizedCaseInsensitiveContains($0.name)
+        }) {
+            slot.session.connectFound(hit)
+        }
+        slot.session.lastCommandNote = "Cam \(index + 1) ← \(name)"
+    }
+
+    private func selectHost(_ item: PhoneCamDiscovery.Found) {
+        slot.session.connectFound(item)
+        slot.session.ndiName = item.name
+        slot.session.ndi.startReceiving(nameHint: item.name)
+        slot.session.lastCommandNote = "Cam \(index + 1) ← \(item.name) \(item.host)"
+    }
+
     private var ndiPreview: some View {
         ZStack(alignment: .bottomLeading) {
             Color.black
@@ -44,14 +162,11 @@ struct NdiControlSlotView: View {
                     .frame(maxWidth: .infinity)
             } else {
                 VStack(spacing: 6) {
-                    Text("Cam \(index + 1)")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(ink.opacity(0.7))
-                    Text(slot.session.ndiName.isEmpty ? "NDI 미리보기" : slot.session.ndiName)
+                    Text(slot.session.ndiName.isEmpty ? "이 칸에서 카메라 선택" : slot.session.ndiName)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(ink)
                         .lineLimit(1)
-                    Text(slot.session.ndi.resolutionText.map { "\($0)" } ?? "수신 대기 · 소스 비율 맞춤")
+                    Text(slot.session.ndi.resolutionText.map { "\($0)" } ?? "수신 대기")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Text(osmoLine)
@@ -81,13 +196,10 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// 카메라 폰 helloOk/status의 gimbal·ble. Control은 BLE 스캔 안 함.
     private var osmoLine: String {
         let g = slot.session.gimbalName
         let b = slot.session.bleStatus
-        if g.isEmpty && b.isEmpty {
-            return "오즈모: 카메라 폰에서 OM 스캔·연결 후 여기 표시"
-        }
+        if g.isEmpty && b.isEmpty { return "오즈모: 헤더「오즈모」또는 카메라 폰" }
         if g.isEmpty { return "오즈모 BLE \(b)" }
         if b.isEmpty { return "오즈모 \(g)" }
         return "오즈모 \(g) · BLE \(b)"
@@ -98,9 +210,7 @@ struct NdiControlSlotView: View {
         if b.contains("online") || b.contains("ready") || b.contains("writing") {
             return Color(red: 0.35, green: 0.82, blue: 0.45)
         }
-        if b.isEmpty && slot.session.gimbalName.isEmpty {
-            return Color.secondary
-        }
+        if b.isEmpty && slot.session.gimbalName.isEmpty { return Color.secondary }
         return Color(red: 0.95, green: 0.78, blue: 0.28)
     }
 
@@ -148,9 +258,6 @@ struct NdiControlSlotView: View {
                     }
                 }
             }
-            Text("길게 눌러 저장 · 탭=호출(제자리 자리)")
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -172,19 +279,6 @@ struct NdiControlSlotView: View {
                     .buttonStyle(.bordered)
             }
             .font(.caption)
-            if !slot.session.discovery.found.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(slot.session.discovery.found) { item in
-                            Button("\(item.name) \(item.host)") {
-                                slot.session.connectFound(item)
-                            }
-                            .font(.caption2)
-                            .buttonStyle(.bordered)
-                        }
-                    }
-                }
-            }
             if !slot.session.lastCommandNote.isEmpty {
                 Text(slot.session.lastCommandNote)
                     .font(.caption2)
