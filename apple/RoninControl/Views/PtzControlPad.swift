@@ -504,30 +504,35 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 1.0
         }
     }
-    /// 로닌 사다리꼴 풀스틱 °/s. TF122: 틸트도 속도단 체감·연속 적분.
+    /// 로닌 사다리꼴 풀스틱 °/s. TF124: 빠름=하드웨어 허용 최댓값(절대각 따라잡기 천장).
+    /// 범위 세부는 준이 맞출 예정 — 느림/보통은 상대 간격만 유지.
     var panDpsAtFull: Double {
         switch self {
-        case .slow: return 10
-        case .normal: return 28
-        case .fast: return 70
+        case .slow: return 14
+        case .normal: return 48
+        case .fast: return SpeedTier.hardwareMaxPanDps
         }
     }
-    /// 틸트 — 팬에 가깝게(너무 느림·속도단 미반영 피드백).
+    /// 틸트 — 팬과 같은 3단. 빠름=하드웨어 최대.
     var tiltDpsAtFull: Double {
         switch self {
-        case .slow: return 10
-        case .normal: return 26
-        case .fast: return 58
+        case .slow: return 12
+        case .normal: return 40
+        case .fast: return SpeedTier.hardwareMaxTiltDps
         }
     }
-    /// 요(롤).
+    /// 요(롤). 빠름=하드웨어 최대.
     var yawDpsAtFull: Double {
         switch self {
-        case .slow: return 8
-        case .normal: return 24
-        case .fast: return 80
+        case .slow: return 12
+        case .normal: return 40
+        case .fast: return SpeedTier.hardwareMaxYawDps
         }
     }
+    /// Assist 스틱 포화(~27°/s)보다 큰 절대각 따라잡기 천장. 빠름 단=이 값.
+    static let hardwareMaxPanDps: Double = 120
+    static let hardwareMaxTiltDps: Double = 100
+    static let hardwareMaxYawDps: Double = 100
     /// RS 줌 홀드 기본 속도(보통 단). 느림/빠름은 amount로 배율.
     var zoomHoldBase: Double { 120 }
 }

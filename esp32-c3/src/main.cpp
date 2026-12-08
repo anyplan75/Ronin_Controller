@@ -906,6 +906,8 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
       out["ack"] = ok;
       out["reason"] = reason;
       if (ok) out["paired"] = ulanziBleName();
+      // 첫 페어 직후 앱 조명 칸이 바로 뜨도록 저장 목록을 같이 보냄.
+      ulanziBleFillSaved(out);
       replyDoc(num, out);
       return;
     }
@@ -917,7 +919,11 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     if (strcmp(action, "auto") == 0) {
       char reason[180];
       bool ok = ulanziBleAutoPair(reason, sizeof(reason));
-      reply(num, ok, reason);
+      JsonDocument out;
+      out["ack"] = ok;
+      out["reason"] = reason;
+      ulanziBleFillSaved(out);
+      replyDoc(num, out);
       return;
     }
     int brightness = doc["brightness"] | 40;

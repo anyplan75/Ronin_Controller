@@ -1178,8 +1178,9 @@ final class Studio: ObservableObject {
         guard board.link.shoots else { return }
         if board.boardSlot == .rmsid {
             // 저지연 패드: WS fire 대신 UDP rate. ensureOnline은 최초 1회만(페어·상태용).
+            // SC 요(roll)만 부호 반전(#34). 팬·틸트는 그대로. FW RMSID 반전은 두지 않음(이중 반전 금지).
             _ = await c3Socket(for: board).ensureOnline(board)
-            RoninUdp.sendRate(host: board.socketHost, panDps: panDps, pitchDps: pitchDps, rollDps: rollDps)
+            RoninUdp.sendRate(host: board.socketHost, panDps: panDps, pitchDps: pitchDps, rollDps: -rollDps)
             return
         }
         if !(await c3Socket(for: board).ensureOnline(board)) { return }
@@ -1247,11 +1248,21 @@ final class Studio: ObservableObject {
             return
         }
         var payload: [String: Any] = ["op": "ronin", "pan": yaw, "yaw": yaw, "pitch": pitch]
-        if roll != 0 { payload["roll"] = roll }
+        if roll != 0 {
+            // SC 요만 부호 반전(#34). RS2는 그대로. FW쪽 RMSID 반전은 TF124에서 제거됨.
+            payload["roll"] = board.boardSlot == .rmsid ? -roll : roll
+        }
         if home { payload["home"] = true }
         // 연속 팬·틸트(quiet): ack 대기 없이 fire — 체감 <0.5s. 제자리·일반은 command.
         if quiet && !home {
-            let sent = await c3Socket(for: board).fire(payload)
+            var sent = await c3Socket(for: board).fire(payload)
+            if !sent {
+                // TF124: 명령 드롭·잠깐 끊김 → 즉시 재연결 후 1회 재전송(끊김 우선).
+                c3Socket(for: board).reconnectSoon()
+                if await c3Socket(for: board).ensureOnline(board, timeout: 2.5) {
+                    sent = await c3Socket(for: board).fire(payload)
+                }
+            }
             if !sent {
                 note("\(board.listTitle) 에 팬·틸트를 보내지 못했습니다(오프라인).")
             }
@@ -1344,7 +1355,9 @@ final class Studio: ObservableObject {
             if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
             return
         }
-        let payload: [String: Any] = ["op": "ronin", "action": "yaw", "roll": roll, "yaw": roll]
+        // SC만 요 부호 반전(#34, 카메라가 보는 방향). RS2·PTZ 팬과 섞지 않음.
+        let sendRoll = board.boardSlot == .rmsid ? -roll : roll
+        let payload: [String: Any] = ["op": "ronin", "action": "yaw", "roll": sendRoll, "yaw": sendRoll]
         let result = await c3Socket(for: board).command(payload, timeout: quiet ? 1.5 : 4)
         if quiet && result.ack { return }
         note(result.sent ? result.reason : "\(board.listTitle) 에 요를 보내지 않았습니다. \(result.reason)")
@@ -1550,6 +1563,7 @@ final class Studio: ObservableObject {
     }
 
     /// 고른 울란지 이름으로 C3 블루투스를 붙입니다.
+    /// 성공 시 savedLightsList가 오면 조명 칸에 바로 표시(재시작·재스캔 없음).
     func pairUlanziLight(_ id: UUID, name: String, id lightId: String = "") async {
         guard let board = profile.c3Boards.first(where: { $0.id == id && $0.duty == .light }) else {
             note("조명 담당 S3 를 찾지 못했습니다.")
@@ -1561,11 +1575,40 @@ final class Studio: ObservableObject {
         }
         var payload: [String: Any] = ["op": "light", "action": "pair", "name": name]
         if !lightId.isEmpty { payload["id"] = lightId }
-        let result = await c3Socket(for: board).command(payload, timeout: 18)
+        let sock = c3Socket(for: board)
+        let result = await sock.command(payload, timeout: 18)
         if result.ack {
-            rememberGimbalName(board.id, c3Socket(for: board).pairedName.isEmpty ? name : c3Socket(for: board).pairedName)
+            rememberGimbalName(board.id, sock.pairedName.isEmpty ? name : sock.pairedName)
+            // pair ack에 savedLightsList가 오면 ingest가 칸을 채움. 옛 FW면 즉시 자리만.
+            if sock.savedLights.isEmpty {
+                sock.applySavedLightFallback(name: name, id: lightId)
+            }
+            note(result.reason.isEmpty
+                 ? "\(name) 붙임 · 조명 칸 \(sock.savedLights.count)대"
+                 : "\(result.reason) · 조명 칸 \(sock.savedLights.count)대")
+        } else {
+            note(result.sent ? result.reason : "울란지 붙이기를 보내지 못했습니다. \(result.reason)")
         }
-        note(result.sent ? result.reason : "울란지 붙이기를 보내지 못했습니다. \(result.reason)")
+    }
+
+    /// 스캔 후 자동 페어. 끝나면 저장 목록을 바로 반영.
+    func autoPairUlanziLights(_ id: UUID) async {
+        guard let board = profile.c3Boards.first(where: { $0.id == id && $0.duty == .light }) else {
+            note("조명 담당 S3 를 찾지 못했습니다.")
+            return
+        }
+        if !(await c3Socket(for: board).ensureOnline(board)) {
+            note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82")
+            return
+        }
+        let sock = c3Socket(for: board)
+        let result = await sock.command(["op": "light", "action": "auto"], timeout: 25)
+        if result.ack, sock.savedLights.isEmpty, !sock.pairedName.isEmpty {
+            sock.applySavedLightFallback(name: sock.pairedName, id: "")
+        }
+        note(result.sent
+             ? "\(result.reason) · 조명 칸 \(sock.savedLights.count)대"
+             : "자동 붙이기 실패 · \(result.reason)")
     }
 
     /// 울란지 한 대(칸 index + BLE id). 묶음이 아닙니다. 오프라인이면 붙인 뒤 바로 보냅니다.

@@ -29,8 +29,9 @@ struct StudioControlScreen: View {
     /// 울란지 대별 무대 자리(키: "보드UUID-칸index"). 보드 한 덩어리로 묶지 않습니다.
     @State private var lightMeters: [String: CGPoint] = [:]
     @State private var showJoin = false
-    @State private var showPhoneCam = false
     @State private var showPtz = false
+    /// 무대맵 시선·한계 수정. idle→시선세팅→한계범위→수정완료.
+    @State private var gazeLimitPhase: GazeLimitPhase = .idle
     @State private var ptzHost = "192.168.10.203"
     @State private var ptzName = "PTZ"
     @State private var ptzOnvif = "2000"
@@ -129,7 +130,7 @@ struct StudioControlScreen: View {
     private static let emptyC3Id = UUID(uuidString: "00000000-0000-0000-0000-0000000000C3")!
 
     var body: some View {
-        // iPad 가로: safe area 안쪽. 5탭(Osmo)·하단판이 잘리지 않게 비율 조정.
+        // iPad 가로: safe area 안쪽. 4탭·하단판이 잘리지 않게 비율 조정.
         GeometryReader { root in
             let safe = root.safeAreaInsets
             let workH = max(320, root.size.height - safe.top - safe.bottom)
@@ -252,9 +253,6 @@ struct StudioControlScreen: View {
         .sheet(isPresented: $showPtz) {
             ptzSheet
         }
-        .sheet(isPresented: $showPhoneCam) {
-            PhoneCamControlScreen()
-        }
     }
 
     private func bottomStageHeight(_ total: CGFloat) -> CGFloat {
@@ -263,7 +261,7 @@ struct StudioControlScreen: View {
         switch sideTab {
         case .fixedCam:
             return liveReady.isEmpty ? 56 : min(180, max(120, usable * 0.28))
-        case .ptz, .ronin, .osmo:
+        case .ptz, .ronin:
             // 예전 max 380·min 280은 짧은 가로에서 위·아래를 잘라먹음 → 상한·하한 완화.
             return min(300, max(210, usable * 0.42))
         case .light:
@@ -293,9 +291,6 @@ struct StudioControlScreen: View {
             if let first = studio.profile.c3Boards.first(where: { $0.duty == .ronin }) {
                 pick = .c3(first.id)
             }
-        case .osmo:
-            // Osmo 탭은 자체 세션. pick 유지.
-            return
         case .light:
             if case .c3(let id) = pick,
                studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .light }) {
@@ -505,8 +500,6 @@ struct StudioControlScreen: View {
                         fixedCamTabDevices
                     case .ronin:
                         roninTabDevices
-                    case .osmo:
-                        osmoTabDevices
                     case .light:
                         lightTabDevices
                     }
@@ -544,11 +537,6 @@ struct StudioControlScreen: View {
             case .ronin:
                 Button("로닌 보드 등록") { askC3Job = true }
                     .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-            case .osmo:
-                Text("폰에서 NDI Mobile Camera · 컨트롤러는 이 탭")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             case .light:
                 Button("조명 보드 등록") {
                     studio.registerBoardSlot(.s3)
@@ -782,28 +770,6 @@ struct StudioControlScreen: View {
     }
 
     @ViewBuilder
-    private var osmoTabDevices: some View {
-        DeviceThumbCard(
-            title: "Osmo Mobile",
-            subtitle: "폰캠 · OM BLE",
-            detail: showTabDetails
-                ? "NDI Mobile Camera 송신 · 이 탭이 컨트롤러"
-                : "조이스틱·제자리·모드",
-            symbol: "iphone.gen3",
-            online: nil,
-            selected: sideTab == .osmo,
-            role: "OM",
-            roleTone: .osmo
-        ) {
-            sideTab = .osmo
-        }
-        Text("아래 판에서 IP 접속·OM 스캔·조이스틱. 손 떼면 deadman.")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .padding(.vertical, 2)
-    }
-
-    @ViewBuilder
     private var lightTabDevices: some View {
         let boards = studio.profile.c3Boards.filter { $0.duty == .light }
         if boards.isEmpty {
@@ -968,7 +934,7 @@ struct StudioControlScreen: View {
                 rollYaw = next
                 Task { await studio.nudgeRoninYaw(roll: next, boardId: board.id, quiet: true) }
             }), in: -StageAxisLimits.softYawHalf()...StageAxisLimits.softYawHalf(), step: 1)
-            // soft/hard UI — RS·SC·Osmo 공통 Store에 반영.
+            // soft/hard UI — RS·SC 공통 Store에 반영.
             if !volunteerLock {
                 RoninDeviceSettingsPanel(studio: studio, board: board)
             }
@@ -1045,12 +1011,6 @@ struct StudioControlScreen: View {
                 .background(panel)
                 .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
                 .clipped()
-            case .osmo:
-                PhoneCamDeskPane()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(panel)
-                    .overlay(alignment: .top) { Rectangle().fill(line).frame(height: 1) }
-                    .clipped()
             case .light:
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -1399,8 +1359,12 @@ struct StudioControlScreen: View {
                     Task { await studio.scanUlanziLights(board.id) }
                 }
                 .buttonStyle(DeskButtonStyle())
+                Button("자동붙이기") {
+                    Task { await studio.autoPairUlanziLights(board.id) }
+                }
+                .buttonStyle(DeskButtonStyle(selected: true))
             }
-            Text("울란지마다 밝기·색·자리를 따로 둡니다. 묶음 조작은 없습니다.")
+            Text("붙이면 바로 아래 칸에 나옵니다. 재시작·재스캔 없이 조작.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             if !c3Link.gimbals.isEmpty {
@@ -1415,7 +1379,7 @@ struct StudioControlScreen: View {
             }
             let lights = c3Bag.socket(for: board.id).savedLights
             if lights.isEmpty {
-                Text("저장된 울란지가 없습니다. 스캔 후 붙이거나 보드가 예전에 저장한 2대를 기다리세요.")
+                Text("아직 붙은 울란지가 없습니다. 스캔→붙이기 또는 자동붙이기.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else {
@@ -1504,37 +1468,173 @@ struct StudioControlScreen: View {
     }
 
     private var floor: some View {
-        FloorPlan(
-            // RS2·SC를 무대에 같이 그림. roninC3 한 대만 그리면 SC 마커가 사라짐(TF114 회귀).
-            gimbals: studio.profile.c3Boards.filter { $0.duty == .ronin },
-            cameras: link.cameras,
-            meters: cameraMeters,
-            selected: selectedMark,
-            lens: LensLook(name: fov),
-            roninPose: roninPose,
-            stageMapPanSign: stageMapPanSign,
-            camerasOnline: link.state == .online,
-            liveC3Ids: Set(
-                studio.profile.c3Boards
-                    .filter { $0.duty == .ronin && studio.c3Bag.state(for: $0.id) == .online }
-                    .map(\.id)
-            ),
-            onMoveCamera: { id, x, y in cameraMeters[id] = CGPoint(x: x, y: y) },
-            onMoveGimbal: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
-            ptz: studio.profile.ptzCameras,
-            ptzPose: ptzPose,
-            ptzOnline: ptzOnline,
-            onMovePtz: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
-            onAim: { id, heading in aimOnStage(id, heading: heading) },
-            camRecording: camRecording,
-            lightUnits: stageLightUnits,
-            lightMeters: lightMeters,
-            onMoveLight: { id, x, y in lightMeters[id] = CGPoint(x: x, y: y) }
-        )
+        ZStack(alignment: .topLeading) {
+            FloorPlan(
+                // RS2·SC를 무대에 같이 그림. roninC3 한 대만 그리면 SC 마커가 사라짐(TF114 회귀).
+                gimbals: studio.profile.c3Boards.filter { $0.duty == .ronin },
+                cameras: link.cameras,
+                meters: cameraMeters,
+                selected: selectedMark,
+                lens: LensLook(name: fov),
+                roninPose: roninPose,
+                stageMapPanSign: stageMapPanSign,
+                camerasOnline: link.state == .online,
+                liveC3Ids: Set(
+                    studio.profile.c3Boards
+                        .filter { $0.duty == .ronin && studio.c3Bag.state(for: $0.id) == .online }
+                        .map(\.id)
+                ),
+                onMoveCamera: { id, x, y in cameraMeters[id] = CGPoint(x: x, y: y) },
+                onMoveGimbal: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
+                ptz: studio.profile.ptzCameras,
+                ptzPose: ptzPose,
+                ptzOnline: ptzOnline,
+                onMovePtz: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
+                onAim: { id, heading in aimOnStage(id, heading: heading) },
+                camRecording: camRecording,
+                lightUnits: stageLightUnits,
+                lightMeters: lightMeters,
+                onMoveLight: { id, x, y in lightMeters[id] = CGPoint(x: x, y: y) },
+                limitEditHalf: gazeLimitPhase == .limits
+                    ? StageAxisLimitsStore.shared.hardPanHalf
+                    : nil,
+                onLimitHalfChange: gazeLimitPhase == .limits
+                    ? { half in StageAxisLimitsStore.shared.setPanHardHalfFromStage(half) }
+                    : nil
+            )
+            gazeLimitChrome
+        }
         .onChange(of: link.tallyNote) { note in
             if !note.isEmpty { studio.note(note) }
         }
+        .onChange(of: roninSpeedTier) { _ in
+            // 빠름=보드 rate 천장도 하드웨어 최대(NVS에 낮은 캡이 남아 있으면 체감이 막힘).
+            pushRoninHardwareRateIfFast()
+        }
         .background(canvas)
+    }
+
+    /// 빠름 단이면 선택 로닌 보드 rate 천장을 하드웨어 최대로 맞춤(persist 없음·즉시).
+    private func pushRoninHardwareRateIfFast() {
+        guard (SpeedTier(rawValue: roninSpeedTier) ?? .normal) == .fast else { return }
+        guard case .c3(let id) = pick,
+              let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) else { return }
+        Task {
+            var cfg = await studio.fetchRoninRuntimeConfig(boardId: id)
+                ?? RoninRuntimeConfig.defaults(for: board.boardSlot)
+            cfg.maxRatePan = SpeedTier.hardwareMaxPanDps
+            cfg.maxRatePitch = SpeedTier.hardwareMaxTiltDps
+            cfg.maxRateRoll = SpeedTier.hardwareMaxYawDps
+            cfg.ratePan = SpeedTier.hardwareMaxPanDps
+            cfg.ratePitch = SpeedTier.hardwareMaxTiltDps
+            cfg.rateRoll = SpeedTier.hardwareMaxYawDps
+            cfg.clampToCeilings()
+            _ = await studio.applyRoninRuntimeConfig(cfg, boardId: id, persist: false)
+        }
+    }
+
+    /// 무대맵 위 시선·팬 한계 수정. 시선세팅 → 한계 범위 → soft 최소 자동 → 수정완료.
+    private var gazeLimitChrome: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if gazeLimitPhase == .idle {
+                    Button("시선세팅") { beginGazeSetting() }
+                        .buttonStyle(DeskButtonStyle(selected: true, expand: false))
+                        .accessibilityLabel("시선세팅. 지금 방향을 제자리 시선으로 두고 한계를 잡습니다.")
+                } else if gazeLimitPhase == .home {
+                    Text("제자리 시선 지정됨 · 이제 한계 범위만 잡으세요")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Button("한계 잡기") { gazeLimitPhase = .limits }
+                        .buttonStyle(DeskButtonStyle(selected: true, expand: false))
+                } else if gazeLimitPhase == .limits {
+                    Text("팬 hard ±\(Int(StageAxisLimitsStore.shared.hardPanHalf.rounded()))° · soft=hard직전 최소 · 틸트·요 hard 80%")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                    Button("수정완료") { finishGazeLimitEdit() }
+                        .buttonStyle(DeskButtonStyle(selected: true, expand: false))
+                        .accessibilityLabel("수정완료. 시선과 한계를 저장하고 끝냅니다.")
+                }
+                Spacer(minLength: 0)
+                if gazeLimitPhase != .idle {
+                    Button("취소") { gazeLimitPhase = .idle }
+                        .buttonStyle(DeskButtonStyle(expand: false))
+                }
+            }
+            if gazeLimitPhase == .limits {
+                // 무대 터치로도 잡지만, 슬라이더로 미세 조정.
+                Slider(
+                    value: Binding(
+                        get: { StageAxisLimitsStore.shared.hardPanHalf },
+                        set: { StageAxisLimitsStore.shared.setPanHardHalfFromStage($0) }
+                    ),
+                    in: StageAxisLimits.softMinHalf + 4...StageAxisLimits.panHardHalfCap,
+                    step: 1
+                )
+                .tint(Color(red: 0.45, green: 0.78, blue: 1.0))
+            }
+        }
+        .padding(8)
+        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+        .padding(8)
+    }
+
+    private func beginGazeSetting() {
+        // 시선세팅=지금 각을 제자리(홈)로. 이어서 한계만.
+        if case .c3(let id) = pick,
+           studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .ronin }) {
+            let pose = roninPose[id] ?? PtzPose(yaw: yaw, pitch: pitch)
+            let spot = studio.stageSpot(for: id)
+            studio.setHomeAim(id, yaw: wrapDegrees(spot.homeYaw + pose.yaw), pitch: spot.homePitch + pose.pitch)
+            setRoninPose(id, yaw: 0, pitch: 0)
+            yaw = 0
+            pitch = 0
+            rollYaw = 0
+            Task { await studio.nudgeRonin(yaw: 0, pitch: 0, quiet: true, home: true, boardId: id) }
+            studio.note("시선세팅 · 제자리 시선 지정")
+        } else if case .ptz(let id) = pick {
+            let pose = ptzPose[id] ?? PtzPose()
+            let spot = studio.stageSpot(for: id)
+            studio.setHomeAim(id, yaw: wrapDegrees(spot.homeYaw + pose.yaw), pitch: spot.homePitch + pose.pitch)
+            setPose(id, yaw: 0, pitch: 0, zoom: pose.zoom)
+            studio.note("시선세팅 · PTZ 제자리 시선 지정")
+        } else {
+            studio.note("시선세팅은 로닌·PTZ를 고른 뒤 쓰세요.")
+            return
+        }
+        StageAxisLimitsStore.shared.applyGazeLimitDefaults()
+        gazeLimitPhase = .home
+    }
+
+    private func finishGazeLimitEdit() {
+        let store = StageAxisLimitsStore.shared
+        // soft 최소 = hard 직전 감속 여유만(가동 범위≈hard). ±8 절대 soft면 무대에서 거의 안 움직임.
+        store.applySoftMinimumBands()
+        store.persistNow()
+        // 선택 로닌 보드에 soft/hard 즉시적용(속도 천장=빠름=하드웨어 최대).
+        if case .c3(let id) = pick,
+           let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
+            var cfg = RoninRuntimeConfig.defaults(for: board.boardSlot)
+            cfg.softPan = store.softPanHalf * 10
+            cfg.hardPan = store.hardPanHalf * 10
+            cfg.softTilt = min(store.softTiltUp, store.softTiltDown) * 10
+            cfg.hardTilt = min(store.hardTiltUp, store.hardTiltDown) * 10
+            cfg.softRoll = store.softYawHalf * 10
+            cfg.hardRoll = store.hardYawHalf * 10
+            cfg.ratePan = SpeedTier.hardwareMaxPanDps
+            cfg.ratePitch = SpeedTier.hardwareMaxTiltDps
+            cfg.rateRoll = SpeedTier.hardwareMaxYawDps
+            cfg.clampToCeilings()
+            Task {
+                _ = await studio.applyRoninRuntimeConfig(cfg, boardId: id, persist: true)
+                studio.note("수정완료 · 팬±\(Int(store.hardPanHalf))° · soft 최소여유 · 틸트·요 hard 80%")
+            }
+        } else {
+            studio.note("수정완료 · 앱 soft/hard 저장(보드 미선택)")
+        }
+        gazeLimitPhase = .idle
     }
 
     private var liveStrip: some View {
@@ -1638,20 +1738,6 @@ struct StudioControlScreen: View {
                     roninMusicBank(board)
                 } else {
                     bankPlaceholder("왼쪽에서 로닌을 고르세요.")
-                }
-            case .osmo:
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Osmo Mobile")
-                            .font(.headline.weight(.bold))
-                        Text("폰캠·OM BLE 제어는 아래 판. NDI 미리보기는 제어와 분리. 자세는 정지 시 저장·다음 시작에 복원(자리).")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        LogList()
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             case .fixedCam, .light:
                 ScrollView {
@@ -2604,7 +2690,7 @@ struct StudioControlScreen: View {
         }
         roninRateSent = now
         let tier = SpeedTier(rawValue: roninSpeedTier) ?? .normal
-        // RS·SC·Osmo 공통 soft 절대각 슬루.
+        // RS·SC 공통 soft 절대각 슬루.
         let next = RoninSoftAbsolute.step(
             current: .init(yaw: yaw, pitch: pitch, roll: rollYaw),
             panNorm: panNorm,
@@ -2980,6 +3066,15 @@ private enum DeskPick: Hashable {
     case ptz(UUID)
 }
 
+/// 무대맵 시선·한계 수정 단계.
+private enum GazeLimitPhase: Equatable {
+    case idle
+    /// 제자리 시선(홈) 지정 직후.
+    case home
+    /// 팬 한계 범위만 잡는 중(soft 최소 자동).
+    case limits
+}
+
 /// 방향은 누르는 동안만, 끝은 그 방향의 한계, 가운데는 제자리입니다.
 private struct AimPad: View {
     var nudge: (Double, Double) -> Void
@@ -3073,8 +3168,12 @@ private struct FloorPlan: View {
     var lightUnits: [(id: String, name: String, boardId: UUID, index: Int)] = []
     var lightMeters: [String: CGPoint] = [:]
     var onMoveLight: ((String, Double, Double) -> Void)?
+    /// 팬 한계 수정 중이면 반각(°)을 부채로 표시·드래그로 조절.
+    var limitEditHalf: Double? = nil
+    var onLimitHalfChange: ((Double) -> Void)? = nil
     @State private var drag: String?
     @State private var dragAim = false
+    @State private var dragLimit = false
 
     /// 고정 무대 칸(크기 설정 UI 없음). 위쪽(작은 y).
     private var stageMark: FloorMark {
@@ -3098,14 +3197,16 @@ private struct FloorPlan: View {
                     let aim = spot.homeYaw + stageMapPanSign * pose.yaw
                     let pitch = spot.homePitch + pose.pitch
                     if chosen {
-                        // soft 가동 범위(절대 홈 시선 기준). 화각 부채와 별도.
+                        // soft 가동 범위(절대 홈 시선 기준). 한계 수정 중이면 hard 반각.
+                        let half = limitEditHalf ?? StageAxisLimits.softPanHalf()
                         paintMoveRange(
                             context: context,
                             size: size,
                             x: spot.x,
                             y: spot.y,
                             homeAim: spot.homeYaw,
-                            halfDegrees: StageAxisLimits.softPanHalf()
+                            halfDegrees: half,
+                            editing: limitEditHalf != nil
                         )
                     }
                     paint(
@@ -3188,6 +3289,20 @@ private struct FloorPlan: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        // 한계 수정: 선택 짐벌 기준 터치 각 → 팬 hard 반각.
+                        if let onLimitHalfChange, let selected,
+                           let id = UUID(uuidString: selected),
+                           gimbals.contains(where: { $0.id == id }) || ptz.contains(where: { $0.id == id }) {
+                            dragLimit = true
+                            let spot = studio.stageSpot(for: id)
+                            let room = unplan(value.location, size: geo.size)
+                            let heading = atan2(room.x - spot.x, room.y - spot.y) * 180 / .pi
+                            var delta = heading - spot.homeYaw
+                            while delta > 180 { delta -= 360 }
+                            while delta < -180 { delta += 360 }
+                            onLimitHalfChange(min(StageAxisLimits.panHardHalfCap, max(StageAxisLimits.softMinHalf + 4, abs(delta))))
+                            return
+                        }
                         if drag == nil {
                             let body = hit(value.startLocation, size: geo.size)
                             if let body, body != selected || !canAim(body) {
@@ -3224,6 +3339,7 @@ private struct FloorPlan: View {
                     .onEnded { _ in
                         drag = nil
                         dragAim = false
+                        dragLimit = false
                     }
             )
             .onAppear { ensureTopStageLayout() }
@@ -3259,16 +3375,19 @@ private struct FloorPlan: View {
         context.draw(Text(title).font(.caption.weight(.bold)).foregroundColor(.white), at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
     }
 
-    /// soft 가동 팬 범위(절대 홈 시선 기준). hard 120° 미만으로 잘린 soft 반각.
+    /// soft/hard 가동 팬 범위(절대 홈 시선 기준). hard 120° 미만.
     private func paintMoveRange(
         context: GraphicsContext,
         size: CGSize,
         x: Double,
         y: Double,
         homeAim: Double,
-        halfDegrees: Double
+        halfDegrees: Double,
+        editing: Bool = false
     ) {
-        let half = StageAxisLimits.softPanHalf(halfDegrees)
+        let half = editing
+            ? min(StageAxisLimits.panHardHalfCap, max(StageAxisLimits.softMinHalf, halfDegrees))
+            : StageAxisLimits.softPanHalf(halfDegrees)
         let at = plan(x: x, y: y, size: size)
         var path = Path()
         path.move(to: at)
@@ -3279,14 +3398,20 @@ private struct FloorPlan: View {
             path.addLine(to: plan(x: end.x, y: end.y, size: size))
         }
         path.closeSubpath()
-        context.fill(path, with: .color(Color(red: 0.20, green: 0.55, blue: 0.85).opacity(0.14)))
-        context.stroke(path, with: .color(Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.7)),
-                       style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+        let fill = editing
+            ? Color(red: 0.95, green: 0.72, blue: 0.28).opacity(0.18)
+            : Color(red: 0.20, green: 0.55, blue: 0.85).opacity(0.14)
+        let stroke = editing
+            ? Color(red: 1.0, green: 0.82, blue: 0.35).opacity(0.9)
+            : Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.7)
+        context.fill(path, with: .color(fill))
+        context.stroke(path, with: .color(stroke),
+                       style: StrokeStyle(lineWidth: editing ? 2.2 : 1.5, dash: editing ? [] : [6, 4]))
         let tip = offset(x: x, y: y, degrees: homeAim, meters: roomReach(x: x, y: y, degrees: homeAim) * 0.55)
         context.draw(
-            Text("가동 ±\(Int(half.rounded()))°")
+            Text(editing ? "한계 ±\(Int(half.rounded()))°" : "가동 ±\(Int(half.rounded()))°")
                 .font(.caption2.weight(.bold))
-                .foregroundColor(Color(red: 0.55, green: 0.85, blue: 1.0)),
+                .foregroundColor(editing ? Color(red: 1.0, green: 0.85, blue: 0.45) : Color(red: 0.55, green: 0.85, blue: 1.0)),
             at: plan(x: tip.x, y: tip.y, size: size),
             anchor: .center
         )

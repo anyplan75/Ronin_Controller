@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// 왼쪽 큰 탭. 순서: PTZ · 로닌 · Osmo · 고정 · 조명. 아래 기기 목록이 탭에 맞춰집니다.
+/// 왼쪽 큰 탭. 순서: PTZ · 로닌 · 고정 · 조명. Osmo는 NDI Mobile Control만(RoninControl 제외).
 enum StudioSideTab: String, CaseIterable, Identifiable {
     case ptz
     case ronin
-    case osmo
     case fixedCam
     case light
 
@@ -14,7 +13,6 @@ enum StudioSideTab: String, CaseIterable, Identifiable {
         switch self {
         case .ptz: return "PTZ"
         case .ronin: return "로닌"
-        case .osmo: return "Osmo"
         case .fixedCam: return "고정"
         case .light: return "조명"
         }
@@ -37,14 +35,13 @@ struct RoleBadge: View {
 }
 
 enum RoleBadgeTone {
-    case ptz, actionCam, rs2, sc, osmo, light, neutral
+    case ptz, actionCam, rs2, sc, light, neutral
     var fg: Color {
         switch self {
         case .ptz: return Color(red: 0.55, green: 0.78, blue: 1.0)
         case .actionCam: return Color(red: 0.95, green: 0.75, blue: 0.45)
         case .rs2: return Color(red: 0.55, green: 0.90, blue: 0.70)
         case .sc: return Color(red: 0.70, green: 0.85, blue: 0.55)
-        case .osmo: return Color(red: 0.55, green: 0.82, blue: 0.95)
         case .light: return Color(red: 1.0, green: 0.88, blue: 0.45)
         case .neutral: return Color.white.opacity(0.85)
         }
@@ -207,7 +204,7 @@ private struct RectFolderTabShape: Shape {
 }
 
 /// 직사각 서류철 탭. 떠 있지 않고 아래 판에 붙습니다. 흰 테두리 없음.
-/// 5칸(Osmo 포함) — 폭을 균등 분배·글자 축소로 잘림 방지.
+/// 4칸(PTZ·로닌·고정·조명). Osmo는 NDI Mobile Control.
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
 

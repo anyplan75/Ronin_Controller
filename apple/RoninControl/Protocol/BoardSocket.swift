@@ -890,12 +890,16 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             }
         }
         if let saved = object["savedLightsList"] as? [[String: Any]] {
-            savedLights = saved.compactMap { row in
+            let next = saved.compactMap { row -> SavedLight? in
                 let name = (row["name"] as? String) ?? ""
                 guard !name.isEmpty else { return nil }
                 let index = jsonInt(row["index"]) ?? 0
                 let id = (row["id"] as? String) ?? "\(index)"
                 return SavedLight(id: id.isEmpty ? "\(index)-\(name)" : id, name: name, index: index)
+            }
+            // 페어/status ack마다 목록을 바로 바꿔 조명 칸이 재시작 없이 뜨게 함.
+            if next != savedLights {
+                savedLights = next
             }
         }
         if object["pong"] as? Bool == true { return }
@@ -943,8 +947,9 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
 
     private func scheduleReconnect(_ board: C3BoardRecord) {
         reconnectWork?.cancel()
-        let delay = min(reconnectDelay, 8)
-        reconnectDelay = min(reconnectDelay * 1.6, 8)
+        // TF124: 끊김 우선 — 첫 재시도 빠르게(0.25s), 상한 3s. 명령 드롭 뒤 공백을 줄임.
+        let delay = min(max(0.25, reconnectDelay), 3)
+        reconnectDelay = min(max(0.25, reconnectDelay) * 1.5, 3)
         let token = generation
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.wantConnected, self.generation == token else { return }
@@ -953,6 +958,26 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         }
         reconnectWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// 명령 전송 실패 직후 즉시 한 번 더 붙기(드롭·잠깐 끊김).
+    func reconnectSoon() {
+        guard wantConnected, let board = lastBoard else { return }
+        reconnectDelay = 0.25
+        if state == .online { return }
+        scheduleReconnect(board)
+    }
+
+    /// 옛 S3(pair ack에 목록 없음)용. 페어 성공 직후 조명 칸을 바로 채움.
+    func applySavedLightFallback(name: String, id: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if savedLights.contains(where: { $0.name == trimmed || (!id.isEmpty && $0.id == id) }) {
+            return
+        }
+        let index = min(1, savedLights.count)
+        let rowId = id.isEmpty ? "\(index)-\(trimmed)" : id
+        savedLights.append(SavedLight(id: rowId, name: trimmed, index: index))
     }
 
     private func startKeepAlive() {
@@ -1003,6 +1028,9 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         let fw = lastFw
         let board = lastBoard
         Task { @MainActor in
+            // TF124: 첫 화면·WS 안정화 뒤에 OTA(기동 직후 3대 동시 업로드 jetsam 완화).
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard self.state == .online else { return }
             otaNote = "펌웨어 확인 중…"
             let outcome = await BoardOta.ensureOnConnect(host: host, slot: slot, reportedFw: fw)
             switch outcome {
