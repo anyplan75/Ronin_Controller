@@ -28,8 +28,8 @@
 
 ### Android
 - Control `android/MobileControl` APK **1.2**(TF17): 탭=카메라명 · NDI 시트 · 16:9 · 남는사각 원·모서리 줌/요 · 프리셋 2열(탭/길게) · Osmo 즉시 · 장소 · TCP 고급 숨김 · LOCALHOST 없음.
-- Camera `android/PhoneCam` APK **1.4**: 송출 기본 가로 1280×720 · 세로 송출 토글(송출만) · 커스텀 NDI 이름 유지.
-- 보관: `EXE/안드로이드/NDIMobileCamera-안드로이드-1.4.apk` · `NDIMobileControl-안드로이드-1.2.apk`
+- Camera `android/PhoneCam` APK **1.5**(TF8 UI): LIVE · 가로송출 기본/세로송출 버튼 · 미리보기 · 이름·IP · 더보기. 송출 1280×720↔720×1280.
+- 보관: `EXE/안드로이드/NDIMobileCamera-안드로이드-1.5.apk` · `NDIMobileControl-안드로이드-1.2.apk`
 
 ## 제어·영상 규칙
 
