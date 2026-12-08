@@ -112,7 +112,7 @@ void PhoneCamNdi_sendBGRA(
     NDIlib_send_send_video_v2(send->send, &frame);
 }
 
-PhoneCamNdiRecvRef PhoneCamNdi_recvCreate(const char *recvNameUTF8) {
+PhoneCamNdiRecvRef PhoneCamNdi_recvCreate(const char *recvNameUTF8, bool previewLow) {
     if (!PhoneCamNdi_initialize()) {
         return nullptr;
     }
@@ -125,7 +125,8 @@ PhoneCamNdiRecvRef PhoneCamNdi_recvCreate(const char *recvNameUTF8) {
     desc.source_to_connect_to.p_ndi_name = nullptr;
     desc.source_to_connect_to.p_url_address = nullptr;
     desc.color_format = NDIlib_recv_color_format_BGRX_BGRA;
-    desc.bandwidth = NDIlib_recv_bandwidth_highest;
+    // Control 구도 미리보기=lowest. Camera 송출(send)과 무관.
+    desc.bandwidth = previewLow ? NDIlib_recv_bandwidth_lowest : NDIlib_recv_bandwidth_highest;
     desc.allow_video_fields = false;
     desc.p_ndi_recv_name = box->recvNameOwned.empty() ? nullptr : box->recvNameOwned.c_str();
     NDIlib_recv_instance_t recv = NDIlib_recv_create_v3(&desc);
@@ -284,7 +285,7 @@ void PhoneCamNdi_shutdown(void) {}
 PhoneCamNdiSendRef PhoneCamNdi_sendCreate(const char *) { return nullptr; }
 void PhoneCamNdi_sendDestroy(PhoneCamNdiSendRef) {}
 void PhoneCamNdi_sendBGRA(PhoneCamNdiSendRef, const uint8_t *, int, int, int, int, int) {}
-PhoneCamNdiRecvRef PhoneCamNdi_recvCreate(const char *) { return nullptr; }
+PhoneCamNdiRecvRef PhoneCamNdi_recvCreate(const char *, bool) { return nullptr; }
 void PhoneCamNdi_recvDestroy(PhoneCamNdiRecvRef) {}
 bool PhoneCamNdi_recvConnectByNameContains(PhoneCamNdiRecvRef, const char *, int) { return false; }
 bool PhoneCamNdi_recvCaptureBGRA(PhoneCamNdiRecvRef, uint8_t **, int *, int *, int *, int) { return false; }

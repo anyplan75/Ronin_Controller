@@ -29,7 +29,8 @@ void PhoneCamNdi_sendBGRA(
 );
 
 typedef struct PhoneCamNdiRecvOpaque *PhoneCamNdiRecvRef;
-PhoneCamNdiRecvRef PhoneCamNdi_recvCreate(const char *recvNameUTF8);
+/// previewLow=true면 대역 lowest(구도 미리보기). false=highest(고화질 수신).
+PhoneCamNdiRecvRef PhoneCamNdi_recvCreate(const char *recvNameUTF8, bool previewLow);
 void PhoneCamNdi_recvDestroy(PhoneCamNdiRecvRef recv);
 /// 이름에 부분문자열이 들어간 NDI 소스를 찾아 연결. 찾으면 true.
 bool PhoneCamNdi_recvConnectByNameContains(PhoneCamNdiRecvRef recv, const char *nameContainsUTF8, int waitMs);

@@ -315,7 +315,8 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
                 return
             }
             let hint = (nameHint?.isEmpty == false) ? nameHint! : self.sourceName
-            let recv = "RoninControl-preview".withCString { PhoneCamNdi_recvCreate($0) }
+            // 구도 미리보기 전용 lowest 대역. Camera 송출 본체와 분리.
+            let recv = "RoninControl-preview".withCString { PhoneCamNdi_recvCreate($0, true) }
             guard let recv else {
                 self.snap.receiving = false
                 self.snap.note = "NDI recv 생성 실패"
@@ -469,21 +470,33 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     }
 
     private func runRecvLoopLocked() {
+        var skip = 0
         while recvLoopRunning {
             guard let recv = recvRef else { break }
             var data: UnsafeMutablePointer<UInt8>?
             var w: Int32 = 0
             var h: Int32 = 0
             var stride: Int32 = 0
-            let ok = PhoneCamNdi_recvCaptureBGRA(recv, &data, &w, &h, &stride, 80)
+            // 구도만: 타임아웃 짧게, 프레임 일부 스킵.
+            let ok = PhoneCamNdi_recvCaptureBGRA(recv, &data, &w, &h, &stride, 40)
             guard ok, let data else { continue }
+            skip += 1
+            if skip % 2 != 0 {
+                free(data)
+                continue
+            }
             let image = Self.makeCGImage(bgra: data, width: Int(w), height: Int(h), stride: Int(stride))
             free(data)
             tickFpsLocked()
-            snap.resolution = "\(w)×\(h)"
+            snap.resolution = "\(w)×\(h) · 구도"
             snap.fps = measuredFps.map { String(format: "%.0f", $0) }
             if let image { snap.preview = image }
-            publishThrottled()
+            // UI ~8fps. 송출과 무관.
+            let now = Date()
+            if now.timeIntervalSince(lastUIPublish) >= 0.12 {
+                lastUIPublish = now
+                publish()
+            }
         }
     }
 

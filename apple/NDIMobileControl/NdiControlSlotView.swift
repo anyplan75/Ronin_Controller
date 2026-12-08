@@ -12,19 +12,23 @@ struct NdiControlSlotView: View {
     var body: some View {
         VStack(spacing: 0) {
             camPickBar
+            // 구도 미리보기 크게. 화질·fps는 수신 lowest(송출과 분리).
             ndiPreview
                 .frame(maxWidth: .infinity)
-                .layoutPriority(2)
+                .frame(minHeight: 180)
+                .layoutPriority(5)
             Divider().overlay(Color.white.opacity(0.12))
             presetsRow
                 .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
             Divider().overlay(Color.white.opacity(0.12))
             NdiControlPad(session: slot.session)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .layoutPriority(3)
+                .frame(maxWidth: .infinity)
+                .frame(maxHeight: 200)
+                .layoutPriority(1)
             connectBar
-                .padding(8)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
         }
         .background(board)
         .overlay(
