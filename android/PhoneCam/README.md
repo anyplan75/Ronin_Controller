@@ -1,7 +1,15 @@
 # NDI Mobile Camera — Android (RC-119)
 
 표시명 **NDI Mobile Camera**. 패키지 `com.anyplan75.phonecam`.
-카메라 폰 역할 스텁. Gradle 실빌드·APK는 맥미니에서 `EXE/안드로이드/` 로 복사.
+카메라 폰 역할 스텁. 맥미니에서 Gradle 빌드 후 APK를 `EXE/안드로이드/` 로 복사.
+
+```bash
+cd android/PhoneCam
+# local.properties 에 sdk.dir=… (git 무시)
+./gradlew assembleRelease
+cp app/build/outputs/apk/release/app-release.apk \
+  ../../EXE/안드로이드/NDIMobileCamera-안드로이드-1.0.apk
+```
 
 ## 역할
 - NDI 송출 자리(SDK 미연동)

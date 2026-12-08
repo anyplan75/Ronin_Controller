@@ -25,3 +25,4 @@ apple/**/xcuserdata/
 apple/**/DerivedData/
 *.xcuserstate
 build/
+EXE/
