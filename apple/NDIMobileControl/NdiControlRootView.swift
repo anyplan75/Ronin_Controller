@@ -3,12 +3,18 @@ import SwiftUI
 import UIKit
 #endif
 
-/// 슬롯별 카메라 선택 · 미리보기 · 패드. 전역 리스트만으로 다른 칸에 넣지 않음.
+/// 슬롯별 NDI 미리보기 · 조종 · 헤더 장소 · LAN claim(조용히).
 struct NdiControlRootView: View {
     @StateObject private var slots = NdiControlSlotStore()
     @StateObject private var ndiSources = PhoneCamNdiSourceBrowser()
+    @StateObject private var places = NdiPlaceStore()
+    @StateObject private var claims = NdiClaimBus()
     @State private var phoneSlot = 0
-    @State private var showOsmo = false
+    @State private var showPlacePick = false
+    @State private var placeNameDraft = ""
+    @State private var pendingNdi: (slot: Int, name: String, holder: String)?
+    @State private var showClaimAlert = false
+    @State private var tabEpoch = 0
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let panel = Color(red: 0.06, green: 0.07, blue: 0.08)
@@ -30,32 +36,151 @@ struct NdiControlRootView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showOsmo) { osmoSheet }
-        .onAppear { ndiSources.start() }
-        .onDisappear { ndiSources.stop() }
+        .confirmationDialog("장소", isPresented: $showPlacePick, titleVisibility: .visible) {
+            ForEach(places.places) { place in
+                Button(place.name) {
+                    places.selectPlace(place.id, applyTo: slots.all)
+                    placeNameDraft = place.name
+                    claims.setPlace(id: place.id, name: place.name)
+                    if !place.controlLabel.isEmpty {
+                        claims.setDisplayName(place.controlLabel)
+                    }
+                    claims.publishClaims(from: slots.all, forceTake: false)
+                }
+            }
+            Button("취소", role: .cancel) {}
+        }
+        .alert("다른 Control 사용 중", isPresented: $showClaimAlert) {
+            Button("취소", role: .cancel) { pendingNdi = nil }
+            Button("인계") {
+                if let p = pendingNdi {
+                    applyNdi(slotIndex: p.slot, name: p.name, forceTake: true)
+                }
+                pendingNdi = nil
+            }
+        } message: {
+            if let p = pendingNdi {
+                Text("\(p.holder) · \(shortCam(p.name))")
+            }
+        }
+        .onAppear {
+            wireSlots()
+            places.applyCurrent(to: slots.all)
+            claims.start()
+            if let place = places.currentPlace {
+                claims.setPlace(id: place.id, name: place.name)
+                if !place.controlLabel.isEmpty {
+                    claims.setDisplayName(place.controlLabel)
+                }
+            }
+            claims.publishClaims(from: slots.all)
+            ndiSources.start()
+            placeNameDraft = places.currentName
+        }
+        .onDisappear {
+            claims.stop()
+        }
+        .onChange(of: claims.note) { n in
+            if n.contains("인계") {
+                releaseStolenClaims()
+            }
+        }
     }
 
+    private func wireSlots() {
+        for slot in slots.all {
+            slot.onAppSettingsChanged = { [weak places, weak claims, weak slots] in
+                guard let places, let claims, let slots else { return }
+                places.saveCurrent(from: slots.all)
+                claims.publishClaims(from: slots.all)
+            }
+        }
+    }
+
+    private func releaseStolenClaims() {
+        for peer in claims.peers {
+            for claim in peer.claims {
+                for slot in slots.all {
+                    switch claim.kind {
+                    case "ndi":
+                        if slot.session.ndiName.caseInsensitiveCompare(claim.key) == .orderedSame {
+                            slot.session.ndi.stop()
+                            slot.session.ndiName = ""
+                        }
+                    case "ptz":
+                        if slot.driveKind == .viscaPtz,
+                           slot.ptzHostDraft.caseInsensitiveCompare(claim.key) == .orderedSame {
+                            slot.setDriveKind(.previewOnly)
+                        }
+                    case "tcp":
+                        if slot.driveKind == .cameraTcp,
+                           slot.session.ipDraft.localizedCaseInsensitiveContains(claim.key) {
+                            slot.session.disconnect()
+                        }
+                    default:
+                        break
+                    }
+                }
+            }
+        }
+        claims.publishClaims(from: slots.all)
+        places.saveCurrent(from: slots.all)
+    }
+
+    /// 장소 저장·선택·지우기만 헤더. claim은 숫자만.
     private var header: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("NDI Mobile Control")
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(ink)
-                Text("칸마다 카메라 선택 · \(ndiSources.items.count)소스")
+        HStack(spacing: 6) {
+            TextField("장소", text: $placeNameDraft)
+                .textFieldStyle(.plain)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ink)
+                .frame(maxWidth: 140)
+                .onSubmit { savePlace() }
+
+            Button("저장") { savePlace() }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            Button("선택") { showPlacePick = true }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            Button("지우기", role: .destructive) {
+                let id = places.currentPlaceId
+                guard !id.isEmpty else { return }
+                places.deletePlace(id, applyTo: slots.all)
+                placeNameDraft = places.currentName
+                claims.setPlace(id: places.currentPlaceId, name: places.currentName)
+                claims.publishClaims(from: slots.all)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Spacer(minLength: 0)
+
+            if claims.peers.count > 0 {
+                Text("LAN \(claims.peers.count)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
-            Button("오즈모") { showOsmo = true }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            Button(ndiSources.scanning ? "갱신…" : "NDI 다시") { ndiSources.start() }
+            Button(ndiSources.scanning ? "…" : "NDI") { ndiSources.start() }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .background(Color.black.opacity(0.4))
+    }
+
+    private func savePlace() {
+        let name = placeNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if places.places.contains(where: { $0.id == places.currentPlaceId }) {
+            places.saveCurrent(from: slots.all, nameOverride: name.isEmpty ? places.currentName : name)
+            places.renameCurrent(name.isEmpty ? places.currentName : name)
+        } else {
+            places.saveAsNew(name: name.isEmpty ? "장소" : name, from: slots.all)
+        }
+        placeNameDraft = places.currentName
+        claims.setPlace(id: places.currentPlaceId, name: places.currentName)
+        claims.publishClaims(from: slots.all)
     }
 
     private var threeColumnLayout: some View {
@@ -64,7 +189,9 @@ struct NdiControlRootView: View {
                 NdiControlSlotView(
                     slot: slots.slot(index),
                     index: index,
-                    ndiSources: ndiSources
+                    ndiSources: ndiSources,
+                    claims: claims,
+                    onRequestNdi: { name in requestNdi(slotIndex: index, name: name) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -76,87 +203,66 @@ struct NdiControlRootView: View {
         VStack(spacing: 0) {
             Picker("칸", selection: $phoneSlot) {
                 ForEach(0..<3, id: \.self) { i in
-                    let name = slots.slot(i).session.ndiName
-                    Text(name.isEmpty ? "Cam \(i + 1)" : "Cam\(i + 1)·\(name)").tag(i)
+                    Text(slotTabTitle(i)).tag(i)
                 }
             }
+            .id(tabEpoch)
             .pickerStyle(.segmented)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             NdiControlSlotView(
                 slot: slots.slot(phoneSlot),
                 index: phoneSlot,
-                ndiSources: ndiSources
+                ndiSources: ndiSources,
+                claims: claims,
+                onRequestNdi: { name in requestNdi(slotIndex: phoneSlot, name: name) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private var osmoSheet: some View {
-        let session = slots.slot(phoneSlot).session
-        let ble = session.ble
-        return NavigationStack {
-            List {
-                Section("현재 Cam \(phoneSlot + 1)") {
-                    Text(ble.isDriveReady
-                         ? "연결됨 · \(ble.linkedName.isEmpty ? ble.linkedKind.title : ble.linkedName)"
-                         : "미연결 · DJI Mimo 앱 끊고 스캔")
-                        .font(.caption)
-                    Text(ble.note).font(.caption2).foregroundStyle(.secondary)
-                }
-                Section("스캔·페어") {
-                    Button(ble.phase == .scanning ? "스캔 중…" : "OM 스캔") {
-                        ble.showAllNearby = false
-                        ble.startScan()
-                    }
-                    Button("근처 전부") {
-                        ble.showAllNearby = true
-                        ble.startScan()
-                    }
-                    Button("끊기") {
-                        ble.disconnect()
-                        session.gimbalName = ""
-                        session.bleStatus = "idle"
-                    }
-                }
-                Section("목록") {
-                    let list = ble.showAllNearby ? ble.rawNearby : ble.seen
-                    if list.isEmpty {
-                        Text("없음 · 블루투스 권한 · 짐벌 전원 · Mimo 앱 종료")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(list) { item in
-                        Button("\(item.kind.title) \(item.name) · \(item.rssi)dBm") {
-                            ble.connect(item)
-                            session.gimbalName = item.name
-                            session.bleStatus = "linking"
-                        }
-                    }
-                }
-            }
-            .navigationTitle("오즈모 BLE")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") { showOsmo = false }
-                }
-            }
-            .onReceive(ble.$phase) { phase in
-                if phase == .ready || phase == .writing {
-                    session.bleStatus = ble.bleStatusText
-                    if !ble.linkedName.isEmpty { session.gimbalName = ble.linkedName }
-                }
-            }
+    /// 「Cam1」 금지. 선택 후 카메라 이름만, 미선택 「카메라」.
+    private func slotTabTitle(_ index: Int) -> String {
+        let raw = slots.slot(index).session.ndiName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty { return "카메라" }
+        return shortCam(raw)
+    }
+
+    private func shortCam(_ raw: String) -> String {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let open = t.lastIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
+            let inner = t[t.index(after: open)..<close]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty { return String(inner.prefix(12)) }
         }
+        return String(t.prefix(12))
+    }
+
+    private func requestNdi(slotIndex: Int, name: String) {
+        if let holder = claims.holder(kind: "ndi", key: name) {
+            pendingNdi = (slotIndex, name, holder.displayName)
+            showClaimAlert = true
+            return
+        }
+        applyNdi(slotIndex: slotIndex, name: name, forceTake: false)
+    }
+
+    private func applyNdi(slotIndex: Int, name: String, forceTake: Bool) {
+        let slot = slots.slot(slotIndex)
+        slot.session.ndiName = name
+        slot.session.ndi.startReceiving(nameHint: name)
+        claims.publishClaims(from: slots.all, forceTake: forceTake)
+        places.saveCurrent(from: slots.all)
+        tabEpoch &+= 1
     }
 }
 
 @MainActor
 final class NdiControlSlotStore: ObservableObject {
     private let slots: [NdiControlSlotModel]
+
+    var all: [NdiControlSlotModel] { slots }
 
     init() {
         slots = (0..<3).map { NdiControlSlotModel(index: $0) }
