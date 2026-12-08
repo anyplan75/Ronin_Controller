@@ -1,24 +1,34 @@
 import SwiftUI
 
-/// 한 칸: 모든 NDI 미리보기 · 앱 전용 프리셋 · 조종(Osmo/TCP/PTZ) · LAN claim.
+/// 한 칸: 큰 16:9 미리보기 · 시트에서만 NDI 선택 · 앱 프리셋 · Osmo/Visca 조종.
 struct NdiControlSlotView: View {
     @ObservedObject var slot: NdiControlSlotModel
     let index: Int
     @ObservedObject var ndiSources: PhoneCamNdiSourceBrowser
     @ObservedObject var claims: NdiClaimBus
     var onRequestNdi: (String) -> Void
+    @State private var showNdiSheet = false
     @State private var showTcpAdvanced = false
+    @State private var showDriveMenu = false
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let board = Color(red: 0.12, green: 0.13, blue: 0.15)
 
+    /// 탭/칸 라벨: 선택 후 카메라 이름만. 미선택이면 「카메라」.
+    var tabTitle: String {
+        let raw = slot.session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty { return "카메라" }
+        return displayCamName(raw)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            camPickBar
+            camBar
+            // 미리보기·프리셋 등 먼저. 패드는 남은 사각만.
             ndiPreview
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .frame(maxWidth: .infinity)
-                .frame(maxHeight: 220)
+                .fixedSize(horizontal: false, vertical: true)
                 .background(Color.black)
             Divider().overlay(Color.white.opacity(0.12))
             driveBar
@@ -27,13 +37,12 @@ struct NdiControlSlotView: View {
             Divider().overlay(Color.white.opacity(0.12))
             presetsBlock
                 .padding(.horizontal, 6)
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
+                .fixedSize(horizontal: false, vertical: true)
             Divider().overlay(Color.white.opacity(0.12))
             NdiControlPad(slot: slot)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 300)
-                .layoutPriority(2)
-            if showTcpAdvanced || slot.driveKind == .cameraTcp {
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showTcpAdvanced {
                 tcpAdvancedBar
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -49,13 +58,14 @@ struct NdiControlSlotView: View {
             Rectangle()
                 .stroke(Color.white.opacity(0.08), lineWidth: 1)
         )
+        .sheet(isPresented: $showNdiSheet) { ndiPickSheet }
+        .sheet(isPresented: $showDriveMenu) { drivePickSheet }
         .onAppear {
             scrubJunkHostFields()
             slot.ensurePresetCount(8)
         }
     }
 
-    /// TCP/스모크 잔여 IP만 지움. NDI 소스 이름은 건드리지 않음.
     private func scrubJunkHostFields() {
         if isLoopbackHost(slot.session.ipDraft) { slot.session.ipDraft = "" }
         if isLoopbackHost(slot.session.deviceName) { slot.session.deviceName = "" }
@@ -65,128 +75,100 @@ struct NdiControlSlotView: View {
         }
     }
 
-    private var camPickBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text("Cam \(index + 1)")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(ink)
-                Circle()
-                    .fill(linkColor)
-                    .frame(width: 8, height: 8)
-                Spacer(minLength: 0)
-                Menu {
+    private var camBar: some View {
+        HStack(spacing: 6) {
+            Button { showNdiSheet = true } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(linkColor)
+                        .frame(width: 8, height: 8)
+                    Text(tabTitle)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 0)
+            if let held = heldLabel {
+                Text(held)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.35))
+    }
+
+    private var heldLabel: String? {
+        let name = slot.session.ndiName
+        guard !name.isEmpty else { return nil }
+        return claims.labelIfHeld(kind: "ndi", key: name)
+    }
+
+    private var ndiPickSheet: some View {
+        NavigationStack {
+            List {
+                Section {
                     if visibleSources.isEmpty {
-                        Text("소스 없음 · 헤더 NDI 다시")
+                        Text(ndiSources.note.isEmpty ? "소스 없음 · 헤더에서 NDI 갱신" : ndiSources.note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     ForEach(visibleSources) { item in
                         let held = claims.labelIfHeld(kind: "ndi", key: item.name)
-                        Button(held == nil ? item.name : "\(item.name) · \(held!)") {
+                        Button {
                             onRequestNdi(item.name)
+                            showNdiSheet = false
+                        } label: {
+                            HStack {
+                                Text(displayCamName(item.name))
+                                Spacer()
+                                if slot.session.ndiName == item.name {
+                                    Image(systemName: "checkmark")
+                                }
+                                if let held {
+                                    Text(held).font(.caption2).foregroundStyle(.orange)
+                                }
+                            }
                         }
                     }
+                }
+                Section {
                     Button("해제", role: .destructive) {
                         slot.session.ndi.stop()
                         slot.session.ndiName = ""
                         slot.session.disconnect()
-                    }
-                    Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
-                        showTcpAdvanced.toggle()
-                        if showTcpAdvanced { slot.session.startDiscover() }
-                    }
-                } label: {
-                    Text(slot.session.ndiName.isEmpty ? "NDI 고르기" : "NDI 변경")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-                        .foregroundStyle(ink)
-                }
-            }
-            if visibleSources.isEmpty {
-                Text(ndiSources.note)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(visibleSources) { item in
-                            let on = slot.session.ndiName == item.name
-                            let held = claims.labelIfHeld(kind: "ndi", key: item.name)
-                            Button {
-                                onRequestNdi(item.name)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(shortName(item.name))
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(ink)
-                                        .lineLimit(1)
-                                    if let held {
-                                        Text(held)
-                                            .font(.system(size: 8, weight: .medium))
-                                            .foregroundStyle(.orange)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .fill(on ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .stroke(
-                                            on ? Color.red.opacity(0.75)
-                                                : (held != nil ? Color.orange.opacity(0.7) : Color.clear),
-                                            lineWidth: 1.2
-                                        )
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
+                        showNdiSheet = false
                     }
                 }
             }
+            .navigationTitle("카메라")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { showNdiSheet = false }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("갱신") { ndiSources.start() }
+                }
+            }
+            .onAppear { ndiSources.start() }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color.black.opacity(0.35))
     }
 
     private var visibleSources: [PhoneCamNdiSourceBrowser.Item] {
-        // 목록은 거의 그대로. localhost/127만 숨김(이전 contains 필터가 소스까지 지웠음).
         ndiSources.items.filter { !isLoopbackHost($0.name) }
     }
 
-    private func shortName(_ raw: String) -> String {
-        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isLoopbackHost(t) { return "" }
-        return String(t.prefix(22))
-    }
-
-    private func isLoopbackHost(_ host: String) -> Bool {
-        let h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if h.isEmpty { return true }
-        if h == "localhost" || h.hasPrefix("localhost:") { return true }
-        if h.contains("127.0.0.1") { return true }
-        if h.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"#, options: .regularExpression) != nil {
-            return true
-        }
-        return false
-    }
-
-    private func selectHost(_ item: PhoneCamDiscovery.Found) {
-        guard !isLoopbackHost(item.host) else { return }
-        if let held = claims.labelIfHeld(kind: "tcp", key: item.host) {
-            slot.driveNote = "TCP 점유 · \(held)"
-        }
-        slot.session.connectFound(item)
-        slot.onAppSettingsChanged?()
-    }
-
-    /// 가로 16:9 틀. 세로 송출은 letterbox. 높이 상한으로 아래 패드 공간 확보.
+    /// 가로 16:9 틀 고정. 세로는 letterbox.
     private var ndiPreview: some View {
         GeometryReader { geo in
             ZStack {
@@ -206,39 +188,95 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// NDI 미리보기와 별개로 조종 백엔드 선택. Osmo는 그중 하나.
+    /// 기본: Osmo · PTZ. TCP는 고급만.
     private var driveBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("조종")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(NdiControlSlotModel.DriveKind.allCases) { kind in
-                        let on = slot.driveKind == kind
-                        Button {
-                            slot.setDriveKind(kind)
-                            if kind == .cameraTcp {
-                                showTcpAdvanced = true
-                                slot.session.startDiscover()
-                            }
-                        } label: {
-                            Text(kind.shortTitle)
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .fill(on ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .stroke(on ? Color.cyan.opacity(0.7) : Color.clear, lineWidth: 1)
-                                )
-                                .foregroundStyle(ink)
-                        }
-                        .buttonStyle(.plain)
+        HStack(spacing: 6) {
+            driveChip(.osmoBle, "Osmo")
+            driveChip(.viscaPtz, "PTZ")
+            Spacer(minLength: 0)
+            Menu {
+                Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
+                    slot.setDriveKind(.previewOnly)
+                }
+                Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
+                    showTcpAdvanced.toggle()
+                    if showTcpAdvanced {
+                        slot.setDriveKind(.cameraTcp)
+                        slot.session.startDiscover()
                     }
+                }
+                if slot.driveKind == .osmoBle {
+                    Button("Osmo 스캔…") { showDriveMenu = true }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func driveChip(_ kind: NdiControlSlotModel.DriveKind, _ title: String) -> some View {
+        let on = slot.driveKind == kind
+        return Button {
+            slot.setDriveKind(kind)
+            if kind == .osmoBle { showDriveMenu = true }
+        } label: {
+            Text(title)
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(on ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(on ? Color.cyan.opacity(0.7) : Color.clear, lineWidth: 1)
+                )
+                .foregroundStyle(ink)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var drivePickSheet: some View {
+        let ble = slot.session.ble
+        return NavigationStack {
+            List {
+                Section {
+                    Text(ble.isDriveReady
+                         ? (ble.linkedName.isEmpty ? ble.linkedKind.title : ble.linkedName)
+                         : "미연결")
+                        .font(.subheadline)
+                    Button(ble.phase == .scanning ? "스캔 중…" : "스캔") {
+                        slot.setDriveKind(.osmoBle)
+                        ble.showAllNearby = false
+                        ble.startScan()
+                    }
+                    Button("끊기", role: .destructive) {
+                        ble.disconnect()
+                        slot.session.gimbalName = ""
+                    }
+                }
+                Section("근처") {
+                    let list = ble.showAllNearby ? ble.rawNearby : ble.seen
+                    ForEach(list) { item in
+                        Button("\(item.kind.title) \(item.name)") {
+                            slot.setDriveKind(.osmoBle)
+                            ble.connect(item)
+                            slot.session.gimbalName = item.name
+                            showDriveMenu = false
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Osmo")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { showDriveMenu = false }
                 }
             }
         }
@@ -246,11 +284,6 @@ struct NdiControlSlotView: View {
 
     private var ptzHostBar: some View {
         HStack(spacing: 6) {
-            if let held = claims.labelIfHeld(kind: "ptz", key: slot.ptzHostDraft) {
-                Text(held)
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-            }
             TextField("PTZ IP", text: Binding(
                 get: { slot.ptzHostDraft },
                 set: {
@@ -264,32 +297,45 @@ struct NdiControlSlotView: View {
             .keyboardType(.numbersAndPunctuation)
             .textInputAutocapitalization(.never)
             #endif
-            TextField("Visca", text: Binding(
+            TextField("포트", text: Binding(
                 get: { String(slot.ptzViscaPort) },
                 set: {
-                    if let v = Int($0), v > 0 { slot.ptzViscaPort = v; slot.saveDrive() }
+                    if let v = Int($0), v > 0 {
+                        slot.ptzViscaPort = v
+                        slot.saveDrive()
+                    }
                 }
             ))
-            .frame(width: 64)
+            .frame(width: 56)
             .textFieldStyle(.roundedBorder)
             #if os(iOS)
             .keyboardType(.numberPad)
             #endif
-            Text("ONVIF는 Studio·자리")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
         }
         .font(.caption)
     }
 
-    /// 넓은 칸 + 이름 + 저장/호출. Control 앱에만 저장(기기 프리셋 덮어쓰기 금지).
+    /// 칸+이름+저장 한 곳. 탭=호출. 기기 본체 프리셋 미터치.
     private var presetsBlock: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("앱 프리셋 · 이름·저장·호출(기기 PTZ/Osmo 프리셋 안 건드림)")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            let cols = Array(repeating: GridItem(.flexible(minimum: 72), spacing: 6), count: 4)
-            LazyVGrid(columns: cols, spacing: 6) {
+            HStack {
+                Text("프리셋")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("저장") {
+                    if let id = slot.selectedPresetId {
+                        slot.capturePreset(id)
+                    } else if let first = slot.presets.first {
+                        slot.capturePreset(first.id)
+                    }
+                }
+                .font(.caption.weight(.bold))
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+            }
+            let cols = Array(repeating: GridItem(.flexible(minimum: 56), spacing: 4), count: 4)
+            LazyVGrid(columns: cols, spacing: 4) {
                 ForEach(slot.presets) { preset in
                     presetCell(preset)
                 }
@@ -298,7 +344,8 @@ struct NdiControlSlotView: View {
     }
 
     private func presetCell(_ preset: NdiControlSlotModel.PosePreset) -> some View {
-        VStack(spacing: 4) {
+        let on = slot.selectedPresetId == preset.id
+        return VStack(spacing: 2) {
             TextField(
                 "이름",
                 text: Binding(
@@ -307,28 +354,22 @@ struct NdiControlSlotView: View {
                 )
             )
             .font(.caption.weight(.semibold))
+            .multilineTextAlignment(.center)
             .foregroundStyle(ink)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(slot.selectedPresetId == preset.id
-                          ? Color.white.opacity(0.2)
-                          : Color.white.opacity(0.08))
+                    .fill(on ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
             )
-            HStack(spacing: 4) {
-                Button("호출") { slot.recallPreset(preset.id) }
-                    .font(.caption2.weight(.bold))
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                Button("저장") { slot.capturePreset(preset.id) }
-                    .font(.caption2.weight(.bold))
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
-            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(on ? Color.cyan.opacity(0.7) : Color.clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture { slot.recallPreset(preset.id) }
         }
-        .padding(4)
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var tcpAdvancedBar: some View {
@@ -354,14 +395,40 @@ struct NdiControlSlotView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(found) { item in
-                            Button("\(shortName(item.name)) \(item.host)") { selectHost(item) }
-                                .font(.caption2)
-                                .buttonStyle(.bordered)
+                            Button("\(displayCamName(item.name)) \(item.host)") {
+                                slot.session.connectFound(item)
+                                slot.onAppSettingsChanged?()
+                            }
+                            .font(.caption2)
+                            .buttonStyle(.bordered)
                         }
                     }
                 }
             }
         }
+    }
+
+    private func displayCamName(_ raw: String) -> String {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isLoopbackHost(t) { return "카메라" }
+        // NDI "HOST (source)" → source 쪽만
+        if let open = t.lastIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
+            let inner = t[t.index(after: open)..<close]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty { return String(inner.prefix(18)) }
+        }
+        return String(t.prefix(18))
+    }
+
+    private func isLoopbackHost(_ host: String) -> Bool {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if h.isEmpty { return true }
+        if h == "localhost" || h.hasPrefix("localhost:") { return true }
+        if h.contains("127.0.0.1") { return true }
+        if h.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
     }
 
     private var linkColor: Color {
