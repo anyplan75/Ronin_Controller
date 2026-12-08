@@ -270,7 +270,7 @@ struct NdiControlRootView: View {
         let slot = slots.slot(slotIndex)
         slot.session.ndiName = name
         slot.session.ndi.startReceiving(nameHint: name)
-        // 폰→Osmo · PTZ→Visca 자동. Osmo/PTZ 수동 선택 없음.
+        // 폰→Osmo · 확실 PTZ만 Visca · 일반 NDI는 미리보기.
         slot.syncDriveToConnectedCam()
         claims.publishClaims(from: slots.all, forceTake: forceTake)
         places.saveCurrent(from: slots.all)

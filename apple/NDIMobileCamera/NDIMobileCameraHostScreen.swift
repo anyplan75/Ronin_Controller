@@ -10,16 +10,26 @@ struct NDIMobileCameraHostScreen: View {
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            previewLayer
-            VStack(spacing: 0) {
-                topBar
-                Spacer(minLength: 0)
-                bottomBar
+        // 상단 제목/헤더가 미리보기를 가리지 않게: safe area는 바만, 본문은 아래.
+        GeometryReader { geo in
+            let topPad = min(max(geo.safeAreaInsets.top, 0), 8)
+            let bottomPad = min(max(geo.safeAreaInsets.bottom, 0), 6)
+            ZStack {
+                Color.black
+                previewLayer
+                    .padding(.top, topPad + 36)
+                    .padding(.bottom, bottomPad + 72)
+                VStack(spacing: 0) {
+                    topBar
+                        .padding(.top, topPad)
+                    Spacer(minLength: 0)
+                    bottomBar
+                        .padding(.bottom, bottomPad)
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
             if session.wake.blackout {
-                Color.black.ignoresSafeArea()
+                Color.black
                     .overlay(Text("블랙아웃 · 길게 눌러 해제").foregroundStyle(.white.opacity(0.5)))
                     .onLongPressGesture {
                         session.setBlackout(false)
@@ -27,7 +37,12 @@ struct NDIMobileCameraHostScreen: View {
                     }
             }
         }
+        .background(Color.black.ignoresSafeArea())
+        .ignoresSafeArea()
         .preferredColorScheme(.dark)
+        #if os(iOS)
+        .statusBarHidden(true)
+        #endif
         .sheet(isPresented: $showMore) { moreSheet }
         .onAppear {
             localIpLine = PhoneCamLocalAddress.summaryLine()
@@ -72,11 +87,12 @@ struct NDIMobileCameraHostScreen: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(PhoneCamNdiBridge.appDisplayName)
-                    .font(.headline.weight(.bold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(ink)
+                    .lineLimit(1)
                 Text(statusLine)
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(session.ndi.sending
@@ -91,13 +107,14 @@ struct NDIMobileCameraHostScreen: View {
                 session.ndi.toggleSendOrientation()
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
+            .controlSize(.mini)
             Button("더보기") { showMore = true }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.mini)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .frame(height: 36)
         .background(Color.black.opacity(0.45))
     }
 

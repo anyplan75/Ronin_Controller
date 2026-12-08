@@ -44,28 +44,30 @@ struct NdiControlSlotView: View {
     }
 
     var body: some View {
-        // 모든 칸 동일 세로 구조. TCP/PTZ 설정은 시트로만(칸 높이 차이 금지).
+        // 미리보기 16:9 크게 우선. 패드는 남은 사각만(조작 임의 확대 금지).
         VStack(spacing: 0) {
             camBar
-                .frame(height: 32)
+                .frame(height: 28)
             ndiPreview
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .frame(maxWidth: .infinity)
-                .layoutPriority(1)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(10)
                 .background(Color.black)
             Divider().overlay(Color.white.opacity(0.12))
             driveBar
                 .padding(.horizontal, 6)
-                .frame(height: 56)
+                .padding(.vertical, 3)
+                .fixedSize(horizontal: false, vertical: true)
             Divider().overlay(Color.white.opacity(0.12))
             presetsBlock
                 .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .frame(height: 168)
+                .padding(.vertical, 3)
+                .fixedSize(horizontal: false, vertical: true)
             Divider().overlay(Color.white.opacity(0.12))
             NdiControlPad(slot: slot)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .layoutPriority(2)
+                .layoutPriority(0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(board)
@@ -244,14 +246,14 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// 카메라 종류 자동: 폰→Osmo(BLE/WiFi만) · PTZ→Visca. Osmo/PTZ 수동 칩 없음.
+    /// 자동: 폰→Osmo(BLE/WiFi) · 확실 PTZ→Visca · 일반 NDI→미리보기(오인 금지).
     private var driveBar: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 if slot.isPhoneCamConnected {
                     osmoLinkChip(.osmoBle, "BLE")
                     osmoLinkChip(.cameraTcp, "WiFi")
-                } else if slot.driveKind == .viscaPtz {
+                } else if slot.isCertainPtzConnected {
                     Text("PTZ · Visca")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(ink.opacity(0.85))
@@ -261,8 +263,12 @@ struct NdiControlSlotView: View {
                             RoundedRectangle(cornerRadius: 6)
                                 .fill(Color.white.opacity(0.12))
                         )
-                } else {
+                } else if slot.session.ndiName.isEmpty {
                     Text("카메라 선택")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("NDI 미리보기")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -646,13 +652,14 @@ private struct NdiPresetCell: View {
 
     var body: some View {
         Text(title)
-            .font(.subheadline.weight(.semibold))
+            .font(.caption.weight(.semibold))
             .multilineTextAlignment(.center)
             .foregroundStyle(ink)
             .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity)
+            .frame(minHeight: 28)
             .background(RoundedRectangle(cornerRadius: 8).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(stroke, lineWidth: 1))
             .contentShape(Rectangle())

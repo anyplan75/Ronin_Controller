@@ -196,9 +196,15 @@ final class PhoneCamNdiBridge: ObservableObject {
         return (v?.isEmpty == false) ? v : nil
     }
 
+    /// 커스텀 이름에도 `RoninPhoneCam-` 표식 유지 → Control이 일반 NDI/PTZ로 오인하지 않음.
     static func resolveSourceName(custom: String?, deviceId: String) -> String {
         if let custom, !custom.isEmpty {
-            return sanitize(custom)
+            let safe = sanitize(custom)
+            let lower = safe.lowercased()
+            if lower.contains("roninphonecam") || lower.contains("phonecam") {
+                return safe
+            }
+            return "\(sourcePrefix)-\(safe)"
         }
         return "\(sourcePrefix)-\(deviceId)"
     }
