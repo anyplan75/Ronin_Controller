@@ -7,7 +7,7 @@ enum BoardOta {
         switch slot {
         case "rmsid", "sc": return "1.0.110"
         case "oled", "rs2": return "1.0.110"
-        case "s3", "light": return "1.0.88"
+        case "s3", "light": return "1.0.89"
         default: return "1.0.110"
         }
     }
