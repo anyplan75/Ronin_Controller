@@ -27,7 +27,9 @@
 - **탭으로 3대 중 선택**
 
 ### Android
-- 조작 가능(컨트롤러). PhoneCam/Camera는 송출·짐벌 호스트 유지
+- Control `android/MobileControl` APK **1.1**: 칸마다 카메라 선택 · NDI 저대역 미리보기(fit·위정렬) · TCP 패드. LOCALHOST 문구 제거.
+- Camera `android/PhoneCam` APK **1.4**: 송출 기본 가로 1280×720 · 세로 송출 토글(송출만) · 커스텀 NDI 이름 유지.
+- 보관: `EXE/안드로이드/NDIMobileCamera-안드로이드-1.4.apk` · `NDIMobileControl-안드로이드-1.1.apk`
 
 ## 제어·영상 규칙
 

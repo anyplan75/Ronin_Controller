@@ -30,6 +30,7 @@ EXE/
 # NDI SDK 재배포 금지 (Desktop 설치본에서 복사)
 android/Vendor/NDI/
 android/PhoneCam/app/src/main/jniLibs/
+android/MobileControl/app/src/main/jniLibs/
 **/*.so
 
 

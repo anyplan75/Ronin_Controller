@@ -10,7 +10,7 @@
 | OM BLE FFF0 / FFF5 WwR / FFF4 · 40ms · 핸드셰이크 | 실구현 (`BleGimbal`) |
 | WakeLock · 블랙아웃 | 실구현 (`WakeLockHelper`) |
 | 카메라 미리보기 (Camera2) | 실구현 (`NdiBridge`) |
-| NDI 송출 | `libndi`+JNI · MulticastLock · `_ndi._tcp` Nsd · 이름 `RoninPhoneCam-<id>`. 실기 눈확인 전 「된다」 금지 |
+| NDI 송출 | `libndi`+JNI · 기본 가로 1280×720 · 세로 송출 토글(송출만) · 커스텀 이름 유지. 실기 눈확인 전 「된다」 금지 |
 
 ## NDI SDK (Desktop tar)
 
@@ -25,7 +25,7 @@ cd android/PhoneCam
 # local.properties 에 sdk.dir=… (git 무시) · ndkVersion 26.1.10909125
 ./gradlew assembleRelease
 cp app/build/outputs/apk/release/app-release.apk \
-  ../../EXE/안드로이드/NDIMobileCamera-안드로이드-1.3.apk
+  ../../EXE/안드로이드/NDIMobileCamera-안드로이드-1.4.apk
 # Drive: Dev/Ronin_Controller/EXE/안드로이드/ (공용 안드로이드 금지)
 ```
 

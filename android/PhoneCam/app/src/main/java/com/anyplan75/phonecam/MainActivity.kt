@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -19,6 +20,7 @@ import android.widget.Toast
 /**
  * NDI Mobile Camera 호스트 UI.
  * 카메라 미리보기 + TCP 9091 + OM BLE + WakeLock 오버레이.
+ * 화면은 portrait 고정 · NDI 송출 가로/세로만 토글.
  */
 class MainActivity : Activity() {
     private lateinit var deviceId: String
@@ -28,6 +30,8 @@ class MainActivity : Activity() {
     private lateinit var ndi: NdiBridge
     private lateinit var statusView: TextView
     private lateinit var preview: TextureView
+    private lateinit var orientBtn: Button
+    private lateinit var nameInput: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +57,33 @@ class MainActivity : Activity() {
             setPadding(24, 24, 24, 24)
         }
 
+        nameInput = EditText(this).apply {
+            setText(ndi.customNameDraft)
+            setHint("커스텀 NDI 이름(비우면 기본)")
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF888888.toInt())
+            setBackgroundColor(0x66000000.toInt())
+            setSingleLine()
+            textSize = 13f
+        }
+        val applyNameBtn = Button(this).apply { text = "이름적용" }
+        applyNameBtn.setOnClickListener {
+            ndi.customNameDraft = nameInput.text?.toString().orEmpty()
+            ndi.applyCustomNameFromDraft()
+            nameInput.setText(ndi.customNameDraft)
+            refreshStatus()
+        }
+
+        orientBtn = Button(this).apply {
+            text = if (ndi.sendPortrait) "가로 송출" else "세로 송출"
+        }
+        orientBtn.setOnClickListener {
+            // UI 화면이 아니라 NDI 송출 가로/세로(1280×720 ↔ 720×1280).
+            ndi.toggleSendOrientation()
+            orientBtn.text = if (ndi.sendPortrait) "가로 송출" else "세로 송출"
+            refreshStatus()
+        }
+
         val scanBtn = Button(this).apply { text = "OM 스캔" }
         val loopBtn = Button(this).apply { text = "루프백" }
         val wakeBtn = Button(this).apply { text = "화면유지" }
@@ -76,6 +107,14 @@ class MainActivity : Activity() {
             refreshStatus()
         }
 
+        val nameRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xCC000000.toInt())
+            addView(nameInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(applyNameBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(orientBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xCC000000.toInt())
@@ -83,6 +122,12 @@ class MainActivity : Activity() {
             addView(loopBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(wakeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(blackBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+
+        val bottomStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(nameRow)
+            addView(buttons)
         }
 
         val seenBox = LinearLayout(this).apply {
@@ -96,7 +141,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 280,
                 Gravity.BOTTOM,
-            ).also { it.bottomMargin = 140 }
+            ).also { it.bottomMargin = 200 }
         }
 
         ble.onChange = {
@@ -116,6 +161,9 @@ class MainActivity : Activity() {
         ndi.onChange = { refreshStatus() }
         host.onLog = { refreshStatus() }
 
+        // 송출 기본 가로(1280×720). 화면 방향은 Manifest portrait 유지.
+        ndi.setSendPortrait(false)
+
         val root = FrameLayout(this)
         root.addView(
             preview,
@@ -134,7 +182,7 @@ class MainActivity : Activity() {
         )
         root.addView(seenScroll)
         root.addView(
-            buttons,
+            bottomStack,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -152,6 +200,7 @@ class MainActivity : Activity() {
 
     private fun refreshStatus() {
         runOnUiThread {
+            orientBtn.text = if (ndi.sendPortrait) "가로 송출" else "세로 송출"
             val res = ndi.resolutionText ?: "-"
             val fps = ndi.fpsText ?: "-"
             statusView.text = buildString {
@@ -174,7 +223,6 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             need += Manifest.permission.NEARBY_WIFI_DEVICES
         } else {
-            // NSD/mDNS (NDI Bonjour) — 구버전은 위치 권한
             need += Manifest.permission.ACCESS_FINE_LOCATION
         }
         val missing = need.filter {
