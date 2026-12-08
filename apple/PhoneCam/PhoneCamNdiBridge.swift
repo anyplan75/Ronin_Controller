@@ -50,7 +50,7 @@ final class PhoneCamNdiBridge: ObservableObject {
         wireEngine()
     }
 
-    /// 사용자 지정 이름 저장·적용. 빈 값이면 RoninPhoneCam-<id> 기본.
+    /// 사용자 지정 이름 저장·적용. 빈 값이면 RoninPhoneCam-<id>. 광고명은 항상 RoninPhoneCam- 접두.
     @discardableResult
     func applyCustomNameFromDraft() -> String {
         let trimmed = customNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -196,11 +196,28 @@ final class PhoneCamNdiBridge: ObservableObject {
         return (v?.isEmpty == false) ? v : nil
     }
 
+    /// NDI 광고 이름. 커스텀이 있어도 항상 `RoninPhoneCam-` 접두를 유지한다.
     static func resolveSourceName(custom: String?, deviceId: String) -> String {
-        if let custom, !custom.isEmpty {
-            return sanitize(custom)
+        guard let custom, !custom.isEmpty else {
+            return "\(sourcePrefix)-\(deviceId)"
         }
-        return "\(sourcePrefix)-\(deviceId)"
+        let body = stripSourcePrefix(sanitize(custom))
+        if body.isEmpty {
+            return "\(sourcePrefix)-\(deviceId)"
+        }
+        let joined = "\(sourcePrefix)-\(body)"
+        return String(joined.prefix(48))
+    }
+
+    /// 이미 붙은 RoninPhoneCam 접두·구분자를 걷어 중복을 막는다.
+    static func stripSourcePrefix(_ raw: String) -> String {
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = sourcePrefix.lowercased()
+        while t.lowercased().hasPrefix(p) {
+            t = String(t.dropFirst(sourcePrefix.count))
+                .trimmingCharacters(in: CharacterSet(charactersIn: "- _"))
+        }
+        return t.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// NDI/Bonjour에 안전한 짧은 이름.

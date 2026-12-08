@@ -135,7 +135,7 @@ class NdiBridge(
         setSendPortrait(!sendPortrait)
     }
 
-    /** 사용자 지정 이름 저장·적용. 빈 값이면 RoninPhoneCam-<id> 기본. */
+    /** 사용자 지정 이름 저장·적용. 빈 값이면 RoninPhoneCam-<id>. 광고명은 항상 RoninPhoneCam- 접두. */
     fun applyCustomNameFromDraft(): String {
         val trimmed = customNameDraft.trim()
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -525,9 +525,25 @@ class NdiBridge(
         const val CUSTOM_NAME_KEY = "[로닌컨트롤]_ndi_cam_custom_name"
         const val SOURCE_PREFIX = "RoninPhoneCam"
 
+        /**
+         * NDI 광고 이름. 커스텀이 있어도 **항상** `RoninPhoneCam-` 접두를 유지해
+         * Control이 폰캠을 PTZ로 오인하지 않게 한다.
+         */
         fun resolveSourceName(custom: String?, deviceId: String): String {
-            if (!custom.isNullOrEmpty()) return sanitize(custom)
-            return "$SOURCE_PREFIX-$deviceId"
+            if (custom.isNullOrEmpty()) return "$SOURCE_PREFIX-$deviceId"
+            val body = stripSourcePrefix(sanitize(custom))
+            if (body.isEmpty()) return "$SOURCE_PREFIX-$deviceId"
+            return "$SOURCE_PREFIX-$body".take(64)
+        }
+
+        /** 이미 붙은 RoninPhoneCam 접두·구분자를 걷어 중복을 막는다. */
+        fun stripSourcePrefix(raw: String): String {
+            var t = raw.trim()
+            val p = SOURCE_PREFIX.lowercase()
+            while (t.lowercase().startsWith(p)) {
+                t = t.drop(SOURCE_PREFIX.length).trimStart('-', ' ', '_')
+            }
+            return t.trim()
         }
 
         fun sanitize(raw: String): String {

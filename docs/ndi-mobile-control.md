@@ -35,6 +35,8 @@
 
 - 제어: TCP 9091 · `_ronin-phonecam._tcp` · Latest-Wins · deadman(손 떼면 정지)
 - NDI: 영상만. 제어 JSON·BLE와 소켓·스레드 공유 금지
+- Camera NDI 이름: 기본·커스텀 모두 **`RoninPhoneCam-` 접두 유지**(Control 폰캠 판별용)
+- Control NDI 판별: 폰캠 표식→Osmo · **확실 PTZ**(Visca/ONVIF/단어경계 ptz)만 Visca · **그 외→미리보기**(「폰캠 아니면 PTZ」 금지)
 - soft/hard °·NDI SDK 수신 픽셀: **추측 확정 금지**. SDK/실측 전은 UI 자리
 
 ## 배포 게이트

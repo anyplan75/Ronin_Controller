@@ -10,7 +10,7 @@
 | OM BLE FFF0 / FFF5 WwR / FFF4 · 40ms · 핸드셰이크 | 실구현 (`BleGimbal`) |
 | WakeLock · 블랙아웃 | 실구현 (`WakeLockHelper`) |
 | 카메라 미리보기 (Camera2) | 실구현 (`NdiBridge`) |
-| NDI 송출 | `libndi`+JNI · UI=iOS TF8(LIVE·세로송출·IP·더보기) · 기본 가로 1280×720 · 세로 송출 토글(송출만) · 커스텀 이름 유지. 실기 눈확인 전 「된다」 금지 |
+| NDI 송출 | `libndi`+JNI · UI=iOS TF8(LIVE·세로송출·IP·더보기) · 기본 가로 1280×720 · 세로 송출 토글(송출만) · 커스텀에도 `RoninPhoneCam-` 접두 유지. 실기 눈확인 전 「된다」 금지 |
 
 ## NDI SDK (Desktop tar)
 

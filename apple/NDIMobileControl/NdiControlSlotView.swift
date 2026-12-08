@@ -199,6 +199,7 @@ struct NdiControlSlotView: View {
                         slot.session.ndi.stop()
                         slot.session.ndiName = ""
                         slot.session.disconnect()
+                        slot.syncDriveToConnectedCam()
                         showNdiSheet = false
                     }
                 }

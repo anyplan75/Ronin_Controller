@@ -252,6 +252,8 @@ struct NdiControlRootView: View {
         let slot = slots.slot(slotIndex)
         slot.session.ndiName = name
         slot.session.ndi.startReceiving(nameHint: name)
+        // 폰캠→Osmo · 확실 PTZ만 Visca · 그 외 미리보기.
+        slot.syncDriveToConnectedCam()
         claims.publishClaims(from: slots.all, forceTake: forceTake)
         places.saveCurrent(from: slots.all)
         tabEpoch &+= 1

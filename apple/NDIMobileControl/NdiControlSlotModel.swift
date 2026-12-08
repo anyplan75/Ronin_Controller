@@ -125,6 +125,14 @@ final class NdiControlSlotModel: ObservableObject {
         } else {
             session.ndi.startReceiving(nameHint: snap.ndiName)
         }
+        // 저장 driveKind보다 연결된 카메라 종류가 우선(폰↔PTZ 엇갈림 방지).
+        syncDriveToConnectedCam()
+        // 폰캠이면 장소의 BLE/TCP 선택을 다시 살림.
+        if isPhoneCamConnected,
+           let saved = DriveKind(rawValue: snap.driveKind),
+           saved == .osmoBle || saved == .cameraTcp {
+            driveKind = saved
+        }
         if driveKind == .cameraTcp {
             let host = snap.ipDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             if !host.isEmpty, !host.lowercased().contains("127.0.0.1"), host.lowercased() != "localhost" {
@@ -134,6 +142,71 @@ final class NdiControlSlotModel: ObservableObject {
         saveDrive()
         savePresets()
         driveNote = "장소 세팅 적용 · \(driveKind.shortTitle)"
+    }
+
+    /// NDI 이름에 폰캠 표식(RoninPhoneCam / PhoneCam / NDI Mobile Camera).
+    static func isPhoneCamNdi(_ name: String) -> Bool {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if n.isEmpty { return false }
+        if n.contains("roninphonecam") { return true }
+        if n.contains("phonecam") { return true }
+        if n.contains("ndimobilecamera") { return true }
+        if n.contains("ndi mobile camera") { return true }
+        return false
+    }
+
+    /// Visca / ONVIF / 단어 경계 ptz 만 확실 PTZ. 「그 외=PTZ」 금지.
+    static func isCertainPtzNdi(_ name: String) -> Bool {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if n.isEmpty { return false }
+        if n.contains("visca") || n.contains("onvif") { return true }
+        guard let re = try? NSRegularExpression(pattern: #"(^|[^a-z0-9])ptz([^a-z0-9]|$)"#) else {
+            return false
+        }
+        let range = NSRange(n.startIndex..<n.endIndex, in: n)
+        return re.firstMatch(in: n, options: [], range: range) != nil
+    }
+
+    var isPhoneCamConnected: Bool {
+        Self.isPhoneCamNdi(session.ndiName)
+    }
+
+    /// 연결된 NDI 종류로 조종 경로 맞춤. 폰→Osmo · 확실 PTZ만 Visca · 그 외→미리보기.
+    func syncDriveToConnectedCam() {
+        let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty {
+            if driveKind != .previewOnly {
+                driveKind = .previewOnly
+                saveDrive()
+                driveNote = "카메라 없음"
+                bumpPlace()
+            }
+            return
+        }
+        if Self.isPhoneCamNdi(name) {
+            if driveKind != .osmoBle && driveKind != .cameraTcp {
+                driveKind = .osmoBle
+                saveDrive()
+                driveNote = osmoPairLine
+                bumpPlace()
+            }
+            return
+        }
+        if Self.isCertainPtzNdi(name) {
+            if driveKind != .viscaPtz {
+                driveKind = .viscaPtz
+                saveDrive()
+                driveNote = "PTZ · Visca"
+                bumpPlace()
+            }
+            return
+        }
+        if driveKind != .previewOnly {
+            driveKind = .previewOnly
+            saveDrive()
+            driveNote = "미리보기만"
+            bumpPlace()
+        }
     }
 
     private func bumpPlace() {

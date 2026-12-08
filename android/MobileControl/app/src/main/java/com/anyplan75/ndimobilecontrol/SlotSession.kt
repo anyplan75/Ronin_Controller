@@ -83,6 +83,7 @@ class SlotSession(
         load()
         scrubJunk()
         ensurePresetCount(12)
+        syncDriveToConnectedCam()
     }
 
     fun tabTitle(): String {
@@ -96,6 +97,8 @@ class SlotSession(
         ndiName = name
         prefs.edit().putString(nameKey(), name).apply()
         startReceiving(name)
+        // 저장 driveKind보다 연결된 카메라 종류가 우선(폰↔PTZ 엇갈림 방지).
+        syncDriveToConnectedCam()
         bump()
         onUi()
     }
@@ -106,6 +109,7 @@ class SlotSession(
         prefs.edit().remove(nameKey()).apply()
         client.disconnect()
         linkNote = ""
+        syncDriveToConnectedCam()
         bump()
         onUi()
     }
@@ -115,6 +119,39 @@ class SlotSession(
         saveDrive()
         bump()
         onUi()
+    }
+
+    /**
+     * NDI 이름 → 폰캠(Osmo) / 확실 PTZ만 Visca / 그 외 미리보기.
+     * 「폰캠 아니면 PTZ」 금지.
+     */
+    fun syncDriveToConnectedCam() {
+        val name = ndiName.trim()
+        if (name.isEmpty()) {
+            if (driveKind != DriveKind.PREVIEW) {
+                driveKind = DriveKind.PREVIEW
+                saveDrive()
+            }
+            return
+        }
+        if (isPhoneCamNdi(name)) {
+            if (driveKind != DriveKind.OSMO && driveKind != DriveKind.TCP) {
+                driveKind = DriveKind.OSMO
+                saveDrive()
+            }
+            return
+        }
+        if (isCertainPtzNdi(name)) {
+            if (driveKind != DriveKind.PTZ) {
+                driveKind = DriveKind.PTZ
+                saveDrive()
+            }
+            return
+        }
+        if (driveKind != DriveKind.PREVIEW) {
+            driveKind = DriveKind.PREVIEW
+            saveDrive()
+        }
     }
 
     fun applySpeedTier(tier: Int) {
@@ -322,6 +359,15 @@ class SlotSession(
             }
         }
         ensurePresetCount(12)
+        // 장소 저장 driveKind보다 연결된 카메라 종류가 우선.
+        syncDriveToConnectedCam()
+        // 폰캠이면 장소의 BLE/TCP 선택을 다시 살림.
+        if (isPhoneCamNdi(ndiName)) {
+            val saved = DriveKind.fromRaw(o.optString("driveKind"))
+            if (saved == DriveKind.OSMO || saved == DriveKind.TCP) {
+                driveKind = saved
+            }
+        }
         saveDrive()
         savePresets()
         prefs.edit().putString(nameKey(), ndiName).putString(ipKey(), ipDraft).apply()
@@ -516,5 +562,28 @@ class SlotSession(
             }
             return t.take(18)
         }
+
+        /** RoninPhoneCam / PhoneCam / NDI Mobile Camera 표식. */
+        fun isPhoneCamNdi(name: String): Boolean {
+            val n = name.trim().lowercase()
+            if (n.isEmpty()) return false
+            if (n.contains("roninphonecam")) return true
+            if (n.contains("phonecam")) return true
+            if (n.contains("ndimobilecamera")) return true
+            if (n.contains("ndi mobile camera")) return true
+            return false
+        }
+
+        /** Visca / ONVIF / 단어 경계 ptz 만 확실 PTZ. */
+        fun isCertainPtzNdi(name: String): Boolean {
+            val n = name.trim().lowercase()
+            if (n.isEmpty()) return false
+            if (n.contains("visca") || n.contains("onvif")) return true
+            return Regex("""(^|[^a-z0-9])ptz([^a-z0-9]|$)""").containsMatchIn(n)
+        }
     }
+
+    fun isPhoneCamNdi(name: String = ndiName): Boolean = Companion.isPhoneCamNdi(name)
+
+    fun isCertainPtzNdi(name: String = ndiName): Boolean = Companion.isCertainPtzNdi(name)
 }
