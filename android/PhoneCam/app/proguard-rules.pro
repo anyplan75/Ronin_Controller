@@ -1,5 +1,6 @@
 -keep class com.anyplan75.phonecam.** { *; }
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
+-keep class com.anyplan75.phonecam.NdiNative { *; }
+-keepclassmembers class com.anyplan75.phonecam.NdiNative {
+    native <methods>;
 }
 -dontwarn javax.annotation.**

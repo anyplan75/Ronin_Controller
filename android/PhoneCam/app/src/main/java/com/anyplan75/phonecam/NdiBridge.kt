@@ -10,17 +10,21 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.media.Image
 import android.media.ImageReader
+import android.net.nsd.NsdManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
 import android.view.TextureView
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 카메라 미리보기 + NDI 송출 브릿지.
+ * 카메라 미리보기 + NDI 송출.
  * 제어/BLE Write와 큐·스레드 분리(`ronin.phonecam.ndi`).
- * Android NDI SDK(.so)가 jniLibs에 있으면 로드·송출, 없으면 카메라만 유지.
+ * docs: Android는 NsdManager 인스턴스 유지 필요.
  */
 class NdiBridge(
     private val context: Context,
@@ -48,19 +52,16 @@ class NdiBridge(
     private var previewSurface: Surface? = null
     private var frameCount = 0
     private var fpsWindowStart = 0L
-    private var sdkLoaded = false
+    private val sendBusy = AtomicBoolean(false)
 
-    init {
-        ndiExec.execute {
-            sdkLoaded = tryLoadNdiSdk()
-            note = if (sdkLoaded) {
-                "NDI SDK 로드 · $sourceName"
-            } else {
-                "카메라 미리보기 ON · NDI SDK 없음(jniLibs/libndi.so) · $sourceName"
-            }
-            notifyUi()
-        }
-    }
+    /** NDI discovery용 — GC되지 않게 필드로 유지. */
+    @Suppress("unused")
+    private val nsdManager: NsdManager =
+        context.getSystemService(Context.NSD_SERVICE) as NsdManager
+
+    private var yBuf = ByteArray(0)
+    private var uBuf = ByteArray(0)
+    private var vBuf = ByteArray(0)
 
     fun start(textureView: TextureView) {
         if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -69,6 +70,19 @@ class NdiBridge(
             return
         }
         stopCameraOnly()
+        ndiExec.execute {
+            val okLib = NdiNative.loaded && NdiNative.nativeAvailable()
+            if (!okLib) {
+                note = "NDI 네이티브 로드 실패 · 미리보기만"
+                notifyUi()
+            } else {
+                val started = NdiNative.nativeStart(sourceName)
+                sending = started
+                note = if (started) "NDI 송출 시작 · $sourceName" else "NDI sender 생성 실패"
+                notifyUi()
+            }
+        }
+
         val thread = HandlerThread(PhoneCamProto.NDI_QUEUE).also { it.start() }
         cameraThread = thread
         cameraHandler = Handler(thread.looper)
@@ -89,11 +103,14 @@ class NdiBridge(
 
     fun stop() {
         stopCameraOnly()
-        sending = false
+        ndiExec.execute {
+            if (NdiNative.loaded) NdiNative.nativeStop()
+            sending = false
+            note = "NDI/카메라 중지 · 제어/BLE와 무관"
+            notifyUi()
+        }
         resolutionText = null
         fpsText = null
-        note = "NDI/카메라 중지 · 제어/BLE와 무관"
-        notifyUi()
     }
 
     private fun stopCameraOnly() {
@@ -136,7 +153,7 @@ class NdiBridge(
             reader.setOnImageAvailableListener({ r ->
                 val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
                 try {
-                    onFrame(w, h)
+                    onFrame(img, w, h)
                 } finally {
                     img.close()
                 }
@@ -183,11 +200,10 @@ class NdiBridge(
                     }.build()
                     s.setRepeatingRequest(req, null, cameraHandler)
                     resolutionText = "${w}x${h}"
-                    sending = sdkLoaded
-                    note = if (sdkLoaded) {
-                        "NDI 송출 $sourceName · ${w}x${h}"
+                    if (sending) {
+                        note = "NDI 송출 $sourceName · ${w}x${h}"
                     } else {
-                        "미리보기 ${w}x${h} · NDI SDK 없음 · 이름 $sourceName"
+                        note = "미리보기 ${w}x${h} · NDI ${if (NdiNative.loaded) "대기" else "미로드"}"
                     }
                     fpsWindowStart = System.currentTimeMillis()
                     frameCount = 0
@@ -204,7 +220,7 @@ class NdiBridge(
         }, cameraHandler)
     }
 
-    private fun onFrame(w: Int, h: Int) {
+    private fun onFrame(image: Image, w: Int, h: Int) {
         frameCount++
         val now = System.currentTimeMillis()
         if (now - fpsWindowStart >= 1000) {
@@ -214,18 +230,82 @@ class NdiBridge(
             resolutionText = "${w}x${h}"
             notifyUi()
         }
+        if (!sending || !NdiNative.loaded) return
+        if (!sendBusy.compareAndSet(false, true)) return
+        try {
+            val planes = image.planes
+            if (planes.size < 3) return
+            val yPlane = planes[0]
+            val uPlane = planes[1]
+            val vPlane = planes[2]
+            copyPlane(yPlane.buffer, yPlane.rowStride, w, h, needY = true)
+            // chroma: half res. pixelStride may be 2 (interleaved)
+            copyChroma(uPlane, vPlane, w / 2, h / 2)
+            val y = yBuf
+            val u = uBuf
+            val v = vBuf
+            ndiExec.execute {
+                try {
+                    NdiNative.nativeSendI420(
+                        w, h,
+                        y, w,
+                        u, w / 2,
+                        v, w / 2,
+                        30000, 1001,
+                    )
+                } finally {
+                    sendBusy.set(false)
+                }
+            }
+        } catch (_: Exception) {
+            sendBusy.set(false)
+        }
     }
 
-    private fun tryLoadNdiSdk(): Boolean {
-        return try {
-            System.loadLibrary("ndi")
-            true
-        } catch (_: UnsatisfiedLinkError) {
-            try {
-                System.loadLibrary("ndi_android")
-                true
-            } catch (_: UnsatisfiedLinkError) {
-                false
+    private fun copyPlane(buf: ByteBuffer, rowStride: Int, width: Int, height: Int, needY: Boolean) {
+        val need = width * height
+        if (yBuf.size < need) yBuf = ByteArray(need)
+        var dst = 0
+        val row = ByteArray(rowStride)
+        for (r in 0 until height) {
+            buf.position(r * rowStride)
+            val toRead = minOf(rowStride, buf.remaining())
+            buf.get(row, 0, toRead)
+            System.arraycopy(row, 0, yBuf, dst, width)
+            dst += width
+        }
+    }
+
+    private fun copyChroma(uPlane: Image.Plane, vPlane: Image.Plane, width: Int, height: Int) {
+        val need = width * height
+        if (uBuf.size < need) uBuf = ByteArray(need)
+        if (vBuf.size < need) vBuf = ByteArray(need)
+        extractChroma(uPlane, uBuf, width, height)
+        extractChroma(vPlane, vBuf, width, height)
+    }
+
+    private fun extractChroma(plane: Image.Plane, out: ByteArray, width: Int, height: Int) {
+        val buf = plane.buffer.duplicate()
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride
+        var dst = 0
+        if (pixelStride == 1) {
+            for (r in 0 until height) {
+                buf.position(r * rowStride)
+                buf.get(out, dst, width)
+                dst += width
+            }
+        } else {
+            val row = ByteArray(rowStride)
+            for (r in 0 until height) {
+                buf.position(r * rowStride)
+                val toRead = minOf(rowStride, buf.remaining())
+                buf.get(row, 0, toRead)
+                var c = 0
+                while (c < width) {
+                    out[dst++] = row[c * pixelStride]
+                    c++
+                }
             }
         }
     }

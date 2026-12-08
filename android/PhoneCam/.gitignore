@@ -1,5 +1,7 @@
 local.properties
 .gradle/
+.cxx/
+app/.cxx/
 build/
 **/build/
 *.apk

@@ -6,13 +6,31 @@ plugins {
 android {
     namespace = "com.anyplan75.phonecam"
     compileSdk = 35
+    // 맥미니에 설치된 NDK와 맞춤(AGP 기본 27과 불일치 방지)
+    ndkVersion = "26.1.10909125"
 
     defaultConfig {
         applicationId = "com.anyplan75.phonecam"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags += listOf("-std=c++17", "-O2")
+                arguments += listOf("-DANDROID_STL=c++_shared")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     buildTypes {
@@ -35,6 +53,13 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    packaging {
+        jniLibs {
+            // libndi.so 는 Vendor에서 jniLibs로 복사 · 재배포 라이선스 준수
+            keepDebugSymbols += listOf("**/libndi.so", "**/libphonecam_ndi.so")
+        }
+    }
 }
 
-// 플랫폼 Camera2·BLE·NSD만 사용(외부 SDK 최소화). NDI .so는 선택 jniLibs.
+// NDI SDK: android/Vendor/NDI (gitignore). Desktop Install_NDI_SDK_v6_Android 에서 추출.

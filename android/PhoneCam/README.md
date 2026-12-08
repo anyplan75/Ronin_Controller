@@ -10,16 +10,22 @@
 | OM BLE FFF0 / FFF5 WwR / FFF4 · 40ms · 핸드셰이크 | 실구현 (`BleGimbal`) |
 | WakeLock · 블랙아웃 | 실구현 (`WakeLockHelper`) |
 | 카메라 미리보기 (Camera2) | 실구현 (`NdiBridge`) |
-| NDI 송출 | **Android NDI SDK(`libndi.so`) 필요** · 없으면 미리보기만 |
+| NDI 송출 | Desktop SDK `libndi.so` + JNI(`phonecam_ndi`). **`.aar` 없음**. 실기 눈확인 전 「된다」 금지 |
+
+## NDI SDK (Desktop tar)
+
+1. `~/Desktop/NDI SDK/Install_NDI_SDK_v6_Android.tar.gz` → `Install_NDI_SDK_v6_Android.sh`
+2. sh 안의 gzip 페이로드를 풀어 `NDI SDK for Android/` (`include`·`lib/*/libndi.so`)
+3. `android/Vendor/NDI/` 로 복사(gitignore). `jniLibs` arm64/armeabi만.
 
 ## 빌드·배치
 
 ```bash
 cd android/PhoneCam
-# local.properties 에 sdk.dir=… (git 무시)
+# local.properties 에 sdk.dir=… (git 무시) · ndkVersion 26.1.10909125
 ./gradlew assembleRelease
 cp app/build/outputs/apk/release/app-release.apk \
-  ../../EXE/안드로이드/NDIMobileCamera-안드로이드-1.1.apk
+  ../../EXE/안드로이드/NDIMobileCamera-안드로이드-1.2.apk
 # Drive: Dev/Ronin_Controller/EXE/안드로이드/ (공용 안드로이드 금지)
 ```
 
