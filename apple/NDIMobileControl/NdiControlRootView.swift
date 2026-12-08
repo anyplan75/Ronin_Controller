@@ -185,10 +185,7 @@ struct NdiControlRootView: View {
             Text("미리보기")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(NdiControlTheme.ink)
-            Toggle("", isOn: $previewOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .frame(width: 48)
+            NdiFlatToggle(isOn: $previewOn)
                 .accessibilityLabel("미리보기")
 
             Button {
@@ -197,7 +194,7 @@ struct NdiControlRootView: View {
             } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(NdiControlTheme.ink.opacity(uiLocked ? 0.35 : 1))
+                    .foregroundStyle(uiLocked ? NdiControlTheme.inkDim : NdiControlTheme.ink)
                     .frame(width: NdiControlTheme.chipH, height: NdiControlTheme.chipH)
                     .background(RoundedRectangle(cornerRadius: NdiControlTheme.radiusControl).fill(NdiControlTheme.chip))
             }
@@ -207,14 +204,11 @@ struct NdiControlRootView: View {
             Text("잠금")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(NdiControlTheme.ink)
-            Toggle("", isOn: $uiLocked)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .frame(width: 48)
+            NdiFlatToggle(isOn: $uiLocked, onColor: NdiControlTheme.accent)
                 .accessibilityLabel("잠금")
         }
         .padding(.horizontal, 10)
-        .frame(height: 48)
+        .frame(height: 52)
         .background(NdiControlTheme.panel)
     }
 
@@ -261,6 +255,11 @@ struct NdiControlRootView: View {
                         Text("LAN Control \(claims.peers.count)대")
                             .foregroundStyle(.secondary)
                     }
+                }
+                Section("고급") {
+                    Text("PTZ(Visca)는 확실 PTZ NDI에 자동. 칸 캠 선택 후 필요 시 IP는 개발 경로.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("설정")

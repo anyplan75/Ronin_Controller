@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 플랫 다크: 고정/팔로우/FPV·추적 · 원형 눈금패드+줌 페이더 · 속도·원점·가로세로·정지.
+/// 목표 이미지: 고정/팔로우/FPV·피사체추적 · 원형 눈금패드+줌페이더 · 속도·원점·가로/세로·정지.
 struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
     @ObservedObject private var ble: PhoneCamBleGimbal
@@ -39,11 +39,11 @@ struct NdiControlPad: View {
                 .padding(.horizontal, 8)
                 .padding(.top, 8)
 
-            HStack(spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 radarPad
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 zoomFader
-                    .frame(width: 48)
+                    .frame(width: 52)
             }
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -54,8 +54,6 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 모드 · 추적
-
     private var modeRow: some View {
         HStack(spacing: 6) {
             HStack(spacing: 0) {
@@ -64,7 +62,7 @@ struct NdiControlPad: View {
                 modeButton(2, "FPV")
             }
             .clipShape(RoundedRectangle(cornerRadius: NdiControlTheme.radiusControl))
-            .opacity(osmoActionsEnabled ? 1 : 0.4)
+            .opacity(osmoActionsEnabled ? 1 : 0.45)
             .disabled(!osmoActionsEnabled)
 
             Spacer(minLength: 4)
@@ -87,7 +85,7 @@ struct NdiControlPad: View {
                 )
             }
             .buttonStyle(.plain)
-            .opacity(osmoActionsEnabled ? 1 : 0.4)
+            .opacity(osmoActionsEnabled ? 1 : 0.45)
             .disabled(!osmoActionsEnabled)
         }
     }
@@ -102,8 +100,6 @@ struct NdiControlPad: View {
             .background(NdiControlTheme.segmentFill(on: on))
     }
 
-    // MARK: - 원형 눈금 패드 (섀도우 없음)
-
     private var radarPad: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
@@ -115,9 +111,9 @@ struct NdiControlPad: View {
                 RoundedRectangle(cornerRadius: NdiControlTheme.radiusCard)
                     .fill(NdiControlTheme.canvas)
 
-                ForEach([0.33, 0.66, 1.0], id: \.self) { t in
+                ForEach([0.34, 0.67, 1.0], id: \.self) { t in
                     Circle()
-                        .stroke(Color.white.opacity(t == 1.0 ? 0.28 : 0.12), lineWidth: 1)
+                        .stroke(Color.white.opacity(t == 1.0 ? 0.30 : 0.14), lineWidth: 1)
                         .frame(width: circleR * 2 * t, height: circleR * 2 * t)
                         .position(x: cx, y: cy)
                         .allowsHitTesting(false)
@@ -129,12 +125,12 @@ struct NdiControlPad: View {
                     p.move(to: CGPoint(x: cx, y: cy - stickReach))
                     p.addLine(to: CGPoint(x: cx, y: cy + stickReach))
                 }
-                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
                 .allowsHitTesting(false)
 
                 Circle()
-                    .fill(Color.white.opacity(padReady ? 0.95 : 0.45))
-                    .frame(width: 26, height: 26)
+                    .fill(padReady ? NdiControlTheme.ink : NdiControlTheme.inkDim)
+                    .frame(width: 28, height: 28)
                     .position(x: cx + pan * stickReach, y: cy - tilt * stickReach)
                     .allowsHitTesting(false)
 
@@ -143,56 +139,65 @@ struct NdiControlPad: View {
                     .gesture(padGesture(size: geo.size, stickReach: stickReach))
                     .disabled(uiLocked || slot.driveKind == .previewOnly)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 
-    // MARK: - 세로 줌 페이더
-
+    /// 목업: 위 + · 트랙 · 1.0x · 아래 −
     private var zoomFader: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             Text("줌")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(NdiControlTheme.inkDim)
             Text("+")
-                .font(.system(size: 14, weight: .bold))
+                .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(NdiControlTheme.ink)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+                .onTapGesture { slot.nudgeZoom(delta: 0.1) }
+
             GeometryReader { geo in
-                let trackH = geo.size.height
-                let t = CGFloat((slot.zoomFactor - 1) / 5) // 1…6 → 0…1
-                ZStack(alignment: .bottom) {
-                    RoundedRectangle(cornerRadius: 3)
+                let trackH = max(geo.size.height, 1)
+                let t = CGFloat((slot.zoomFactor - 1) / 5)
+                let knobY = trackH * (1 - t)
+                ZStack {
+                    Capsule()
                         .fill(NdiControlTheme.chip)
-                    RoundedRectangle(cornerRadius: 3)
+                        .frame(width: 10, height: trackH)
+                    Capsule()
                         .fill(NdiControlTheme.accent)
-                        .frame(height: max(8, trackH * t))
-                    RoundedRectangle(cornerRadius: 3)
+                        .frame(width: 10, height: max(10, trackH * t))
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                    Circle()
                         .fill(NdiControlTheme.ink)
-                        .frame(width: 28, height: 10)
-                        .offset(y: -(trackH * t) + 5)
+                        .frame(width: 18, height: 18)
+                        .position(x: geo.size.width / 2, y: knobY)
                 }
-                .frame(width: 16)
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
                             let y = min(max(0, value.location.y), trackH)
-                            let ratio = 1 - (y / max(trackH, 1))
-                            let z = Float(1 + ratio * 5)
-                            slot.zoomFactor = max(1, min(6, z))
+                            let ratio = 1 - (y / trackH)
+                            slot.zoomFactor = max(1, min(6, Float(1 + ratio * 5)))
                             slot.applyZoomFactor()
                         }
                 )
             }
+
             Text(String(format: "%.1fx", slot.zoomFactor))
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(NdiControlTheme.ink)
+                .frame(height: 18)
             Text("−")
-                .font(.system(size: 14, weight: .bold))
+                .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(NdiControlTheme.ink)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+                .onTapGesture { slot.nudgeZoom(delta: -0.1) }
         }
         .padding(.vertical, 6)
+        .padding(.horizontal, 4)
         .frame(maxHeight: .infinity)
         .background(
             RoundedRectangle(cornerRadius: NdiControlTheme.radiusCard)
@@ -201,8 +206,6 @@ struct NdiControlPad: View {
         .opacity(uiLocked || slot.driveKind == .previewOnly ? 0.4 : 1)
         .disabled(uiLocked || slot.driveKind == .previewOnly)
     }
-
-    // MARK: - 하단 바
 
     private var bottomBar: some View {
         HStack(spacing: 6) {
@@ -225,9 +228,7 @@ struct NdiControlPad: View {
                 title: "원점",
                 system: "arrow.counterclockwise",
                 fill: NdiControlTheme.chip
-            ) {
-                slot.recenter()
-            }
+            ) { slot.recenter() }
             .disabled(uiLocked || slot.driveKind == .previewOnly)
             .opacity(uiLocked || slot.driveKind == .previewOnly ? 0.4 : 1)
 
@@ -235,9 +236,7 @@ struct NdiControlPad: View {
                 title: "가로/세로",
                 system: "rectangle.landscape.rotate",
                 fill: NdiControlTheme.chip
-            ) {
-                slot.togglePortrait()
-            }
+            ) { slot.togglePortrait() }
             .disabled(uiLocked || slot.driveKind == .previewOnly)
             .opacity(uiLocked || slot.driveKind == .previewOnly ? 0.4 : 1)
 
@@ -246,14 +245,10 @@ struct NdiControlPad: View {
                 system: "stop.circle.fill",
                 fill: NdiControlTheme.stop,
                 ink: .white
-            ) {
-                slot.panicStop()
-            }
+            ) { slot.panicStop() }
             .disabled(slot.driveKind == .previewOnly)
         }
     }
-
-    // MARK: - 제스처
 
     private func padGesture(size: CGSize, stickReach: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
@@ -265,21 +260,12 @@ struct NdiControlPad: View {
                 let scale = dist > stickReach && stickReach > 0 ? stickReach / dist : 1
                 pan = max(-1, min(1, Double((dx * scale) / max(stickReach, 1))))
                 tilt = max(-1, min(1, Double((-dy * scale) / max(stickReach, 1))))
-                emitAxes()
+                slot.setAxes(pan: Float(pan) * speed, tilt: Float(tilt) * speed, yaw: 0, zoom: 0)
             }
             .onEnded { _ in
                 pan = 0
                 tilt = 0
                 slot.deadman()
             }
-    }
-
-    private func emitAxes() {
-        slot.setAxes(
-            pan: Float(pan) * speed,
-            tilt: Float(tilt) * speed,
-            yaw: 0,
-            zoom: 0
-        )
     }
 }

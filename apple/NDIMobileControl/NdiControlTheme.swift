@@ -1,26 +1,24 @@
 import SwiftUI
 
-/// 로닌과 동일 플랫 다크 팔레트. 그라데이션·섀도우 금지.
+/// 목표 이미지·로닌 동일 플랫 다크. 그라데이션·섀도우 금지.
 enum NdiControlTheme {
-    /// 페이지 배경 #0D0F12
+    /// #0D0F12
     static let canvas = Color(red: 13 / 255, green: 15 / 255, blue: 18 / 255)
-    /// 카드·헤더 #15181E
+    /// #15181E
     static let panel = Color(red: 21 / 255, green: 24 / 255, blue: 30 / 255)
-    /// 비활성 면 #262B35
+    /// #262B35
     static let chip = Color(red: 38 / 255, green: 43 / 255, blue: 53 / 255)
-    /// 선택 파랑 #2F80ED
+    /// #2F80ED
     static let accent = Color(red: 47 / 255, green: 128 / 255, blue: 237 / 255)
-    /// LIVE·추적 초록 #22C55E
+    /// #22C55E
     static let live = Color(red: 34 / 255, green: 197 / 255, blue: 94 / 255)
-    /// 정지 빨강 #E5484D
+    /// #E5484D
     static let stop = Color(red: 229 / 255, green: 72 / 255, blue: 77 / 255)
-    /// 본문 잉크
-    static let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
-    static let inkDim = Color.white.opacity(0.55)
+    static let ink = Color(red: 237 / 255, green: 239 / 255, blue: 242 / 255)
+    static let inkDim = Color(red: 138 / 255, green: 144 / 255, blue: 153 / 255)
 
     static let radiusCard: CGFloat = 8
     static let radiusControl: CGFloat = 6
-    /// 터치 버튼 높이 40–44pt
     static let buttonH: CGFloat = 42
     static let chipH: CGFloat = 40
 
@@ -51,5 +49,28 @@ enum NdiControlTheme {
 
     static func segmentFill(on: Bool) -> Color {
         on ? accent : chip
+    }
+}
+
+/// 목업형 플랫 토글(시스템 Switch 대신).
+struct NdiFlatToggle: View {
+    @Binding var isOn: Bool
+    var onColor: Color = NdiControlTheme.accent
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(isOn ? onColor : NdiControlTheme.chip)
+                    .frame(width: 46, height: 28)
+                Circle()
+                    .fill(NdiControlTheme.ink)
+                    .frame(width: 22, height: 22)
+                    .padding(3)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }

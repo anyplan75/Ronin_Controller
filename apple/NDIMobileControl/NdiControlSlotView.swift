@@ -96,7 +96,7 @@ struct NdiControlSlotView: View {
             .padding(2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.opacity(0.25))
+        .background(NdiControlTheme.canvas)
         .sheet(isPresented: $showNdiSheet) { ndiPickSheet }
         .sheet(isPresented: $showDriveMenu) { drivePickSheet }
         .sheet(isPresented: $showTcpAdvanced) { tcpSheet }
@@ -146,16 +146,22 @@ struct NdiControlSlotView: View {
                         .fill(linkColor)
                         .frame(width: 8, height: 8)
                     Text(tabTitle)
-                        .font(.caption.weight(.bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(ink)
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(NdiControlTheme.inkDim)
                 }
             }
             .buttonStyle(.plain)
             .disabled(uiLocked)
+            .onLongPressGesture(minimumDuration: 0.5) {
+                // 목업엔 없음 · 확실 PTZ만 IP 시트(길게).
+                guard !uiLocked, slot.isCertainPtzConnected || slot.driveKind == .viscaPtz else { return }
+                slot.setDriveKind(.viscaPtz)
+                showPtzSheet = true
+            }
 
             Spacer(minLength: 0)
 
@@ -166,18 +172,9 @@ struct NdiControlSlotView: View {
                     .lineLimit(1)
             }
 
+            // 목업: BLE / WiFi만. PTZ는 설정·자동판별 경로.
             osmoLinkChip(.osmoBle, "BLE")
             osmoLinkChip(.cameraTcp, "WiFi")
-            if slot.isCertainPtzConnected || slot.driveKind == .viscaPtz {
-                chipButton(
-                    title: "PTZ",
-                    on: slot.driveKind == .viscaPtz
-                ) {
-                    guard !uiLocked else { return }
-                    slot.setDriveKind(.viscaPtz)
-                    showPtzSheet = true
-                }
-            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -241,32 +238,33 @@ struct NdiControlSlotView: View {
                             .foregroundStyle(NdiControlTheme.ink)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.55)))
+                            .background(RoundedRectangle(cornerRadius: 4).fill(NdiControlTheme.canvas.opacity(0.85)))
                         Spacer()
                         if hasNdiSignal && previewOn {
-                            HStack(spacing: 4) {
-                                Circle().fill(NdiControlTheme.live).frame(width: 6, height: 6)
-                                Text("LIVE")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(NdiControlTheme.ink)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.55)))
+                            Text("● LIVE")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(NdiControlTheme.live)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(NdiControlTheme.canvas.opacity(0.85)))
                         }
                     }
                     .padding(6)
                     Spacer()
                     if slot.session.subjectTracking {
-                        Text("추적 중")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(NdiControlTheme.live)
-                            .padding(6)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: NdiControlTheme.radiusControl)
-                                    .stroke(NdiControlTheme.live, lineWidth: 1.5)
-                            )
-                            .padding(.bottom, 10)
+                        // 목업: 중앙 초록 타겟 박스 + 「● 추적 중」
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(NdiControlTheme.live, lineWidth: 2)
+                                .frame(width: min(geo.size.width * 0.34, 140), height: min(geo.size.height * 0.42, 120))
+                            Text("● 추적 중")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(NdiControlTheme.live)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(NdiControlTheme.canvas.opacity(0.8)))
+                        }
+                        .padding(.bottom, geo.size.height * 0.18)
                     }
                 }
             }
