@@ -47,7 +47,7 @@ struct NdiControlSlotView: View {
         // 모든 칸 동일 세로 구조. TCP/PTZ 설정은 시트로만(칸 높이 차이 금지).
         VStack(spacing: 0) {
             camBar
-                .frame(height: 40)
+                .frame(height: 32)
             ndiPreview
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .frame(maxWidth: .infinity)
@@ -155,8 +155,8 @@ struct NdiControlSlotView: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
         .background(Color.black.opacity(0.35))
     }
 

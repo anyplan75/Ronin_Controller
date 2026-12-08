@@ -20,10 +20,13 @@ struct NdiControlRootView: View {
     private let panel = Color(red: 0.06, green: 0.07, blue: 0.08)
 
     var body: some View {
-        ZStack {
-            panel.ignoresSafeArea()
+        // 상단 safe area·헤더가 칸 내용을 가리지 않게: 인셋은 직접 짧게, 헤더는 얇게.
+        GeometryReader { geo in
+            let topPad = min(max(geo.safeAreaInsets.top, 0), 6)
+            let bottomPad = min(max(geo.safeAreaInsets.bottom, 0), 4)
             VStack(spacing: 0) {
                 header
+                    .padding(.top, topPad)
                 #if os(iOS)
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     phoneLayout
@@ -34,8 +37,15 @@ struct NdiControlRootView: View {
                 threeColumnLayout
                 #endif
             }
+            .padding(.bottom, bottomPad)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
+        .background(panel.ignoresSafeArea())
+        .ignoresSafeArea()
         .preferredColorScheme(.dark)
+        #if os(iOS)
+        .statusBarHidden(true)
+        #endif
         .confirmationDialog("장소", isPresented: $showPlacePick, titleVisibility: .visible) {
             ForEach(places.places) { place in
                 Button(place.name) {
@@ -127,22 +137,23 @@ struct NdiControlRootView: View {
         places.saveCurrent(from: slots.all)
     }
 
-    /// 장소 저장·선택·지우기만 헤더. claim은 숫자만.
+    /// 장소 저장·선택·지우기만. 높이 최소화(아래 칸 가림 금지).
     private var header: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             TextField("장소", text: $placeNameDraft)
                 .textFieldStyle(.plain)
-                .font(.subheadline.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(ink)
-                .frame(maxWidth: 140)
+                .frame(maxWidth: 120)
+                .frame(height: 24)
                 .onSubmit { savePlace() }
 
             Button("저장") { savePlace() }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.mini)
             Button("선택") { showPlacePick = true }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.mini)
             Button("지우기", role: .destructive) {
                 let id = places.currentPlaceId
                 guard !id.isEmpty else { return }
@@ -152,7 +163,7 @@ struct NdiControlRootView: View {
                 claims.publishClaims(from: slots.all)
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
+            .controlSize(.mini)
 
             Spacer(minLength: 0)
 
@@ -163,11 +174,12 @@ struct NdiControlRootView: View {
             }
             Button(ndiSources.scanning ? "…" : "NDI") { ndiSources.start() }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.mini)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color.black.opacity(0.4))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .frame(height: 30)
+        .background(Color.black.opacity(0.45))
     }
 
     private func savePlace() {
@@ -213,8 +225,9 @@ struct NdiControlRootView: View {
             }
             .id(tabEpoch)
             .pickerStyle(.segmented)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .frame(height: 28)
             NdiControlSlotView(
                 slot: slots.slot(phoneSlot),
                 index: phoneSlot,
