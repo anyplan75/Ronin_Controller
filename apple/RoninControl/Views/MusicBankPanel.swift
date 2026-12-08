@@ -594,6 +594,8 @@ struct MusicBankPanel: View {
     var onSelectMove: (Int) -> Void
     var onRunMove: (Int) -> Void
     var onStop: () -> Void
+    /// 목표 목업: 정지·캡션·2단 토글 숨김.
+    var hideChrome: Bool = false
 
     private let ink = StudioPalette.ink
     private let skillTone = StudioPalette.accent
@@ -607,12 +609,14 @@ struct MusicBankPanel: View {
                     .font(.headline.weight(.bold))
                     .foregroundStyle(ink)
                 Spacer(minLength: 0)
-                Button(action: onStop) {
-                    Text("정지")
-                        .font(.caption.weight(.bold))
-                        .frame(minWidth: 52, minHeight: StudioPalette.buttonMinHeight)
+                if !hideChrome {
+                    Button(action: onStop) {
+                        Text("정지")
+                            .font(.caption.weight(.bold))
+                            .frame(minWidth: 52, minHeight: StudioPalette.buttonMinHeight)
+                    }
+                    .buttonStyle(DeskButtonStyle(tone: .stop))
                 }
-                .buttonStyle(DeskButtonStyle(tone: .stop))
             }
 
             HStack(spacing: 4) {
@@ -622,18 +626,20 @@ struct MusicBankPanel: View {
             }
             .frame(height: 40)
 
-            Text(mode == .music ? skillCaption : "기본 이동 프리셋")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if !hideChrome {
+                Text(mode == .music ? skillCaption : "기본 이동 프리셋")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
 
-            if !volunteerLock {
-                Toggle(isOn: $twoStep) {
-                    Text(twoStep ? "2단(고르기→실행)" : "바로 실행")
-                        .font(.caption2.weight(.semibold))
+                if !volunteerLock {
+                    Toggle(isOn: $twoStep) {
+                        Text(twoStep ? "2단(고르기→실행)" : "바로 실행")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
                 }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
             }
 
             Group {

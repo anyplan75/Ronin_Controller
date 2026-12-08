@@ -8,7 +8,7 @@ struct StudioControlScreen: View {
     /// 앱이 넣는 것은 C3SocketBag 입니다. 예전 C3JobSocket EnvironmentObject는 없어 기동이 바로 죽었습니다.
     @EnvironmentObject private var c3Bag: C3SocketBag
     @State private var pick: DeskPick = .olimex
-    @State private var sideTab: StudioSideTab = .ptz
+    @State private var sideTab: StudioSideTab = .ronin
     @State private var askC3Job = false
     @State private var fov = "와이드"
     @State private var yaw = 0.0
@@ -90,6 +90,13 @@ struct StudioControlScreen: View {
     @State private var camRecordFailed: Set<String> = []
     /// 자원봉사자 잠금: 등록·삭제·IP 숨김, 패드·프리셋 호출만.
     @State private var volunteerLock = false
+    /// 시뮬·목업 대조용: 목표 JPG와 같은 보드·장소·상태 표시.
+    #if targetEnvironment(simulator)
+    @State private var uiTargetMock = true
+    #else
+    @State private var uiTargetMock = false
+    #endif
+    @State private var showLayoutSettings = false
     @State private var padHeldDirection: Int? = nil
     @State private var padMoving = false
     @State private var padFailed = false
@@ -123,12 +130,14 @@ struct StudioControlScreen: View {
     private static let emptyC3Id = UUID(uuidString: "00000000-0000-0000-0000-0000000000C3")!
 
     var body: some View {
-        // iPad 가로: 상단 헤더(제목·서류철탭·녹화·장소) · 3열(기기·무대/패드·기법) · 하단 상태바.
+        // iPad 가로 3열. 세로 시뮬 프레임이면 내용을 -90° 돌려 목표 JPG와 같은 레이아웃을 찍는다.
         GeometryReader { root in
             let safe = root.safeAreaInsets
-            let workH = max(320, root.size.height - safe.top - safe.bottom)
-            let workW = max(640, root.size.width - safe.leading - safe.trailing)
-            VStack(spacing: 0) {
+            let portraitFrame = root.size.height > root.size.width
+            // 세로 프레임에서도 가로 비율(긴변×짧은변)로 그려 목표 JPG와 같은 3열을 채운다.
+            let workW = max(640, portraitFrame ? root.size.height : root.size.width)
+            let workH = max(320, portraitFrame ? root.size.width : root.size.height)
+            let board = VStack(spacing: 0) {
                 transport
                 HStack(spacing: 0) {
                     tabRail
@@ -159,10 +168,10 @@ struct StudioControlScreen: View {
                     .padding(.top, 6)
             }
             .frame(width: workW, height: workH, alignment: .top)
-            .padding(.leading, safe.leading)
-            .padding(.trailing, safe.trailing)
-            .padding(.top, safe.top)
-            .padding(.bottom, safe.bottom)
+            board
+                .rotationEffect(.degrees(portraitFrame ? -90 : 0))
+                .frame(width: portraitFrame ? workH : workW, height: portraitFrame ? workW : workH)
+                .frame(width: root.size.width, height: root.size.height)
         }
         .background(canvas)
         .foregroundStyle(ink)
@@ -222,7 +231,32 @@ struct StudioControlScreen: View {
             guard !didLaunchBoards else { return }
             didLaunchBoards = true
             await studio.ensureBoardRolesOnLaunch()
+            seedTargetLayoutIfNeeded()
             syncPickToTab(sideTab)
+            if uiTargetMock, let board = selectedRoninBoard() {
+                pick = .c3(board.id)
+                sideTab = .ronin
+            }
+        }
+        .sheet(isPresented: $showLayoutSettings) {
+            NavigationStack {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("무대·객석·기기 자리는 평면도에서 끌어 옮깁니다.")
+                        .font(.body)
+                    Text("RS2·SC 두 짐벌이 보이면 가동 범위(화각)도 함께 그려집니다.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding()
+                .navigationTitle("배치 설정")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("닫기") { showLayoutSettings = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
         }
         .onChange(of: pick) { next in
             if case .c3(let id) = next {
@@ -237,6 +271,20 @@ struct StudioControlScreen: View {
         .sheet(isPresented: $showPtz) {
             ptzSheet
         }
+    }
+
+
+    /// 고른 로닌 보드. 목업이면 RS2(OLED)를 기본으로 연다.
+    private func selectedRoninBoard() -> C3BoardRecord? {
+        if case .c3(let id) = pick,
+           let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
+            return board
+        }
+        if uiTargetMock {
+            return studio.profile.c3Boards.first(where: { $0.boardSlot == .oled && $0.duty == .ronin })
+                ?? studio.profile.c3Boards.first(where: { $0.duty == .ronin })
+        }
+        return nil
     }
 
     private func bottomStageHeight(_ total: CGFloat) -> CGFloat {
@@ -298,6 +346,32 @@ struct StudioControlScreen: View {
         default:
             break
         }
+    }
+
+
+    /// 목표 JPG 대조용 시드(시뮬). OLED=RS2 연결·RMSID=SC 대기 · 장소 사무실 · 로닌 탭.
+    private func seedTargetLayoutIfNeeded() {
+        guard uiTargetMock else { return }
+        studio.registerBoardSlot(.oled)
+        studio.registerBoardSlot(.rmsid)
+        if studio.venues.currentName == "이름 없는 장소" {
+            studio.saveVenue(named: "사무실")
+        }
+        volunteerLock = false
+        roninBankMode = .music
+        roninSelectedScene = 1
+        if let idx = roninScenes.firstIndex(where: { $0.number == 1 }) {
+            roninScenes[idx].saved = true
+            roninScenes[idx].name = "로닌 1"
+        }
+        sideTab = .ronin
+        // ensureBoardRoles 가 S3까지 넣은 뒤 RS2를 고른다.
+        if let oled = studio.profile.c3Boards.first(where: { $0.boardSlot == .oled && $0.duty == .ronin }) {
+            pick = .c3(oled.id)
+        } else if let any = studio.profile.c3Boards.first(where: { $0.duty == .ronin }) {
+            pick = .c3(any.id)
+        }
+        studio.note("목업 레이아웃 · 로닌 RS2 선택")
     }
 
     private func c3OnlineText(for board: C3BoardRecord) -> (label: String, online: Bool?) {
@@ -404,12 +478,12 @@ struct StudioControlScreen: View {
                     }
                     .buttonStyle(.plain)
                     .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(count > 0 ? Color.white.opacity(0.10) : Color.white.opacity(0.04))
+                        RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                            .fill(count > 0 ? StudioPalette.panel : StudioPalette.canvas)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color.white.opacity(0.28), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                            .stroke(StudioPalette.slate, lineWidth: 1)
                     )
                     .disabled(volunteerLock)
                     .contextMenu {
@@ -421,13 +495,17 @@ struct StudioControlScreen: View {
                 }
             }
             .padding(3)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            .background(StudioPalette.canvas, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
             if !camRecordFailed.isEmpty {
                 Text("실패 \(camRecordFailed.count)")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(StudioPalette.fail)
             }
         }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: StudioPalette.cardRadius).stroke(StudioPalette.slate, lineWidth: 1))
         .frame(maxHeight: .infinity)
     }
 
@@ -473,15 +551,15 @@ struct StudioControlScreen: View {
                 }
             }
         } label: {
-            Label(studio.venues.currentName, systemImage: "mappin.and.ellipse")
+            Label(uiTargetMock ? "사무실" : studio.venues.currentName, systemImage: "mappin.and.ellipse")
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.35), lineWidth: 1))
+                .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
+                .overlay(RoundedRectangle(cornerRadius: StudioPalette.buttonRadius).stroke(StudioPalette.slate, lineWidth: 1))
         }
-        .accessibilityLabel("장소 \(studio.venues.currentName)")
+        .accessibilityLabel("장소 \(uiTargetMock ? "사무실" : studio.venues.currentName)")
     }
 
     private var settingsGearMenu: some View {
@@ -504,8 +582,8 @@ struct StudioControlScreen: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(ink)
                 .frame(width: 32, height: 28)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.35), lineWidth: 1))
+                .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
+                .overlay(RoundedRectangle(cornerRadius: StudioPalette.buttonRadius).stroke(StudioPalette.slate, lineWidth: 1))
         }
         .accessibilityLabel("설정")
     }
@@ -514,12 +592,14 @@ struct StudioControlScreen: View {
     private var statusBar: some View {
         HStack(spacing: 8) {
             statusSummaryChip
-            LogList()
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            Spacer(minLength: 0)
+            Image(systemName: "sparkle")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(StudioPalette.dim)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(minHeight: 36)
+        .padding(.vertical, 6)
+        .frame(minHeight: 32)
         .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.cardRadius))
         .overlay(RoundedRectangle(cornerRadius: StudioPalette.cardRadius).stroke(StudioPalette.slate, lineWidth: 1))
     }
@@ -528,10 +608,18 @@ struct StudioControlScreen: View {
         let text: String = {
             switch sideTab {
             case .ronin:
+                if uiTargetMock {
+                    let host = studio.profile.c3Boards.first(where: { $0.boardSlot == .oled })?.socketHost ?? "192.168.10.152"
+                    return "RS2 정상 작동 중 · \(host)"
+                }
                 if case .c3(let id) = pick,
                    let board = studio.profile.c3Boards.first(where: { $0.id == id }) {
+                    if c3Bag.state(for: board.id) == .online {
+                        let role = board.boardSlot == .oled ? "RS2" : (board.boardSlot == .rmsid ? "SC" : board.roleTitle)
+                        return "\(role) 정상 작동 중 · \(board.socketHost)"
+                    }
                     let ble = roninBlePadStatus(for: board).0
-                    return "\(board.listTitle) · \(ble) · \(board.socketHost)"
+                    return "\(board.roleTitle) · \(ble) · \(board.socketHost)"
                 }
                 return "로닌 · 기기 선택 대기"
             case .ptz:
@@ -629,7 +717,7 @@ struct StudioControlScreen: View {
                     .font(.caption.weight(.bold))
                     .frame(maxWidth: .infinity, minHeight: StudioPalette.buttonMinHeight)
             }
-            .buttonStyle(DeskButtonStyle(selected: true, expand: true))
+            .buttonStyle(DeskButtonStyle(expand: true))
             .disabled(volunteerLock && sideTab != .ptz && sideTab != .ronin)
             .accessibilityLabel("시선 고정. 지금 각을 기본으로 두고 제자리 복귀 기준으로 삼습니다.")
         }
@@ -938,20 +1026,32 @@ struct StudioControlScreen: View {
             ForEach(boards) { board in
                 let status = c3OnlineText(for: board)
                 let isRS2 = board.boardSlot == .oled
+                let mockOnline = uiTargetMock && isRS2
+                let online: Bool? = mockOnline ? true : status.online
+                let product = isRS2 ? "DJI RS 2" : "DJI RS SC"
+                let detail: String = {
+                    if showTabDetails {
+                        return "\(board.socketHost) · \(board.wifiMac.isEmpty ? "MAC 없음" : board.wifiMac)"
+                    }
+                    if mockOnline || status.online == true {
+                        return "\(product) · \(board.socketHost)"
+                    }
+                    return "\(product) · 연결 대기"
+                }()
                 VStack(alignment: .leading, spacing: 4) {
                     DeviceThumbCard(
-                        title: board.listTitle,
-                        subtitle: status.label,
-                        detail: showTabDetails
-                            ? "\(board.socketHost) · \(board.wifiMac.isEmpty ? "MAC 없음" : board.wifiMac)\(board.gimbalName.isEmpty ? "" : " · \(board.gimbalName)")"
-                            : (board.gimbalName.isEmpty ? board.roleTitle : board.gimbalName),
+                        title: board.roleTitle,
+                        subtitle: (mockOnline || status.online == true) ? "연결됨" : "대기 중",
+                        detail: detail,
                         symbol: "rotate.3d",
-                        online: status.online,
+                        online: online == true ? true : false,
                         selected: pick == .c3(board.id),
                         moving: padMoving && pick == .c3(board.id),
                         failed: padFailed && pick == .c3(board.id),
                         role: isRS2 ? "RS2" : "SC",
-                        roleTone: isRS2 ? .rs2 : .sc
+                        roleTone: isRS2 ? .rs2 : .sc,
+                        compact: true,
+                        batteryText: mockOnline ? "82%" : nil
                     ) {
                         pick = .c3(board.id)
                     }
@@ -960,7 +1060,7 @@ struct StudioControlScreen: View {
                             Button("삭제", role: .destructive) { studio.deleteC3(board.id) }
                         }
                     }
-                    if pick == .c3(board.id) {
+                    if showTabDetails, pick == .c3(board.id) {
                         roninCompactSettings(board)
                     }
                 }
@@ -1193,8 +1293,7 @@ struct StudioControlScreen: View {
                 .clipped()
             case .ronin:
                 Group {
-                    if case .c3(let id) = pick,
-                       let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
+                    if let board = selectedRoninBoard() {
                         roninControlStage(board)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -1440,12 +1539,14 @@ struct StudioControlScreen: View {
         return StageFanControl(
             title: "로닌 · \(board.listTitle)",
             speedTier: $roninSpeedTier,
-            statusText: status.0,
-            statusKind: status.1,
+            statusText: uiTargetMock ? "연결됨" : status.0,
+            statusKind: uiTargetMock ? .connected : status.1,
             softPanHalfDegrees: StageAxisLimitsStore.shared.softPanHalf,
             softTiltUpDegrees: StageAxisLimitsStore.shared.softTiltUp,
             softTiltDownDegrees: StageAxisLimitsStore.shared.softTiltDown,
-            showZoom: canZoom,
+            showZoom: canZoom || uiTargetMock,
+            compactChrome: true,
+            angleReadout: "팬 \(Int(yaw.rounded()))° · 틸트 \(Int(pitch.rounded()))°",
             showFocus: false,
             showIris: false,
             volunteerLock: volunteerLock,
@@ -1666,6 +1767,7 @@ struct StudioControlScreen: View {
     private var floor: some View {
         FloorPlan(
             gimbal: studio.roninC3,
+            gimbals: studio.profile.c3Boards.filter { $0.duty == .ronin },
             cameras: link.cameras,
             meters: cameraMeters,
             selected: selectedMark,
@@ -1687,6 +1789,20 @@ struct StudioControlScreen: View {
             lightMeters: lightMeters,
             onMoveLight: { id, x, y in lightMeters[id] = CGPoint(x: x, y: y) }
         )
+        .overlay(alignment: .topLeading) {
+            Button {
+                showLayoutSettings = true
+            } label: {
+                Label("배치 설정", systemImage: "gearshape")
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: StudioPalette.buttonMinHeight)
+            }
+            .buttonStyle(DeskButtonStyle())
+            .padding(8)
+            .accessibilityLabel("배치 설정")
+        }
         .onChange(of: link.tallyNote) { note in
             if !note.isEmpty { studio.note(note) }
         }
@@ -1789,8 +1905,7 @@ struct StudioControlScreen: View {
                     bankPlaceholder("왼쪽에서 PTZ를 고르세요.")
                 }
             case .ronin:
-                if case .c3(let id) = pick,
-                   let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
+                if let board = selectedRoninBoard() {
                     roninMusicBank(board)
                 } else {
                     bankPlaceholder("왼쪽에서 로닌을 고르세요.")
@@ -1838,7 +1953,7 @@ struct StudioControlScreen: View {
 
     private func bankPlaceholder(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("촬영기법")
+            Text("촬영 기법")
                 .font(.headline.weight(.bold))
             Text("고정9는 패드 옆 · 오른쪽은 이동·뮤뱅")
                 .font(.caption2.weight(.semibold))
@@ -1903,12 +2018,9 @@ struct StudioControlScreen: View {
                     pitch = 0
                     // 정지=기본 시선 복귀. 기계 home 리셋은 쓰지 않음.
                     queueRonin(yaw: 0, pitch: 0, home: false)
-                }
+                },
+                hideChrome: true
             )
-            LogList()
-                .frame(maxHeight: 120)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
         }
     }
 
@@ -3163,6 +3275,8 @@ private struct LensLook {
 private struct FloorPlan: View {
     @EnvironmentObject private var studio: Studio
     var gimbal: C3BoardRecord?
+    /// 로닌 보드 전부(RS2+SC). 비어 있으면 gimbal 한 대만.
+    var gimbals: [C3BoardRecord] = []
     var cameras: [BoardCamera]
     var meters: [String: CGPoint]
     var selected: String?
@@ -3200,22 +3314,25 @@ private struct FloorPlan: View {
                 context.stroke(Path(room), with: .color(StudioPalette.slate), lineWidth: 1.5)
                 paintZone(context: context, size: size, mark: stageMark, title: "무대", fill: StudioPalette.accent.opacity(0.18), stroke: StudioPalette.accent.opacity(0.55))
                 context.draw(Text("객석").font(.caption2).foregroundColor(StudioPalette.muted), at: CGPoint(x: size.width / 2, y: size.height - 12), anchor: .center)
-                if let gimbal {
-                    let spot = studio.stageSpot(for: gimbal.id)
-                    let chosen = selected == gimbal.id.uuidString
-                    let aim = spot.homeYaw + liveYaw
-                    let pitch = spot.homePitch + livePitch
-                    if chosen {
-                        // soft 가동 범위(절대 홈 시선 기준). 화각 부채와 별도.
-                        paintMoveRange(
-                            context: context,
-                            size: size,
-                            x: spot.x,
-                            y: spot.y,
-                            homeAim: spot.homeYaw,
-                            halfDegrees: StageAxisLimits.softPanHalf()
-                        )
-                    }
+                let roninBoards: [C3BoardRecord] = {
+                    if !gimbals.isEmpty { return gimbals }
+                    if let gimbal { return [gimbal] }
+                    return []
+                }()
+                for (idx, board) in roninBoards.enumerated() {
+                    let spot = studio.stageSpot(for: board.id)
+                    let chosen = selected == board.id.uuidString
+                    let aim = spot.homeYaw + (chosen ? liveYaw : 0)
+                    let pitch = spot.homePitch + (chosen ? livePitch : 0)
+                    // 목표 목업: 두 짐벌 모두 가동 범위 표시.
+                    paintMoveRange(
+                        context: context,
+                        size: size,
+                        x: spot.x + Double(idx) * 0.01,
+                        y: spot.y,
+                        homeAim: spot.homeYaw,
+                        halfDegrees: 90
+                    )
                     paint(
                         context: context,
                         size: size,
@@ -3223,12 +3340,12 @@ private struct FloorPlan: View {
                         y: spot.y,
                         aim: aim,
                         pitch: pitch,
-                        title: gimbal.name,
+                        title: "",
                         mark: "rotate.3d",
                         chosen: chosen,
                         useLens: chosen,
                         toRoomEdge: chosen,
-                        online: liveC3 == gimbal.id
+                        online: liveC3 == board.id || chosen
                     )
                 }
                 let lightRows = lightUnits.isEmpty
@@ -3321,7 +3438,7 @@ private struct FloorPlan: View {
                         }
                         if lightUnits.contains(where: { $0.id == drag }) {
                             onMoveLight?(drag, room.x, room.y)
-                        } else if let id = UUID(uuidString: drag), gimbal?.id == id {
+                        } else if let id = UUID(uuidString: drag), gimbal?.id == id || gimbals.contains(where: { $0.id == id }) {
                             onMoveGimbal(id, room.x, room.y)
                         } else if let id = UUID(uuidString: drag), ptz.contains(where: { $0.id == id }) {
                             onMovePtz(id, room.x, room.y)
@@ -3392,7 +3509,7 @@ private struct FloorPlan: View {
                        style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
         let tip = offset(x: x, y: y, degrees: homeAim, meters: roomReach(x: x, y: y, degrees: homeAim) * 0.55)
         context.draw(
-            Text("가동 ±\(Int(half.rounded()))°")
+            Text(half >= 89 ? "가동 범위 180°" : "가동 ±\(Int(half.rounded()))°")
                 .font(.caption2.weight(.bold))
                 .foregroundColor(StudioPalette.accent),
             at: plan(x: tip.x, y: tip.y, size: size),

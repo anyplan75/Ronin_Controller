@@ -64,6 +64,9 @@ struct DeviceThumbCard: View {
     var failed: Bool = false
     var role: String? = nil
     var roleTone: RoleBadgeTone = .neutral
+    /// 목표 목업형: 큰 썸네일·배지 없이 상태점 카드.
+    var compact: Bool = false
+    var batteryText: String? = nil
     var action: () -> Void
 
     private let recordRed = StudioPalette.record
@@ -73,40 +76,49 @@ struct DeviceThumbCard: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(Color.black.opacity(0.5))
-                        .frame(width: 58, height: 58)
-                    Image(systemName: symbol)
-                        .font(.title2)
-                        .foregroundStyle(Color.white.opacity(0.92))
+            HStack(alignment: .center, spacing: compact ? 8 : 10) {
+                if !compact {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                            .fill(Color.black.opacity(0.5))
+                            .frame(width: 58, height: 58)
+                        Image(systemName: symbol)
+                            .font(.title2)
+                            .foregroundStyle(Color.white.opacity(0.92))
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                            .stroke(
+                                recording || failed ? borderColor : Color.clear,
+                                lineWidth: recording || failed ? 2.5 : 0
+                            )
+                    )
                 }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(
-                            recording || failed ? borderColor : Color.clear,
-                            lineWidth: recording || failed ? 2.5 : 0
-                        )
-                )
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(title)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(StudioPalette.ink)
                             .lineLimit(1)
-                        if let role {
+                        if !compact, let role {
                             RoleBadge(text: role, tone: roleTone)
+                        }
+                        Spacer(minLength: 0)
+                        if let batteryText {
+                            Label(batteryText, systemImage: "battery.75")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(StudioPalette.muted)
+                                .labelStyle(.titleAndIcon)
                         }
                     }
                     Text(detail)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(StudioPalette.muted)
                         .lineLimit(2)
                     HStack(spacing: 6) {
                         if let online {
                             statusDot(online ? okGreen : Color.white.opacity(0.45))
-                            Text(online ? "연결됨" : (subtitle.isEmpty ? "대기 중" : subtitle))
+                            Text(online ? "연결됨" : (subtitle.isEmpty ? "대기 중" : (online == false && (subtitle == "오프라인" || subtitle == "온라인") ? "대기 중" : subtitle)))
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(online ? okGreen : Color.white.opacity(0.55))
                         } else if !subtitle.isEmpty {
@@ -136,11 +148,11 @@ struct DeviceThumbCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(compact ? 10 : 8)
+            .frame(maxWidth: .infinity, minHeight: compact ? StudioPalette.buttonMinHeight + 8 : nil, alignment: .leading)
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(recording ? recordRed : Color.clear, lineWidth: 2)
+                RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
+                    .stroke(recording ? recordRed : (selected ? StudioPalette.accent : Color.clear), lineWidth: selected || recording ? 1.5 : 0)
             )
         }
         .buttonStyle(DeskButtonStyle(selected: selected, expand: true))

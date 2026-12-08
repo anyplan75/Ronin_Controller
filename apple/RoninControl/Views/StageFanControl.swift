@@ -247,6 +247,9 @@ struct StageFanControl: View {
     var softTiltUpDegrees: Double = StageAxisLimits.softTiltUp()
     var softTiltDownDegrees: Double = StageAxisLimits.softTiltDown()
     var showZoom: Bool = true
+    /// 목표 목업: soft±·제자리·잠금해제 칩 숨김, 각도 표시.
+    var compactChrome: Bool = false
+    var angleReadout: String? = nil
     var showFocus: Bool = false
     var showIris: Bool = false
     var volunteerLock: Bool = false
@@ -346,29 +349,39 @@ struct StageFanControl: View {
                 .font(.caption.weight(.bold))
                 .foregroundStyle(ink)
                 .lineLimit(1)
-            statusChip
-            Text("soft±\(Int(panHalf.rounded()))°")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if !compactChrome {
+                statusChip
+                Text("soft±\(Int(panHalf.rounded()))°")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            if let angleReadout {
+                Text(angleReadout)
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(StudioPalette.muted)
+                    .lineLimit(1)
+            }
             Spacer(minLength: 0)
-            if let onHome {
+            if !compactChrome, let onHome {
                 Button("제자리") { onHome() }
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(ink)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.10), in: Capsule())
+                    .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
+                    .overlay(RoundedRectangle(cornerRadius: StudioPalette.buttonRadius).stroke(StudioPalette.slate, lineWidth: 1))
                     .buttonStyle(.plain)
                     .accessibilityLabel("제자리 복귀")
             }
-            if let onUnlock {
+            if !compactChrome, let onUnlock {
                 Button("잠금 해제") { onUnlock() }
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(failOrange)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(failOrange.opacity(0.18), in: Capsule())
+                    .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
+                    .overlay(RoundedRectangle(cornerRadius: StudioPalette.buttonRadius).stroke(failOrange, lineWidth: 1))
                     .buttonStyle(.plain)
                     .accessibilityLabel("잠금 해제. soft/hard 잠김 후 prepare와 절대홈. 사다리꼴은 한계정지, 이 버튼은 보조.")
             }
@@ -377,7 +390,7 @@ struct StageFanControl: View {
                     .font(.caption2.weight(.bold))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(Color.white.opacity(0.12), in: Capsule())
+                    .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
             }
         }
     }
@@ -444,9 +457,9 @@ struct StageFanControl: View {
                         Text("정지")
                             .font(.system(size: 11, weight: .bold))
                     }
-                    .foregroundStyle(ink)
+                    .foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
+                    .background(StudioPalette.record, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
                     .overlay(RoundedRectangle(cornerRadius: StudioPalette.buttonRadius).stroke(StudioPalette.record, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
