@@ -77,6 +77,10 @@ class SlotSession(
     /** 피사체추적 UI 상태(Follow+가운데). ActiveTrack 전용 프레임 없음. */
     @Volatile var subjectTracking: Boolean = false
         private set
+    /** 디지털 줌 배율 1…6 (TCP→Camera · BLE는 UI만). */
+    @Volatile var zoomFactor: Float = 1f
+    /** 가로(false)·세로(true) 송출 요청 표시. */
+    @Volatile var portraitSend: Boolean = false
 
     var presets: MutableList<PosePreset> = defaultPresets(8)
         private set
@@ -177,6 +181,61 @@ class SlotSession(
     fun applySpeedTier(tier: Int) {
         speedTier = tier.coerceIn(0, 2)
         saveDrive()
+        bump()
+        onUi()
+    }
+
+    private fun speedZoom(): Float = when (speedTier) {
+        0 -> 0.25f
+        2 -> 0.9f
+        else -> 0.5f
+    }
+
+    /** 세로 줌 +/−. Osmo/폰=디지털 줌, PTZ=Visca 연속 줌. */
+    fun nudgeZoom(delta: Float) {
+        when (driveKind) {
+            DriveKind.PREVIEW -> return
+            DriveKind.OSMO, DriveKind.TCP -> {
+                zoomFactor = (zoomFactor + delta).coerceIn(1f, 6f)
+                applyZoomToBackend()
+            }
+            DriveKind.PTZ -> {
+                val z = if (delta >= 0) speedZoom() else -speedZoom()
+                setAxes(0f, 0f, 0f, z)
+            }
+        }
+        onUi()
+    }
+
+    /** 페이더로 고른 줌 배율 적용. */
+    fun applyZoomFactor() {
+        when (driveKind) {
+            DriveKind.PREVIEW -> return
+            DriveKind.OSMO, DriveKind.TCP -> applyZoomToBackend()
+            DriveKind.PTZ -> Unit
+        }
+        onUi()
+    }
+
+    private fun applyZoomToBackend() {
+        val z = zoomFactor.coerceIn(1f, 6f)
+        zoomFactor = z
+        when (driveKind) {
+            DriveKind.TCP -> client.setControl(JSONObject().put("zoom", z.toDouble()))
+            DriveKind.OSMO -> {
+                // 직접 BLE에는 폰 디지털 줌 채널 없음 · 배율만 보관.
+            }
+            else -> Unit
+        }
+    }
+
+    /** Camera 호스트에 가로↔세로 송출 전환 요청. */
+    fun togglePortrait() {
+        portraitSend = !portraitSend
+        if (driveKind == DriveKind.TCP) {
+            client.setControl(JSONObject().put("portrait", if (portraitSend) 1 else 0))
+        }
+        linkNote = scrubText(if (portraitSend) "세로 송출 요청" else "가로 송출 요청")
         bump()
         onUi()
     }

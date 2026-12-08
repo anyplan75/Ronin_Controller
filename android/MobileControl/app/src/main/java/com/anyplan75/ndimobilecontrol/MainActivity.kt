@@ -11,9 +11,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +23,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -31,23 +32,38 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * NDI Mobile Control — iOS Control24 의도 동일.
- * 얇은 헤더 · 3칸 · BLE/WiFi 명시 · P8(2열) · 원 2/3·남은사각 모드/줌 · 가림 금지.
+ * NDI Mobile Control — iOS Control25/26 플랫 다크 · 목표 이미지와 동일 구조.
+ * 헤더(호출/저장/삭제 · 전체원점/정지 · 미리보기 · 잠금) · 3칸 카드 · 레이더+줌.
  */
 class MainActivity : Activity() {
+    private enum class PresetMode { RECALL, SAVE, DELETE }
+
     private lateinit var browser: NdiSourceBrowser
     private lateinit var places: PlaceStore
     private lateinit var slots: List<SlotSession>
     private lateinit var slotViews: List<SlotUi>
     private lateinit var rootSlots: LinearLayout
-    private lateinit var placeInput: EditText
     private lateinit var phoneTabs: LinearLayout
+    private lateinit var headerScroll: HorizontalScrollView
     private var phoneSlot = 0
+    private var presetMode = PresetMode.RECALL
+    private var previewOn = true
+    private var uiLocked = false
 
-    private val ink = 0xFFEEEFF0.toInt()
-    private val board = 0xFF1E2124.toInt()
-    private val panel = 0xFF0F1113.toInt()
-    private val accentOn = 0x38FFFFFF
+    private val canvas = 0xFF0D0F12.toInt()
+    private val panel = 0xFF15181E.toInt()
+    private val chip = 0xFF262B35.toInt()
+    private val accent = 0xFF2F80ED.toInt()
+    private val live = 0xFF22C55E.toInt()
+    private val stop = 0xFFE5484D.toInt()
+    private val ink = 0xFFEDEFF2.toInt()
+    private val inkDim = 0xFF8A9099.toInt()
+
+    private lateinit var recallBtn: TextView
+    private lateinit var saveBtn: TextView
+    private lateinit var deleteBtn: TextView
+    private lateinit var previewToggle: View
+    private lateinit var lockToggle: View
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,51 +77,19 @@ class MainActivity : Activity() {
         slotViews = slots.map { SlotUi(it) }
         browser = NdiSourceBrowser(this) { runOnUiThread { } }
 
-        placeInput = EditText(this).apply {
-            setText(places.currentName)
-            setTextColor(ink)
-            setHintTextColor(0xFF888888.toInt())
-            setSingleLine()
-            hint = "장소"
-            background = null
-            textSize = 12f
-            minHeight = 0
-            setPadding(dp(4), dp(2), dp(4), dp(2))
-        }
-        val saveBtn = miniBtn("저장") { savePlace() }
-        val pickBtn = miniBtn("선택") { pickPlace() }
-        val delBtn = miniBtn("지우기") {
-            places.deletePlace(places.currentPlaceId)
-            applyCurrentPlace()
-        }
-        val ndiBtn = miniBtn("NDI") { browser.start() }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xB3000000.toInt())
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(30)
-            addView(placeInput, LinearLayout.LayoutParams(dp(120), ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(saveBtn)
-            addView(pickBtn)
-            addView(delBtn)
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(ndiBtn)
-        }
-
         phoneTabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         rootSlots = LinearLayout(this).apply {
             orientation = if (isWide()) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            setBackgroundColor(panel)
+            setBackgroundColor(canvas)
         }
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(panel)
-            addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            setBackgroundColor(canvas)
+            addView(buildHeader(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             if (!isWide()) addView(phoneTabs)
             addView(rootSlots, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
@@ -115,10 +99,144 @@ class MainActivity : Activity() {
         applyCurrentPlace()
         rebuildPhoneTabs()
         rebuildSlotLayout()
+        refreshHeaderChrome()
         browser.start()
         for (s in slots) {
             if (s.ndiName.isNotEmpty()) s.startReceiving(s.ndiName)
         }
+    }
+
+    private fun buildHeader(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setBackgroundColor(canvas)
+        }
+
+        row.addView(
+            TextView(this).apply {
+                text = "NDI · 오즈모 컨트롤"
+                setTextColor(ink)
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                maxLines = 1
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                it.rightMargin = dp(8)
+            },
+        )
+
+        recallBtn = chromeSeg("호출") { presetMode = PresetMode.RECALL; refreshHeaderChrome() }
+        saveBtn = chromeSeg("저장") { presetMode = PresetMode.SAVE; refreshHeaderChrome() }
+        deleteBtn = chromeSeg("삭제") { presetMode = PresetMode.DELETE; refreshHeaderChrome() }
+        val presetGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundDrawable(chip, dp(6))
+            addView(recallBtn)
+            addView(saveBtn)
+            addView(deleteBtn)
+        }
+        row.addView(presetGroup)
+
+        row.addView(
+            flatBtn("전체 원점", chip) {
+                if (uiLocked) return@flatBtn
+                for (s in slots) s.recenter()
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                it.leftMargin = dp(8)
+            },
+        )
+        row.addView(
+            flatBtn("전체 정지", stop) {
+                for (s in slots) s.panicStop()
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                it.leftMargin = dp(6)
+            },
+        )
+
+        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+
+        row.addView(
+            TextView(this).apply {
+                text = "미리보기"
+                setTextColor(ink)
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            },
+        )
+        previewToggle = flatToggle(previewOn, accent) {
+            previewOn = !previewOn
+            styleToggle(previewToggle, previewOn, accent)
+            for (ui in slotViews) ui.bind()
+        }
+        row.addView(previewToggle, LinearLayout.LayoutParams(dp(46), dp(28)).also { it.leftMargin = dp(6); it.rightMargin = dp(8) })
+
+        row.addView(
+            TextView(this).apply {
+                text = "⚙"
+                gravity = Gravity.CENTER
+                setTextColor(ink)
+                textSize = 16f
+                background = roundDrawable(chip, dp(6))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener {
+                    if (uiLocked) return@setOnClickListener
+                    showSettings()
+                }
+            },
+        )
+
+        row.addView(
+            TextView(this).apply {
+                text = "잠금"
+                setTextColor(ink)
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(8), 0, 0, 0)
+            },
+        )
+        lockToggle = flatToggle(uiLocked, accent) {
+            uiLocked = !uiLocked
+            styleToggle(lockToggle, uiLocked, accent)
+            for (ui in slotViews) ui.bind()
+        }
+        row.addView(lockToggle, LinearLayout.LayoutParams(dp(46), dp(28)).also { it.leftMargin = dp(6) })
+
+        headerScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+        return headerScroll
+    }
+
+    private fun refreshHeaderChrome() {
+        styleSeg(recallBtn, presetMode == PresetMode.RECALL)
+        styleSeg(saveBtn, presetMode == PresetMode.SAVE)
+        styleSeg(deleteBtn, presetMode == PresetMode.DELETE)
+        styleToggle(previewToggle, previewOn, accent)
+        styleToggle(lockToggle, uiLocked, accent)
+    }
+
+    private fun showSettings() {
+        val items = arrayOf("장소 저장", "장소 호출", "장소 삭제", "NDI 갱신")
+        AlertDialog.Builder(this)
+            .setTitle("설정")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> savePlace()
+                    1 -> pickPlace()
+                    2 -> {
+                        places.deletePlace(places.currentPlaceId)
+                        applyCurrentPlace()
+                    }
+                    3 -> browser.start()
+                }
+            }
+            .setNegativeButton("닫기", null)
+            .show()
     }
 
     private fun applySystemInsets(target: View) {
@@ -152,7 +270,7 @@ class MainActivity : Activity() {
                 rootSlots.addView(
                     ui.root,
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).also {
-                        it.setMargins(2, 2, 2, 2)
+                        it.setMargins(dp(2), dp(2), dp(2), dp(2))
                     },
                 )
             }
@@ -168,17 +286,23 @@ class MainActivity : Activity() {
     private fun rebuildPhoneTabs() {
         phoneTabs.removeAllViews()
         for (i in 0 until 3) {
-            val b = Button(this).apply {
-                text = slots[i].tabTitle()
+            val on = phoneSlot == i
+            val b = TextView(this).apply {
+                text = slots[i].tabTitleFor(i)
                 textSize = 12f
-                isEnabled = phoneSlot != i
+                gravity = Gravity.CENTER
+                setTextColor(ink)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                background = roundDrawable(if (on) accent else chip, dp(6))
                 setOnClickListener {
                     phoneSlot = i
                     rebuildPhoneTabs()
                     rebuildSlotLayout()
                 }
             }
-            phoneTabs.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            phoneTabs.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
+                it.setMargins(dp(2), 0, dp(2), 0)
+            })
         }
     }
 
@@ -190,16 +314,15 @@ class MainActivity : Activity() {
     }
 
     private fun savePlace() {
-        val name = placeInput.text?.toString()?.trim().orEmpty()
+        val name = places.currentName.ifEmpty { "장소" }
         val arr = JSONArray()
         for (s in slots) arr.put(s.snapshotJson())
         val json = arr.toString()
         if (places.places.any { it.id == places.currentPlaceId }) {
-            places.saveCurrent(name.ifEmpty { places.currentName }, json)
+            places.saveCurrent(name, json)
         } else {
-            places.saveAsNew(name.ifEmpty { "장소" }, json)
+            places.saveAsNew(name, json)
         }
-        placeInput.setText(places.currentName)
     }
 
     private fun persistPlaceQuiet() {
@@ -215,7 +338,7 @@ class MainActivity : Activity() {
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("장소")
+            .setTitle("장소 호출")
             .setItems(list.map { it.name }.toTypedArray()) { _, which ->
                 places.selectPlace(list[which].id)
                 applyCurrentPlace()
@@ -225,7 +348,6 @@ class MainActivity : Activity() {
     }
 
     private fun applyCurrentPlace() {
-        placeInput.setText(places.currentName)
         val raw = places.currentPlace?.slotsJson ?: "[]"
         try {
             val arr = JSONArray(raw)
@@ -265,17 +387,56 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun miniBtn(title: String, click: () -> Unit): Button =
-        Button(this).apply {
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun roundDrawable(color: Int, radius: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
+        }
+
+    private fun chromeSeg(title: String, click: () -> Unit): TextView =
+        TextView(this).apply {
             text = title
-            textSize = 11f
-            setPadding(dp(8), dp(2), dp(8), dp(2))
-            minimumHeight = 0
-            minHeight = 0
-            minimumWidth = 0
-            minWidth = 0
+            gravity = Gravity.CENTER
+            setTextColor(ink)
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener { if (!uiLocked) click() }
+        }
+
+    private fun styleSeg(v: TextView, on: Boolean) {
+        v.background = roundDrawable(if (on) accent else chip, dp(6))
+    }
+
+    private fun flatBtn(title: String, fill: Int, click: () -> Unit): TextView =
+        TextView(this).apply {
+            text = title
+            gravity = Gravity.CENTER
+            setTextColor(ink)
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = roundDrawable(fill, dp(6))
             setOnClickListener { click() }
         }
+
+    private fun flatToggle(on: Boolean, onColor: Int, click: () -> Unit): View {
+        val v = View(this)
+        styleToggle(v, on, onColor)
+        v.setOnClickListener { click() }
+        return v
+    }
+
+    private fun styleToggle(v: View, on: Boolean, onColor: Int) {
+        v.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(14).toFloat()
+            setColor(if (on) onColor else chip)
+        }
+        v.alpha = 1f
+    }
 
     private fun smallBtn(title: String, click: () -> Unit): Button =
         Button(this).apply {
@@ -289,7 +450,11 @@ class MainActivity : Activity() {
             setOnClickListener { click() }
         }
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun SlotSession.tabTitleFor(index: Int): String {
+        val raw = ndiName.trim()
+        if (raw.isEmpty()) return "CAM ${index + 1} · 대기 중"
+        return "CAM ${index + 1} · ${SlotSession.displayCamName(raw)}"
+    }
 
     private inner class SlotUi(val session: SlotSession) {
         val root = LinearLayout(this@MainActivity)
@@ -298,43 +463,59 @@ class MainActivity : Activity() {
         private val heldLabel = TextView(this@MainActivity)
         private val preview = object : View(this@MainActivity) {
             private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0x2EFFFFFF
+                strokeWidth = 1f
+                style = Paint.Style.STROKE
+            }
             private val dst = RectF()
             override fun onDraw(canvas: Canvas) {
                 canvas.drawColor(Color.BLACK)
                 val bmp = session.preview
-                if (bmp == null || bmp.isRecycled) return
-                val aspect = bmp.width.toFloat() / max(bmp.height, 1).toFloat()
-                val byW = width / max(aspect, 0.01f)
-                val drawH = if (byW <= height) byW else height.toFloat()
-                val drawW = drawH * aspect
-                val left = (width - drawW) / 2f
-                val top = (height - drawH) / 2f
-                dst.set(left, top, left + drawW, top + drawH)
-                paint.isFilterBitmap = false
-                canvas.drawBitmap(bmp, null, dst, paint)
+                val hasSignal = bmp != null && !bmp.isRecycled
+                if (previewOn && hasSignal) {
+                    val aspect = bmp!!.width.toFloat() / max(bmp.height, 1).toFloat()
+                    val byW = width / max(aspect, 0.01f)
+                    val drawH = if (byW <= height) byW else height.toFloat()
+                    val drawW = drawH * aspect
+                    val left = (width - drawW) / 2f
+                    val top = (height - drawH) / 2f
+                    dst.set(left, top, left + drawW, top + drawH)
+                    paint.isFilterBitmap = false
+                    canvas.drawBitmap(bmp, null, dst, paint)
+                }
+                // 3×3 격자
+                for (i in 1..2) {
+                    val x = width * i / 3f
+                    val y = height * i / 3f
+                    canvas.drawLine(x, 0f, x, height.toFloat(), grid)
+                    canvas.drawLine(0f, y, width.toFloat(), y, grid)
+                }
             }
         }
-        private val pathStatus = TextView(this@MainActivity)
-        private val pathDot = View(this@MainActivity)
-        private val pathAction = TextView(this@MainActivity)
+        private val hudRes = TextView(this@MainActivity)
+        private val hudLive = TextView(this@MainActivity)
+        private val noSignal = TextView(this@MainActivity)
         private val pad = ControlPadView(this@MainActivity)
+        private val zoom = ZoomFaderView(this@MainActivity)
         private val presetsGrid = GridLayout(this@MainActivity)
-        private lateinit var bleChip: Button
-        private lateinit var wifiChip: Button
-        private lateinit var ptzChip: TextView
-        private val modeBtns = arrayOfNulls<Button>(3)
-        private val speedBtns = arrayOfNulls<Button>(3)
-        private lateinit var trackBtn: Button
-        private lateinit var stillBtn: Button
-        private lateinit var homeBtn: Button
-        private lateinit var panicBtn: Button
-        private lateinit var padFrame: FrameLayout
+        private lateinit var bleChip: TextView
+        private lateinit var wifiChip: TextView
+        private val modeBtns = arrayOfNulls<TextView>(3)
+        private val speedBtns = arrayOfNulls<TextView>(3)
+        private lateinit var trackBtn: TextView
+        private lateinit var homeBtn: TextView
+        private lateinit var orientBtn: TextView
+        private lateinit var panicBtn: TextView
+        private lateinit var controlCard: LinearLayout
+        private lateinit var monitorCard: LinearLayout
+        private lateinit var previewFrame: FrameLayout
         private lateinit var previewLp: LinearLayout.LayoutParams
-        private lateinit var padLp: LinearLayout.LayoutParams
+        private lateinit var controlLp: LinearLayout.LayoutParams
 
         init {
             root.orientation = LinearLayout.VERTICAL
-            root.setBackgroundColor(board)
+            root.setBackgroundColor(canvas)
 
             camTitle.apply {
                 setTextColor(ink)
@@ -342,257 +523,318 @@ class MainActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 maxLines = 1
             }
-            linkDot.setBackgroundColor(0xFF888888.toInt())
+            linkDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(inkDim)
+            }
             heldLabel.apply {
                 setTextColor(0xFFFF9800.toInt())
                 textSize = 10f
                 visibility = View.GONE
             }
+
+            bleChip = linkChip("BLE") {
+                if (uiLocked) return@linkChip
+                session.setOsmoLink(SlotSession.DriveKind.OSMO)
+                showOsmoSheet()
+            }
+            wifiChip = linkChip("WiFi") {
+                if (uiLocked) return@linkChip
+                session.setOsmoLink(SlotSession.DriveKind.TCP)
+                showTcpSheet()
+            }
+
             val camBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setBackgroundColor(0x59000000)
-                setPadding(dp(8), dp(6), dp(8), dp(6))
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(36)
-                setOnClickListener { showNdiSheet() }
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                minimumHeight = dp(44)
+                setOnClickListener {
+                    if (!uiLocked) showNdiSheet()
+                }
                 addView(linkDot, LinearLayout.LayoutParams(dp(8), dp(8)).also { it.rightMargin = dp(6) })
                 addView(camTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(TextView(this@MainActivity).apply {
                     text = "▾"
-                    setTextColor(0xFFAAAAAA.toInt())
+                    setTextColor(inkDim)
+                    textSize = 12f
                 })
                 addView(heldLabel)
+                addView(bleChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                    it.leftMargin = dp(6)
+                })
+                addView(wifiChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                    it.leftMargin = dp(4)
+                })
             }
 
-            bleChip = chip("BLE") {
-                session.setOsmoLink(SlotSession.DriveKind.OSMO)
-                showOsmoSheet()
-            }
-            wifiChip = chip("WiFi") {
-                session.setOsmoLink(SlotSession.DriveKind.TCP)
-                showTcpSheet()
-            }
-            ptzChip = TextView(this@MainActivity).apply {
-                text = "PTZ"
+            hudRes.apply {
+                text = "NDI"
                 setTextColor(ink)
-                textSize = 12f
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                setBackgroundColor(0x14FFFFFF)
+                textSize = 10f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                background = roundDrawable(0xD90D0F12.toInt(), dp(4))
+            }
+            hudLive.apply {
+                text = "● LIVE"
+                setTextColor(live)
+                textSize = 10f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                background = roundDrawable(0xD90D0F12.toInt(), dp(4))
                 visibility = View.GONE
-                setOnClickListener {
-                    session.applyDriveKind(SlotSession.DriveKind.PTZ)
-                    showPtzSheet()
+            }
+            noSignal.apply {
+                text = "신호 대기 중\nNO SIGNAL"
+                gravity = Gravity.CENTER
+                setTextColor(inkDim)
+                textSize = 12f
+                visibility = View.GONE
+            }
+            previewFrame = FrameLayout(this@MainActivity).apply {
+                background = roundDrawable(0xFF000000.toInt(), dp(6))
+                addView(preview, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                addView(
+                    noSignal,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+                )
+                addView(
+                    hudRes,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).also {
+                        it.topMargin = dp(6)
+                        it.leftMargin = dp(6)
+                    },
+                )
+                addView(
+                    hudLive,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).also {
+                        it.topMargin = dp(6)
+                        it.rightMargin = dp(6)
+                    },
+                )
+            }
+
+            presetsGrid.columnCount = 4
+            presetsGrid.useDefaultMargins = false
+
+            monitorCard = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundDrawable(panel, dp(8))
+                addView(camBar)
+                previewLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)).also {
+                    it.setMargins(dp(4), 0, dp(4), 0)
+                }
+                addView(previewFrame, previewLp)
+                addView(
+                    presetsGrid,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                        it.setMargins(dp(6), dp(4), dp(6), dp(4))
+                    },
+                )
+            }
+
+            // —— 컨트롤 카드 ——
+            val modeRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(8), dp(8), 0)
+            }
+            val modeGroup = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = roundDrawable(chip, dp(6))
+            }
+            listOf("고정" to 0, "팔로우" to 1, "FPV" to 2).forEach { (t, m) ->
+                val b = segBtn(t) {
+                    if (uiLocked) return@segBtn
+                    session.setMode(m)
+                    bind()
+                }
+                modeBtns[m] = b
+                modeGroup.addView(b)
+            }
+            trackBtn = flatLabel("피사체 추적", chip) {
+                if (uiLocked) return@flatLabel
+                session.toggleSubjectTracking()
+                bind()
+            }
+            modeRow.addView(modeGroup)
+            modeRow.addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            modeRow.addView(trackBtn)
+
+            pad.onAxes = { p, t ->
+                if (!uiLocked) {
+                    val sp = when (session.speedTier) {
+                        0 -> 0.28f
+                        2 -> 1f
+                        else -> 0.55f
+                    }
+                    session.setAxes(p * sp, t * sp, 0f, 0f)
+                }
+            }
+            pad.onDeadman = { session.deadman() }
+            zoom.onFactor = { f ->
+                if (!uiLocked) {
+                    session.zoomFactor = f
+                    session.applyZoomFactor()
+                }
+            }
+            zoom.onNudge = { d ->
+                if (!uiLocked) {
+                    session.nudgeZoom(d)
+                    zoom.factor = session.zoomFactor
+                }
+            }
+
+            val padRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                addView(pad, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+                addView(
+                    zoom,
+                    LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.MATCH_PARENT).also {
+                        it.leftMargin = dp(10)
+                    },
+                )
+            }
+
+            val bottom = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), 0, dp(8), dp(8))
+            }
+            val speedGroup = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = roundDrawable(chip, dp(6))
+            }
+            listOf("느림" to 0, "보통" to 1, "빠름" to 2).forEach { (t, tier) ->
+                val b = segBtn(t) {
+                    if (uiLocked) return@segBtn
+                    session.applySpeedTier(tier)
+                    bind()
+                }
+                speedBtns[tier] = b
+                speedGroup.addView(b)
+            }
+            homeBtn = flatLabel("원점", chip) {
+                if (!uiLocked) session.recenter()
+            }
+            orientBtn = flatLabel("가로/세로", chip) {
+                if (!uiLocked) {
+                    session.togglePortrait()
                     bind()
                 }
             }
-            pathDot.setBackgroundColor(0xFF888888.toInt())
-            pathStatus.apply {
-                setTextColor(ink)
-                textSize = 12f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                maxLines = 1
-            }
-            pathAction.apply {
-                setTextColor(0xFF888888.toInt())
-                textSize = 11f
-            }
-            val pathRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(22)
-                setOnClickListener { openPathSheet() }
-                addView(pathDot, LinearLayout.LayoutParams(dp(8), dp(8)).also { it.rightMargin = dp(6) })
-                addView(pathStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(pathAction)
-            }
-            val chipRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(bleChip)
-                addView(wifiChip)
-                addView(ptzChip)
-                addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            }
-            val driveBar = LinearLayout(this@MainActivity).apply {
+            panicBtn = flatLabel("정지", stop) { session.panicStop() }
+            bottom.addView(speedGroup)
+            bottom.addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            bottom.addView(homeBtn)
+            bottom.addView(orientBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                it.leftMargin = dp(4)
+            })
+            bottom.addView(panicBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                it.leftMargin = dp(4)
+            })
+
+            controlCard = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(6), dp(4), dp(6), dp(4))
-                minimumHeight = dp(48)
-                addView(chipRow)
-                addView(pathRow)
+                background = roundDrawable(panel, dp(8))
+                addView(modeRow)
+                addView(padRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                addView(bottom)
             }
 
-            presetsGrid.columnCount = 2
-            presetsGrid.useDefaultMargins = false
-
-            pad.onAxes = { p, t, y, z ->
-                val sp = when (session.speedTier) {
-                    0 -> 0.28f
-                    2 -> 1f
-                    else -> 0.55f
-                }
-                session.setAxes(p * sp, t * sp, y * sp, z * sp)
-            }
-            pad.onDeadman = { session.deadman() }
-
-            homeBtn = leftoverBtn("홈") { session.recenter() }
-            panicBtn = leftoverBtn("패닉") { session.panicStop() }
-            trackBtn = leftoverBtn("추적") { session.toggleSubjectTracking(); bind() }
-            stillBtn = leftoverBtn("스틸") { session.captureStill() }
-
-            val modeRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                listOf("L" to 0, "F" to 1, "P" to 2).forEach { (t, m) ->
-                    val b = leftoverBtn(t) { session.setMode(m); bind() }
-                    modeBtns[m] = b
-                    addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
-                        it.setMargins(dp(2), 0, dp(2), 0)
-                    })
-                }
-            }
-            val speedRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setBackgroundColor(0x73000000)
-                listOf("느림" to 0, "보통" to 1, "빠름" to 2).forEach { (t, tier) ->
-                    val b = leftoverBtn(t) { session.applySpeedTier(tier); bind() }
-                    speedBtns[tier] = b
-                    addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                }
-            }
-            val leftCol = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(homeBtn)
-                addView(panicBtn)
-            }
-            val rightCol = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(trackBtn)
-                addView(stillBtn)
-            }
-
-            padFrame = FrameLayout(this@MainActivity).apply {
-                addView(pad, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                addView(
-                    modeRow,
-                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).also {
-                        it.topMargin = dp(4)
-                    },
-                )
-                addView(
-                    leftCol,
-                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).also {
-                        it.leftMargin = dp(4)
-                    },
-                )
-                addView(
-                    rightCol,
-                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).also {
-                        it.rightMargin = dp(4)
-                    },
-                )
-                addView(
-                    speedRow,
-                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also {
-                        it.bottomMargin = dp(4)
-                    },
-                )
-            }
-
-            previewLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120))
-            padLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-
-            root.addView(camBar)
-            root.addView(preview, previewLp)
-            root.addView(divider())
-            root.addView(driveBar)
-            root.addView(divider())
+            controlLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            root.addView(monitorCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             root.addView(
-                presetsGrid,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
-                    it.setMargins(dp(4), dp(2), dp(4), dp(2))
-                },
+                View(this@MainActivity),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4)),
             )
-            root.addView(divider())
-            root.addView(padFrame, padLp)
-            root.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
-                applyHeightBudget(bottom - top)
+            root.addView(controlCard, controlLp)
+            root.addOnLayoutChangeListener { _, _, top, _, bottomY, _, _, _, _ ->
+                applyHeightBudget(bottomY - top)
             }
             bind()
         }
 
-        private fun divider(): View =
-            View(this@MainActivity).apply {
-                setBackgroundColor(0x1FFFFFFF)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1)
-            }
-
         private fun applyHeightBudget(totalH: Int) {
             if (totalH <= 0) return
             val tight = totalH < dp(520)
-            val camH = dp(36)
-            val driveH = dp(48)
-            val presetsH = if (tight) dp(100) else dp(132)
-            val fixed = camH + driveH + presetsH + 3
-            val minPad = if (tight) dp(88) else dp(124)
-            val idealPreview = (root.width * 9f / 16f).toInt().coerceAtLeast(dp(72))
-            val maxPreview = max(dp(72), totalH - fixed - minPad)
+            val camH = dp(44)
+            val presetsH = if (tight) dp(72) else dp(88)
+            val minPad = if (tight) dp(168) else dp(210)
+            val fixed = camH + presetsH + dp(12) + dp(4)
+            val idealPreview = (root.width * 9f / 16f).toInt().coerceAtLeast(dp(64))
+            val maxPreview = max(dp(64), totalH - fixed - minPad)
             val previewH = min(idealPreview, maxPreview)
-            val padH = max(minPad, totalH - fixed - previewH)
             if (previewLp.height != previewH) {
                 previewLp.height = previewH
-                preview.layoutParams = previewLp
-            }
-            if (padLp.height != padH || padLp.weight != 0f) {
-                padLp.height = padH
-                padLp.weight = 0f
-                padFrame.layoutParams = padLp
+                previewFrame.layoutParams = previewLp
             }
         }
 
         fun bind() {
-            camTitle.text = session.tabTitle()
-            pathStatus.text = session.pathStatusLine
-            pathAction.text = session.pathActionLabel
-            pathDot.setBackgroundColor(pathDotColor())
-            styleChip(bleChip, session.driveKind == SlotSession.DriveKind.OSMO)
-            styleChip(wifiChip, session.driveKind == SlotSession.DriveKind.TCP)
-            val showPtz = session.isCertainPtzNdi() || session.driveKind == SlotSession.DriveKind.PTZ
-            ptzChip.visibility = if (showPtz) View.VISIBLE else View.GONE
-            ptzChip.setBackgroundColor(if (session.driveKind == SlotSession.DriveKind.PTZ) accentOn else 0x14FFFFFF)
-            val osmoOn = session.osmoActionsEnabled
-            val alpha = if (osmoOn) 1f else 0.35f
+            val idx = session.index
+            camTitle.text = session.tabTitleFor(idx)
+            linkDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(pathDotColor())
+            }
+            styleLinkChip(bleChip, session.driveKind == SlotSession.DriveKind.OSMO)
+            styleLinkChip(wifiChip, session.driveKind == SlotSession.DriveKind.TCP)
+
+            val hasSignal = session.preview != null && !(session.preview?.isRecycled ?: true)
+            hudRes.text = if (hasSignal) "1080p60 · NDI" else "NDI"
+            hudLive.visibility = if (hasSignal && previewOn) View.VISIBLE else View.GONE
+            noSignal.visibility = if (!hasSignal) View.VISIBLE else if (!previewOn) View.VISIBLE else View.GONE
+            if (!hasSignal) {
+                noSignal.text = "신호 대기 중\nNO SIGNAL"
+            } else if (!previewOn) {
+                noSignal.text = "미리보기 끔"
+            }
+
+            val osmoOn = session.osmoActionsEnabled && !uiLocked
+            val alpha = if (osmoOn) 1f else 0.45f
+            for (i in 0..2) {
+                val on = session.selectedMode == i && !session.subjectTracking
+                modeBtns[i]?.let {
+                    it.isEnabled = osmoOn
+                    it.alpha = alpha
+                    it.background = roundDrawable(if (on) accent else chip, 0)
+                }
+            }
             trackBtn.alpha = alpha
-            stillBtn.alpha = alpha
             trackBtn.isEnabled = osmoOn
-            stillBtn.isEnabled = osmoOn
-            trackBtn.text = if (session.subjectTracking) "추적ON" else "추적"
+            trackBtn.background = roundDrawable(if (session.subjectTracking) live else chip, dp(6))
+
             for (i in 0..2) {
-                modeBtns[i]?.isEnabled = osmoOn
-                modeBtns[i]?.alpha = if (session.selectedMode == i && osmoOn) 1f else alpha * 0.7f
+                speedBtns[i]?.background = roundDrawable(if (session.speedTier == i) accent else chip, 0)
+                speedBtns[i]?.alpha = if (uiLocked) 0.45f else 1f
             }
-            for (i in 0..2) {
-                speedBtns[i]?.alpha = if (session.speedTier == i) 1f else 0.55f
-            }
-            homeBtn.isEnabled = session.driveKind != SlotSession.DriveKind.PREVIEW
-            panicBtn.isEnabled = session.driveKind != SlotSession.DriveKind.PREVIEW
+
+            val driveOn = session.driveKind != SlotSession.DriveKind.PREVIEW && !uiLocked
+            homeBtn.alpha = if (driveOn) 1f else 0.4f
+            orientBtn.alpha = if (driveOn) 1f else 0.4f
+            panicBtn.alpha = if (session.driveKind != SlotSession.DriveKind.PREVIEW) 1f else 0.4f
+            pad.ready = session.driveStatusReady
+            pad.isEnabled = driveOn
+            zoom.factor = session.zoomFactor
+            zoom.enabledUi = driveOn
+
             rebuildPresets()
             preview.invalidate()
-            pad.invalidate()
             if (root.height > 0) applyHeightBudget(root.height)
         }
 
         private fun pathDotColor(): Int {
             val line = session.pathStatusLine
             return when {
-                line.contains("연결됨") -> 0xFF59D173.toInt()
+                line.contains("연결됨") -> live
                 line.contains("연결 중") || line.contains("스캔") || line.contains("목록") || line.contains("찾는") ->
                     0xFFF2C747.toInt()
-                else -> 0x8C888888.toInt()
+                session.ndiName.isNotEmpty() -> live
+                else -> inkDim
             }
-        }
-
-        private fun styleChip(b: Button, on: Boolean) {
-            b.setBackgroundColor(if (on) accentOn else 0x14FFFFFF)
-            b.alpha = if (on) 1f else 0.85f
         }
 
         private fun rebuildPresets() {
@@ -606,16 +848,29 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER
                     setTextColor(ink)
                     textSize = 13f
-                    setPadding(dp(6), dp(10), dp(6), dp(10))
-                    setBackgroundColor(
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setPadding(dp(4), dp(10), dp(4), dp(10))
+                    background = roundDrawable(
                         when {
-                            selected -> accentOn
-                            saved -> 0x1FFFFFFF
-                            else -> 0x0FFFFFFF
+                            selected -> accent
+                            saved -> 0xFF1C222C.toInt()
+                            else -> chip
                         },
+                        dp(6),
                     )
-                    setOnClickListener { session.recallPreset(preset.id); bind() }
+                    setOnClickListener {
+                        if (uiLocked) return@setOnClickListener
+                        when (presetMode) {
+                            PresetMode.RECALL -> session.recallPreset(preset.id)
+                            PresetMode.SAVE -> promptPresetName(preset)
+                            PresetMode.DELETE -> {
+                                session.clearPreset(preset.id)
+                            }
+                        }
+                        bind()
+                    }
                     setOnLongClickListener {
+                        if (uiLocked) return@setOnLongClickListener true
                         beginPresetLong(preset)
                         true
                     }
@@ -669,23 +924,11 @@ class MainActivity : Activity() {
                 .show()
         }
 
-        private fun openPathSheet() {
-            when (session.driveKind) {
-                SlotSession.DriveKind.OSMO -> showOsmoSheet()
-                SlotSession.DriveKind.TCP -> showTcpSheet()
-                SlotSession.DriveKind.PTZ -> showPtzSheet()
-                SlotSession.DriveKind.PREVIEW -> {
-                    session.setOsmoLink(SlotSession.DriveKind.TCP)
-                    showTcpSheet()
-                }
-            }
-        }
-
         private fun showNdiSheet() {
             browser.start()
             val items = browser.items.filter { !SlotSession.isLoopback(it.name) }
             val labels = if (items.isEmpty()) {
-                arrayOf(browser.note.ifEmpty { "소스 없음 · 헤더에서 NDI 갱신" })
+                arrayOf(browser.note.ifEmpty { "소스 없음 · 설정에서 NDI 갱신" })
             } else {
                 items.map { SlotSession.displayCamName(it.name) }.toTypedArray()
             }
@@ -716,7 +959,7 @@ class MainActivity : Activity() {
                 hint = "TCP IP"
                 setText(session.ipDraft)
                 setTextColor(ink)
-                setHintTextColor(0xFF666666.toInt())
+                setHintTextColor(inkDim)
                 setSingleLine()
                 textSize = 13f
             }
@@ -744,39 +987,6 @@ class MainActivity : Activity() {
             bind()
         }
 
-        private fun showPtzSheet() {
-            val ptzIp = EditText(this@MainActivity).apply {
-                hint = "PTZ IP"
-                setText(session.ptzHostDraft)
-                setTextColor(ink)
-                setSingleLine()
-            }
-            val ptzPort = EditText(this@MainActivity).apply {
-                hint = "포트"
-                setText(session.ptzViscaPort.toString())
-                inputType = InputType.TYPE_CLASS_NUMBER
-                setSingleLine()
-            }
-            val box = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(4))
-                addView(ptzIp)
-                addView(ptzPort)
-            }
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("PTZ IP")
-                .setView(box)
-                .setPositiveButton("저장") { _, _ ->
-                    session.ptzHostDraft = ptzIp.text?.toString().orEmpty()
-                    session.ptzViscaPort = ptzPort.text?.toString()?.toIntOrNull()?.takeIf { it > 0 } ?: 1259
-                    session.applyDriveKind(SlotSession.DriveKind.PTZ)
-                    session.saveDrive()
-                    bind()
-                }
-                .setNegativeButton("닫기", null)
-                .show()
-        }
-
         private fun showOsmoSheet() {
             session.setOsmoLink(SlotSession.DriveKind.OSMO)
             bind()
@@ -784,7 +994,7 @@ class MainActivity : Activity() {
             dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val box = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(board)
+                setBackgroundColor(panel)
                 setPadding(dp(16), dp(12), dp(16), dp(12))
             }
             val title = TextView(this@MainActivity).apply {
@@ -814,7 +1024,7 @@ class MainActivity : Activity() {
                 if (session.ble.seen.isEmpty()) {
                     listBox.addView(TextView(this@MainActivity).apply {
                         text = if (session.ble.phase == BleGimbal.Phase.SCANNING) "찾는 중…" else "스캔을 누르세요"
-                        setTextColor(0xFF888888.toInt())
+                        setTextColor(inkDim)
                         setPadding(0, dp(8), 0, dp(8))
                     })
                 } else {
@@ -852,7 +1062,7 @@ class MainActivity : Activity() {
             box.addView(status)
             box.addView(TextView(this@MainActivity).apply {
                 text = "직접 BLE · 스캔 → 목록 탭 → 연결됨 · 근거리. 멀면 WiFi(폰경유)."
-                setTextColor(0xFF888888.toInt())
+                setTextColor(inkDim)
                 textSize = 11f
                 setPadding(0, dp(6), 0, dp(6))
             })
@@ -863,7 +1073,7 @@ class MainActivity : Activity() {
             )
             dlg.setContentView(box, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             dlg.window?.apply {
-                setBackgroundDrawable(ColorDrawable(0xE6101214.toInt()))
+                setBackgroundDrawable(ColorDrawable(0xE60D0F12.toInt()))
                 val sheetH = min(
                     (resources.displayMetrics.heightPixels * 0.62f).toInt(),
                     resources.displayMetrics.heightPixels - systemNavBottom() - dp(48),
@@ -906,27 +1116,43 @@ class MainActivity : Activity() {
             return if (resId > 0) resources.getDimensionPixelSize(resId) else dp(8)
         }
 
-        private fun chip(title: String, click: () -> Unit): Button =
-            Button(this@MainActivity).apply {
+        private fun linkChip(title: String, click: () -> Unit): TextView =
+            TextView(this@MainActivity).apply {
                 text = title
+                gravity = Gravity.CENTER
+                setTextColor(ink)
                 textSize = 12f
-                setPadding(dp(12), dp(6), dp(12), dp(6))
-                minimumHeight = 0
-                minHeight = 0
-                minimumWidth = 0
-                minWidth = 0
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = roundDrawable(chip, dp(6))
                 setOnClickListener { click(); bind() }
             }
 
-        private fun leftoverBtn(title: String, click: () -> Unit): Button =
-            Button(this@MainActivity).apply {
+        private fun styleLinkChip(v: TextView, on: Boolean) {
+            v.background = roundDrawable(if (on) accent else chip, dp(6))
+            v.alpha = if (on) 1f else 0.85f
+        }
+
+        private fun segBtn(title: String, click: () -> Unit): TextView =
+            TextView(this@MainActivity).apply {
                 text = title
-                textSize = 11f
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-                minimumHeight = 0
-                minHeight = 0
-                minimumWidth = 0
-                minWidth = 0
+                gravity = Gravity.CENTER
+                setTextColor(ink)
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener { click() }
+            }
+
+        private fun flatLabel(title: String, fill: Int, click: () -> Unit): TextView =
+            TextView(this@MainActivity).apply {
+                text = title
+                gravity = Gravity.CENTER
+                setTextColor(ink)
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = roundDrawable(fill, dp(6))
                 setOnClickListener { click() }
             }
     }
