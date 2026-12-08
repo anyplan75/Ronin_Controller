@@ -99,6 +99,9 @@ struct NdiControlPad: View {
 
             if slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp {
                 HStack(spacing: 6) {
+                    Text(slot.driveKind == .osmoBle ? "직접BLE" : "폰경유")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
                     modeButton(0, "Lock")
                     modeButton(1, "Follow")
                     modeButton(2, "FPV")

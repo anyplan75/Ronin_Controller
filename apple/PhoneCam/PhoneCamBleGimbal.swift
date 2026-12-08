@@ -177,13 +177,18 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         note = "끊음"
     }
 
-    /// Latest만 보관. 즉시 write 안 함 — 40ms 스로틀만 송신.
+    /// Latest-Wins. 값은 즉시 보관, 송출은 40ms 루프(+ 0→움직임 첫 킥).
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         stickLock.lock()
+        let wasIdle = stickPan == 0 && stickTilt == 0 && stickRoll == 0
         stickPan = pan
         stickTilt = tilt
         stickRoll = roll
+        let nowActive = pan != 0 || tilt != 0 || roll != 0
         stickLock.unlock()
+        if wasIdle && nowActive {
+            bleWriteQueue.async { [weak self] in self?.emitStickIfReady() }
+        }
     }
 
     func deadman() {
@@ -196,10 +201,6 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
         lastPanicAt = Date()
         note = "패닉스톱 · 0×3 + recenter"
-        bleWriteQueue.async { [weak self] in
-            self?.tickWriteLocked()
-            self?.tickWriteLocked()
-        }
     }
 
     func recenter() {
@@ -247,7 +248,10 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private func enqueueOneShot(_ frame: [UInt8]) {
         remember(frame)
         bleWriteQueue.async { [weak self] in
-            self?.pendingOneShots.append(frame)
+            guard let self else { return }
+            self.pendingOneShots.append(frame)
+            // 홈/모드가 타이머만 기다리지 않게 즉시 flush.
+            self.tickWriteLocked()
         }
     }
 
@@ -272,14 +276,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
     }
 
+    /// stick 스트림 중 phase를 writing↔ready로 翻히면 SwiftUI가 패드를 다시 그려 드래그가 끊김(홈만 되는 증상).
     private func writeFrame(_ frame: [UInt8]) {
         if let ch = writeChar, let p = peripheral {
             DispatchQueue.main.async {
                 p.writeValue(Data(frame), for: ch, type: .withoutResponse)
-                self.phase = .writing
             }
-        } else if loopbackEnabled {
-            Task { @MainActor in self.phase = .ready }
         }
     }
 
@@ -298,18 +300,21 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         writeTimer = nil
     }
 
-    /// bleWriteQueue 전용. stick은 40ms당 최대 1회.
+    /// bleWriteQueue 전용. one-shot 우선, 없으면 stick 1회.
     private func tickWriteLocked() {
         if !pendingOneShots.isEmpty {
             let one = pendingOneShots.removeFirst()
             writeFrame(one)
+            // 같은 틱에 stick도 보내 홈/모드 직후 스틱이 굶지 않게.
+            emitStickIfReady()
             return
         }
+        emitStickIfReady()
+    }
+
+    private func emitStickIfReady() {
         guard writeChar != nil || loopbackEnabled else { return }
         _ = emitStickFrame()
-        if writeChar != nil {
-            Task { @MainActor in self.phase = .ready }
-        }
     }
 
     private func finishReady() {
@@ -317,6 +322,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         var s = seq
         let frames = adapter.handshakeFrames(startingSeq: &s)
         seq = s
+        // 핸드셰이크 후 ready 유지. stick 송출 중 phase 변경 금지.
         bleWriteQueue.async { [weak self] in
             guard let self else { return }
             for f in frames {
@@ -327,7 +333,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 self.handshakeDone = true
                 self.connectFailCount = 0
                 self.phase = .ready
-                self.note = "\(self.linkedKind.title) 준비 · 핸드셰이크 \(frames.count)프레임 · FFF5 40ms"
+                self.note = "연결됨 · \(self.linkedKind.title)"
             }
         }
         startWriteLoop()

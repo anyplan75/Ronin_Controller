@@ -6,8 +6,10 @@ import Foundation
 final class NdiControlSlotModel: ObservableObject {
     enum DriveKind: String, CaseIterable, Identifiable {
         case previewOnly = "미리보기만"
-        case osmoBle = "Osmo BLE"
-        case cameraTcp = "Camera TCP"
+        /// Control ↔ Osmo 직접 BLE(근거리).
+        case osmoBle = "Osmo 직접 BLE"
+        /// Control ↔ 폰 Camera TCP ↔ 폰의 Osmo BLE(거리·와이파이).
+        case cameraTcp = "Osmo 폰 경유"
         case viscaPtz = "Visca PTZ"
 
         var id: String { rawValue }
@@ -15,8 +17,8 @@ final class NdiControlSlotModel: ObservableObject {
         var shortTitle: String {
             switch self {
             case .previewOnly: return "미리보기"
-            case .osmoBle: return "Osmo"
-            case .cameraTcp: return "TCP"
+            case .osmoBle: return "직접BLE"
+            case .cameraTcp: return "폰경유"
             case .viscaPtz: return "PTZ"
             }
         }
@@ -62,7 +64,7 @@ final class NdiControlSlotModel: ObservableObject {
             presets = Self.makePresets(count: 8)
         }
         if let raw = UserDefaults.standard.string(forKey: driveKey),
-           let kind = DriveKind(rawValue: raw) {
+           let kind = Self.parseDriveKind(raw) {
             driveKind = kind
         }
         if let host = UserDefaults.standard.string(forKey: driveKey + "_host"), !host.isEmpty {
@@ -75,16 +77,21 @@ final class NdiControlSlotModel: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &sessionBag)
+        // writing 깜빡임은 무시 — 패드 드래그 중 UI 재생성으로 stick이 끊기던 원인.
         session.ble.$phase
+            .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] phase in
                 guard let self else { return }
-                if phase == .ready || phase == .writing {
-                    if self.driveKind != .osmoBle {
+                guard phase != .writing else { return }
+                if phase == .ready {
+                    if self.driveKind != .osmoBle && self.driveKind != .cameraTcp {
                         self.driveKind = .osmoBle
                         self.saveDrive()
                     }
-                    self.driveNote = self.osmoPairLine
+                    if self.driveKind == .osmoBle {
+                        self.driveNote = self.osmoPairLine
+                    }
                 } else if self.driveKind == .osmoBle {
                     self.driveNote = self.osmoPairLine
                 }
@@ -112,7 +119,7 @@ final class NdiControlSlotModel: ObservableObject {
     func applySnapshot(_ snap: NdiSlotSnapshot) {
         presets = snap.presets.isEmpty ? Self.makePresets(count: 8) : snap.presets
         selectedPresetId = snap.selectedPresetId
-        driveKind = DriveKind(rawValue: snap.driveKind) ?? .previewOnly
+        driveKind = Self.parseDriveKind(snap.driveKind) ?? .previewOnly
         ptzHostDraft = snap.ptzHost
         ptzViscaPort = snap.ptzViscaPort > 0 ? snap.ptzViscaPort : 1259
         speedTier = max(0, min(2, snap.speedTier))
@@ -142,6 +149,16 @@ final class NdiControlSlotModel: ObservableObject {
 
     private static func makePresets(count: Int) -> [PosePreset] {
         (1...count).map { PosePreset(id: "p\($0)", title: "P\($0)", note: "빈 자리") }
+    }
+
+    /// 예전 「Osmo BLE」「Camera TCP」 저장값도 읽음.
+    static func parseDriveKind(_ raw: String) -> DriveKind? {
+        if let k = DriveKind(rawValue: raw) { return k }
+        switch raw {
+        case "Osmo BLE": return .osmoBle
+        case "Camera TCP": return .cameraTcp
+        default: return nil
+        }
     }
 
     func ensurePresetCount(_ count: Int) {

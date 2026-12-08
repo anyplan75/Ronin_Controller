@@ -243,23 +243,17 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// 기본: Osmo · PTZ. TCP는 고급만. Osmo는 상태 한 줄.
+    /// Osmo 경로: 직접 BLE(근거리) / 폰 경유 TCP(거리). PTZ·미리보기는 메뉴.
     private var driveBar: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                driveChip(.osmoBle, "Osmo")
+                driveChip(.osmoBle, "직접BLE")
+                driveChip(.cameraTcp, "폰경유")
                 driveChip(.viscaPtz, "PTZ")
                 Spacer(minLength: 0)
                 Menu {
                     Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
                         slot.setDriveKind(.previewOnly)
-                    }
-                    Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
-                        showTcpAdvanced.toggle()
-                        if showTcpAdvanced {
-                            slot.setDriveKind(.cameraTcp)
-                            slot.session.startDiscover()
-                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -278,12 +272,34 @@ struct NdiControlSlotView: View {
                             .foregroundStyle(ink)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        Text("페어")
+                        Text("BLE페어")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.secondary)
                     }
                 }
                 .buttonStyle(.plain)
+            } else if slot.driveKind == .cameraTcp {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(slot.session.linkState == .online
+                              ? Color(red: 0.35, green: 0.82, blue: 0.45)
+                              : Color.gray.opacity(0.55))
+                        .frame(width: 8, height: 8)
+                    Text(slot.session.linkState == .online
+                         ? "폰경유 · 연결됨"
+                         : "폰경유 · 끊김 · TCP 연결")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button("TCP") {
+                        showTcpAdvanced = true
+                        slot.session.startDiscover()
+                    }
+                    .font(.caption2.weight(.bold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
             }
         }
     }
@@ -305,7 +321,15 @@ struct NdiControlSlotView: View {
         let on = slot.driveKind == kind
         return Button {
             slot.setDriveKind(kind)
-            if kind == .osmoBle { showDriveMenu = true }
+            if kind == .osmoBle {
+                showTcpAdvanced = false
+                showDriveMenu = true
+            } else if kind == .cameraTcp {
+                showTcpAdvanced = true
+                slot.session.startDiscover()
+            } else {
+                showTcpAdvanced = false
+            }
         } label: {
             Text(title)
                 .font(.caption.weight(.bold))
@@ -360,7 +384,7 @@ struct NdiControlSlotView: View {
                             }
                         }
                     } footer: {
-                        Text("스캔 → 목록 탭 → 연결됨")
+                        Text("직접 BLE · 스캔 → 목록 탭 → 연결됨 · 근거리. 멀면 「폰경유」.")
                             .font(.caption2)
                     }
 
@@ -407,7 +431,8 @@ struct NdiControlSlotView: View {
                 }
             }
             .onChange(of: ble.phase) { phase in
-                if phase == .ready || phase == .writing {
+                // writing 무시. ready일 때만 시트 닫아 패드 드래그와 충돌 없게.
+                if phase == .ready {
                     showDriveMenu = false
                 }
             }

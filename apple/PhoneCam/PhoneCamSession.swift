@@ -55,9 +55,11 @@ final class PhoneCamSession: ObservableObject {
         shortId = id
         ndi = PhoneCamNdiBridge(deviceId: id)
         // Osmo BLE 연결·phase가 바뀌면 Session이 즉시 다시 알림(재진입/새로고침 없이).
+        // writing 깜빡임은 미러하지 않음(패드 드래그 유지).
         bleForward = Publishers.CombineLatest3(ble.$phase, ble.$linkedName, ble.$handshakeDone)
             .receive(on: RunLoop.main)
             .sink { [weak self] phase, name, _ in
+                guard phase != .writing else { return }
                 self?.applyBleMirror(phase: phase, name: name)
             }
         socket.onState = { [weak self] st in
