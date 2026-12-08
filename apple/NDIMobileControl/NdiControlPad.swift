@@ -1,13 +1,18 @@
 import SwiftUI
 
-/// 공통 조종 패드. Osmo BLE · Camera TCP · Visca PTZ 를 슬롯 driveKind로 라우팅.
+/// 상위 레이아웃이 남긴 사각에 원 맞춤(임의 확대 없음). 그 사각에서 원 밖 네 모서리=줌/요.
 struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
     @State private var pan: Double = 0
     @State private var tilt: Double = 0
-    @State private var roll: Double = 0
+    @State private var yaw: Double = 0
+    @State private var zoom: Double = 0
+    @State private var cornerHold: CornerAxis?
 
-    private var session: PhoneCamSession { slot.session }
+    private enum CornerAxis {
+        case zoomIn, zoomOut, yawLeft, yawRight
+    }
+
     private var speed: Float {
         switch slot.speedTier {
         case 0: return 0.28
@@ -17,10 +22,10 @@ struct NdiControlPad: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
                 Text(slot.driveStatusTitle)
-                    .font(.subheadline.weight(.bold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(slot.driveStatusReady
                                      ? Color(red: 0.35, green: 0.85, blue: 0.45)
                                      : .secondary)
@@ -30,99 +35,147 @@ struct NdiControlPad: View {
                 Button("홈") { slot.recenter() }
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
                 Button("정지") { slot.panicStop() }
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.bordered)
                     .tint(.red)
+                    .controlSize(.small)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 6)
+            .fixedSize(horizontal: false, vertical: true)
 
+            // 남은 사각 전체. 원 지름 = min(w,h)에 맞춤.
             GeometryReader { geo in
-                let size = min(geo.size.width, geo.size.height) * 0.96
+                let circleR = min(geo.size.width, geo.size.height) * 0.5
+                let stickReach = circleR * 0.82
                 ZStack {
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(Color.black.opacity(0.45))
+                    Color.black.opacity(0.45)
+
+                    cornerMark("＋", active: cornerHold == .zoomIn)
+                        .position(x: geo.size.width * 0.07, y: geo.size.height * 0.09)
+                    cornerMark("−", active: cornerHold == .zoomOut)
+                        .position(x: geo.size.width * 0.93, y: geo.size.height * 0.09)
+                    cornerMark("◀", active: cornerHold == .yawLeft)
+                        .position(x: geo.size.width * 0.07, y: geo.size.height * 0.91)
+                    cornerMark("▶", active: cornerHold == .yawRight)
+                        .position(x: geo.size.width * 0.93, y: geo.size.height * 0.91)
+
                     Circle()
-                        .stroke(Color.white.opacity(0.18), lineWidth: 1.5)
-                        .frame(width: size * 0.78, height: size * 0.78)
+                        .stroke(Color.white.opacity(0.2), lineWidth: 1.5)
+                        .frame(width: circleR * 2, height: circleR * 2)
                     Path { p in
-                        p.move(to: CGPoint(x: geo.size.width / 2 - size * 0.36, y: geo.size.height / 2))
-                        p.addLine(to: CGPoint(x: geo.size.width / 2 + size * 0.36, y: geo.size.height / 2))
-                        p.move(to: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2 - size * 0.36))
-                        p.addLine(to: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2 + size * 0.36))
+                        let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+                        p.move(to: CGPoint(x: c.x - stickReach, y: c.y))
+                        p.addLine(to: CGPoint(x: c.x + stickReach, y: c.y))
+                        p.move(to: CGPoint(x: c.x, y: c.y - stickReach))
+                        p.addLine(to: CGPoint(x: c.x, y: c.y + stickReach))
                     }
                     .stroke(Color.white.opacity(0.1), lineWidth: 1)
+
                     Circle()
                         .fill(Color.white.opacity(0.92))
-                        .frame(width: 34, height: 34)
-                        .offset(x: pan * size * 0.36, y: -tilt * size * 0.36)
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { value in
-                                    let nx = max(-1, min(1, value.translation.width / (size * 0.36)))
-                                    let ny = max(-1, min(1, -value.translation.height / (size * 0.36)))
-                                    pan = nx
-                                    tilt = ny
-                                    slot.setStick(
-                                        pan: Float(nx) * speed,
-                                        tilt: Float(ny) * speed,
-                                        roll: Float(roll) * speed
-                                    )
-                                }
-                                .onEnded { _ in
-                                    pan = 0
-                                    tilt = 0
-                                    if abs(roll) < 0.02 {
-                                        slot.deadman()
-                                    } else {
-                                        slot.setStick(pan: 0, tilt: 0, roll: Float(roll) * speed)
-                                    }
-                                }
-                        )
+                        .frame(width: 28, height: 28)
+                        .offset(x: pan * stickReach, y: -tilt * stickReach)
                 }
+                .contentShape(Rectangle())
+                .gesture(padGesture(size: geo.size, circleR: circleR, stickReach: stickReach))
                 .frame(width: geo.size.width, height: geo.size.height)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-            .frame(minHeight: 200)
-            .padding(.horizontal, 6)
-
-            HStack(spacing: 8) {
-                Text(slot.driveKind == .viscaPtz ? "줌" : "요")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Slider(value: $roll, in: -1...1)
-                    .onChange(of: roll) { v in
-                        slot.setStick(
-                            pan: Float(pan) * speed,
-                            tilt: Float(tilt) * speed,
-                            roll: Float(v) * speed
-                        )
-                    }
-                Button("0") {
-                    roll = 0
-                    slot.deadman()
-                }
-                .font(.caption.weight(.semibold))
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     modeButton(0, "Lock")
                     modeButton(1, "Follow")
                     modeButton(2, "FPV")
                 }
-                .padding(.bottom, 8)
-            } else {
-                Text(slot.driveKind == .previewOnly
-                     ? "NDI 미리보기만 · 조종 백엔드를 고르세요"
-                     : "PTZ · 패드=팬/틸트 · 슬라이더=줌")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 8)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func cornerMark(_ title: String, active: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.4))
+    }
+
+    private func padGesture(size: CGSize, circleR: CGFloat, stickReach: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                let start = value.startLocation
+                let dx0 = start.x - center.x
+                let dy0 = start.y - center.y
+                let inCircleAtStart = (dx0 * dx0 + dy0 * dy0) <= (circleR * circleR)
+
+                if inCircleAtStart {
+                    cornerHold = nil
+                    yaw = 0
+                    zoom = 0
+                    let nx = max(-1, min(1, value.translation.width / max(stickReach, 1)))
+                    let ny = max(-1, min(1, -value.translation.height / max(stickReach, 1)))
+                    pan = nx
+                    tilt = ny
+                    emitAxes()
+                } else {
+                    pan = 0
+                    tilt = 0
+                    let hit = corner(at: value.location, size: size, circleR: circleR)
+                        ?? corner(at: start, size: size, circleR: circleR)
+                    applyCorner(hit)
+                }
+            }
+            .onEnded { _ in
+                pan = 0
+                tilt = 0
+                yaw = 0
+                zoom = 0
+                cornerHold = nil
+                slot.deadman()
+            }
+    }
+
+    /// 남은 사각 안·원 밖만 모서리(줌/요).
+    private func corner(at point: CGPoint, size: CGSize, circleR: CGFloat) -> CornerAxis? {
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let dx = point.x - center.x
+        let dy = point.y - center.y
+        if (dx * dx + dy * dy) <= (circleR * circleR) { return nil }
+        let left = point.x < center.x
+        let top = point.y < center.y
+        if top && left { return .zoomIn }
+        if top && !left { return .zoomOut }
+        if !top && left { return .yawLeft }
+        return .yawRight
+    }
+
+    private func applyCorner(_ hit: CornerAxis?) {
+        cornerHold = hit
+        switch hit {
+        case .zoomIn:
+            zoom = 1; yaw = 0
+        case .zoomOut:
+            zoom = -1; yaw = 0
+        case .yawLeft:
+            yaw = -1; zoom = 0
+        case .yawRight:
+            yaw = 1; zoom = 0
+        case nil:
+            yaw = 0; zoom = 0
+        }
+        emitAxes()
+    }
+
+    private func emitAxes() {
+        slot.setAxes(
+            pan: Float(pan) * speed,
+            tilt: Float(tilt) * speed,
+            yaw: Float(yaw) * speed,
+            zoom: Float(zoom) * speed
+        )
     }
 
     private var speedTierBar: some View {
@@ -142,7 +195,7 @@ struct NdiControlPad: View {
         Button(title) { slot.setMode(mode) }
             .font(.caption2.weight(.bold))
             .buttonStyle(.bordered)
-            .tint(session.selectedMode == mode ? .accentColor : .gray)
+            .tint(slot.session.selectedMode == mode ? .accentColor : .gray)
             .controlSize(.small)
     }
 }

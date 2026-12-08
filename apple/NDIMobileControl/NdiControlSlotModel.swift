@@ -167,9 +167,20 @@ final class NdiControlSlotModel: ObservableObject {
         bumpPlace()
     }
 
+    /// 앱에만 저장된 칸인지(기기 본체 프리셋과 무관).
+    func isPresetSaved(_ id: String) -> Bool {
+        guard let p = presets.first(where: { $0.id == id }) else { return false }
+        let n = p.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !n.isEmpty && n != "빈 자리"
+    }
+
     /// Control 앱 UserDefaults에만 저장. PTZ/Osmo/로닌 기기 프리셋(Visca memory 등)은 절대 안 씀.
-    func capturePreset(_ id: String) {
+    func capturePreset(_ id: String, titleOverride: String? = nil) {
         guard let i = presets.firstIndex(where: { $0.id == id }) else { return }
+        if let titleOverride {
+            let t = titleOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { presets[i].title = String(t.prefix(16)) }
+        }
         let host: String = {
             switch driveKind {
             case .viscaPtz: return ptzHostDraft
@@ -182,6 +193,18 @@ final class NdiControlSlotModel: ObservableObject {
         selectedPresetId = id
         savePresets()
         driveNote = "앱 프리셋 \(presets[i].title) 저장(기기 미기록)"
+        session.lastCommandNote = driveNote
+        bumpPlace()
+    }
+
+    /// 앱 칸만 비움. 기기 본체 프리셋은 안 건드림.
+    func clearPreset(_ id: String) {
+        guard let i = presets.firstIndex(where: { $0.id == id }) else { return }
+        presets[i].note = "빈 자리"
+        presets[i].title = "P\(i + 1)"
+        if selectedPresetId == id { selectedPresetId = nil }
+        savePresets()
+        driveNote = "앱 프리셋 칸 삭제(기기 미터치)"
         session.lastCommandNote = driveNote
         bumpPlace()
     }
@@ -226,11 +249,16 @@ final class NdiControlSlotModel: ObservableObject {
     }
 
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
+        setAxes(pan: pan, tilt: tilt, yaw: roll, zoom: 0)
+    }
+
+    /// 원형=팬/틸트. 모서리 요=Osmo roll. 모서리 줌=PTZ Visca zoom.
+    func setAxes(pan: Float, tilt: Float, yaw: Float = 0, zoom: Float = 0) {
         switch driveKind {
         case .previewOnly:
             return
         case .osmoBle, .cameraTcp:
-            session.setStick(pan: pan, tilt: tilt, roll: roll)
+            session.setStick(pan: pan, tilt: tilt, roll: yaw)
         case .viscaPtz:
             let host = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !host.isEmpty else { return }
@@ -238,14 +266,13 @@ final class NdiControlSlotModel: ObservableObject {
             guard now.timeIntervalSince(lastPtzSent) >= 0.06 else { return }
             lastPtzSent = now
             let port = UInt16(ptzViscaPort)
-            // PTZ: 요(roll) 슬라이더 → 줌
             Task {
                 _ = await Visca.drive(
                     host: host,
                     port: port,
                     pan: Double(pan),
                     tilt: Double(tilt),
-                    zoom: Double(roll)
+                    zoom: Double(zoom)
                 )
             }
         }

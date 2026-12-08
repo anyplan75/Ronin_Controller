@@ -10,6 +10,10 @@ struct NdiControlSlotView: View {
     @State private var showNdiSheet = false
     @State private var showTcpAdvanced = false
     @State private var showDriveMenu = false
+    @State private var presetLongId: String?
+    @State private var showPresetSave = false
+    @State private var showPresetSavedMenu = false
+    @State private var presetNameDraft = ""
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let board = Color(red: 0.12, green: 0.13, blue: 0.15)
@@ -60,9 +64,43 @@ struct NdiControlSlotView: View {
         )
         .sheet(isPresented: $showNdiSheet) { ndiPickSheet }
         .sheet(isPresented: $showDriveMenu) { drivePickSheet }
+        // 길게→저장: 반드시 이름 입력 후 저장(앱 로컬만).
+        .alert("이름 입력 후 저장", isPresented: $showPresetSave) {
+            TextField("프리셋 이름", text: $presetNameDraft)
+            Button("저장") {
+                let name = presetNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let id = presetLongId, !name.isEmpty else {
+                    presetLongId = nil
+                    return
+                }
+                slot.capturePreset(id, titleOverride: name)
+                presetLongId = nil
+            }
+            Button("취소", role: .cancel) { presetLongId = nil }
+        } message: {
+            Text("이름을 넣고 저장. 기기 본체 프리셋은 안 건드림.")
+        }
+        .confirmationDialog("프리셋", isPresented: $showPresetSavedMenu, titleVisibility: .visible) {
+            Button("저장(이름 입력)") {
+                if let id = presetLongId {
+                    presetNameDraft = slot.presets.first(where: { $0.id == id })?.title ?? ""
+                    // 다음 런루프에 alert — dialog 닫힌 뒤
+                    DispatchQueue.main.async { showPresetSave = true }
+                }
+            }
+            Button("삭제", role: .destructive) {
+                if let id = presetLongId { slot.clearPreset(id) }
+                presetLongId = nil
+            }
+            Button("취소", role: .cancel) { presetLongId = nil }
+        } message: {
+            if let id = presetLongId, let t = slot.presets.first(where: { $0.id == id })?.title {
+                Text(t)
+            }
+        }
         .onAppear {
             scrubJunkHostFields()
-            slot.ensurePresetCount(8)
+            slot.ensurePresetCount(12)
         }
     }
 
@@ -315,60 +353,35 @@ struct NdiControlSlotView: View {
         .font(.caption)
     }
 
-    /// 칸+이름+저장 한 곳. 탭=호출. 기기 본체 프리셋 미터치.
+    /// 한 줄 2칸·줄↑. 탭=실행. 길게→이름 입력 후 저장(빈칸) / 저장·삭제(이미 저장).
     private var presetsBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("프리셋")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Button("저장") {
-                    if let id = slot.selectedPresetId {
-                        slot.capturePreset(id)
-                    } else if let first = slot.presets.first {
-                        slot.capturePreset(first.id)
-                    }
-                }
-                .font(.caption.weight(.bold))
-                .buttonStyle(.borderedProminent)
-                .controlSize(.mini)
-            }
-            let cols = Array(repeating: GridItem(.flexible(minimum: 56), spacing: 4), count: 4)
-            LazyVGrid(columns: cols, spacing: 4) {
-                ForEach(slot.presets) { preset in
-                    presetCell(preset)
-                }
+        LazyVGrid(
+            columns: [
+                GridItem(.flexible(minimum: 72), spacing: 6),
+                GridItem(.flexible(minimum: 72), spacing: 6)
+            ],
+            spacing: 6
+        ) {
+            ForEach(slot.presets) { preset in
+                NdiPresetCell(
+                    title: preset.title,
+                    selected: slot.selectedPresetId == preset.id,
+                    saved: slot.isPresetSaved(preset.id),
+                    ink: ink,
+                    onTap: { slot.recallPreset(preset.id) },
+                    onLong: { beginPresetLongPress(preset) }
+                )
             }
         }
     }
 
-    private func presetCell(_ preset: NdiControlSlotModel.PosePreset) -> some View {
-        let on = slot.selectedPresetId == preset.id
-        return VStack(spacing: 2) {
-            TextField(
-                "이름",
-                text: Binding(
-                    get: { preset.title },
-                    set: { slot.renamePreset(preset.id, title: $0) }
-                )
-            )
-            .font(.caption.weight(.semibold))
-            .multilineTextAlignment(.center)
-            .foregroundStyle(ink)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(on ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(on ? Color.cyan.opacity(0.7) : Color.clear, lineWidth: 1)
-            )
-            .contentShape(Rectangle())
-            .onTapGesture { slot.recallPreset(preset.id) }
+    private func beginPresetLongPress(_ preset: NdiControlSlotModel.PosePreset) {
+        presetLongId = preset.id
+        if slot.isPresetSaved(preset.id) {
+            showPresetSavedMenu = true
+        } else {
+            presetNameDraft = preset.title
+            showPresetSave = true
         }
     }
 
@@ -437,5 +450,43 @@ struct NdiControlSlotView: View {
         case .connecting, .reconnecting, .discovering: return Color(red: 0.95, green: 0.78, blue: 0.28)
         case .offline: return Color.gray.opacity(0.55)
         }
+    }
+}
+
+/// 프리셋 칸 UI 분리(컴파일 부담↓). 탭=실행 · 길게=저장 UI.
+private struct NdiPresetCell: View {
+    let title: String
+    let selected: Bool
+    let saved: Bool
+    let ink: Color
+    let onTap: () -> Void
+    let onLong: () -> Void
+
+    private var fill: Color {
+        if selected { return Color.white.opacity(0.22) }
+        if saved { return Color.white.opacity(0.12) }
+        return Color.white.opacity(0.06)
+    }
+
+    private var stroke: Color {
+        if selected { return Color.cyan.opacity(0.75) }
+        if saved { return Color.white.opacity(0.25) }
+        return Color.clear
+    }
+
+    var body: some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(ink)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 8).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(stroke, lineWidth: 1))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .onLongPressGesture(minimumDuration: 0.45, perform: onLong)
     }
 }
