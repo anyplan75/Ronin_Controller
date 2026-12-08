@@ -32,16 +32,20 @@ final class PhoneCamNdiSourceBrowser: ObservableObject {
     private var pollTask: Task<Void, Never>?
 
     func start() {
-        stop()
+        // 목록을 비우지 않고 재시작(잠깐 0건으로 보이는 현상 방지).
+        pollTask?.cancel()
+        pollTask = nil
+        browser?.cancel()
+        browser = nil
         scanning = true
-        note = "NDI 소스 찾는 중…"
+        note = items.isEmpty ? "NDI 소스 찾는 중…" : "NDI \(items.count) · 갱신 중…"
         startBonjour()
         pollTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 let sdk = await Self.fetchSdkSources()
                 guard !Task.isCancelled else { return }
                 self.applySdk(sdk)
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
     }
@@ -51,10 +55,8 @@ final class PhoneCamNdiSourceBrowser: ObservableObject {
         pollTask = nil
         browser?.cancel()
         browser = nil
-        bonjourScratch.removeAll()
-        lastSdk = []
         scanning = false
-        note = "NDI 목록 중지"
+        note = items.isEmpty ? "NDI 목록 중지" : "NDI \(items.count) · 일시정지"
     }
 
     private func startBonjour() {

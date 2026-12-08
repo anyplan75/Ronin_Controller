@@ -20,50 +20,49 @@ struct NdiControlPad: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
                 Text(osmoStatusTitle)
-                    .font(.caption.weight(.bold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(osmoStatusColor)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 speedTierBar
                 Button("홈") { session.recenter() }
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
                 Button("정지") { session.panicStop() }
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
                     .tint(.red)
             }
             .padding(.horizontal, 10)
 
+            // 스틱 영역 크게(이전 maxHeight 168에 눌리던 것 해제).
             GeometryReader { geo in
-                let size = min(geo.size.width, geo.size.height) * 0.92
+                let size = min(geo.size.width, geo.size.height) * 0.96
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12)
+                    RoundedRectangle(cornerRadius: 14)
                         .fill(Color.black.opacity(0.45))
                     Circle()
-                        .stroke(Color.white.opacity(0.15), lineWidth: 1)
-                        .frame(width: size * 0.72, height: size * 0.72)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 1.5)
+                        .frame(width: size * 0.78, height: size * 0.78)
                     Path { p in
-                        p.move(to: CGPoint(x: geo.size.width / 2 - size * 0.32, y: geo.size.height / 2))
-                        p.addLine(to: CGPoint(x: geo.size.width / 2 + size * 0.32, y: geo.size.height / 2))
-                        p.move(to: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2 - size * 0.32))
-                        p.addLine(to: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2 + size * 0.32))
+                        p.move(to: CGPoint(x: geo.size.width / 2 - size * 0.36, y: geo.size.height / 2))
+                        p.addLine(to: CGPoint(x: geo.size.width / 2 + size * 0.36, y: geo.size.height / 2))
+                        p.move(to: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2 - size * 0.36))
+                        p.addLine(to: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2 + size * 0.36))
                     }
-                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
                     Circle()
-                        .fill(Color.white.opacity(0.9))
-                        .frame(width: 26, height: 26)
-                        .offset(x: pan * size * 0.32, y: -tilt * size * 0.32)
+                        .fill(Color.white.opacity(0.92))
+                        .frame(width: 34, height: 34)
+                        .offset(x: pan * size * 0.36, y: -tilt * size * 0.36)
                         .gesture(
                             DragGesture(minimumDistance: 0)
                                 .onChanged { value in
-                                    let nx = max(-1, min(1, value.translation.width / (size * 0.32)))
-                                    let ny = max(-1, min(1, -value.translation.height / (size * 0.32)))
+                                    let nx = max(-1, min(1, value.translation.width / (size * 0.36)))
+                                    let ny = max(-1, min(1, -value.translation.height / (size * 0.36)))
                                     pan = nx
                                     tilt = ny
                                     session.setStick(
@@ -85,11 +84,12 @@ struct NdiControlPad: View {
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
             }
-            .padding(.horizontal, 8)
+            .frame(minHeight: 200)
+            .padding(.horizontal, 6)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text("요")
-                    .font(.caption2)
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Slider(value: $roll, in: -1...1)
                     .onChange(of: roll) { v in
@@ -103,18 +103,18 @@ struct NdiControlPad: View {
                     roll = 0
                     session.deadman()
                 }
-                .font(.caption2)
+                .font(.caption.weight(.semibold))
                 .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .controlSize(.small)
             }
             .padding(.horizontal, 10)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 modeButton(0, "Lock")
                 modeButton(1, "Follow")
                 modeButton(2, "FPV")
             }
-            .padding(.bottom, 6)
+            .padding(.bottom, 8)
         }
     }
 

@@ -31,8 +31,8 @@ struct NdiControlRootView: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showOsmo) { osmoSheet }
+        // 시트 열릴 때 stop 하면 목록이 비므로 유지. 갱신은 「NDI 다시」.
         .onAppear { ndiSources.start() }
-        .onDisappear { ndiSources.stop() }
     }
 
     private var header: some View {
@@ -41,9 +41,12 @@ struct NdiControlRootView: View {
                 Text("NDI Mobile Control")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(ink)
-                Text("NDI \(ndiSources.items.count)")
+                Text(ndiSources.items.isEmpty
+                     ? ndiSources.note
+                     : "NDI \(ndiSources.items.count)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
             Spacer(minLength: 0)
             Button("오즈모") { showOsmo = true }

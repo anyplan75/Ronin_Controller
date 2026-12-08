@@ -26,6 +26,8 @@ struct PhoneCamNdiRecvOpaque {
 };
 
 static bool g_ndiReady = false;
+/// Control 목록용 Find — 매번 create/destroy 하면 recv Find와 싸우며 0건이 됨.
+static NDIlib_find_instance_t g_listFind = nullptr;
 
 bool PhoneCamNdi_isAvailable(void) {
     return PhoneCamNdi_initialize();
@@ -45,6 +47,10 @@ bool PhoneCamNdi_initialize(void) {
 void PhoneCamNdi_shutdown(void) {
     if (!g_ndiReady) {
         return;
+    }
+    if (g_listFind != nullptr) {
+        NDIlib_find_destroy(g_listFind);
+        g_listFind = nullptr;
     }
     NDIlib_destroy();
     g_ndiReady = false;
@@ -248,19 +254,21 @@ int PhoneCamNdi_findListSources(
     if (!PhoneCamNdi_initialize()) {
         return 0;
     }
-    NDIlib_find_create_t findDesc;
-    std::memset(&findDesc, 0, sizeof(findDesc));
-    findDesc.show_local_sources = true;
-    findDesc.p_groups = nullptr;
-    findDesc.p_extra_ips = nullptr;
-    NDIlib_find_instance_t find = NDIlib_find_create_v2(&findDesc);
-    if (find == nullptr) {
-        return 0;
+    if (g_listFind == nullptr) {
+        NDIlib_find_create_t findDesc;
+        std::memset(&findDesc, 0, sizeof(findDesc));
+        findDesc.show_local_sources = true;
+        findDesc.p_groups = nullptr;
+        findDesc.p_extra_ips = nullptr;
+        g_listFind = NDIlib_find_create_v2(&findDesc);
+        if (g_listFind == nullptr) {
+            return 0;
+        }
     }
     const int budget = waitMs > 0 ? waitMs : 1500;
-    NDIlib_find_wait_for_sources(find, (uint32_t)budget);
+    NDIlib_find_wait_for_sources(g_listFind, (uint32_t)budget);
     uint32_t count = 0;
-    const NDIlib_source_t *sources = NDIlib_find_get_current_sources(find, &count);
+    const NDIlib_source_t *sources = NDIlib_find_get_current_sources(g_listFind, &count);
     int filled = 0;
     if (sources != nullptr) {
         for (uint32_t i = 0; i < count && filled < maxCount; i++) {
@@ -273,7 +281,6 @@ int PhoneCamNdi_findListSources(
             filled += 1;
         }
     }
-    NDIlib_find_destroy(find);
     return filled;
 }
 

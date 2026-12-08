@@ -28,7 +28,7 @@ final class NdiControlSlotModel: ObservableObject {
            !decoded.isEmpty {
             presets = decoded
         } else {
-            presets = Self.makePresets(count: 12)
+            presets = Self.makePresets(count: 8)
         }
     }
 
@@ -36,13 +36,20 @@ final class NdiControlSlotModel: ObservableObject {
         (1...count).map { PosePreset(id: "p\($0)", title: "P\($0)", note: "빈 자리") }
     }
 
-    /// 칸 키우고 개수 늘림(기존 저장분 유지·부족분 채움).
+    /// 넓은 이름 칸용(부족분만 채움, 줄이지는 않음).
     func ensurePresetCount(_ count: Int) {
         guard presets.count < count else { return }
         let start = presets.count + 1
         for i in start...count {
             presets.append(PosePreset(id: "p\(i)", title: "P\(i)", note: "빈 자리"))
         }
+        savePresets()
+    }
+
+    func renamePreset(_ id: String, title: String) {
+        guard let i = presets.firstIndex(where: { $0.id == id }) else { return }
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        presets[i].title = t.isEmpty ? "P\(i + 1)" : String(t.prefix(16))
         savePresets()
     }
 
