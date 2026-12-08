@@ -137,35 +137,43 @@ struct StudioControlScreen: View {
             // 세로 프레임에서도 가로 비율(긴변×짧은변)로 그려 목표 JPG와 같은 3열을 채운다.
             let workW = max(640, portraitFrame ? root.size.height : root.size.width)
             let workH = max(320, portraitFrame ? root.size.width : root.size.height)
+            // 목표 JPG 비율 고정: 좌20.51 / 중56.05 / 우23.44 · 상단7.62 · 상태4.11 · 무대:조작 57.97:42.03
+            let topH = workH * TargetLayoutMetrics.topBarOfH
+            let statusH = workH * TargetLayoutMetrics.statusBarOfH
+            let bodyH = max(1, workH - topH - statusH)
+            let stageH = bodyH * TargetLayoutMetrics.stageOfBody
+            let padH = bodyH * TargetLayoutMetrics.padOfBody
+            // 세로 구분선 2px을 뺀 뒤 좌/중/우 분수를 적용(합=1 유지).
+            let colGap: CGFloat = 1
+            let colsW = max(1, workW - colGap * 2)
+            let leftW = colsW * TargetLayoutMetrics.leftColumn
+            let centerW = colsW * TargetLayoutMetrics.centerColumn
+            let rightW = colsW * TargetLayoutMetrics.rightColumn
             let board = VStack(spacing: 0) {
                 transport
+                    .frame(width: workW, height: topH)
                 HStack(spacing: 0) {
                     tabRail
-                        .frame(width: min(210, max(168, workW * 0.18)))
+                        .frame(width: leftW, height: bodyH)
                     Rectangle().fill(StudioPalette.slate).frame(width: 1)
                     VStack(spacing: 0) {
                         floor
-                            .frame(maxHeight: .infinity)
+                            .frame(width: centerW, height: max(1, stageH - 0.5))
                             .clipped()
                         Rectangle().fill(StudioPalette.slate).frame(height: 1)
                         bottomStage
-                            .frame(height: bottomStageHeight(workH))
+                            .frame(width: centerW, height: max(1, bodyH - max(1, stageH - 0.5) - 1))
                             .clipped()
                     }
+                    .frame(width: centerW, height: bodyH)
                     Rectangle().fill(StudioPalette.slate).frame(width: 1)
                     inspector
-                        .frame(width: min(228, max(168, workW * 0.18)))
+                        .frame(width: max(1, rightW - 1), height: bodyH)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(StudioPalette.panel)
-                .overlay(RoundedRectangle(cornerRadius: StudioPalette.cardRadius).stroke(StudioPalette.slate, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: StudioPalette.cardRadius))
-                .padding(.horizontal, 8)
-                .padding(.top, 6)
+                .frame(width: workW, height: bodyH)
+                .background(StudioPalette.canvas)
                 statusBar
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 6)
-                    .padding(.top, 6)
+                    .frame(width: workW, height: statusH)
             }
             .frame(width: workW, height: workH, alignment: .top)
             board
@@ -417,9 +425,8 @@ struct StudioControlScreen: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(volunteerLock ? StudioPalette.warn : StudioPalette.muted)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .frame(minHeight: StudioPalette.buttonMinHeight + 8)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(StudioPalette.canvas)
         .overlay(alignment: .bottom) { Rectangle().fill(StudioPalette.slate).frame(height: 1) }
         .alert("장소 이름", isPresented: $askVenueSave) {
@@ -597,11 +604,10 @@ struct StudioControlScreen: View {
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(StudioPalette.dim)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(minHeight: 32)
-        .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.cardRadius))
-        .overlay(RoundedRectangle(cornerRadius: StudioPalette.cardRadius).stroke(StudioPalette.slate, lineWidth: 1))
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(StudioPalette.panel)
+        .overlay(Rectangle().stroke(StudioPalette.slate, lineWidth: 1))
     }
 
     private var statusSummaryChip: some View {
@@ -1380,31 +1386,34 @@ struct StudioControlScreen: View {
         let online = ptzOnline.contains(camera.id)
         let status = padStatus(forOnline: online)
         let scenes = Array(PtzScene.ten(camera.scenes).prefix(9))
-        // 가로: 패드(+속도) 바로 옆에 고정 3×3.
-        return HStack(alignment: .top, spacing: 8) {
-            ptzPad(camera, status: status)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            FixedPresetBesidePad(
-                scenes: scenes,
-                selectedScene: ptzSelectedScene[camera.id],
-                twoStep: ptzTwoStep,
-                volunteerLock: volunteerLock,
-                enabled: true,
-                onSelectScene: { ptzSelectedScene[camera.id] = $0 },
-                onRecallScene: { recallPtzSelected(camera) },
-                onSaveScene: volunteerLock ? nil : {
-                    let number = ptzSelectedScene[camera.id] ?? 1
-                    let current = ptzPose[camera.id] ?? PtzPose()
-                    Task { await studio.savePtzScene(camera.id, number: number, pan: current.yaw, tilt: current.pitch, zoom: current.zoom) }
-                },
-                onRenameScene: volunteerLock ? nil : { number, name in
-                    sceneRenameIsRonin = false
-                    askSceneRenameNumber = number
-                    sceneRenameDraft = name
-                }
-            )
-            .frame(width: 220)
-            .frame(maxHeight: .infinity)
+        // 가로: 패드(+속도) 바로 옆에 고정 3×3 — 중열 그리드 비율 26.83%.
+        return GeometryReader { geo in
+            let gridW = geo.size.width * TargetLayoutMetrics.gridOfCenter
+            let fanW = max(1, geo.size.width - gridW)
+            HStack(alignment: .top, spacing: 0) {
+                ptzPad(camera, status: status)
+                    .frame(width: fanW, height: geo.size.height)
+                FixedPresetBesidePad(
+                    scenes: scenes,
+                    selectedScene: ptzSelectedScene[camera.id],
+                    twoStep: ptzTwoStep,
+                    volunteerLock: volunteerLock,
+                    enabled: true,
+                    onSelectScene: { ptzSelectedScene[camera.id] = $0 },
+                    onRecallScene: { recallPtzSelected(camera) },
+                    onSaveScene: volunteerLock ? nil : {
+                        let number = ptzSelectedScene[camera.id] ?? 1
+                        let current = ptzPose[camera.id] ?? PtzPose()
+                        Task { await studio.savePtzScene(camera.id, number: number, pan: current.yaw, tilt: current.pitch, zoom: current.zoom) }
+                    },
+                    onRenameScene: volunteerLock ? nil : { number, name in
+                        sceneRenameIsRonin = false
+                        askSceneRenameNumber = number
+                        sceneRenameDraft = name
+                    }
+                )
+                .frame(width: gridW, height: geo.size.height)
+            }
         }
         .accessibilityLabel("PTZ 조종 \(camera.name) 팬 \(Int(pose.yaw)) 틸트 \(Int(pose.pitch))")
     }
@@ -1496,9 +1505,12 @@ struct StudioControlScreen: View {
 
     private func roninControlStage(_ board: C3BoardRecord) -> some View {
         let status = roninBlePadStatus(for: board)
-        return HStack(alignment: .top, spacing: 8) {
+        return GeometryReader { geo in
+            let gridW = geo.size.width * TargetLayoutMetrics.gridOfCenter
+            let fanW = max(1, geo.size.width - gridW)
+            HStack(alignment: .top, spacing: 0) {
             roninPad(board, status: status)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: fanW, height: geo.size.height)
             FixedPresetBesidePad(
                 scenes: roninScenes,
                 selectedScene: roninSelectedScene,
@@ -1528,8 +1540,8 @@ struct StudioControlScreen: View {
                     sceneRenameDraft = name
                 }
             )
-            .frame(width: 220)
-            .frame(maxHeight: .infinity)
+            .frame(width: gridW, height: geo.size.height)
+            }
         }
     }
 

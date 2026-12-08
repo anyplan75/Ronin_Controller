@@ -305,31 +305,30 @@ struct StageFanControl: View {
         VStack(alignment: .leading, spacing: 4) {
             headerRow
             GeometryReader { geo in
-                let panH: CGFloat = 36
-                let railW: CGFloat = max(54, min(72, geo.size.width * 0.105))
-                let tiltW: CGFloat = max(36, min(44, geo.size.width * 0.055))
-                let zoomW: CGFloat = showZoom ? tiltW : 0
-                let slotH = max(140, geo.size.height - panH - 8)
-                let slotW = max(180, geo.size.width - railW - tiltW - zoomW - 8)
-                VStack(spacing: 4) {
-                    HStack(alignment: .center, spacing: 4) {
+                // 목표 JPG: 팬슬라이더=조작H·17.39%, 속도/틸트/패드/줌 = fan폭 비율
+                let panH = max(28, geo.size.height * TargetLayoutMetrics.panSliderOfPad)
+                let railW = geo.size.width * TargetLayoutMetrics.speedOfFan
+                let tiltW = geo.size.width * TargetLayoutMetrics.tiltOfFan
+                let zoomW = showZoom ? geo.size.width * TargetLayoutMetrics.zoomOfFan : 0
+                let slotH = max(1, geo.size.height - panH)
+                let slotW = max(1, geo.size.width - railW - tiltW - zoomW)
+                VStack(spacing: 0) {
+                    HStack(alignment: .center, spacing: 0) {
                         speedStopRail
                             .frame(width: railW, height: slotH)
                         tiltSlide
                             .frame(width: tiltW, height: slotH)
                         mainTrapezoidSlot
                             .frame(width: slotW, height: slotH)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         if showZoom {
                             zoomSlide
                                 .frame(width: zoomW, height: slotH)
                         }
                     }
                     panSlide
-                        .frame(height: panH)
+                        .frame(width: geo.size.width, height: panH)
                 }
-                .padding(6)
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.cardRadius))
                 .overlay(
                     RoundedRectangle(cornerRadius: StudioPalette.cardRadius)

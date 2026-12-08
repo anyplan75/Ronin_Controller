@@ -195,6 +195,31 @@ enum StudioPalette {
 }
 
 /// 탭·판 크롬. 플랫 패널과 동일 계열.
+
+/// 목표 JPG(1024×682)에서 잰 픽셀 비율. 재배치는 이 숫자만 쓴다.
+enum TargetLayoutMetrics {
+    static let leftColumn: CGFloat = 0.2051
+    static let centerColumn: CGFloat = 0.5605
+    static let rightColumn: CGFloat = 0.2344
+    static let topBarOfH: CGFloat = 0.0762
+    static let statusBarOfH: CGFloat = 0.0411
+    static let stageOfBody: CGFloat = 0.5797
+    static let padOfBody: CGFloat = 0.4203
+    static let panSliderOfPad: CGFloat = 0.1739
+    /// 중열 안에서 조작 줄(속도~3×3) 비율.
+    static let speedOfCenter: CGFloat = 0.1132
+    static let tiltOfCenter: CGFloat = 0.0854
+    static let padOfCenter: CGFloat = 0.4495
+    static let zoomOfCenter: CGFloat = 0.0836
+    static let gridOfCenter: CGFloat = 0.2683
+    /// StageFanControl 폭 = 중열 − 3×3. 그 안에서의 속도·틸트·패드·줌 비율.
+    static var fanOfCenter: CGFloat { 1 - gridOfCenter }
+    static var speedOfFan: CGFloat { speedOfCenter / fanOfCenter }
+    static var tiltOfFan: CGFloat { tiltOfCenter / fanOfCenter }
+    static var padOfFan: CGFloat { padOfCenter / fanOfCenter }
+    static var zoomOfFan: CGFloat { zoomOfCenter / fanOfCenter }
+}
+
 enum StudioFolderChrome {
     static let board = StudioPalette.panel
     static let idleTab = StudioPalette.canvas
