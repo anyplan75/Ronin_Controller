@@ -281,6 +281,15 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = String(format: "줌 ×%.1f", z)
     }
 
+    /// NDI 송출 가로↔세로. Camera 호스트가 keys.portrait 로 적용.
+    func setSendPortrait(_ portrait: Bool) {
+        socket.setControl(["portrait": portrait ? 1 : 0])
+        if hostMode || ble.loopbackEnabled {
+            ndi.setSendPortrait(portrait)
+        }
+        lastCommandNote = portrait ? "세로 송출 요청" : "가로 송출 요청"
+    }
+
     /// 미리보기 스틸 → 앨범. BLE 셔터 아님.
     func captureStill() {
         socket.setControl(["still": 1])

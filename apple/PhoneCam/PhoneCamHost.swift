@@ -167,6 +167,18 @@ final class PhoneCamHost {
                         self.onLog?("스틸(폰 카메라 프레임) · BLE 촬영 아님")
                     }
                 }
+                if keys["portrait"] != nil {
+                    let on: Bool = {
+                        if let b = keys["portrait"] as? Bool { return b }
+                        if let i = keys["portrait"] as? Int { return i != 0 }
+                        if let n = keys["portrait"] as? NSNumber { return n.intValue != 0 }
+                        return false
+                    }()
+                    Task { @MainActor in
+                        self.ndi?.setSendPortrait(on)
+                        self.onLog?(on ? "세로 송출" : "가로 송출")
+                    }
+                }
             }
         case "recenter":
             Task { @MainActor in self.ble?.recenter() }

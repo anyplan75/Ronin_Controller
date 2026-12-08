@@ -3,6 +3,13 @@ import SwiftUI
 import UIKit
 #endif
 
+/// 프리셋 헤더 모드: 탭 시 호출·저장·삭제.
+enum NdiPresetChromeMode: String {
+    case recall = "호출"
+    case save = "저장"
+    case delete = "삭제"
+}
+
 /// 슬롯별 NDI 미리보기 · 조종 · 헤더 장소 · LAN claim(조용히).
 struct NdiControlRootView: View {
     @StateObject private var slots = NdiControlSlotStore()
@@ -11,13 +18,18 @@ struct NdiControlRootView: View {
     @StateObject private var claims = NdiClaimBus()
     @State private var phoneSlot = 0
     @State private var showPlacePick = false
+    @State private var showSettings = false
     @State private var placeNameDraft = ""
     @State private var pendingNdi: (slot: Int, name: String, holder: String)?
     @State private var showClaimAlert = false
     @State private var tabEpoch = 0
+    @State private var presetMode: NdiPresetChromeMode = .recall
+    @State private var previewOn = true
+    @State private var uiLocked = false
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let panel = Color(red: 0.06, green: 0.07, blue: 0.08)
+    private let accent = Color(red: 0.22, green: 0.48, blue: 0.95)
 
     var body: some View {
         // 상단 safe area·헤더가 칸 내용을 가리지 않게: 인셋은 직접 짧게, 헤더는 얇게.
@@ -46,7 +58,7 @@ struct NdiControlRootView: View {
         #if os(iOS)
         .statusBarHidden(true)
         #endif
-        .confirmationDialog("장소", isPresented: $showPlacePick, titleVisibility: .visible) {
+        .confirmationDialog("장소 호출", isPresented: $showPlacePick, titleVisibility: .visible) {
             ForEach(places.places) { place in
                 Button(place.name) {
                     places.selectPlace(place.id, applyTo: slots.all)
@@ -57,9 +69,11 @@ struct NdiControlRootView: View {
                     }
                     claims.publishClaims(from: slots.all, forceTake: false)
                 }
+                .disabled(uiLocked)
             }
             Button("취소", role: .cancel) {}
         }
+        .sheet(isPresented: $showSettings) { settingsSheet }
         .alert("다른 Control 사용 중", isPresented: $showClaimAlert) {
             Button("취소", role: .cancel) { pendingNdi = nil }
             Button("인계") {
@@ -68,6 +82,7 @@ struct NdiControlRootView: View {
                 }
                 pendingNdi = nil
             }
+            .disabled(uiLocked)
         } message: {
             if let p = pendingNdi {
                 Text("\(p.holder) · \(shortCam(p.name))")
@@ -137,52 +152,160 @@ struct NdiControlRootView: View {
         places.saveCurrent(from: slots.all)
     }
 
-    /// 장소 저장·선택·지우기만. 높이 최소화(아래 칸 가림 금지).
+    /// 스크린샷 헤더: 제목 · 호출/저장/삭제 · 전체원점/정지 · 미리보기 · 설정 · 잠금.
     private var header: some View {
-        HStack(spacing: 4) {
-            TextField("장소", text: $placeNameDraft)
-                .textFieldStyle(.plain)
-                .font(.caption.weight(.semibold))
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "camera.aperture")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(ink)
+                Text("NDI · 오즈모 컨트롤")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+            }
+
+            presetModeGroup
+
+            headerAction(
+                title: "전체 원점",
+                system: "arrow.counterclockwise",
+                fill: Color.white.opacity(0.08),
+                inkColor: ink
+            ) {
+                for s in slots.all { s.recenter() }
+            }
+
+            headerAction(
+                title: "전체 정지",
+                system: "stop.circle.fill",
+                fill: Color(red: 0.78, green: 0.22, blue: 0.22),
+                inkColor: .white
+            ) {
+                for s in slots.all { s.panicStop() }
+            }
+
+            Spacer(minLength: 4)
+
+            Text("미리보기")
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(ink)
-                .frame(maxWidth: 120)
-                .frame(height: 24)
-                .onSubmit { savePlace() }
+            Toggle("", isOn: $previewOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .frame(width: 48)
+                .accessibilityLabel("미리보기")
 
-            Button("저장") { savePlace() }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            Button("선택") { showPlacePick = true }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            Button("지우기", role: .destructive) {
-                let id = places.currentPlaceId
-                guard !id.isEmpty else { return }
-                places.deletePlace(id, applyTo: slots.all)
-                placeNameDraft = places.currentName
-                claims.setPlace(id: places.currentPlaceId, name: places.currentName)
-                claims.publishClaims(from: slots.all)
+            Button {
+                guard !uiLocked else { return }
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(ink.opacity(uiLocked ? 0.35 : 1))
+                    .frame(width: 28, height: 28)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
+            .buttonStyle(.plain)
+            .disabled(uiLocked)
 
-            Spacer(minLength: 0)
-
-            if claims.peers.count > 0 {
-                Text("LAN \(claims.peers.count)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            Button(ndiSources.scanning ? "…" : "NDI") { ndiSources.start() }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+            Text("잠금")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(ink)
+            Toggle("", isOn: $uiLocked)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .frame(width: 48)
+                .accessibilityLabel("잠금")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .frame(height: 30)
-        .background(Color.black.opacity(0.45))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .frame(height: 36)
+        .background(Color.black.opacity(0.55))
+    }
+
+    private var presetModeGroup: some View {
+        HStack(spacing: 0) {
+            ForEach([NdiPresetChromeMode.recall, .save, .delete], id: \.rawValue) { mode in
+                Button(mode.rawValue) {
+                    guard !uiLocked || mode == .recall else { return }
+                    presetMode = mode
+                }
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(presetMode == mode ? Color.white : ink.opacity(0.85))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(presetMode == mode ? accent : Color.white.opacity(0.08))
+                .disabled(uiLocked && mode != .recall)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+    }
+
+    private func headerAction(
+        title: String,
+        system: String,
+        fill: Color,
+        inkColor: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: system)
+                    .font(.system(size: 11, weight: .bold))
+                Text(title)
+                    .font(.caption2.weight(.bold))
+            }
+            .foregroundStyle(inkColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 6).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var settingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section("장소") {
+                    TextField("장소 이름", text: $placeNameDraft)
+                    Button("이 이름으로 저장") { savePlace() }
+                        .disabled(uiLocked)
+                    Button("장소 목록에서 호출") { showPlacePick = true }
+                    Button("현재 장소 지우기", role: .destructive) {
+                        guard !uiLocked else { return }
+                        let id = places.currentPlaceId
+                        guard !id.isEmpty else { return }
+                        places.deletePlace(id, applyTo: slots.all)
+                        placeNameDraft = places.currentName
+                        claims.setPlace(id: places.currentPlaceId, name: places.currentName)
+                        claims.publishClaims(from: slots.all)
+                    }
+                    .disabled(uiLocked)
+                }
+                Section("NDI") {
+                    Button(ndiSources.scanning ? "스캔 중…" : "소스 갱신") { ndiSources.start() }
+                    if claims.peers.count > 0 {
+                        Text("LAN Control \(claims.peers.count)대")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("설정")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { showSettings = false }
+                }
+            }
+        }
     }
 
     private func savePlace() {
+        guard !uiLocked else { return }
         let name = placeNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if places.places.contains(where: { $0.id == places.currentPlaceId }) {
             places.saveCurrent(from: slots.all, nameOverride: name.isEmpty ? places.currentName : name)
@@ -196,9 +319,8 @@ struct NdiControlRootView: View {
     }
 
     private var threeColumnLayout: some View {
-        // 세 칸 동일 폭·높이. 화면만 스케일, 칸끼리 레이아웃 차이 없음.
         GeometryReader { geo in
-            let gap: CGFloat = 2
+            let gap: CGFloat = 4
             let w = max(0, (geo.size.width - gap * 2) / 3)
             HStack(spacing: gap) {
                 ForEach(0..<3, id: \.self) { index in
@@ -207,13 +329,16 @@ struct NdiControlRootView: View {
                         index: index,
                         ndiSources: ndiSources,
                         claims: claims,
+                        presetMode: presetMode,
+                        previewOn: previewOn,
+                        uiLocked: uiLocked,
                         onRequestNdi: { name in requestNdi(slotIndex: index, name: name) }
                     )
                     .frame(width: w, height: geo.size.height)
                 }
             }
         }
-        .padding(2)
+        .padding(4)
     }
 
     private var phoneLayout: some View {
@@ -233,6 +358,9 @@ struct NdiControlRootView: View {
                 index: phoneSlot,
                 ndiSources: ndiSources,
                 claims: claims,
+                presetMode: presetMode,
+                previewOn: previewOn,
+                uiLocked: uiLocked,
                 onRequestNdi: { name in requestNdi(slotIndex: phoneSlot, name: name) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -258,6 +386,7 @@ struct NdiControlRootView: View {
     }
 
     private func requestNdi(slotIndex: Int, name: String) {
+        guard !uiLocked else { return }
         if let holder = claims.holder(kind: "ndi", key: name) {
             pendingNdi = (slotIndex, name, holder.displayName)
             showClaimAlert = true
@@ -270,7 +399,6 @@ struct NdiControlRootView: View {
         let slot = slots.slot(slotIndex)
         slot.session.ndiName = name
         slot.session.ndi.startReceiving(nameHint: name)
-        // 폰→Osmo · 확실 PTZ만 Visca · 일반 NDI는 미리보기.
         slot.syncDriveToConnectedCam()
         claims.publishClaims(from: slots.all, forceTake: forceTake)
         places.saveCurrent(from: slots.all)

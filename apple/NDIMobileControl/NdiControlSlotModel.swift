@@ -42,6 +42,10 @@ final class NdiControlSlotModel: ObservableObject {
     @Published var driveNote: String = ""
     /// 0느림 1보통 2빠름 — 장소 스냅샷에 포함
     @Published var speedTier: Int = 1
+    /// 폰 디지털 줌 표시(1.0…). PTZ는 Visca 연속 줌으로만.
+    @Published var zoomFactor: Float = 1.0
+    /// 가로(false)·세로(true) 송출 요청 표시.
+    @Published var portraitSend: Bool = false
 
     /// 레거시 단독 키(장소 도입 전). 장소 저장이 우선.
     private let presetsKey: String
@@ -342,6 +346,36 @@ final class NdiControlSlotModel: ObservableObject {
     func setSpeedTier(_ tier: Int) {
         speedTier = max(0, min(2, tier))
         saveDrive()
+        bumpPlace()
+    }
+
+    /// 세로 줌 ±/−. Osmo/폰=디지털 줌, PTZ=Visca 연속 줌.
+    func nudgeZoom(delta: Float) {
+        switch driveKind {
+        case .previewOnly:
+            return
+        case .osmoBle, .cameraTcp:
+            zoomFactor = max(1.0, min(6.0, zoomFactor + delta))
+            session.setZoom(zoomFactor)
+        case .viscaPtz:
+            let z: Float = delta >= 0 ? speedZoom() : -speedZoom()
+            setAxes(pan: 0, tilt: 0, yaw: 0, zoom: z)
+        }
+    }
+
+    private func speedZoom() -> Float {
+        switch speedTier {
+        case 0: return 0.25
+        case 2: return 0.9
+        default: return 0.5
+        }
+    }
+
+    /// Camera 호스트에 가로↔세로 송출 전환 요청.
+    func togglePortrait() {
+        portraitSend.toggle()
+        session.setSendPortrait(portraitSend)
+        driveNote = portraitSend ? "세로 송출 요청" : "가로 송출 요청"
         bumpPlace()
     }
 

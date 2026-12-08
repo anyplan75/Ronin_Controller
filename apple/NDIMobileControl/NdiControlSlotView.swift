@@ -1,13 +1,15 @@
 import SwiftUI
 
-/// 한 칸: 큰 16:9 미리보기 · 시트에서만 NDI 선택 · 앱 프리셋 · Osmo/Visca 조종.
+/// 한 칸: 캠이름+BLE/WiFi · 16:9 미리보기 · P1–P8 · 모드·패드(아래 카드).
 struct NdiControlSlotView: View {
     @ObservedObject var slot: NdiControlSlotModel
-    /// Osmo BLE를 직접 관찰 → 연결됨 즉시 상태·패드 활성(재진입 없이).
     @ObservedObject private var ble: PhoneCamBleGimbal
     let index: Int
     @ObservedObject var ndiSources: PhoneCamNdiSourceBrowser
     @ObservedObject var claims: NdiClaimBus
+    var presetMode: NdiPresetChromeMode
+    var previewOn: Bool
+    var uiLocked: Bool
     var onRequestNdi: (String) -> Void
     @State private var showNdiSheet = false
     @State private var showTcpAdvanced = false
@@ -15,17 +17,20 @@ struct NdiControlSlotView: View {
     @State private var showDriveMenu = false
     @State private var presetLongId: String?
     @State private var showPresetSave = false
-    @State private var showPresetSavedMenu = false
     @State private var presetNameDraft = ""
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
-    private let board = Color(red: 0.12, green: 0.13, blue: 0.15)
+    private let board = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let accent = Color(red: 0.22, green: 0.48, blue: 0.95)
 
     init(
         slot: NdiControlSlotModel,
         index: Int,
         ndiSources: PhoneCamNdiSourceBrowser,
         claims: NdiClaimBus,
+        presetMode: NdiPresetChromeMode,
+        previewOn: Bool,
+        uiLocked: Bool,
         onRequestNdi: @escaping (String) -> Void
     ) {
         self.slot = slot
@@ -33,69 +38,71 @@ struct NdiControlSlotView: View {
         self.index = index
         self.ndiSources = ndiSources
         self.claims = claims
+        self.presetMode = presetMode
+        self.previewOn = previewOn
+        self.uiLocked = uiLocked
         self.onRequestNdi = onRequestNdi
     }
 
-    /// 탭/칸 라벨: 선택 후 카메라 이름만. 미선택이면 「카메라」.
     var tabTitle: String {
         let raw = slot.session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.isEmpty { return "카메라" }
-        return displayCamName(raw)
+        if raw.isEmpty { return "CAM \(index + 1) · 대기 중" }
+        return "CAM \(index + 1) · \(displayCamName(raw))"
     }
 
-    /// 세 칸 동일 구조. 고정 크롬 + 16:9 미리보기(가능하면 풀) + 남은 높이=패드.
-    private let camBarH: CGFloat = 28
-    private let driveBarH: CGFloat = 48
-    private let dividerH: CGFloat = 1
+    private let camBarH: CGFloat = 30
+    private let presetsH: CGFloat = 64
 
     var body: some View {
         GeometryReader { geo in
-            // 좁은 세로(아이폰 가로)만 프리셋·최소 패드 축소. iPad 3칸은 풀 예산.
             let tight = geo.size.height < 520
-            let presetsH: CGFloat = tight ? 100 : 132 // 8·2열 유지, 칸 높이만↓
-            let minPadTotal: CGFloat = tight ? 88 : 124 // 패드크롬+원 최소
-            let fixed = camBarH + driveBarH + presetsH + dividerH * 3
+            // 컨트롤 카드(모드+원형패드+줌+하단) 최소 높이. 미리보기를 삼키지 않음.
+            let minPad: CGFloat = tight ? 168 : 210
+            let fixed = camBarH + presetsH + 12
             let idealPreview = geo.size.width * 9.0 / 16.0
-            let maxPreview = max(72, geo.size.height - fixed - minPadTotal)
+            let maxPreview = max(64, geo.size.height - fixed - minPad)
             let previewH = min(idealPreview, maxPreview)
-            let padH = max(minPadTotal, geo.size.height - fixed - previewH)
+            let padH = max(minPad, geo.size.height - fixed - previewH)
 
             VStack(spacing: 0) {
-                camBar
-                    .frame(height: camBarH)
-                ndiPreview
-                    .frame(width: geo.size.width, height: previewH)
-                    .clipped()
-                    .background(Color.black)
-                Divider().overlay(Color.white.opacity(0.12))
-                    .frame(height: dividerH)
-                driveBar
-                    .padding(.horizontal, 6)
-                    .frame(height: driveBarH)
-                Divider().overlay(Color.white.opacity(0.12))
-                    .frame(height: dividerH)
-                presetsBlock
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .frame(height: presetsH)
-                Divider().overlay(Color.white.opacity(0.12))
-                    .frame(height: dividerH)
-                NdiControlPad(slot: slot)
+                // 상단 모니터 카드
+                VStack(spacing: 0) {
+                    camBar
+                        .frame(height: camBarH)
+                    ndiPreview
+                        .frame(width: geo.size.width - 8, height: previewH)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .padding(.horizontal, 4)
+                    presetsBlock
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .frame(height: presetsH)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(board)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                )
+                .padding(.bottom, 4)
+
+                // 하단 컨트롤 카드
+                NdiControlPad(slot: slot, uiLocked: uiLocked)
                     .frame(width: geo.size.width, height: padH)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(board)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                    )
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            .padding(2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(board)
-        .overlay(
-            Rectangle()
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        )
+        .background(Color.black.opacity(0.25))
         .sheet(isPresented: $showNdiSheet) { ndiPickSheet }
         .sheet(isPresented: $showDriveMenu) { drivePickSheet }
         .sheet(isPresented: $showTcpAdvanced) { tcpSheet }
         .sheet(isPresented: $showPtzSheet) { ptzSheet }
-        // 길게→저장: 반드시 이름 입력 후 저장(앱 로컬만).
         .alert("이름 입력 후 저장", isPresented: $showPresetSave) {
             TextField("프리셋 이름", text: $presetNameDraft)
             Button("저장") {
@@ -110,24 +117,6 @@ struct NdiControlSlotView: View {
             Button("취소", role: .cancel) { presetLongId = nil }
         } message: {
             Text("이름을 넣고 저장. 기기 본체 프리셋은 안 건드림.")
-        }
-        .confirmationDialog("프리셋", isPresented: $showPresetSavedMenu, titleVisibility: .visible) {
-            Button("저장(이름 입력)") {
-                if let id = presetLongId {
-                    presetNameDraft = slot.presets.first(where: { $0.id == id })?.title ?? ""
-                    // 다음 런루프에 alert — dialog 닫힌 뒤
-                    DispatchQueue.main.async { showPresetSave = true }
-                }
-            }
-            Button("삭제", role: .destructive) {
-                if let id = presetLongId { slot.clearPreset(id) }
-                presetLongId = nil
-            }
-            Button("취소", role: .cancel) { presetLongId = nil }
-        } message: {
-            if let id = presetLongId, let t = slot.presets.first(where: { $0.id == id })?.title {
-                Text(t)
-            }
         }
         .onAppear {
             scrubJunkHostFields()
@@ -150,13 +139,16 @@ struct NdiControlSlotView: View {
 
     private var camBar: some View {
         HStack(spacing: 6) {
-            Button { showNdiSheet = true } label: {
+            Button {
+                guard !uiLocked else { return }
+                showNdiSheet = true
+            } label: {
                 HStack(spacing: 6) {
                     Circle()
                         .fill(linkColor)
                         .frame(width: 8, height: 8)
                     Text(tabTitle)
-                        .font(.subheadline.weight(.bold))
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(ink)
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
@@ -165,17 +157,32 @@ struct NdiControlSlotView: View {
                 }
             }
             .buttonStyle(.plain)
+            .disabled(uiLocked)
+
             Spacer(minLength: 0)
+
             if let held = heldLabel {
                 Text(held)
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .lineLimit(1)
             }
+
+            osmoLinkChip(.osmoBle, "BLE")
+            osmoLinkChip(.cameraTcp, "WiFi")
+            if slot.isCertainPtzConnected || slot.driveKind == .viscaPtz {
+                chipButton(
+                    title: "PTZ",
+                    on: slot.driveKind == .viscaPtz
+                ) {
+                    guard !uiLocked else { return }
+                    slot.setDriveKind(.viscaPtz)
+                    showPtzSheet = true
+                }
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(Color.black.opacity(0.35))
     }
 
     private var heldLabel: String? {
@@ -184,12 +191,158 @@ struct NdiControlSlotView: View {
         return claims.labelIfHeld(kind: "ndi", key: name)
     }
 
+    /// 할당된 16:9 틀 안 aspect-fit + LIVE/무신호 오버레이.
+    private var ndiPreview: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+                if previewOn, let img = slot.session.ndi.previewImage {
+                    let aspect = CGFloat(img.width) / max(CGFloat(img.height), 1)
+                    let fitByW = geo.size.width / max(aspect, 0.01)
+                    let drawH = fitByW <= geo.size.height ? fitByW : geo.size.height
+                    let drawW = drawH * aspect
+                    Image(decorative: img, scale: 1.0)
+                        .resizable()
+                        .interpolation(.low)
+                        .frame(width: drawW, height: drawH)
+                } else if !hasNdiSignal {
+                    VStack(spacing: 6) {
+                        Text("신호 대기 중")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Label("NO SIGNAL", systemImage: "video.slash")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                } else if !previewOn {
+                    Text("미리보기 끔")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack {
+                    HStack {
+                        Text(hasNdiSignal ? "1080p60 · NDI" : "NDI")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.45), in: Capsule())
+                        Spacer()
+                        if hasNdiSignal && previewOn {
+                            HStack(spacing: 4) {
+                                Circle().fill(Color.green).frame(width: 6, height: 6)
+                                Text("LIVE")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.45), in: Capsule())
+                        }
+                    }
+                    .padding(6)
+                    Spacer()
+                    if slot.session.subjectTracking {
+                        Text("추적 중")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.green)
+                            .padding(6)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .stroke(Color.green.opacity(0.85), lineWidth: 1.5)
+                            )
+                            .padding(.bottom, 10)
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    private var hasNdiSignal: Bool {
+        slot.session.ndi.previewImage != nil
+            && !slot.session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var presetsBlock: some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(minimum: 36), spacing: 4), count: 4),
+            spacing: 4
+        ) {
+            ForEach(slot.presets) { preset in
+                NdiPresetCell(
+                    title: preset.title,
+                    selected: slot.selectedPresetId == preset.id,
+                    saved: slot.isPresetSaved(preset.id),
+                    ink: ink,
+                    accent: accent,
+                    onTap: { handlePresetTap(preset) }
+                )
+            }
+        }
+    }
+
+    private func handlePresetTap(_ preset: NdiControlSlotModel.PosePreset) {
+        switch presetMode {
+        case .recall:
+            slot.recallPreset(preset.id)
+        case .save:
+            guard !uiLocked else { return }
+            presetLongId = preset.id
+            presetNameDraft = slot.isPresetSaved(preset.id)
+                ? (slot.presets.first(where: { $0.id == preset.id })?.title ?? preset.title)
+                : preset.title
+            showPresetSave = true
+        case .delete:
+            guard !uiLocked else { return }
+            slot.clearPreset(preset.id)
+        }
+    }
+
+    private func osmoLinkChip(_ kind: NdiControlSlotModel.DriveKind, _ title: String) -> some View {
+        chipButton(title: title, on: slot.driveKind == kind) {
+            guard !uiLocked else { return }
+            slot.setOsmoLink(kind)
+            switch kind {
+            case .osmoBle:
+                showDriveMenu = true
+            case .cameraTcp:
+                showTcpAdvanced = true
+                slot.session.startDiscover()
+                slot.session.ensurePhoneCamTcpLink()
+            default:
+                break
+            }
+        }
+    }
+
+    private func chipButton(title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: .bold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(on ? accent : Color.white.opacity(0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .stroke(on ? accent.opacity(0.9) : Color.white.opacity(0.18), lineWidth: 1)
+                )
+                .foregroundStyle(ink)
+        }
+        .buttonStyle(.plain)
+        .disabled(uiLocked)
+    }
+
     private var ndiPickSheet: some View {
         NavigationStack {
             List {
                 Section {
                     if visibleSources.isEmpty {
-                        Text(ndiSources.note.isEmpty ? "소스 없음 · 헤더에서 NDI 갱신" : ndiSources.note)
+                        Text(ndiSources.note.isEmpty ? "소스 없음 · 설정에서 NDI 갱신" : ndiSources.note)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -242,181 +395,6 @@ struct NdiControlSlotView: View {
         ndiSources.items.filter { !isLoopbackHost($0.name) }
     }
 
-    /// 할당된 16:9(또는 축소) 틀 안에 aspect-fit. 스트레치 금지.
-    private var ndiPreview: some View {
-        GeometryReader { geo in
-            ZStack {
-                Color.black
-                if let img = slot.session.ndi.previewImage {
-                    let aspect = CGFloat(img.width) / max(CGFloat(img.height), 1)
-                    let fitByW = geo.size.width / max(aspect, 0.01)
-                    let drawH = fitByW <= geo.size.height ? fitByW : geo.size.height
-                    let drawW = drawH * aspect
-                    Image(decorative: img, scale: 1.0)
-                        .resizable()
-                        .interpolation(.low)
-                        .frame(width: drawW, height: drawH)
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-    }
-
-    /// Osmo는 NDI와 무관 · 칸마다 BLE/WiFi **명시 선택**. 연결되면 상태 즉시.
-    private var driveBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                osmoLinkChip(.osmoBle, "BLE")
-                osmoLinkChip(.cameraTcp, "WiFi")
-                if slot.isCertainPtzConnected || slot.driveKind == .viscaPtz {
-                    Text("PTZ")
-                        .font(.caption.weight(.bold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(slot.driveKind == .viscaPtz
-                                      ? Color.white.opacity(0.22)
-                                      : Color.white.opacity(0.08))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(slot.driveKind == .viscaPtz
-                                        ? Color.cyan.opacity(0.7) : Color.clear, lineWidth: 1)
-                        )
-                        .foregroundStyle(ink)
-                        .onTapGesture {
-                            slot.setDriveKind(.viscaPtz)
-                            showPtzSheet = true
-                        }
-                }
-                Spacer(minLength: 0)
-            }
-            // 상태 한 줄 — 탭하면 페어/TCP/IP 시트.
-            Button {
-                switch slot.driveKind {
-                case .osmoBle: showDriveMenu = true
-                case .cameraTcp:
-                    showTcpAdvanced = true
-                    slot.session.startDiscover()
-                case .viscaPtz: showPtzSheet = true
-                case .previewOnly:
-                    // 미선택이면 WiFi 시트로 유도(폰경유 오즈모).
-                    slot.setOsmoLink(.cameraTcp)
-                    showTcpAdvanced = true
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(pathDotColor)
-                        .frame(width: 8, height: 8)
-                    Text(pathStatusLine)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(ink)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Text(pathActionLabel)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var pathStatusLine: String {
-        switch slot.driveKind {
-        case .osmoBle: return slot.osmoPairLine
-        case .cameraTcp: return slot.session.wifiOsmoLine
-        case .viscaPtz:
-            let h = slot.ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-            return h.isEmpty ? "PTZ · IP 없음" : "PTZ · \(h)"
-        case .previewOnly:
-            return "Osmo: BLE 또는 WiFi 선택"
-        }
-    }
-
-    private var pathActionLabel: String {
-        switch slot.driveKind {
-        case .osmoBle: return "페어"
-        case .cameraTcp: return "연결"
-        case .viscaPtz: return "IP"
-        case .previewOnly: return "선택"
-        }
-    }
-
-    private var pathDotColor: Color {
-        switch slot.driveKind {
-        case .osmoBle: return osmoDotColor
-        case .cameraTcp: return wifiOsmoDotColor
-        case .viscaPtz:
-            return slot.ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? Color.gray.opacity(0.55)
-                : Color(red: 0.35, green: 0.82, blue: 0.45)
-        case .previewOnly:
-            return Color.gray.opacity(0.4)
-        }
-    }
-
-    private var osmoDotColor: Color {
-        switch slot.osmoPairLine {
-        case let s where s.hasPrefix("연결됨"):
-            return Color(red: 0.35, green: 0.82, blue: 0.45)
-        case let s where s.hasPrefix("실패") || s == "끊김":
-            return Color.gray.opacity(0.55)
-        case "스캔 중", "목록 탭", "연결 중":
-            return Color(red: 0.95, green: 0.78, blue: 0.28)
-        default:
-            return Color.gray.opacity(0.55)
-        }
-    }
-
-    private var wifiOsmoDotColor: Color {
-        let line = slot.session.wifiOsmoLine
-        if line.contains("연결됨") {
-            return Color(red: 0.35, green: 0.82, blue: 0.45)
-        }
-        if line.contains("연결 중") || line.contains("찾는") {
-            return Color(red: 0.95, green: 0.78, blue: 0.28)
-        }
-        return Color.gray.opacity(0.55)
-    }
-
-    /// 직접 BLE / 폰경유 WiFi — 항상 표시(NDI 없어도 활성화).
-    private func osmoLinkChip(_ kind: NdiControlSlotModel.DriveKind, _ title: String) -> some View {
-        let on = slot.driveKind == kind
-        return Button {
-            slot.setOsmoLink(kind)
-            switch kind {
-            case .osmoBle:
-                showDriveMenu = true
-            case .cameraTcp:
-                showTcpAdvanced = true
-                slot.session.startDiscover()
-                slot.session.ensurePhoneCamTcpLink()
-            default:
-                break
-            }
-        } label: {
-            Text(title)
-                .font(.caption.weight(.bold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(on ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(on ? Color.cyan.opacity(0.7) : Color.clear, lineWidth: 1)
-                )
-                .foregroundStyle(ink)
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// 스캔 → 목록 탭 → 연결됨. 상태 문구 고정. 애매한 단계·진단 문구 없음.
     private var drivePickSheet: some View {
         let list = ble.seen
         return NavigationStack {
@@ -452,7 +430,7 @@ struct NdiControlSlotView: View {
                             }
                         }
                     } footer: {
-                        Text("직접 BLE · 스캔 → 목록 탭 → 연결됨 · 근거리. 멀면 「폰경유」.")
+                        Text("직접 BLE · 스캔 → 목록 탭 → 연결됨 · 근거리. 멀면 WiFi(폰경유).")
                             .font(.caption2)
                     }
 
@@ -480,7 +458,9 @@ struct NdiControlSlotView: View {
                         }
                     }
                 }
+                #if os(iOS)
                 .listStyle(.insetGrouped)
+                #endif
             }
             .navigationTitle("Osmo 페어")
             #if os(iOS)
@@ -499,11 +479,23 @@ struct NdiControlSlotView: View {
                 }
             }
             .onChange(of: ble.phase) { phase in
-                // writing 무시. ready일 때만 시트 닫아 패드 드래그와 충돌 없게.
                 if phase == .ready {
                     showDriveMenu = false
                 }
             }
+        }
+    }
+
+    private var osmoDotColor: Color {
+        switch slot.osmoPairLine {
+        case let s where s.hasPrefix("연결됨"):
+            return Color(red: 0.35, green: 0.82, blue: 0.45)
+        case let s where s.hasPrefix("실패") || s == "끊김":
+            return Color.gray.opacity(0.55)
+        case "스캔 중", "목록 탭", "연결 중":
+            return Color(red: 0.95, green: 0.78, blue: 0.28)
+        default:
+            return Color.gray.opacity(0.55)
         }
     }
 
@@ -544,38 +536,6 @@ struct NdiControlSlotView: View {
                     Button("닫기") { showPtzSheet = false }
                 }
             }
-        }
-    }
-
-    /// 한 줄 2칸·줄↑. 탭=실행. 길게→이름 입력 후 저장(빈칸) / 저장·삭제(이미 저장).
-    private var presetsBlock: some View {
-        LazyVGrid(
-            columns: [
-                GridItem(.flexible(minimum: 72), spacing: 6),
-                GridItem(.flexible(minimum: 72), spacing: 6)
-            ],
-            spacing: 6
-        ) {
-            ForEach(slot.presets) { preset in
-                NdiPresetCell(
-                    title: preset.title,
-                    selected: slot.selectedPresetId == preset.id,
-                    saved: slot.isPresetSaved(preset.id),
-                    ink: ink,
-                    onTap: { slot.recallPreset(preset.id) },
-                    onLong: { beginPresetLongPress(preset) }
-                )
-            }
-        }
-    }
-
-    private func beginPresetLongPress(_ preset: NdiControlSlotModel.PosePreset) {
-        presetLongId = preset.id
-        if slot.isPresetSaved(preset.id) {
-            showPresetSavedMenu = true
-        } else {
-            presetNameDraft = preset.title
-            showPresetSave = true
         }
     }
 
@@ -627,8 +587,7 @@ struct NdiControlSlotView: View {
 
     private func displayCamName(_ raw: String) -> String {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isLoopbackHost(t) { return "카메라" }
-        // NDI "HOST (source)" → source 쪽만
+        if isLoopbackHost(t) { return "대기 중" }
         if let open = t.lastIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
             let inner = t[t.index(after: open)..<close]
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -652,45 +611,45 @@ struct NdiControlSlotView: View {
         switch slot.session.linkState {
         case .online: return Color(red: 0.35, green: 0.82, blue: 0.45)
         case .connecting, .reconnecting, .discovering: return Color(red: 0.95, green: 0.78, blue: 0.28)
-        case .offline: return Color.gray.opacity(0.55)
+        case .offline:
+            return hasNdiSignal
+                ? Color(red: 0.35, green: 0.82, blue: 0.45)
+                : Color.gray.opacity(0.55)
         }
     }
 }
 
-/// 프리셋 칸 UI 분리(컴파일 부담↓). 탭=실행 · 길게=저장 UI.
 private struct NdiPresetCell: View {
     let title: String
     let selected: Bool
     let saved: Bool
     let ink: Color
+    let accent: Color
     let onTap: () -> Void
-    let onLong: () -> Void
 
     private var fill: Color {
-        if selected { return Color.white.opacity(0.22) }
+        if selected { return accent }
         if saved { return Color.white.opacity(0.12) }
         return Color.white.opacity(0.06)
     }
 
     private var stroke: Color {
-        if selected { return Color.cyan.opacity(0.75) }
+        if selected { return accent.opacity(0.9) }
         if saved { return Color.white.opacity(0.25) }
-        return Color.clear
+        return Color.white.opacity(0.12)
     }
 
     var body: some View {
         Text(title)
-            .font(.caption.weight(.semibold))
+            .font(.caption.weight(.bold))
             .multilineTextAlignment(.center)
             .foregroundStyle(ink)
             .lineLimit(1)
-            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 8).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(stroke, lineWidth: 1))
+            .frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 6).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(stroke, lineWidth: 1))
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
-            .onLongPressGesture(minimumDuration: 0.45, perform: onLong)
     }
 }
