@@ -11,6 +11,7 @@ struct NdiControlSlotView: View {
     var onRequestNdi: (String) -> Void
     @State private var showNdiSheet = false
     @State private var showTcpAdvanced = false
+    @State private var showPtzSheet = false
     @State private var showDriveMenu = false
     @State private var presetLongId: String?
     @State private var showPresetSave = false
@@ -43,37 +44,30 @@ struct NdiControlSlotView: View {
     }
 
     var body: some View {
+        // 모든 칸 동일 세로 구조. TCP/PTZ 설정은 시트로만(칸 높이 차이 금지).
         VStack(spacing: 0) {
             camBar
-            // 미리보기·프리셋 등 먼저. 패드는 남은 사각만.
+                .frame(height: 40)
             ndiPreview
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .frame(maxWidth: .infinity)
-                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
                 .background(Color.black)
             Divider().overlay(Color.white.opacity(0.12))
             driveBar
                 .padding(.horizontal, 6)
-                .padding(.vertical, 4)
+                .frame(height: 56)
             Divider().overlay(Color.white.opacity(0.12))
             presetsBlock
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(height: 168)
             Divider().overlay(Color.white.opacity(0.12))
             NdiControlPad(slot: slot)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if showTcpAdvanced {
-                tcpAdvancedBar
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-            }
-            if slot.driveKind == .viscaPtz {
-                ptzHostBar
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-            }
+                .layoutPriority(2)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(board)
         .overlay(
             Rectangle()
@@ -81,6 +75,8 @@ struct NdiControlSlotView: View {
         )
         .sheet(isPresented: $showNdiSheet) { ndiPickSheet }
         .sheet(isPresented: $showDriveMenu) { drivePickSheet }
+        .sheet(isPresented: $showTcpAdvanced) { tcpSheet }
+        .sheet(isPresented: $showPtzSheet) { ptzSheet }
         // 길게→저장: 반드시 이름 입력 후 저장(앱 로컬만).
         .alert("이름 입력 후 저장", isPresented: $showPresetSave) {
             TextField("프리셋 이름", text: $presetNameDraft)
@@ -117,7 +113,11 @@ struct NdiControlSlotView: View {
         }
         .onAppear {
             scrubJunkHostFields()
-            slot.ensurePresetCount(12)
+            slot.ensurePresetCount(8)
+            slot.syncDriveToConnectedCam()
+        }
+        .onChange(of: slot.session.ndiName) { _ in
+            slot.syncDriveToConnectedCam()
         }
     }
 
@@ -199,6 +199,7 @@ struct NdiControlSlotView: View {
                         slot.session.ndi.stop()
                         slot.session.ndiName = ""
                         slot.session.disconnect()
+                        slot.syncDriveToConnectedCam()
                         showNdiSheet = false
                     }
                 }
@@ -243,64 +244,96 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// Osmo 경로: 직접 BLE(근거리) / 폰 경유 TCP(거리). PTZ·미리보기는 메뉴.
+    /// 카메라 종류 자동: 폰→Osmo(BLE/WiFi만) · PTZ→Visca. Osmo/PTZ 수동 칩 없음.
     private var driveBar: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                driveChip(.osmoBle, "직접BLE")
-                driveChip(.cameraTcp, "폰경유")
-                driveChip(.viscaPtz, "PTZ")
-                Spacer(minLength: 0)
-                Menu {
-                    Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
-                        slot.setDriveKind(.previewOnly)
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.body)
+                if slot.isPhoneCamConnected {
+                    osmoLinkChip(.osmoBle, "BLE")
+                    osmoLinkChip(.cameraTcp, "WiFi")
+                } else if slot.driveKind == .viscaPtz {
+                    Text("PTZ · Visca")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(ink.opacity(0.85))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color.white.opacity(0.12))
+                        )
+                } else {
+                    Text("카메라 선택")
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 0)
             }
-            if slot.driveKind == .osmoBle {
-                Button { showDriveMenu = true } label: {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(osmoDotColor)
-                            .frame(width: 8, height: 8)
-                        Text(slot.osmoPairLine)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        Text("BLE페어")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                    }
+            // 상태 한 줄 높이 고정 — 칸끼리 레이아웃 동일.
+            Button {
+                switch slot.driveKind {
+                case .osmoBle: showDriveMenu = true
+                case .cameraTcp:
+                    showTcpAdvanced = true
+                    slot.session.startDiscover()
+                case .viscaPtz: showPtzSheet = true
+                case .previewOnly: break
                 }
-                .buttonStyle(.plain)
-            } else if slot.driveKind == .cameraTcp {
+            } label: {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(slot.session.linkState == .online
-                              ? Color(red: 0.35, green: 0.82, blue: 0.45)
-                              : Color.gray.opacity(0.55))
+                        .fill(pathDotColor)
                         .frame(width: 8, height: 8)
-                    Text(slot.session.linkState == .online
-                         ? "폰경유 · 연결됨"
-                         : "폰경유 · 끊김 · TCP 연결")
+                    Text(pathStatusLine)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(ink)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    Button("TCP") {
-                        showTcpAdvanced = true
-                        slot.session.startDiscover()
-                    }
-                    .font(.caption2.weight(.bold))
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    Text(pathActionLabel)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
             }
+            .buttonStyle(.plain)
+            .disabled(slot.driveKind == .previewOnly)
+        }
+    }
+
+    private var pathStatusLine: String {
+        switch slot.driveKind {
+        case .osmoBle: return slot.osmoPairLine
+        case .cameraTcp:
+            return slot.session.linkState == .online ? "WiFi · 연결됨" : "WiFi · 끊김"
+        case .viscaPtz:
+            let h = slot.ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            return h.isEmpty ? "PTZ · IP 없음" : "PTZ · \(h)"
+        case .previewOnly:
+            return "미리보기만"
+        }
+    }
+
+    private var pathActionLabel: String {
+        switch slot.driveKind {
+        case .osmoBle: return "페어"
+        case .cameraTcp: return "연결"
+        case .viscaPtz: return "IP"
+        case .previewOnly: return ""
+        }
+    }
+
+    private var pathDotColor: Color {
+        switch slot.driveKind {
+        case .osmoBle: return osmoDotColor
+        case .cameraTcp:
+            return slot.session.linkState == .online
+                ? Color(red: 0.35, green: 0.82, blue: 0.45)
+                : Color.gray.opacity(0.55)
+        case .viscaPtz:
+            return slot.ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? Color.gray.opacity(0.55)
+                : Color(red: 0.35, green: 0.82, blue: 0.45)
+        case .previewOnly:
+            return Color.gray.opacity(0.4)
         }
     }
 
@@ -317,18 +350,19 @@ struct NdiControlSlotView: View {
         }
     }
 
-    private func driveChip(_ kind: NdiControlSlotModel.DriveKind, _ title: String) -> some View {
+    /// Osmo 연결 방식만(BLE 근거리 / WiFi 폰경유). PTZ 칩 아님.
+    private func osmoLinkChip(_ kind: NdiControlSlotModel.DriveKind, _ title: String) -> some View {
         let on = slot.driveKind == kind
         return Button {
-            slot.setDriveKind(kind)
-            if kind == .osmoBle {
-                showTcpAdvanced = false
+            slot.setOsmoLink(kind)
+            switch kind {
+            case .osmoBle:
                 showDriveMenu = true
-            } else if kind == .cameraTcp {
+            case .cameraTcp:
                 showTcpAdvanced = true
                 slot.session.startDiscover()
-            } else {
-                showTcpAdvanced = false
+            default:
+                break
             }
         } label: {
             Text(title)
@@ -439,37 +473,44 @@ struct NdiControlSlotView: View {
         }
     }
 
-    private var ptzHostBar: some View {
-        HStack(spacing: 6) {
-            TextField("PTZ IP", text: Binding(
-                get: { slot.ptzHostDraft },
-                set: {
-                    slot.ptzHostDraft = $0
-                    slot.saveDrive()
-                    slot.onAppSettingsChanged?()
-                }
-            ))
-            .textFieldStyle(.roundedBorder)
-            #if os(iOS)
-            .keyboardType(.numbersAndPunctuation)
-            .textInputAutocapitalization(.never)
-            #endif
-            TextField("포트", text: Binding(
-                get: { String(slot.ptzViscaPort) },
-                set: {
-                    if let v = Int($0), v > 0 {
-                        slot.ptzViscaPort = v
+    private var ptzSheet: some View {
+        NavigationStack {
+            Form {
+                TextField("PTZ IP", text: Binding(
+                    get: { slot.ptzHostDraft },
+                    set: {
+                        slot.ptzHostDraft = $0
                         slot.saveDrive()
+                        slot.onAppSettingsChanged?()
                     }
-                }
-            ))
-            .frame(width: 56)
-            .textFieldStyle(.roundedBorder)
+                ))
+                #if os(iOS)
+                .keyboardType(.numbersAndPunctuation)
+                .textInputAutocapitalization(.never)
+                #endif
+                TextField("Visca 포트", text: Binding(
+                    get: { String(slot.ptzViscaPort) },
+                    set: {
+                        if let v = Int($0), v > 0 {
+                            slot.ptzViscaPort = v
+                            slot.saveDrive()
+                        }
+                    }
+                ))
+                #if os(iOS)
+                .keyboardType(.numberPad)
+                #endif
+            }
+            .navigationTitle("PTZ")
             #if os(iOS)
-            .keyboardType(.numberPad)
+            .navigationBarTitleDisplayMode(.inline)
             #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { showPtzSheet = false }
+                }
+            }
         }
-        .font(.caption)
     }
 
     /// 한 줄 2칸·줄↑. 탭=실행. 길게→이름 입력 후 저장(빈칸) / 저장·삭제(이미 저장).
@@ -504,39 +545,49 @@ struct NdiControlSlotView: View {
         }
     }
 
-    private var tcpAdvancedBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                TextField("TCP IP", text: Binding(
-                    get: { slot.session.ipDraft },
-                    set: { slot.session.ipDraft = $0 }
-                ))
-                .textFieldStyle(.roundedBorder)
-                #if os(iOS)
-                .keyboardType(.numbersAndPunctuation)
-                .textInputAutocapitalization(.never)
-                #endif
-                Button("연결") { slot.session.connectFromDraft() }
-                    .buttonStyle(.borderedProminent)
-                Button("찾기") { slot.session.startDiscover() }
-                    .buttonStyle(.bordered)
-            }
-            .font(.caption)
-            let found = slot.session.discovery.found.filter { !isLoopbackHost($0.host) }
-            if !found.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(found) { item in
-                            Button("\(displayCamName(item.name)) \(item.host)") {
-                                slot.session.connectFound(item)
-                                slot.onAppSettingsChanged?()
-                            }
-                            .font(.caption2)
-                            .buttonStyle(.bordered)
+    private var tcpSheet: some View {
+        NavigationStack {
+            List {
+                Section("폰 경유 TCP") {
+                    TextField("카메라 IP", text: Binding(
+                        get: { slot.session.ipDraft },
+                        set: { slot.session.ipDraft = $0 }
+                    ))
+                    #if os(iOS)
+                    .keyboardType(.numbersAndPunctuation)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    Button("연결") {
+                        slot.session.connectFromDraft()
+                        showTcpAdvanced = false
+                    }
+                    Button("찾기") { slot.session.startDiscover() }
+                }
+                Section("목록") {
+                    let found = slot.session.discovery.found.filter { !isLoopbackHost($0.host) }
+                    if found.isEmpty {
+                        Text("없음 · 찾기 또는 IP 입력")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(found) { item in
+                        Button("\(displayCamName(item.name)) · \(item.host)") {
+                            slot.session.connectFound(item)
+                            slot.onAppSettingsChanged?()
+                            showTcpAdvanced = false
                         }
                     }
                 }
             }
+            .navigationTitle("폰 경유")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { showTcpAdvanced = false }
+                }
+            }
+            .onAppear { slot.session.startDiscover() }
         }
     }
 

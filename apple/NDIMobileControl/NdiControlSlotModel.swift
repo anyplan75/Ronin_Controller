@@ -132,6 +132,14 @@ final class NdiControlSlotModel: ObservableObject {
         } else {
             session.ndi.startReceiving(nameHint: snap.ndiName)
         }
+        // 저장 driveKind보다 연결된 카메라 종류가 우선(폰↔PTZ 엇갈림 방지).
+        syncDriveToConnectedCam()
+        // 폰캠이면 장소의 BLE/WiFi 선택을 다시 살림.
+        if isPhoneCamConnected,
+           let saved = Self.parseDriveKind(snap.driveKind),
+           saved == .osmoBle || saved == .cameraTcp {
+            driveKind = saved
+        }
         if driveKind == .cameraTcp {
             let host = snap.ipDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             if !host.isEmpty, !host.lowercased().contains("127.0.0.1"), host.lowercased() != "localhost" {
@@ -161,14 +169,78 @@ final class NdiControlSlotModel: ObservableObject {
         }
     }
 
-    func ensurePresetCount(_ count: Int) {
-        guard presets.count < count else { return }
-        let start = presets.count + 1
-        for i in start...count {
-            presets.append(PosePreset(id: "p\(i)", title: "P\(i)", note: "빈 자리"))
+    /// NDI 이름 → 폰캠(Osmo) / 그 외 PTZ(Visca). 수동 Osmo·PTZ 선택 없음.
+    static func isPhoneCamNdi(_ name: String) -> Bool {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if n.isEmpty { return false }
+        if n.contains("roninphonecam") { return true }
+        if n.contains("phonecam") { return true }
+        if n.contains("ndimobilecamera") { return true }
+        if n.contains("ndi mobile camera") { return true }
+        return false
+    }
+
+    var isPhoneCamConnected: Bool {
+        Self.isPhoneCamNdi(session.ndiName)
+    }
+
+    /// 연결된 NDI 종류로 조종 경로 맞춤. 폰→Osmo(BLE/WiFi 유지) · 그 외→Visca · 없음→미리보기.
+    func syncDriveToConnectedCam() {
+        let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty {
+            if driveKind != .previewOnly {
+                driveKind = .previewOnly
+                saveDrive()
+                driveNote = "카메라 없음"
+                bumpPlace()
+            }
+            return
         }
-        savePresets()
-        bumpPlace()
+        if Self.isPhoneCamNdi(name) {
+            if driveKind != .osmoBle && driveKind != .cameraTcp {
+                driveKind = .osmoBle
+                saveDrive()
+                driveNote = osmoPairLine
+                bumpPlace()
+            }
+            return
+        }
+        // PTZ·기타 NDI → Visca
+        if driveKind != .viscaPtz {
+            driveKind = .viscaPtz
+            saveDrive()
+            driveNote = "PTZ · Visca"
+            bumpPlace()
+        }
+    }
+
+    /// 폰캠일 때만 BLE↔WiFi. PTZ 칸에서는 호출해도 무시.
+    func setOsmoLink(_ kind: DriveKind) {
+        guard kind == .osmoBle || kind == .cameraTcp else { return }
+        guard isPhoneCamConnected else { return }
+        setDriveKind(kind)
+    }
+
+    func ensurePresetCount(_ count: Int) {
+        if presets.count < count {
+            let start = presets.count + 1
+            for i in start...count {
+                presets.append(PosePreset(id: "p\(i)", title: "P\(i)", note: "빈 자리"))
+            }
+            savePresets()
+            bumpPlace()
+        } else if presets.count > count {
+            // 초과 칸은 비어 있을 때만 줄임(저장된 칸 유지).
+            while presets.count > count {
+                guard let last = presets.last, !isPresetSaved(last.id) else { break }
+                presets.removeLast()
+            }
+            if presets.count > count {
+                presets = Array(presets.prefix(count))
+            }
+            savePresets()
+            bumpPlace()
+        }
     }
 
     func renamePreset(_ id: String, title: String) {

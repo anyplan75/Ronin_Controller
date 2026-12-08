@@ -184,16 +184,21 @@ struct NdiControlRootView: View {
     }
 
     private var threeColumnLayout: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<3, id: \.self) { index in
-                NdiControlSlotView(
-                    slot: slots.slot(index),
-                    index: index,
-                    ndiSources: ndiSources,
-                    claims: claims,
-                    onRequestNdi: { name in requestNdi(slotIndex: index, name: name) }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 세 칸 동일 폭·높이. 화면만 스케일, 칸끼리 레이아웃 차이 없음.
+        GeometryReader { geo in
+            let gap: CGFloat = 2
+            let w = max(0, (geo.size.width - gap * 2) / 3)
+            HStack(spacing: gap) {
+                ForEach(0..<3, id: \.self) { index in
+                    NdiControlSlotView(
+                        slot: slots.slot(index),
+                        index: index,
+                        ndiSources: ndiSources,
+                        claims: claims,
+                        onRequestNdi: { name in requestNdi(slotIndex: index, name: name) }
+                    )
+                    .frame(width: w, height: geo.size.height)
+                }
             }
         }
         .padding(2)
@@ -252,6 +257,8 @@ struct NdiControlRootView: View {
         let slot = slots.slot(slotIndex)
         slot.session.ndiName = name
         slot.session.ndi.startReceiving(nameHint: name)
+        // 폰→Osmo · PTZ→Visca 자동. Osmo/PTZ 수동 선택 없음.
+        slot.syncDriveToConnectedCam()
         claims.publishClaims(from: slots.all, forceTake: forceTake)
         places.saveCurrent(from: slots.all)
         tabEpoch &+= 1
