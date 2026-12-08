@@ -158,8 +158,8 @@ class MainActivity : Activity() {
                 appendLine(PhoneCamProto.APP_DISPLAY_NAME)
                 appendLine("TCP :${PhoneCamProto.CONTROL_PORT} · 클라 ${host.clientCount} · ${host.lastLog}")
                 appendLine("BLE ${ble.bleStatusText} · ${ble.linkedKind.title} · ${ble.note}")
-                appendLine("NDI ${if (ndi.sending) "송출" else "대기"} · $res · $fps")
-                appendLine(ndi.note)
+                appendLine("NDI ${if (ndi.sending) "송출" else "대기"} · ${ndi.sourceName}")
+                appendLine("$res · $fps · ${ndi.note}")
                 appendLine("Wake ${if (wake.awake) "ON" else "OFF"} · ${wake.note}")
             }
         }
@@ -170,7 +170,11 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 31) {
             need += Manifest.permission.BLUETOOTH_SCAN
             need += Manifest.permission.BLUETOOTH_CONNECT
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            need += Manifest.permission.NEARBY_WIFI_DEVICES
         } else {
+            // NSD/mDNS (NDI Bonjour) — 구버전은 위치 권한
             need += Manifest.permission.ACCESS_FINE_LOCATION
         }
         val missing = need.filter {

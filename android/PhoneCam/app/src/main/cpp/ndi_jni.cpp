@@ -51,14 +51,18 @@ Java_com_anyplan75_phonecam_NdiNative_nativeStart(JNIEnv* env, jclass, jstring j
     NDIlib_send_create_t create{};
     create.p_ndi_name = g_name.c_str();
     create.p_groups = nullptr;
-    create.clock_video = true;
+    // clock_video=false: 카메라 콜백 리듬으로 보냄(블로킹으로 프레임 드롭 방지)
+    create.clock_video = false;
     create.clock_audio = false;
     g_send = NDIlib_send_create(&create);
     if (!g_send) {
         ALOGE("NDIlib_send_create failed for %s", g_name.c_str());
         return JNI_FALSE;
     }
-    ALOGI("NDI sender start %s", g_name.c_str());
+    const NDIlib_source_t* src = NDIlib_send_get_source_name(g_send);
+    ALOGI("NDI sender start name=%s advertised=%s",
+          g_name.c_str(),
+          (src && src->p_ndi_name) ? src->p_ndi_name : "(null)");
     return JNI_TRUE;
 }
 
