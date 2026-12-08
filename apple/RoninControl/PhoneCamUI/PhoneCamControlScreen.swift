@@ -11,30 +11,22 @@ struct PhoneCamDeskPane: View {
     @State private var osmoPitch = 0.0
     @State private var osmoRoll = 0.0
     @State private var osmoLastSent = Date.distantPast
+    @State private var showAdvanced = false
     /// 시트일 때만 닫기 콜백. 탭 임베드면 nil.
     var onClose: (() -> Void)? = nil
 
     private let panel = Color(red: 0.10, green: 0.11, blue: 0.13)
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
+    private var embedded: Bool { onClose == nil }
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 panel
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 8) {
-                        leftColumn
-                            .frame(width: min(300, max(200, geo.size.width * 0.34)))
-                        osmoFanPad
-                            .frame(width: min(420, max(260, geo.size.width * 0.48)))
-                            .frame(minHeight: min(280, max(200, geo.size.height - 16)))
-                        if session.hostMode {
-                            hostColumn
-                                .frame(width: min(240, max(180, geo.size.width * 0.28)))
-                        }
-                    }
-                    .padding(8)
-                    .frame(minHeight: geo.size.height)
+                if embedded {
+                    embeddedLayout(height: geo.size.height)
+                } else {
+                    sheetLayout(width: geo.size.width, height: geo.size.height)
                 }
                 if session.wake.blackout {
                     Color.black
@@ -46,114 +38,189 @@ struct PhoneCamDeskPane: View {
         .onAppear { session.tryAutoReconnectLast() }
     }
 
-    private var leftColumn: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    /// 서류철 Osmo 탭: 로닌 판과 같이 세로. 가로 스크롤·스모크 난립 제거.
+    private func embeddedLayout(height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            compactHeader
+            modeRow
+            osmoFanPad
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { showAdvanced.toggle() }
+            } label: {
+                HStack {
+                    Text(showAdvanced ? "연결·고급 접기" : "연결·고급 펼치기")
+                        .font(.caption.weight(.semibold))
+                    Spacer(minLength: 0)
+                    Image(systemName: showAdvanced ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.bold))
+                }
+                .foregroundStyle(ink.opacity(0.9))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            if showAdvanced {
+                advancedBlock
+                    .frame(maxHeight: max(120, height * 0.32))
+            }
+        }
+        .padding(8)
+    }
+
+    private func sheetLayout(width: CGFloat, height: CGFloat) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
+                    compactHeader
+                    modeRow
+                    advancedBlock
+                }
+                .frame(width: min(300, max(200, width * 0.34)))
+                osmoFanPad
+                    .frame(width: min(420, max(260, width * 0.48)))
+                    .frame(minHeight: min(280, max(200, height - 16)))
+                if session.hostMode {
+                    hostColumn
+                        .frame(width: min(240, max(180, width * 0.28)))
+                }
+            }
+            .padding(8)
+            .frame(minHeight: height)
+        }
+    }
+
+    private var compactHeader: some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle()
                     .fill(linkColor)
-                    .frame(width: 12, height: 12)
+                    .frame(width: 10, height: 10)
                 Text(session.linkState.title)
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(ink)
                 Text(session.detail)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-            }
-            HStack(spacing: 12) {
-                metric("배터리", session.battery.map { "\($0)%" } ?? "—")
-                metric("온도", session.tempC.map { String(format: "%.1f℃", $0) } ?? "—")
-                metric("지연", session.rttMs.map { "\($0)ms" } ?? "—")
-                metric("재연결", "\(session.reconnectCount)")
+                Spacer(minLength: 0)
+                if let rtt = session.rttMs {
+                    Text("\(rtt)ms")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
             }
             if !session.linkWarn.isEmpty {
                 Text(session.linkWarn)
-                    .font(.caption.weight(.semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(Color(red: 0.95, green: 0.55, blue: 0.28))
                     .lineLimit(1)
             }
-            if !session.ndiName.isEmpty {
-                Text("NDI \(session.ndiName) · 미리보기 자리(제어와 분리)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            TextField("IP 직접 (host 또는 host:port)", text: $session.ipDraft)
-                .textFieldStyle(.roundedBorder)
-                #if os(iOS)
-                .keyboardType(.numbersAndPunctuation)
-                #endif
-            HStack {
-                Text("마지막IP \(session.lastHostLabel)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Toggle("자동재접속", isOn: $session.autoReconnectEnabled)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                Text("자동재접속")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            HStack {
+            HStack(spacing: 6) {
                 Button("찾기") { session.startDiscover() }
                 Button("접속") { session.connectFromDraft() }
-                Button("마지막IP") { session.reconnectLast() }
+                Button("마지막") { session.reconnectLast() }
                 Button("끊기") { session.disconnect() }
-            }
-            .buttonStyle(DeskButtonStyle())
-            if !session.discovery.found.isEmpty {
-                ForEach(session.discovery.found) { item in
-                    Button("\(item.name) · \(item.host):\(item.port)") {
-                        session.connectFound(item)
-                    }
-                    .buttonStyle(DeskButtonStyle())
+                Spacer(minLength: 0)
+                Button("긴급정지") {
+                    session.deadman()
+                    session.panicStop()
                 }
-            } else {
-                Text(session.discovery.phase)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                .buttonStyle(DeskButtonStyle(tone: .stop, expand: false))
             }
-            HStack {
-                Button("제자리") { session.recenter() }
-                Button("Lock") { session.setMode(0) }
-                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 0 && !session.subjectTracking))
-                Button("Follow") { session.setMode(1) }
-                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 1 && !session.subjectTracking))
-                Button("FPV") { session.setMode(2) }
-                    .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 2 && !session.subjectTracking))
-            }
-            .buttonStyle(DeskButtonStyle())
-            Button(session.subjectTracking ? "피사체추적 ON" : "피사체추적") {
+            .buttonStyle(DeskButtonStyle(expand: false))
+        }
+    }
+
+    private var modeRow: some View {
+        HStack(spacing: 6) {
+            Button("제자리") { session.recenter() }
+            Button("Lock") { session.setMode(0) }
+                .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 0 && !session.subjectTracking, expand: false))
+            Button("Follow") { session.setMode(1) }
+                .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 1 && !session.subjectTracking, expand: false))
+            Button("FPV") { session.setMode(2) }
+                .buttonStyle(DeskButtonStyle(selected: session.selectedMode == 2 && !session.subjectTracking, expand: false))
+            Button(session.subjectTracking ? "추적 ON" : "피사체추적") {
                 session.toggleSubjectTracking()
             }
-            .buttonStyle(DeskButtonStyle(selected: session.subjectTracking))
-            .accessibilityLabel("피사체추적. 가운데 기준으로 움직이는 물체에 집중.")
-            Button("긴급정지") {
-                session.deadman()
-                session.panicStop()
-            }
-            .buttonStyle(DeskButtonStyle(tone: .stop))
-            .frame(maxWidth: .infinity)
-            HStack {
-                Button(session.blackout || session.wake.blackout ? "블랙아웃 해제" : "블랙아웃/딤") {
-                    let next = !(session.blackout || session.wake.blackout)
-                    session.setBlackout(next)
+            .buttonStyle(DeskButtonStyle(selected: session.subjectTracking, expand: false))
+            Spacer(minLength: 0)
+        }
+        .buttonStyle(DeskButtonStyle(expand: false))
+    }
+
+    private var advancedBlock: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("IP 직접 (host 또는 host:port)", text: $session.ipDraft)
+                    .textFieldStyle(.roundedBorder)
+                    #if os(iOS)
+                    .keyboardType(.numbersAndPunctuation)
+                    #endif
+                HStack {
+                    Text("마지막IP \(session.lastHostLabel)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Toggle("자동재접속", isOn: $session.autoReconnectEnabled)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                    Text("자동재접속")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                if !session.discovery.found.isEmpty {
+                    ForEach(session.discovery.found) { item in
+                        Button("\(item.name) · \(item.host):\(item.port)") {
+                            session.connectFound(item)
+                        }
+                        .buttonStyle(DeskButtonStyle())
+                    }
+                } else {
+                    Text(session.discovery.phase)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button(session.blackout || session.wake.blackout ? "블랙아웃 해제" : "블랙아웃/딤") {
+                        let next = !(session.blackout || session.wake.blackout)
+                        session.setBlackout(next)
+                    }
+                }
+                .buttonStyle(DeskButtonStyle())
+                if !session.lastCommandNote.isEmpty {
+                    Text(session.lastCommandNote)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Toggle("이 기기가 카메라 폰(호스트)", isOn: Binding(
+                    get: { session.hostMode },
+                    set: { on in
+                        if on { session.startHostMode() } else { session.stopHostMode() }
+                    }
+                ))
+                .toggleStyle(.switch)
+                if session.hostMode {
+                    hostColumn
+                }
+                if !embedded {
+                    smokeRow
+                }
+                if !session.logLine.isEmpty {
+                    Text(session.logLine)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
             }
-            .buttonStyle(DeskButtonStyle())
-            if !session.lastCommandNote.isEmpty {
-                Text(session.lastCommandNote)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Toggle("이 기기가 카메라 폰(호스트)", isOn: Binding(
-                get: { session.hostMode },
-                set: { on in
-                    if on { session.startHostMode() } else { session.stopHostMode() }
-                }
-            ))
-            .toggleStyle(.switch)
+        }
+    }
+
+    private var smokeRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Button(session.smokeRunning ? "스모크…" : "Heartbeat 스모크") {
                     session.startHeartbeatSmoke()
@@ -174,15 +241,6 @@ struct PhoneCamDeskPane: View {
                 Text("DUML tilt/roll/pan \(session.ble.lastTiltAxis)/\(session.ble.lastRollAxis)/\(session.ble.lastPanAxis)")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
-                if session.ble.lastWasRecenter {
-                    Text("마지막 DUML · recenter")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else if let m = session.ble.lastModeValue {
-                    Text("마지막 DUML · mode \(m)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
             }
             if !session.smokeNote.isEmpty {
                 Text(session.smokeNote)
@@ -196,13 +254,6 @@ struct PhoneCamDeskPane: View {
                     )
                     .lineLimit(2)
             }
-            if !session.logLine.isEmpty {
-                Text(session.logLine)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 0)
         }
     }
 
@@ -374,13 +425,6 @@ struct PhoneCamDeskPane: View {
             tilt: stick(next.pitch - before.pitch, tier.tiltDpsAtFull),
             roll: stick(next.roll - before.roll, tier.yawDpsAtFull)
         )
-    }
-
-    private func metric(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(.body.weight(.semibold)).foregroundStyle(ink)
-        }
     }
 
     private var linkColor: Color {

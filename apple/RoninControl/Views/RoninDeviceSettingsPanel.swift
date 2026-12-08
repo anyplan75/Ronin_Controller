@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 로닌 C3 기기세팅: soft/hard·속도·주기 슬라이더. 저장(NVS)·즉시적용·초단시험.
+/// 로닌 C3 soft/hard·속도 세팅. **접이식**(상시 자리 차지 안 함).
 struct RoninDeviceSettingsPanel: View {
     @ObservedObject var studio: Studio
     let board: C3BoardRecord
@@ -8,8 +8,45 @@ struct RoninDeviceSettingsPanel: View {
     @State private var cfg = RoninRuntimeConfig()
     @State private var busy = false
     @State private var note = ""
+    @State private var expanded = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    expanded.toggle()
+                }
+                if expanded {
+                    // 기본값으로 먼저 덮지 않음 — 불러오기 실패 시 「원래 값으로 돌아감」처럼 보임.
+                    Task { await reload() }
+                }
+            } label: {
+                HStack {
+                    Text(expanded ? "한계·속도 접기" : "한계·속도 펼치기")
+                        .font(.caption.weight(.semibold))
+                    Spacer(minLength: 0)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.bold))
+                }
+                .foregroundStyle(Color.white.opacity(0.9))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(expanded ? "한계 속도 설정 접기" : "한계 속도 설정 펼치기")
+
+            if expanded {
+                settingsBody
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .onChange(of: cfg.softPan) { _ in cfg.clampToCeilings() }
+        .onChange(of: cfg.softTilt) { _ in cfg.clampToCeilings() }
+        .onChange(of: cfg.softRoll) { _ in cfg.clampToCeilings() }
+    }
+
+    private var settingsBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("한계·속도 실시간")
@@ -19,7 +56,7 @@ struct RoninDeviceSettingsPanel: View {
                     .buttonStyle(DeskButtonStyle(expand: false))
                     .disabled(busy)
             }
-            Text("OTA 없이 즉시 적용. 상한=기존 하드캡(한바퀴 금지).")
+            Text("soft/hard는 여유 기본. OTA 없이 즉시 적용. RS·SC·Osmo 공통 감속.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
@@ -30,9 +67,9 @@ struct RoninDeviceSettingsPanel: View {
             axisGroup(title: "요", soft: $cfg.softRoll, hard: $cfg.hardRoll,
                       softMax: cfg.maxSoftRoll, hardMax: cfg.maxHardRoll)
 
-            labeledSlider("속도 팬 °/s", value: $cfg.ratePan, range: 2...cfg.maxRatePan, step: 1)
-            labeledSlider("속도 틸트 °/s", value: $cfg.ratePitch, range: 2...cfg.maxRatePitch, step: 1)
-            labeledSlider("속도 요 °/s", value: $cfg.rateRoll, range: 2...cfg.maxRateRoll, step: 1)
+            labeledSlider("속도 팬 °/s", value: $cfg.ratePan, range: 2...max(cfg.maxRatePan, 70), step: 1)
+            labeledSlider("속도 틸트 °/s", value: $cfg.ratePitch, range: 2...max(cfg.maxRatePitch, 40), step: 1)
+            labeledSlider("속도 요 °/s", value: $cfg.rateRoll, range: 2...max(cfg.maxRateRoll, 80), step: 1)
             labeledSlider("홀드 주기 ms", value: $cfg.holdGapMs,
                           range: cfg.minHoldGapMs...cfg.maxHoldGapMs, step: 10)
 
@@ -44,7 +81,6 @@ struct RoninDeviceSettingsPanel: View {
                     .buttonStyle(DeskButtonStyle(selected: true, expand: true))
                     .disabled(busy)
             }
-            // SC Force는 rate 초단 과회전 → 비활성. OLED(RS2)만 초단.
             if board.boardSlot != .rmsid {
                 HStack(spacing: 6) {
                     Button("초단 팬+") { Task { await shortTest(axis: 0, dir: 1) } }
@@ -72,13 +108,6 @@ struct RoninDeviceSettingsPanel: View {
         .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-        .onAppear {
-            cfg = RoninRuntimeConfig.defaults(for: board.boardSlot)
-            Task { await reload() }
-        }
-        .onChange(of: cfg.softPan) { _ in cfg.clampToCeilings() }
-        .onChange(of: cfg.softTilt) { _ in cfg.clampToCeilings() }
-        .onChange(of: cfg.softRoll) { _ in cfg.clampToCeilings() }
     }
 
     private func axisGroup(title: String, soft: Binding<Double>, hard: Binding<Double>,
@@ -118,12 +147,20 @@ struct RoninDeviceSettingsPanel: View {
         busy = true
         defer { busy = false }
         cfg.clampToCeilings()
-        // 앱 공통 soft/hard(RS·SC·Osmo 동일 감속 규칙)에 먼저 반영.
         await MainActor.run {
             StageAxisLimitsStore.shared.apply(from: cfg)
         }
         let reason = await studio.applyRoninRuntimeConfig(cfg, boardId: board.id, persist: persist)
-        note = reason
+        // 보드가 실제로 받은 값으로 UI를 맞춤(천장 clamp·NVS 반영 확인).
+        if let next = await studio.fetchRoninRuntimeConfig(boardId: board.id) {
+            cfg = next
+            await MainActor.run {
+                StageAxisLimitsStore.shared.apply(from: next)
+            }
+            note = persist ? "저장·적용됨 · \(reason)" : "즉시적용됨 · \(reason)"
+        } else {
+            note = reason
+        }
     }
 
     private func shortTest(axis: Int, dir: Int) async {

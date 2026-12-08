@@ -33,24 +33,25 @@ struct RoninRuntimeConfig: Equatable {
                 softPan: 800, hardPan: 900,
                 softTilt: 450, hardTilt: 500,
                 softRoll: 600, hardRoll: 700,
-                ratePan: 28, ratePitch: 22, rateRoll: 18,
+                ratePan: 40, ratePitch: 28, rateRoll: 22,
                 holdGapMs: 100,
                 maxSoftPan: 800, maxHardPan: 900,
                 maxSoftTilt: 450, maxHardTilt: 500,
                 maxSoftRoll: 600, maxHardRoll: 700,
-                maxRatePan: 28, maxRatePitch: 22, maxRateRoll: 18
+                maxRatePan: 70, maxRatePitch: 58, maxRateRoll: 40
             )
         case .oled:
+            // rate 천장=패드 3단(빠름~70)과 맞춤. 예전 22는 슬라이더가 바로 되돌아감.
             return RoninRuntimeConfig(
                 softPan: 800, hardPan: 1100,
                 softTilt: 350, hardTilt: 500,
                 softRoll: 450, hardRoll: 600,
-                ratePan: 22, ratePitch: 16, rateRoll: 14,
+                ratePan: 40, ratePitch: 28, rateRoll: 22,
                 holdGapMs: 120,
                 maxSoftPan: 800, maxHardPan: 1100,
                 maxSoftTilt: 350, maxHardTilt: 500,
                 maxSoftRoll: 450, maxHardRoll: 600,
-                maxRatePan: 22, maxRatePitch: 16, maxRateRoll: 14
+                maxRatePan: 70, maxRatePitch: 58, maxRateRoll: 40
             )
         case .s3, .none:
             return RoninRuntimeConfig()

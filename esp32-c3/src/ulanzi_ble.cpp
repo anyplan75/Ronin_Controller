@@ -14,6 +14,9 @@
 // 편측·느림 대응 (2026-12-07):
 // - 재연결은 저장 MAC 직결(로닌과 동일). 스캔 캐시 없으면 실패·6초 스캔으로
 //   다른 칸까지 끊기던 경로를 피합니다. addrType 도 NVS에 칸별로 둡니다.
+// 재끊김 안정화 (2026-12-08):
+// - supervision 400(로닌과 동일) · 2대 동시엔 interval 완화 · 칸별 재연결 백오프
+// - 쓰기 실패/좀비 링크는 즉시 내리고 MAC 직결 재시도 · 슬라이더 40ms 간격 유지
 
 static constexpr size_t kMaxFound = 8;
 static UlanziFound found[kMaxFound];
@@ -45,6 +48,46 @@ struct PendingLight {
 static PendingLight pending[2];
 static uint32_t lastApplyMs = 0;
 static constexpr uint32_t kMinApplyGapMs = 40;
+static uint32_t lastReconnectMs[2] = {0, 0};
+static uint8_t reconnectFails[2] = {0, 0};
+
+static void delayPump(uint32_t ms) {
+  const uint32_t start = millis();
+  while ((uint32_t)(millis() - start) < ms) {
+    boardNetPump();
+    delay(1);
+  }
+}
+
+static uint32_t reconnectBackoffMs(uint8_t slot) {
+  // 실패가 쌓일수록 간격을 늘려 상대 칸 BLE·와이파이를 덜 흔듭니다.
+  static const uint32_t table[] = {250, 1500, 3000, 6000, 10000};
+  uint8_t n = reconnectFails[slot];
+  if (n >= 4) n = 4;
+  return table[n];
+}
+
+static uint8_t linkedCount() {
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < 2; i++) {
+    if (links[i].linked && links[i].client != nullptr && links[i].client->isConnected() &&
+        links[i].writeChar != nullptr) {
+      n++;
+    }
+  }
+  return n;
+}
+
+static void applyConnParams(NimBLEClient* client) {
+  if (client == nullptr) return;
+  // 로닌과 같이 supervision 400. 이미 다른 칸이 붙어 있으면 15–30ms 로 완화(10m·2대 RF).
+  // 슬라이더 적용 간격 40ms 안이라 빠른 반응은 유지합니다.
+  if (linkedCount() >= 1) {
+    client->updateConnParams(12, 24, 0, 400);
+  } else {
+    client->updateConnParams(6, 12, 0, 400);
+  }
+}
 
 static void rememberSlot(uint8_t i, const char* name, const char* id, uint8_t addrType) {
   if (i >= 2 || name == nullptr) return;
@@ -116,10 +159,10 @@ static void clearOne(uint8_t slot, bool keepPrefs) {
   L.id[0] = 0;
   if (L.client != nullptr) {
     if (L.client->isConnected()) L.client->disconnect();
-    delay(80);
+    delayPump(50);
     NimBLEDevice::deleteClient(L.client);
     L.client = nullptr;
-    delay(40);
+    delayPump(20);
   }
   if (!keepPrefs && slot == 0) {
     store.begin("ronin-c3", false);
@@ -146,7 +189,14 @@ static int slotForId(const char* id) {
   for (uint8_t i = 0; i < savedCount; i++) {
     if (strcasecmp(savedIds[i], id) == 0) return (int)i;
   }
+  for (uint8_t i = 0; i < 2; i++) {
+    if (links[i].id[0] && strcasecmp(links[i].id, id) == 0) return (int)i;
+  }
   return -1;
+}
+
+int ulanziBleSlotForId(const char* id) {
+  return slotForId(id);
 }
 
 void ulanziBleBegin() {
@@ -172,6 +222,8 @@ void ulanziBleBegin() {
     }
   }
   store.end();
+  // 10m·2대 유지용. 연결 전에도 기본 출력을 올립니다(가능하면).
+  NimBLEDevice::setPower(ESP_PWR_LVL_P9);
 }
 
 uint8_t ulanziBleSavedCount() { return savedCount; }
@@ -198,7 +250,7 @@ static bool applyOnLink(LightLink& L, int brightness, int kelvin, bool on, char*
       snprintf(reason, reasonCap, "울란지 끄기(1단계)를 쓰지 못했습니다.");
       return false;
     }
-    delay(15);
+    delayPump(15);
     if (!writePkt(L, off2, sizeof(off2))) {
       snprintf(reason, reasonCap, "울란지 끄기(2단계)를 쓰지 못했습니다.");
       return false;
@@ -219,13 +271,13 @@ static bool applyOnLink(LightLink& L, int brightness, int kelvin, bool on, char*
     snprintf(reason, reasonCap, "울란지 켜기를 쓰지 못했습니다.");
     return false;
   }
-  delay(10);
+  delayPump(10);
   uint8_t bri[] = {0xFF, 0xA2, 0x01, (uint8_t)level, (uint8_t)level, 0xAA};
   if (!writePkt(L, bri, sizeof(bri))) {
     snprintf(reason, reasonCap, "울란지 밝기를 쓰지 못했습니다.");
     return false;
   }
-  delay(10);
+  delayPump(10);
   uint8_t hi = (uint8_t)((cct >> 8) & 0xFF);
   uint8_t lo = (uint8_t)(cct & 0xFF);
   uint8_t chk = (uint8_t)((hi + lo) & 0xFF);
@@ -247,7 +299,7 @@ static bool openServices(NimBLEClient* next, LightLink& L, char* reason, size_t 
   NimBLERemoteCharacteristic* notify = service->getCharacteristic(NimBLEUUID((uint16_t)0xFFF1));
   if (notify != nullptr && notify->canNotify()) {
     notify->subscribe(true, nullptr, true);
-    delay(30);
+    delayPump(30);
   }
   NimBLERemoteCharacteristic* write = service->getCharacteristic(NimBLEUUID((uint16_t)0xFFF2));
   if (write == nullptr || !(write->canWrite() || write->canWriteNoResponse())) {
@@ -357,18 +409,22 @@ static bool connectSlot(uint8_t slot, const char* name, const char* id, char* re
     if (!next->connect(alt)) {
       NimBLEDevice::deleteClient(next);
       resumeProvision();
+      if (reconnectFails[slot] < 8) reconnectFails[slot]++;
+      lastReconnectMs[slot] = millis();
       snprintf(reason, reasonCap,
                "울란지 블루투스에 붙지 못했습니다. 전원·다른 기기(폰/패드) 연결을 끊고 다시 누르세요.");
       return false;
     }
     connectType = altType;
   }
-  next->updateConnParams(6, 12, 0, 200);
+  applyConnParams(next);
   LightLink& L = links[slot];
   if (!openServices(next, L, reason, reasonCap)) {
     next->disconnect();
     NimBLEDevice::deleteClient(next);
     resumeProvision();
+    if (reconnectFails[slot] < 8) reconnectFails[slot]++;
+    lastReconnectMs[slot] = millis();
     return false;
   }
   L.client = next;
@@ -381,32 +437,52 @@ static bool connectSlot(uint8_t slot, const char* name, const char* id, char* re
   store.begin("ronin-c3", false);
   store.putUChar("lightCount", savedCount);
   store.end();
+  reconnectFails[slot] = 0;
+  lastReconnectMs[slot] = millis();
+  // 두 번째 칸이 붙으면 첫 칸도 완화된 interval 로 맞춤(신호 유지 우선).
+  for (uint8_t i = 0; i < 2; i++) {
+    if (i == slot) continue;
+    if (linkAlive(i) && links[i].client != nullptr) {
+      links[i].client->updateConnParams(12, 24, 0, 400);
+    }
+  }
   snprintf(reason, reasonCap, "울란지 %s 에 블루투스로 붙었습니다.", L.name);
   Serial.println(reason);
   return true;
 }
 
 void ulanziBleLoop() {
-  // 끊김: prefs 는 유지한 채 표시만 내리고, 아래에서 저장 이름으로 조용히 다시 붙입니다(스캔·자동페어 없음).
+  // 끊김: prefs 는 유지한 채 표시만 내리고, 아래에서 저장 MAC 으로 조용히 다시 붙입니다.
   for (uint8_t i = 0; i < 2; i++) {
     if (links[i].client != nullptr && links[i].linked && !links[i].client->isConnected()) {
       Serial.print("울란지 칸 ");
       Serial.print(i);
-      Serial.println(" 블루투스가 끊겼습니다. 저장 이름으로 다시 붙입니다.");
+      Serial.println(" 블루투스가 끊겼습니다. 저장 MAC 으로 다시 붙입니다.");
       clearOne(i, true);
+      reconnectFails[i] = 0;  // 살아 있던 링크 끊김 → 바로 재시도
+      lastReconnectMs[i] = 0;
     }
   }
   if (busy) return;
-  // 저장된 칸이 비었으면 스캔 없이 재연결만(루프 자동페어 제거로 불안정 완화).
+  // 칸별 백오프. 예전의 lastApplyMs 800ms break 는 다른 칸 재연결까지 막아 편측 고착을 키웠습니다.
   for (uint8_t i = 0; i < 2; i++) {
     if (linkAlive(i) || !savedNames[i][0]) continue;
-    if ((uint32_t)(millis() - lastApplyMs) < 800) break;
+    if (pending[i].valid) continue;  // 예약 적용이 재연결을 같이 처리
+    const uint32_t gap = reconnectBackoffMs(i);
+    if (lastReconnectMs[i] != 0 && (uint32_t)(millis() - lastReconnectMs[i]) < gap) continue;
     busy = true;
     char reason[160];
-    connectSlot(i, savedNames[i], savedIds[i], reason, sizeof(reason));
-    lastApplyMs = millis();
+    lastReconnectMs[i] = millis();
+    const bool ok = connectSlot(i, savedNames[i], savedIds[i], reason, sizeof(reason));
+    if (!ok && reconnectFails[i] < 8) {
+      // connectSlot 실패 카운트는 이미 반영. 로그만.
+      Serial.print("울란지 칸 ");
+      Serial.print(i);
+      Serial.print(" 재연결 실패: ");
+      Serial.println(reason);
+    }
     busy = false;
-    return;
+    return;  // 한 루프에 한 칸만(상대 칸 흔들림 최소화)
   }
   if ((uint32_t)(millis() - lastApplyMs) < kMinApplyGapMs) return;
   for (uint8_t i = 0; i < 2; i++) {
@@ -416,10 +492,28 @@ void ulanziBleLoop() {
     busy = true;
     char reason[160];
     if (!linkAlive(i) && savedNames[i][0]) {
+      const uint32_t gap = reconnectBackoffMs(i);
+      if (lastReconnectMs[i] != 0 && (uint32_t)(millis() - lastReconnectMs[i]) < gap) {
+        pending[i] = job;
+        pending[i].valid = true;
+        busy = false;
+        return;
+      }
+      lastReconnectMs[i] = millis();
       connectSlot(i, savedNames[i], savedIds[i], reason, sizeof(reason));
     }
     if (linkAlive(i)) {
-      applyOnLink(links[i], job.brightness, job.kelvin, job.on, reason, sizeof(reason));
+      if (!applyOnLink(links[i], job.brightness, job.kelvin, job.on, reason, sizeof(reason))) {
+        // 쓰기 실패 = 좀비 링크. 내려서 MAC 직결 재연결 경로로.
+        clearOne(i, true);
+        reconnectFails[i] = 0;
+        lastReconnectMs[i] = 0;
+        pending[i] = job;
+        pending[i].valid = true;
+      }
+    } else {
+      pending[i] = job;
+      pending[i].valid = true;
     }
     lastApplyMs = millis();
     busy = false;
@@ -522,7 +616,11 @@ void ulanziBleFillSaved(JsonDocument& doc) {
     row["index"] = i;
     row["id"] = savedIds[i];
     row["name"] = savedNames[i];
-    row["linked"] = linkAlive(i);
+    const bool alive = linkAlive(i);
+    row["linked"] = alive;
+    if (alive && links[i].client != nullptr) {
+      row["rssi"] = links[i].client->getRssi();
+    }
   }
   doc["savedLights"] = savedCount;
 }
@@ -631,6 +729,7 @@ bool ulanziBleApplyIndex(uint8_t index, int brightness, int kelvin, bool on, cha
   busy = true;
   if (!linkAlive(index)) {
     char pairReason[160];
+    lastReconnectMs[index] = millis();
     if (!connectSlot(index, savedNames[index], savedIds[index], pairReason, sizeof(pairReason))) {
       snprintf(reason, reasonCap, "%s", pairReason);
       busy = false;
@@ -638,6 +737,11 @@ bool ulanziBleApplyIndex(uint8_t index, int brightness, int kelvin, bool on, cha
     }
   }
   bool ok = applyOnLink(links[index], brightness, kelvin, on, reason, reasonCap);
+  if (!ok) {
+    clearOne(index, true);
+    reconnectFails[index] = 0;
+    lastReconnectMs[index] = 0;
+  }
   lastApplyMs = millis();
   // 예약이 더 있으면 남깁니다(루프가 비움).
   busy = false;

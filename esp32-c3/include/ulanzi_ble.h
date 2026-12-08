@@ -32,3 +32,5 @@ void ulanziBleFillSaved(JsonDocument& doc);
 uint8_t ulanziBleSavedCount();
 const char* ulanziBleSavedName(uint8_t index);
 const char* ulanziBleSavedId(uint8_t index);
+/// 저장·연결 MAC으로 칸(0·1) 찾기. 없으면 -1.
+int ulanziBleSlotForId(const char* id);
