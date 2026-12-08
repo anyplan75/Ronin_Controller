@@ -445,11 +445,11 @@ enum SpeedTier: Int, CaseIterable, Identifiable {
         case .fast: return 3
         }
     }
-    /// 느림=미세(0.18), 보통(0.5), 빠름(1.0).
+    /// 느림·보통·빠름 간격을 넓힙니다. 느림 더 미세·빠름은 캡까지.
     var amount: Double {
         switch self {
-        case .slow: return 0.18
-        case .normal: return 0.5
+        case .slow: return 0.10
+        case .normal: return 0.42
         case .fast: return 1.0
         }
     }

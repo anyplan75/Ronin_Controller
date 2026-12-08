@@ -11,8 +11,11 @@ struct StudioControlScreen: View {
     @State private var sideTab: StudioSideTab = .ptz
     @State private var askC3Job = false
     @State private var fov = "와이드"
+    /// 선택 로닌 패드·뮤뱅용 추정각(아래 roninPose 와 동기).
     @State private var yaw = 0.0
     @State private var pitch = 0.0
+    /// 로닌 보드별 무대 화각 추정(RS·SC 교차 조준 금지).
+    @State private var roninPose: [UUID: PtzPose] = [:]
     /// 요(롤 모터). 팬(좌우)과 다른 축입니다.
     @State private var rollYaw = 0.0
     /// 키: "보드UUID-칸index" — 울란지마다 밝기·색온도를 따로 둡니다.
@@ -205,7 +208,7 @@ struct StudioControlScreen: View {
                 if !sock.wifiMac.isEmpty {
                     studio.rememberC3(board.id, wifi: sock.wifiMac, hotspot: sock.apMac)
                 }
-                if !sock.lastSlot.isEmpty {
+                if !sock.lastSlot.isEmpty, studio.boardLanAlive[sock.lastSlot] != true {
                     studio.boardLanAlive[sock.lastSlot] = true
                 }
             }
@@ -220,6 +223,12 @@ struct StudioControlScreen: View {
             if case .c3(let id) = next {
                 // 이미 같은 보드 온라인이면 connect 가 바로 return — 불필요 재연결 없음.
                 studio.reconnectC3(id)
+                if studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .ronin }) {
+                    // 보드 바꿀 때 공용 yaw/pitch 를 그 보드 포즈로 맞춤(교차 잔상 방지).
+                    let pose = roninPose[id] ?? PtzPose()
+                    yaw = pose.yaw
+                    pitch = pose.pitch
+                }
             }
         }
         .onChange(of: sideTab) { tab in
@@ -889,9 +898,9 @@ struct StudioControlScreen: View {
                 }
                 // 시선고정=리셋(지금 각을 기본 0으로). 제자리는 그 위치 복귀.
                 Button("시선고정·리셋") {
-                    studio.setHomeAim(board.id, yaw: wrapDegrees(spot.homeYaw + yaw), pitch: spot.homePitch + pitch)
-                    yaw = 0
-                    pitch = 0
+                    let pose = roninPose[board.id] ?? PtzPose(yaw: yaw, pitch: pitch, zoom: 0)
+                    studio.setHomeAim(board.id, yaw: wrapDegrees(spot.homeYaw + pose.yaw), pitch: spot.homePitch + pose.pitch)
+                    setRoninPose(board.id, yaw: 0, pitch: 0)
                 }
                 .buttonStyle(DeskButtonStyle(selected: true, expand: true))
                 .accessibilityLabel("시선고정 리셋. 지금 각을 기본으로 두고 제자리 복귀 기준으로 삼습니다.")
@@ -1179,20 +1188,17 @@ struct StudioControlScreen: View {
                 padHeldDirection = nil
                 padMoving = false
                 stopBankMotion()
-                // SC Force: 손 떼면 스틱 중립·정지(끊김 후 재진입도 rate 0).
-                if board.boardSlot == .rmsid {
-                    Task { await studio.stopRonin(boardId: board.id, quiet: true) }
-                }
+                // RS·SC 모두 rate hold — 손 떼면 스틱 중립(끊김 후 재진입도 rate 0).
+                Task { await studio.stopRonin(boardId: board.id, quiet: true) }
             },
             onHome: {
                 // 제자리=시선고정으로 둔 기본 위치 복귀. 기계 home 리셋(home:true) 쓰지 않음.
-                yaw = 0
-                pitch = 0
+                setRoninPose(board.id, yaw: 0, pitch: 0)
                 padMoving = true
                 if board.boardSlot == .rmsid {
                     Task { await studio.stopRonin(boardId: board.id, quiet: true) }
                 }
-                queueRonin(yaw: 0, pitch: 0, home: false)
+                queueRonin(yaw: 0, pitch: 0, home: false, boardId: board.id)
                 padMoving = false
                 studio.note("제자리 · 기본 시선으로 복귀")
             },
@@ -1340,15 +1346,19 @@ struct StudioControlScreen: View {
 
     private var floor: some View {
         FloorPlan(
-            gimbal: studio.roninC3,
+            // RS2·SC를 무대에 같이 그립니다. 예전엔 roninC3 한 대만 나와 SC가 사라졌습니다.
+            gimbals: studio.profile.c3Boards.filter { $0.duty == .ronin },
             cameras: link.cameras,
             meters: cameraMeters,
             selected: selectedMark,
             lens: LensLook(name: fov),
-            liveYaw: yaw,
-            livePitch: pitch,
+            roninPose: roninPose,
             camerasOnline: link.state == .online,
-            liveC3: c3Link.state == .online ? c3Link.boardId : nil,
+            liveC3Ids: Set(
+                studio.profile.c3Boards
+                    .filter { $0.duty == .ronin && studio.c3Bag.state(for: $0.id) == .online }
+                    .map(\.id)
+            ),
             onMoveCamera: { id, x, y in cameraMeters[id] = CGPoint(x: x, y: y) },
             onMoveGimbal: { id, x, y in studio.moveStage(deviceId: id, x: x, y: y) },
             ptz: studio.profile.ptzCameras,
@@ -1574,10 +1584,9 @@ struct StudioControlScreen: View {
                 onRunMove: { runRoninMove(board, moveId: $0) },
                 onStop: {
                     stopBankMotion()
-                    yaw = 0
-                    pitch = 0
+                    setRoninPose(board.id, yaw: 0, pitch: 0)
                     // 정지=기본 시선 복귀. 기계 home 리셋은 쓰지 않음.
-                    queueRonin(yaw: 0, pitch: 0, home: false)
+                    queueRonin(yaw: 0, pitch: 0, home: false, boardId: board.id)
                 }
             )
             LogList()
@@ -1610,9 +1619,8 @@ struct StudioControlScreen: View {
             studio.note("로닌 장면 \(roninSelectedScene) 은 아직 저장되지 않았습니다.")
             return
         }
-        yaw = scene.pan
-        pitch = scene.tilt
-        queueRonin(yaw: yaw, pitch: pitch)
+        setRoninPose(selectedRoninId, yaw: scene.pan, pitch: scene.tilt)
+        queueRonin(yaw: scene.pan, pitch: scene.tilt, boardId: selectedRoninId)
     }
 
     private func runPtzSkill(_ camera: PtzRecord, skillId: Int) {
@@ -1688,9 +1696,8 @@ struct StudioControlScreen: View {
         guard let skill = RoninWalkSkill(rawValue: skillId) else { return }
         stopBankMotion()
         if skill.isHomeWide {
-            yaw = 0
-            pitch = 0
-            queueRonin(yaw: 0, pitch: 0, home: true)
+            setRoninPose(board.id, yaw: 0, pitch: 0)
+            queueRonin(yaw: 0, pitch: 0, home: true, boardId: board.id)
             studio.note("로닌 스킬 · \(skill.title)")
             return
         }
@@ -1719,7 +1726,7 @@ struct StudioControlScreen: View {
                 if skill.isOrbit, Date() >= mid { flip = true }
                 let tilt = skill.isOrbit && flip ? -skill.tilt : skill.tilt
                 if abs(skill.pan) > 0.01 || abs(tilt) > 0.01 {
-                    steerRonin(pan: skill.pan, tilt: tilt)
+                    steerRonin(pan: skill.pan, tilt: tilt, board: board)
                 }
                 try? await Task.sleep(nanoseconds: tickNs)
             }
@@ -1734,7 +1741,6 @@ struct StudioControlScreen: View {
 
     private func runRoninMove(_ board: C3BoardRecord, moveId: Int) {
         guard let move = StageMovePreset(rawValue: moveId) else { return }
-        _ = board
         stopBankMotion()
         bankRunning = true
         padMoving = true
@@ -1743,7 +1749,7 @@ struct StudioControlScreen: View {
             var flip = false
             while Date() < end && !Task.isCancelled {
                 let tilt = move.isArc ? (flip ? -move.tilt : move.tilt) : move.tilt
-                steerRonin(pan: move.pan, tilt: tilt)
+                steerRonin(pan: move.pan, tilt: tilt, board: board)
                 if move.isArc { flip.toggle() }
                 try? await Task.sleep(nanoseconds: move.isArc ? 350_000_000 : 90_000_000)
             }
@@ -1929,9 +1935,9 @@ struct StudioControlScreen: View {
                         .foregroundStyle(.secondary)
                 }
                 Button("시선고정·리셋") {
-                    studio.setHomeAim(board.id, yaw: wrapDegrees(spot.homeYaw + yaw), pitch: spot.homePitch + pitch)
-                    yaw = 0
-                    pitch = 0
+                    let pose = roninPose[board.id] ?? PtzPose(yaw: yaw, pitch: pitch, zoom: 0)
+                    studio.setHomeAim(board.id, yaw: wrapDegrees(spot.homeYaw + pose.yaw), pitch: spot.homePitch + pose.pitch)
+                    setRoninPose(board.id, yaw: 0, pitch: 0)
                 }
                 .buttonStyle(DeskButtonStyle(selected: true, expand: true))
             } else {
@@ -2149,10 +2155,13 @@ struct StudioControlScreen: View {
             sendAbsolute(camera)
             return
         }
-        if studio.roninC3?.id == uuid {
-            yaw = relative
-            queueRonin(yaw: yaw, pitch: pitch)
+        // 누른 로닌 보드로 보냅니다. roninC3(온라인 우선 1대)만 보면 SC·선택 불일치로 무반응이 납니다.
+        guard let board = studio.profile.c3Boards.first(where: { $0.id == uuid && $0.duty == .ronin }) else {
+            return
         }
+        let pose = roninPose[board.id] ?? PtzPose()
+        setRoninPose(board.id, yaw: relative, pitch: pose.pitch)
+        queueRonin(yaw: relative, pitch: pose.pitch, boardId: board.id)
     }
 
     private func sendAbsolute(_ camera: PtzRecord) {
@@ -2232,31 +2241,39 @@ struct StudioControlScreen: View {
 
     private func steerRonin(pan: Double, tilt: Double, absolute: Bool = false, board: C3BoardRecord? = nil) {
         let boardId = board?.id ?? selectedRoninId
-        let isSc = board?.boardSlot == .rmsid
-            || (boardId.flatMap { id in studio.profile.c3Boards.first(where: { $0.id == id })?.boardSlot } == .rmsid)
+        let slot = board?.boardSlot
+            ?? boardId.flatMap { id in studio.profile.c3Boards.first(where: { $0.id == id })?.boardSlot }
+        let isSc = slot == .rmsid
         if absolute {
-            yaw = pan
-            pitch = tilt
-            queueRonin(yaw: yaw, pitch: pitch)
+            setRoninPose(boardId, yaw: pan, pitch: tilt)
+            queueRonin(yaw: pan, pitch: tilt, boardId: boardId)
             return
         }
         let now = Date()
-        // SC: UDP 손맛용으로 더 촘촘(≈33ms). RS2는 기존 50ms.
-        let minGap = isSc ? 0.033 : 0.05
-        if now.timeIntervalSince(ptzSent) < minGap { return }
+        // RS·SC 모두 rate — 절대각 큐보다 SC처럼 반응. 전송 간격 ≈33ms.
+        if now.timeIntervalSince(ptzSent) < 0.033 { return }
         ptzSent = now
-        // SC: UDP 8282 속도(°/s). 캡은 FW(18/14, 과회전 가드) · 절대홈. OLED/RS2와 섞지 않음.
-        if isSc {
-            let panDps = max(-32, min(32, pan * 45))
-            let pitchDps = max(-28, min(28, tilt * 32))
-            yaw = wrapDegrees(yaw + pan * 8)
-            pitch = min(90, max(-56, pitch + tilt * 4))
-            Task { await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId) }
-            return
+        let prev = boardId.flatMap { roninPose[$0] } ?? PtzPose(yaw: yaw, pitch: pitch, zoom: 0)
+        let nextYaw = wrapDegrees(prev.yaw + pan * 8)
+        let nextPitch = min(90, max(-56, prev.pitch + tilt * 4))
+        setRoninPose(boardId, yaw: nextYaw, pitch: nextPitch)
+        // 3단 간격: amount×scale. SC 캡≈28 · RS 캡≈22(FW). 느림은 낮게·빠름은 캡까지.
+        let scale: Double = isSc ? 36 : 30
+        let panCap: Double = isSc ? 28 : 22
+        let pitchCap: Double = isSc ? 22 : 16
+        let panDps = max(-panCap, min(panCap, pan * scale))
+        let pitchDps = max(-pitchCap, min(pitchCap, tilt * (scale * 0.72)))
+        Task { await studio.holdRoninRate(panDps: panDps, pitchDps: pitchDps, boardId: boardId) }
+    }
+
+    /// 로닌 무대 화각·패드 추정각을 보드별로 둡니다. SC 조작이 RS 부채를 돌리지 않게.
+    private func setRoninPose(_ boardId: UUID?, yaw nextYaw: Double, pitch nextPitch: Double) {
+        guard let boardId else { return }
+        roninPose[boardId] = PtzPose(yaw: nextYaw, pitch: nextPitch, zoom: roninPose[boardId]?.zoom ?? 0)
+        if boardId == selectedRoninId {
+            yaw = nextYaw
+            pitch = nextPitch
         }
-        yaw = wrapDegrees(yaw + pan * 8)
-        pitch = min(90, max(-56, pitch + tilt * 4))
-        queueRonin(yaw: yaw, pitch: pitch)
     }
 
     private func holdZoom(speed: Int, boardId: UUID) -> some Gesture {
@@ -2278,21 +2295,21 @@ struct StudioControlScreen: View {
             }
     }
 
-    private func queueRonin(yaw: Double, pitch: Double, home: Bool = false) {
+    private func queueRonin(yaw: Double, pitch: Double, home: Bool = false, boardId: UUID? = nil) {
         roninPending = (yaw, pitch)
         let sendHome = home
-        let boardId = selectedRoninId
+        let targetId = boardId ?? selectedRoninId
         guard roninTask == nil else { return }
         roninTask = Task {
             while let next = roninPending {
                 roninPending = nil
-                await studio.nudgeRonin(yaw: next.0, pitch: next.1, quiet: true, home: sendHome && next.0 == 0 && next.1 == 0, boardId: boardId)
+                await studio.nudgeRonin(yaw: next.0, pitch: next.1, quiet: true, home: sendHome && next.0 == 0 && next.1 == 0, boardId: targetId)
                 // 최신값 덮어쓰기와 맞춤 — 큐 대기 최소화.
                 try? await Task.sleep(nanoseconds: 8_000_000)
             }
             roninTask = nil
             if let pending = roninPending {
-                queueRonin(yaw: pending.0, pitch: pending.1)
+                queueRonin(yaw: pending.0, pitch: pending.1, boardId: targetId)
             }
         }
     }
@@ -2545,15 +2562,16 @@ private struct LensLook {
 /// 가로 14m, 깊이 18m. 화면 위=무대, FOH 없음. 카메라는 무대 위에만. 0°는 객석(+Y, 화면 아래).
 private struct FloorPlan: View {
     @EnvironmentObject private var studio: Studio
-    var gimbal: C3BoardRecord?
+    /// RS2·SC 등 로닌 보드 전부(한 대만 그리면 SC가 무대에서 사라짐).
+    var gimbals: [C3BoardRecord]
     var cameras: [BoardCamera]
     var meters: [String: CGPoint]
     var selected: String?
     var lens: LensLook
-    var liveYaw: Double
-    var livePitch: Double
+    /// 보드별 추정 화각. 공용 liveYaw 쓰면 SC 조작이 RS 부채를 돌림.
+    var roninPose: [UUID: PtzPose]
     var camerasOnline: Bool
-    var liveC3: UUID?
+    var liveC3Ids: Set<UUID>
     var onMoveCamera: (String, Double, Double) -> Void
     var onMoveGimbal: (UUID, Double, Double) -> Void
     var ptz: [PtzRecord]
@@ -2583,11 +2601,14 @@ private struct FloorPlan: View {
                 context.stroke(Path(room), with: .color(.white.opacity(0.35)), lineWidth: 1.5)
                 paintZone(context: context, size: size, mark: stageMark, title: "무대", fill: Color(red: 0.45, green: 0.62, blue: 0.78).opacity(0.28), stroke: Color(red: 0.62, green: 0.78, blue: 0.9))
                 context.draw(Text("객석").font(.caption2).foregroundColor(.white.opacity(0.7)), at: CGPoint(x: size.width / 2, y: size.height - 12), anchor: .center)
-                if let gimbal {
+                for gimbal in gimbals {
                     let spot = studio.stageSpot(for: gimbal.id)
                     let chosen = selected == gimbal.id.uuidString
-                    let aim = spot.homeYaw + liveYaw
-                    let pitch = spot.homePitch + livePitch
+                    let pose = roninPose[gimbal.id] ?? PtzPose()
+                    // 각 보드 자신의 추정각만 씀(교차 조준 금지).
+                    let aim = spot.homeYaw + pose.yaw
+                    let pitch = spot.homePitch + pose.pitch
+                    // listTitle로 RS2·SC를 구분(이름만 같으면 겹쳐 안 보인 것처럼 보임).
                     paint(
                         context: context,
                         size: size,
@@ -2595,12 +2616,12 @@ private struct FloorPlan: View {
                         y: spot.y,
                         aim: aim,
                         pitch: pitch,
-                        title: gimbal.name,
+                        title: gimbal.listTitle,
                         mark: "rotate.3d",
                         chosen: chosen,
                         useLens: chosen,
                         toRoomEdge: chosen,
-                        online: liveC3 == gimbal.id
+                        online: liveC3Ids.contains(gimbal.id)
                     )
                 }
                 let lightRows = lightUnits.isEmpty
@@ -2619,7 +2640,7 @@ private struct FloorPlan: View {
                         mark: "lightbulb.fill",
                         chosen: selected == unit.id || selected == unit.boardId.uuidString,
                         useLens: false,
-                        online: liveC3 == unit.boardId
+                        online: liveC3Ids.contains(unit.boardId)
                     )
                 }
                 for camera in ptz {
@@ -2692,7 +2713,7 @@ private struct FloorPlan: View {
                         }
                         if lightUnits.contains(where: { $0.id == drag }) {
                             onMoveLight?(drag, room.x, room.y)
-                        } else if let id = UUID(uuidString: drag), gimbal?.id == id {
+                        } else if let id = UUID(uuidString: drag), gimbals.contains(where: { $0.id == id }) {
                             onMoveGimbal(id, room.x, room.y)
                         } else if let id = UUID(uuidString: drag), ptz.contains(where: { $0.id == id }) {
                             onMovePtz(id, room.x, room.y)
@@ -2705,7 +2726,10 @@ private struct FloorPlan: View {
                         dragAim = false
                     }
             )
-            .onAppear { ensureTopStageLayout() }
+            .onAppear {
+                studio.ensureStageSpots()
+                ensureTopStageLayout()
+            }
         }
     }
 
@@ -2906,7 +2930,7 @@ private struct FloorPlan: View {
 
     private func canAim(_ id: String) -> Bool {
         guard let uuid = UUID(uuidString: id) else { return false }
-        if gimbal?.id == uuid { return true }
+        if gimbals.contains(where: { $0.id == uuid }) { return true }
         return ptz.contains { $0.id == uuid }
     }
 
@@ -2917,7 +2941,7 @@ private struct FloorPlan: View {
     }
 
     private func hit(_ point: CGPoint, size: CGSize) -> String? {
-        if let gimbal {
+        for gimbal in gimbals {
             let spot = studio.stageSpot(for: gimbal.id)
             let at = plan(x: spot.x, y: spot.y, size: size)
             if hypot(at.x - point.x, at.y - point.y) < 28 { return gimbal.id.uuidString }

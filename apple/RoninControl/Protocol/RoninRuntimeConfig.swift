@@ -33,14 +33,26 @@ struct RoninRuntimeConfig: Equatable {
                 softPan: 800, hardPan: 900,
                 softTilt: 450, hardTilt: 500,
                 softRoll: 600, hardRoll: 700,
-                ratePan: 18, ratePitch: 14, rateRoll: 14,
-                holdGapMs: 120,
+                ratePan: 28, ratePitch: 22, rateRoll: 18,
+                holdGapMs: 100,
                 maxSoftPan: 800, maxHardPan: 900,
                 maxSoftTilt: 450, maxHardTilt: 500,
                 maxSoftRoll: 600, maxHardRoll: 700,
-                maxRatePan: 18, maxRatePitch: 14, maxRateRoll: 14
+                maxRatePan: 28, maxRatePitch: 22, maxRateRoll: 18
             )
-        case .oled, .s3, .none:
+        case .oled:
+            return RoninRuntimeConfig(
+                softPan: 800, hardPan: 1100,
+                softTilt: 350, hardTilt: 500,
+                softRoll: 450, hardRoll: 600,
+                ratePan: 22, ratePitch: 16, rateRoll: 14,
+                holdGapMs: 120,
+                maxSoftPan: 800, maxHardPan: 1100,
+                maxSoftTilt: 350, maxHardTilt: 500,
+                maxSoftRoll: 450, maxHardRoll: 600,
+                maxRatePan: 22, maxRatePitch: 16, maxRateRoll: 14
+            )
+        case .s3, .none:
             return RoninRuntimeConfig()
         }
     }
