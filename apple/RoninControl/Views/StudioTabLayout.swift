@@ -99,10 +99,6 @@ struct DeviceThumbCard: View {
                             RoleBadge(text: role, tone: roleTone)
                         }
                     }
-                    Text(subtitle)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.78))
-                        .lineLimit(1)
                     Text(detail)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -110,9 +106,13 @@ struct DeviceThumbCard: View {
                     HStack(spacing: 6) {
                         if let online {
                             statusDot(online ? okGreen : Color.white.opacity(0.45))
-                            Text(online ? "연결됨" : "오프라인")
+                            Text(online ? "연결됨" : (subtitle.isEmpty ? "대기 중" : subtitle))
                                 .font(.caption2.weight(.bold))
-                                .foregroundStyle(online ? okGreen : Color.white.opacity(0.5))
+                                .foregroundStyle(online ? okGreen : Color.white.opacity(0.55))
+                        } else if !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.white.opacity(0.7))
                         }
                         if moving {
                             statusDot(moveAmber)
@@ -159,12 +159,14 @@ struct DeviceThumbCard: View {
 
 /// 서류철 판·탭이 같은 색으로 이어지게 합니다.
 enum StudioFolderChrome {
-    /// 고른 탭·아래 판(한 몸). 비선택 탭보다 확실히 밝게.
-    static let board = Color(red: 0.30, green: 0.33, blue: 0.40)
-    /// 비선택 탭(로닌·고정·조명 등). 판보다 훨씬 어둡게.
-    static let idleTab = Color(red: 0.08, green: 0.09, blue: 0.11)
+    /// 고른 탭·아래 판(한 몸). 스크린샷처럼 밝은 슬레이트.
+    static let board = Color(red: 0.22, green: 0.25, blue: 0.31)
+    /// 비선택 탭. 판보다 어둡게.
+    static let idleTab = Color(red: 0.10, green: 0.11, blue: 0.14)
+    /// 고른 탭 파란 강조(서류철 활성).
+    static let selectedTab = Color(red: 0.18, green: 0.48, blue: 0.92)
     static let selectedInk = Color.white
-    static let idleInk = Color.white.opacity(0.42)
+    static let idleInk = Color.white.opacity(0.48)
     static let stroke = Color(red: 0.86, green: 0.89, blue: 0.95)
 }
 
@@ -225,7 +227,7 @@ struct StudioTabBar: View {
                         .padding(.horizontal, 2)
                         .background(
                             RectFolderTabShape(selected: on)
-                                .fill(on ? StudioFolderChrome.board : StudioFolderChrome.idleTab)
+                                .fill(on ? StudioFolderChrome.selectedTab : StudioFolderChrome.idleTab)
                         )
                 }
                 .buttonStyle(.plain)

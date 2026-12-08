@@ -123,7 +123,7 @@ struct StudioControlScreen: View {
     private static let emptyC3Id = UUID(uuidString: "00000000-0000-0000-0000-0000000000C3")!
 
     var body: some View {
-        // iPad 가로: safe area 안쪽. 4탭·하단판이 잘리지 않게 비율 조정.
+        // iPad 가로: 상단 헤더(제목·서류철탭·녹화·장소) · 3열(기기·무대/패드·기법) · 하단 상태바.
         GeometryReader { root in
             let safe = root.safeAreaInsets
             let workH = max(320, root.size.height - safe.top - safe.bottom)
@@ -131,14 +131,10 @@ struct StudioControlScreen: View {
             VStack(spacing: 0) {
                 transport
                 VStack(spacing: 0) {
-                    // 탭은 판 전체 폭을 5등분(고정 폭 금지 → 잘림 방지).
-                    StudioTabBar(tab: $sideTab)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 8)
-                        .padding(.top, 4)
+                    folderTabStrip
                     HStack(spacing: 0) {
                         tabRail
-                            .frame(width: min(200, max(148, workW * 0.16)))
+                            .frame(width: min(210, max(168, workW * 0.18)))
                         Rectangle().fill(line).frame(width: 1)
                         VStack(spacing: 0) {
                             floor
@@ -150,16 +146,18 @@ struct StudioControlScreen: View {
                         }
                         Rectangle().fill(line).frame(width: 1)
                         inspector
-                            .frame(width: min(220, max(160, workW * 0.17)))
+                            .frame(width: min(228, max(168, workW * 0.18)))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .background(StudioFolderChrome.board)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                // TF118: 탭 뒤·서류철 흰 테두리 제거(준 피드백).
                 .padding(.horizontal, 6)
-                .padding(.bottom, 4)
-                .padding(.top, 2)
+                .padding(.top, 0)
+                statusBar
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 4)
+                    .padding(.top, 4)
             }
             .frame(width: workW, height: workH, alignment: .top)
             .padding(.leading, safe.leading)
@@ -243,16 +241,14 @@ struct StudioControlScreen: View {
     }
 
     private func bottomStageHeight(_ total: CGFloat) -> CGFloat {
-        // transport(~44)+탭(~42)+패딩 제외한 가용 높이 기준. 짧은 iPad에서 평면도가 안 사라지게.
-        let usable = max(280, total - 96)
+        // 헤더(~44)+탭(~36)+상태바(~28)+패딩 제외. 짧은 iPad에서 평면도가 안 사라지게.
+        let usable = max(280, total - 120)
         switch sideTab {
         case .fixedCam:
             return liveReady.isEmpty ? 56 : min(180, max(120, usable * 0.28))
         case .ptz, .ronin:
-            // 예전 max 380·min 280은 짧은 가로에서 위·아래를 잘라먹음 → 상한·하한 완화.
             return min(300, max(210, usable * 0.42))
         case .light:
-            // TF118: 조명 슬라이더가 아래서 잘리지 않게 하단 비중↑ + 스크롤.
             return min(260, max(170, usable * 0.38))
         }
     }
@@ -317,116 +313,25 @@ struct StudioControlScreen: View {
         }
     }
 
+    /// 상단 얇은 헤더: 제목 · 전체 녹화/정지 · A/B/C · 장소 · 설정 · 잠금. 서류철 탭은 바로 아래.
     private var transport: some View {
-        // 헤더는 낮게. 가로 넘치면 스크롤(잘림 방지).
-        ScrollView(.horizontal, showsIndicators: false) {
-        HStack(alignment: .center, spacing: 6) {
-            Text("로닌 컨트롤")
+        HStack(alignment: .center, spacing: 8) {
+            Label("로닌 컨트롤", systemImage: "viewfinder")
                 .font(.headline.weight(.bold))
                 .foregroundStyle(ink)
+                .labelStyle(.titleAndIcon)
+                .symbolRenderingMode(.hierarchical)
             if link.state == .online {
                 Text(recordCount)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(record)
             }
-            Button("모두 녹화") { Task { await batchRecord(group: "all", start: true) } }
-                .buttonStyle(DeskButtonStyle(tone: .record, fillHeader: true))
-                .frame(maxHeight: .infinity)
-                .disabled(volunteerLock)
-            Button("모두 정지") { Task { await batchRecord(group: "all", start: false) } }
-                .buttonStyle(DeskButtonStyle(tone: .stop, fillHeader: true))
-                .frame(maxHeight: .infinity)
-            ForEach(["A", "B", "C"], id: \.self) { name in
-                let count = studio.profile.cameraGroups[name]?.count ?? 0
-                let recCount = (studio.profile.cameraGroups[name] ?? []).filter { camRecording.contains($0) }.count
-                Button("\(name) \(count)") { Task { await batchRecord(group: name, start: true) } }
-                    .buttonStyle(DeskButtonStyle(selected: count > 0, tone: .record, fillHeader: true))
-                    .frame(maxHeight: .infinity)
-                    .disabled(volunteerLock)
-                    .accessibilityLabel("\(name) 묶음 녹화")
-                Button("정지") { Task { await batchRecord(group: name, start: false) } }
-                    .buttonStyle(DeskButtonStyle(tone: .stop, fillHeader: true))
-                    .frame(maxHeight: .infinity)
-                    .accessibilityLabel("\(name) 묶음 정지")
-                if recCount > 0 {
-                    Text("●\(recCount)")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(record)
-                }
-            }
-            if !camRecordFailed.isEmpty {
-                Text("실패 \(camRecordFailed.count)")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
-            }
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
+            recordTransportCluster
+            Spacer(minLength: 4)
+            venueMenu
             if !volunteerLock {
-                Menu {
-                    Text("지금 · \(studio.venues.currentName)")
-                    Button("지금 장소 다시 저장") { studio.saveCurrentVenue() }
-                    Button("새 이름으로 저장…") {
-                        venueNameDraft = studio.venues.currentName == "이름 없는 장소" ? "" : studio.venues.currentName
-                        askVenueSave = true
-                    }
-                    Button("iCloud에서 맞추기") { studio.syncVenuesFromCloud(forceNote: true) }
-                    if !studio.cloudSyncNote.isEmpty {
-                        Text(studio.cloudSyncNote)
-                    }
-                    if !studio.venues.places.isEmpty {
-                        Divider()
-                        ForEach(studio.venues.places) { place in
-                            Button {
-                                studio.loadVenue(place.id)
-                            } label: {
-                                HStack {
-                                    Text(place.name)
-                                    if studio.venues.currentId == place.id {
-                                        Text("✓")
-                                    }
-                                }
-                            }
-                        }
-                        Divider()
-                        ForEach(studio.venues.places) { place in
-                            Button("이름 바꾸기 · \(place.name)") {
-                                askVenueRename = place.id
-                                venueRenameDraft = place.name
-                            }
-                            Button("삭제 · \(place.name)", role: .destructive) {
-                                studio.deleteVenue(place.id)
-                            }
-                        }
-                    }
-                } label: {
-                    Text("장소 · \(studio.venues.currentName)")
-                        .font(.caption2.weight(.semibold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
-                }
-                Menu {
-                    Button("올리멕스 · 고프로·액션5") {
-                        studio.registerOlimex()
-                        sideTab = .fixedCam
-                        pick = .olimex
-                    }
-                    Button("보드 (C3·S3)") { askC3Job = true }
-                    Button("PTZ 카메라") {
-                        sideTab = .ptz
-                        showPtz = true
-                    }
-                } label: {
-                    Text("기판 등록")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.45), lineWidth: 1))
-                }
-                Button("처음 연결") { showJoin = true }
-                    .buttonStyle(DeskButtonStyle())
+                settingsGearMenu
             }
             Toggle("잠금", isOn: $volunteerLock)
                 .toggleStyle(.switch)
@@ -437,10 +342,9 @@ struct StudioControlScreen: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
         }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .frame(height: 40)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(height: 42)
         .background(panel)
         .overlay(alignment: .bottom) { Rectangle().fill(line).frame(height: 1) }
         .alert("장소 이름", isPresented: $askVenueSave) {
@@ -463,21 +367,229 @@ struct StudioControlScreen: View {
         }
     }
 
+    /// 서류철 탭 줄 — 판과 붙어 PTZ/로닌/고정/조명.
+    private var folderTabStrip: some View {
+        StudioTabBar(tab: $sideTab)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+    }
+
+    private var recordTransportCluster: some View {
+        HStack(spacing: 6) {
+            Button {
+                Task { await batchRecord(group: "all", start: true) }
+            } label: {
+                Label("전체 녹화", systemImage: "record.circle.fill")
+                    .labelStyle(.titleAndIcon)
+            }
+            .buttonStyle(DeskButtonStyle(tone: .record, fillHeader: true))
+            .disabled(volunteerLock)
+            Button {
+                Task { await batchRecord(group: "all", start: false) }
+            } label: {
+                Label("정지", systemImage: "stop.fill")
+                    .labelStyle(.titleAndIcon)
+            }
+            .buttonStyle(DeskButtonStyle(tone: .stop, fillHeader: true))
+            HStack(spacing: 4) {
+                ForEach(["A", "B", "C"], id: \.self) { name in
+                    let count = studio.profile.cameraGroups[name]?.count ?? 0
+                    let recCount = (studio.profile.cameraGroups[name] ?? []).filter { camRecording.contains($0) }.count
+                    Button {
+                        Task { await batchRecord(group: name, start: true) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(recCount > 0 ? record : (count > 0 ? Color(red: 0.35, green: 0.78, blue: 0.55) : Color.white.opacity(0.25)))
+                                .frame(width: 7, height: 7)
+                            Text(name)
+                                .font(.caption.weight(.bold))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(count > 0 ? Color.white.opacity(0.10) : Color.white.opacity(0.04))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(Color.white.opacity(0.28), lineWidth: 1)
+                    )
+                    .disabled(volunteerLock)
+                    .contextMenu {
+                        Button("\(name) 묶음 정지") {
+                            Task { await batchRecord(group: name, start: false) }
+                        }
+                    }
+                    .accessibilityLabel("\(name) 묶음 녹화")
+                }
+            }
+            .padding(3)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            if !camRecordFailed.isEmpty {
+                Text("실패 \(camRecordFailed.count)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private var venueMenu: some View {
+        Menu {
+            Text("지금 · \(studio.venues.currentName)")
+            if !volunteerLock {
+                Button("지금 장소 다시 저장") { studio.saveCurrentVenue() }
+                Button("새 이름으로 저장…") {
+                    venueNameDraft = studio.venues.currentName == "이름 없는 장소" ? "" : studio.venues.currentName
+                    askVenueSave = true
+                }
+                Button("iCloud에서 맞추기") { studio.syncVenuesFromCloud(forceNote: true) }
+            }
+            if !studio.cloudSyncNote.isEmpty {
+                Text(studio.cloudSyncNote)
+            }
+            if !studio.venues.places.isEmpty {
+                Divider()
+                ForEach(studio.venues.places) { place in
+                    Button {
+                        studio.loadVenue(place.id)
+                    } label: {
+                        HStack {
+                            Text(place.name)
+                            if studio.venues.currentId == place.id {
+                                Text("✓")
+                            }
+                        }
+                    }
+                }
+                if !volunteerLock {
+                    Divider()
+                    ForEach(studio.venues.places) { place in
+                        Button("이름 바꾸기 · \(place.name)") {
+                            askVenueRename = place.id
+                            venueRenameDraft = place.name
+                        }
+                        Button("삭제 · \(place.name)", role: .destructive) {
+                            studio.deleteVenue(place.id)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Label(studio.venues.currentName, systemImage: "mappin.and.ellipse")
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.35), lineWidth: 1))
+        }
+        .accessibilityLabel("장소 \(studio.venues.currentName)")
+    }
+
+    private var settingsGearMenu: some View {
+        Menu {
+            Button("올리멕스 · 고프로·액션5") {
+                studio.registerOlimex()
+                sideTab = .fixedCam
+                pick = .olimex
+            }
+            Button("보드 (C3·S3)") { askC3Job = true }
+            Button("PTZ 카메라") {
+                sideTab = .ptz
+                showPtz = true
+            }
+            Divider()
+            Button("처음 연결") { showJoin = true }
+            Toggle(showTabDetails ? "세부(IP·MAC) 숨기기" : "세부(IP·MAC) 보이기", isOn: $showTabDetails)
+        } label: {
+            Image(systemName: "gearshape.fill")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(ink)
+                .frame(width: 32, height: 28)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.35), lineWidth: 1))
+        }
+        .accessibilityLabel("설정")
+    }
+
+    /// 하단 상태바 — 최근 로그·연결 요약.
+    private var statusBar: some View {
+        HStack(spacing: 8) {
+            statusSummaryChip
+            LogList()
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .frame(minHeight: 26)
+        .background(panel.opacity(0.92), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(line, lineWidth: 1))
+    }
+
+    private var statusSummaryChip: some View {
+        let text: String = {
+            switch sideTab {
+            case .ronin:
+                if case .c3(let id) = pick,
+                   let board = studio.profile.c3Boards.first(where: { $0.id == id }) {
+                    let ble = roninBlePadStatus(for: board).0
+                    return "\(board.listTitle) · \(ble) · \(board.socketHost)"
+                }
+                return "로닌 · 기기 선택 대기"
+            case .ptz:
+                if case .ptz(let id) = pick,
+                   let cam = studio.profile.ptzCameras.first(where: { $0.id == id }) {
+                    return "\(cam.name) · \(ptzOnline.contains(id) ? "연결됨" : "응답 없음") · \(cam.host)"
+                }
+                return "PTZ · 기기 선택 대기"
+            case .fixedCam:
+                return link.state == .online
+                    ? "올리멕스 온라인 · 녹화 \(link.reportedRecording.map(String.init) ?? "?")"
+                    : "올리멕스 오프라인"
+            case .light:
+                if case .c3(let id) = pick,
+                   let board = studio.profile.c3Boards.first(where: { $0.id == id }) {
+                    return "\(board.listTitle) · \(c3OnlineText(for: board).label) · \(board.socketHost)"
+                }
+                return "조명 · 기기 선택 대기"
+            }
+        }()
+        return Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Color.white.opacity(0.78))
+            .lineLimit(1)
+    }
+
     /// 올리멕스 녹화 수(온라인일 때만 제목 옆에 짧게).
     private var recordCount: String {
         if let count = link.reportedRecording { return "녹화 \(count)" }
         return "온라인"
     }
 
-    /// 왼쪽: 폴더 판 안 장치 선택. 탭·판 테두리는 바깥 서류철이 담당.
+    /// 왼쪽: 연결 기기 · 원점/시선 · 기기 검색. 탭·판 테두리는 바깥 서류철이 담당.
     private var tabRail: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !volunteerLock {
-                tabRegisterRow
+            HStack(spacing: 6) {
+                Text("연결 기기")
+                    .font(.subheadline.weight(.bold))
+                Spacer(minLength: 0)
+                Button {
+                    refreshConnectedDevices()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(ink)
+                        .frame(width: 28, height: 28)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("연결 기기 새로고침")
             }
-            Toggle(showTabDetails ? "세부 숨기기" : "세부(IP·MAC)", isOn: $showTabDetails)
-                .toggleStyle(.button)
-                .font(.caption2.weight(.semibold))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     switch sideTab {
@@ -493,6 +605,10 @@ struct StudioControlScreen: View {
                 }
                 .padding(.bottom, 8)
             }
+            leftQuickActions
+            if !volunteerLock {
+                deviceSearchButton
+            }
         }
         .padding(.horizontal, 10)
         .padding(.top, 10)
@@ -500,39 +616,140 @@ struct StudioControlScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var tabRegisterRow: some View {
+    /// 원점 복귀 · 시선 고정 — 스크린샷과 같이 왼쪽 하단 고정.
+    private var leftQuickActions: some View {
         HStack(spacing: 8) {
+            Button {
+                performOriginReturn()
+            } label: {
+                Label("원점 복귀", systemImage: "house.fill")
+                    .font(.caption.weight(.bold))
+                    .frame(maxWidth: .infinity, minHeight: 40)
+            }
+            .buttonStyle(DeskButtonStyle(expand: true))
+            .accessibilityLabel("원점 복귀")
+            Button {
+                performGazeLock()
+            } label: {
+                Label("시선 고정", systemImage: "scope")
+                    .font(.caption.weight(.bold))
+                    .frame(maxWidth: .infinity, minHeight: 40)
+            }
+            .buttonStyle(DeskButtonStyle(selected: true, expand: true))
+            .disabled(volunteerLock && sideTab != .ptz && sideTab != .ronin)
+            .accessibilityLabel("시선 고정. 지금 각을 기본으로 두고 제자리 복귀 기준으로 삼습니다.")
+        }
+    }
+
+    private var deviceSearchButton: some View {
+        Button {
             switch sideTab {
             case .ptz:
-                Button("PTZ 등록") { showPtz = true }
-                    .buttonStyle(DeskButtonStyle(selected: true, expand: true))
+                showPtz = true
             case .fixedCam:
-                VStack(alignment: .leading, spacing: 6) {
-                    Button("올리멕스 등록") {
-                        studio.registerOlimex()
-                        pick = .olimex
-                    }
-                    .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-                    .disabled(studio.profile.olimexRegistered)
-                    if showTabDetails {
-                        Text("고프로(5 블랙 포함)·액션5는 카메라 자체 와이파이가 아니라 올리멕스 블루투스로 붙습니다.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                if studio.profile.olimexRegistered {
+                    showJoin = true
+                } else {
+                    studio.registerOlimex()
+                    pick = .olimex
                 }
             case .ronin:
-                Button("로닌 보드 등록") { askC3Job = true }
-                    .buttonStyle(DeskButtonStyle(selected: true, expand: true))
+                askC3Job = true
             case .light:
-                Button("조명 보드 등록") {
-                    studio.registerBoardSlot(.s3)
-                    if let board = studio.profile.c3Boards.first(where: { $0.boardSlot == .s3 }) {
-                        pick = .c3(board.id)
-                    }
+                studio.registerBoardSlot(.s3)
+                if let board = studio.profile.c3Boards.first(where: { $0.boardSlot == .s3 }) {
+                    pick = .c3(board.id)
                 }
-                .buttonStyle(DeskButtonStyle(selected: true, expand: true))
             }
+        } label: {
+            Text("+ 기기 검색")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color.white.opacity(0.85))
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                        .foregroundStyle(Color.white.opacity(0.35))
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("기기 검색")
+    }
+
+    private func refreshConnectedDevices() {
+        switch sideTab {
+        case .ptz:
+            if case .ptz(let id) = pick,
+               let camera = studio.profile.ptzCameras.first(where: { $0.id == id }) {
+                Task { await refreshPtz(camera) }
+            } else {
+                for camera in studio.profile.ptzCameras {
+                    Task { await refreshPtz(camera) }
+                }
+            }
+        case .fixedCam:
+            studio.reconnectOlimex()
+        case .ronin:
+            for board in studio.profile.c3Boards where board.duty == .ronin {
+                studio.reconnectC3(board.id)
+            }
+        case .light:
+            for board in studio.profile.c3Boards where board.duty == .light {
+                studio.reconnectC3(board.id)
+            }
+        }
+    }
+
+    private func performOriginReturn() {
+        switch sideTab {
+        case .ptz:
+            guard case .ptz(let id) = pick,
+                  let camera = studio.profile.ptzCameras.first(where: { $0.id == id }) else {
+                studio.note("원점 복귀 · PTZ를 먼저 고르세요")
+                return
+            }
+            padMoving = true
+            setPose(camera.id, yaw: 0, pitch: 0)
+            sendAbsolute(camera)
+            padMoving = false
+            studio.note("원점 복귀 · 기본 시선")
+        case .ronin:
+            guard case .c3(let id) = pick,
+                  let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) else {
+                studio.note("원점 복귀 · 로닌을 먼저 고르세요")
+                return
+            }
+            returnRoninAbsoluteHome(boardId: board.id, reason: "원점 복귀", unlockMotors: false)
+        default:
+            studio.note("원점 복귀는 PTZ·로닌 탭에서 씁니다")
+        }
+    }
+
+    private func performGazeLock() {
+        guard !volunteerLock else { return }
+        switch sideTab {
+        case .ptz:
+            guard case .ptz(let id) = pick,
+                  let camera = studio.profile.ptzCameras.first(where: { $0.id == id }) else {
+                studio.note("시선 고정 · PTZ를 먼저 고르세요")
+                return
+            }
+            let spot = studio.stageSpot(for: camera.id)
+            let current = ptzPose[camera.id] ?? PtzPose()
+            studio.setHomeAim(camera.id, yaw: wrapDegrees(spot.homeYaw + current.yaw), pitch: spot.homePitch + current.pitch)
+            setPose(camera.id, yaw: 0, pitch: 0)
+        case .ronin:
+            guard case .c3(let id) = pick,
+                  studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .ronin }) else {
+                studio.note("시선 고정 · 로닌을 먼저 고르세요")
+                return
+            }
+            let spot = studio.stageSpot(for: id)
+            studio.setHomeAim(id, yaw: wrapDegrees(spot.homeYaw + yaw), pitch: spot.homePitch + pitch)
+            yaw = 0
+            pitch = 0
+        default:
+            studio.note("시선 고정은 PTZ·로닌 탭에서 씁니다")
         }
     }
 
@@ -1588,7 +1805,7 @@ struct StudioControlScreen: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(sideTab == .fixedCam ? "고정캠" : "조명")
                             .font(.headline.weight(.bold))
-                        Text("설정은 왼쪽 기기 박스 안입니다. 촬영기법(고정·이동·뮤뱅)은 PTZ·로닌 탭에서 씁니다.")
+                        Text("설정은 왼쪽 연결 기기 안입니다. 촬영기법은 PTZ·로닌 탭에서 씁니다.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1596,7 +1813,6 @@ struct StudioControlScreen: View {
                            let camera = link.cameras.first(where: { $0.id == camId }) {
                             cameraInspector(camera)
                         }
-                        LogList()
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)

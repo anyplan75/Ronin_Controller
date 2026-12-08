@@ -1,20 +1,20 @@
 import SwiftUI
 
-/// 오른쪽 촬영기법 탭(이동·뮤뱅). 고정 9칸은 패드 바로 옆에 둡니다.
+/// 오른쪽 촬영기법 탭(기본·연출). 고정 9칸은 패드 바로 옆에 둡니다.
 enum MusicBankMode: String, CaseIterable, Identifiable {
     case move
     case music
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .move: return "이동"
-        case .music: return "뮤뱅"
+        case .move: return "기본"
+        case .music: return "연출"
         }
     }
     var symbol: String {
         switch self {
         case .move: return "arrow.left.and.right"
-        case .music: return "film"
+        case .music: return "sparkles"
         }
     }
 }
@@ -483,14 +483,11 @@ struct FixedPresetBesidePad: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("고정 9")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(ink)
             fixedGrid
             if let onSaveScene, !volunteerLock {
-                Button("지금 각 저장", action: onSaveScene)
+                Button("현재 각도 저장", action: onSaveScene)
                     .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 40)
             }
         }
         .padding(8)
@@ -525,37 +522,30 @@ struct FixedPresetBesidePad: View {
         return Button {
             tapScene(scene.number)
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 2) {
-                    Text("\(scene.number)")
-                        .font(.caption2.weight(.bold))
-                    Text("고정")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(fixedTeal)
-                    Spacer(minLength: 0)
-                }
-                Text(scene.name)
-                    .font(.caption2.weight(.semibold))
+            VStack(spacing: 2) {
+                Text("\(scene.number)")
+                    .font(.title3.weight(.bold))
                     .foregroundStyle(ink)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
-                Text(scene.saved ? "저장" : "빈칸")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
-                if selected && twoStep {
-                    Text("다시 실행")
+                Text("고정")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(selected ? ink : fixedTeal)
+                if !scene.saved {
+                    Text("빈칸")
+                        .font(.system(size: 8))
+                        .foregroundStyle(.secondary)
+                } else if selected && twoStep {
+                    Text("다시")
                         .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(accent)
                 }
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(selected ? accent.opacity(0.28) : Color.white.opacity(0.06))
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(selected ? accent.opacity(0.55) : Color.white.opacity(0.06))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 10)
                     .stroke(selected ? accent : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
             )
         }
@@ -568,6 +558,7 @@ struct FixedPresetBesidePad: View {
                 }
             }
         }
+        .accessibilityLabel("고정 \(scene.number)\(scene.saved ? "" : " 빈칸")")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -610,42 +601,17 @@ struct MusicBankPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // 2단 조작을 맨 위에 둡니다(준 요청).
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Toggle(isOn: $twoStep) {
-                        Text("2단 조작")
-                            .font(.subheadline.weight(.bold))
-                    }
-                    .toggleStyle(.switch)
-                    .disabled(volunteerLock)
-                    Spacer(minLength: 0)
-                    Button(action: onStop) {
-                        Text("정지")
-                            .font(.caption.weight(.bold))
-                            .frame(minWidth: 56, minHeight: 36)
-                    }
-                    .buttonStyle(DeskButtonStyle(tone: .stop))
-                }
-                Text(twoStep
-                     ? "한 번 눌러 고르고, 같은 버튼을 다시 눌러 실행합니다."
-                     : "한 번 누르면 바로 실행합니다.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(10)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-
             HStack(spacing: 6) {
-                Text("촬영기법")
+                Text("촬영 기법")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(ink)
-                Text(mode == .music ? skillCaption : "이동 프리셋 9")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
                 Spacer(minLength: 0)
+                Button(action: onStop) {
+                    Text("정지")
+                        .font(.caption.weight(.bold))
+                        .frame(minWidth: 52, minHeight: 32)
+                }
+                .buttonStyle(DeskButtonStyle(tone: .stop))
             }
 
             HStack(spacing: 4) {
@@ -653,7 +619,21 @@ struct MusicBankPanel: View {
                     modeButton(item)
                 }
             }
-            .frame(height: 48)
+            .frame(height: 40)
+
+            Text(mode == .music ? skillCaption : "기본 이동 프리셋")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            if !volunteerLock {
+                Toggle(isOn: $twoStep) {
+                    Text(twoStep ? "2단(고르기→실행)" : "바로 실행")
+                        .font(.caption2.weight(.semibold))
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+            }
 
             Group {
                 switch mode {
@@ -714,47 +694,44 @@ struct MusicBankPanel: View {
 
     private var skillList: some View {
         ScrollView {
-            LazyVStack(spacing: 6) {
+            LazyVStack(spacing: 8) {
                 ForEach(skills) { skill in
                     let selected = selectedSkill == skill.id
                     Button {
                         tapSkill(skill.id)
                     } label: {
-                        HStack(alignment: .top, spacing: 8) {
-                            Text("\(skill.id)")
-                                .font(.caption.weight(.bold))
-                                .frame(width: 22, height: 22)
-                                .background(Circle().fill(skillTone.opacity(0.35)))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(skill.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(ink)
-                                    .multilineTextAlignment(.leading)
-                                Text(skill.blurb)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.leading)
-                            }
+                        HStack(spacing: 10) {
+                            Image(systemName: skillIcon(for: skill.title))
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(selected ? ink : skillTone)
+                                .frame(width: 28)
+                            Text(skill.title)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(ink)
+                                .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
                             if selected && twoStep {
-                                Text("다시 눌러 실행")
+                                Text("다시")
                                     .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(skillTone)
+                                    .foregroundStyle(ink.opacity(0.9))
                             }
                         }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(selected ? accent.opacity(0.28) : Color.white.opacity(0.06))
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(selected ? accent.opacity(0.55) : Color.white.opacity(0.07))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(selected ? accent : Color.white.opacity(0.18), lineWidth: selected ? 2 : 1)
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(selected ? accent : Color.white.opacity(0.16), lineWidth: selected ? 2 : 1)
                         )
                     }
                     .buttonStyle(.plain)
                     .disabled(!enabled)
+                    .accessibilityLabel(skill.title)
+                    .accessibilityHint(skill.blurb)
                 }
             }
             .padding(.bottom, 8)
@@ -846,5 +823,16 @@ struct MusicBankPanel: View {
             onSelectMove(id)
             onRunMove(id)
         }
+    }
+
+    /// 연출 카드 아이콘 — 제목 키워드만 보고 고릅니다.
+    private func skillIcon(for title: String) -> String {
+        if title.contains("휩") || title.contains("팬") { return "arrow.left.arrow.right" }
+        if title.contains("크래시") || title.contains("줌") { return "plus.magnifyingglass" }
+        if title.contains("푸시") || title.contains("인") { return "arrow.up.forward" }
+        if title.contains("풀") || title.contains("아웃") { return "arrow.down.backward" }
+        if title.contains("오빗") || title.contains("원호") { return "arrow.triangle.2.circlepath" }
+        if title.contains("틸트") { return "arrow.up.and.down" }
+        return "film"
     }
 }

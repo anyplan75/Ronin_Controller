@@ -183,29 +183,34 @@ struct LogList: View {
     @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .trailing, spacing: 2) {
             if !studio.frameOK {
                 Text("오즈모 프레임 검사가 실패했습니다.")
+                    .font(.caption2)
                     .foregroundStyle(.red)
             }
             Button {
                 open.toggle()
             } label: {
-                Text(studio.log.first ?? "아직 기록이 없습니다.")
-                    .font(.caption.monospaced())
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 6) {
+                    Text(studio.log.first ?? "대기 중")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(Color.white.opacity(0.78))
+                        .lineLimit(1)
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .buttonStyle(.plain)
             if open {
-                ForEach(Array(studio.log.dropFirst().enumerated()), id: \.offset) { _, line in
+                ForEach(Array(studio.log.dropFirst().prefix(6).enumerated()), id: \.offset) { _, line in
                     Text(line)
-                        .font(.caption.monospaced())
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(Color.white.opacity(0.65))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-            } else if studio.log.count > 1 {
-                Text("기록을 누르면 이전 줄이 열립니다.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
         }
     }
