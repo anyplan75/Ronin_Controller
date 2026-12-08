@@ -5,7 +5,7 @@ import UIKit
 
 /// NDI Mobile Camera — media 목업(가로·세로) + 플랫 다크 팔레트.
 /// 가로: 좌~68% 뷰파인더(HUD·격자·미터) + 우~32% 사이드바(IP·OM·2×2·중지)
-/// 세로: 뷰파인더 위 HUD+설정 · 아래 IP·OM · 송출/스틸/절전 · 중지+설정
+/// 세로: 헤더(LIVE·이름·해상도·설정) 바로 아래 16:9 미리보기 · 카드·3버튼·중지+설정
 struct NDIMobileCameraHostScreen: View {
     @StateObject private var session = PhoneCamSession()
     @StateObject private var lanProbe = PhoneCamLocalNetworkProbe()
@@ -63,11 +63,16 @@ struct NDIMobileCameraHostScreen: View {
         }
     }
 
-    // MARK: Portrait — 목업: 미리보기 위 HUD+설정 · 아래 카드·3버튼·중지+설정
+    // MARK: Portrait — 목업: 헤더 바로 아래 미리보기 · 카드·3버튼·중지+설정
 
     private func portraitBody(safeTop: CGFloat) -> some View {
         VStack(spacing: 0) {
-            viewfinder(showHud: true, showSettingsGear: true, safeTop: safeTop)
+            portraitHeader
+                .padding(.horizontal, 14)
+                .padding(.top, max(safeTop, 8))
+                .padding(.bottom, 10)
+
+            viewfinder(showHud: false, showSettingsGear: false, safeTop: 0)
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .frame(maxWidth: .infinity)
                 .background(Color.black)
@@ -107,6 +112,35 @@ struct NDIMobileCameraHostScreen: View {
             Spacer(minLength: 0)
         }
         .background(bg)
+        // 헤더가 safeTop을 쓰므로 시스템 상단 인셋은 한 번만 적용
+        .ignoresSafeArea(edges: .top)
+    }
+
+    /// 세로 목업 헤더 — LIVE · 이름 · 해상도 · 우상단 설정. 미리보기와 분리.
+    private var portraitHeader: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    liveBadge
+                    Text(displayCamName)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                }
+                Text(techLine)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(muted)
+            }
+            Spacer(minLength: 0)
+            Button { showMore = true } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(ink)
+                    .frame(width: 36, height: 36)
+                    .background(tile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     // MARK: Landscape — 목업: 뷰파인더+HUD / 사이드바 IP·OM·2×2·중지
