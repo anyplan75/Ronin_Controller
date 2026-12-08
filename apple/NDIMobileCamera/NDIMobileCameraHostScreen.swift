@@ -4,6 +4,7 @@ import SwiftUI
 /// NDI 송출과 BLE(OM)는 분리. soft/hard 추측 없음.
 struct NDIMobileCameraHostScreen: View {
     @StateObject private var session = PhoneCamSession()
+    @StateObject private var lanProbe = PhoneCamLocalNetworkProbe()
     private let panel = Color(red: 0.08, green: 0.09, blue: 0.11)
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
 
@@ -48,11 +49,25 @@ struct NDIMobileCameraHostScreen: View {
                             Button("NDI 송출 중지") { session.ndi.stop() }
                         }
 
-                        // Multicast Y22WH76D9S 승인 전엔 수신기에 안 보일 수 있음(광고/발견).
-                        Text("수신기 안 보이면: Apple Multicast(Y22WH76D9S) 승인 대기·같은 Wi‑Fi·카메라 권한·송출 ON·이름 확인. 「된다」 판정 금지.")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Color(red: 0.95, green: 0.75, blue: 0.35))
-                            .fixedSize(horizontal: false, vertical: true)
+                        // Multicast Y22WH76D9S Submitted면 UDP 멀티캐스트 NDI 경로가 막힐 수 있음.
+                        // Bonjour `_ndi._tcp`는 로컬 네트워크 허용만으로도 가능 — 아래 프로브로 확인.
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("수신기 안 보이면 체크")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(ink)
+                            Text("1) 같은 Wi‑Fi 2) 설정→앱→로컬 네트워크·카메라 허용 3) 송출 ON·이름 4) Multicast Y22WH76D9S 승인(UDP). 「된다」 금지.")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color(red: 0.95, green: 0.75, blue: 0.35))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("로컬 네트워크·Bonjour 확인") { lanProbe.probe() }
+                                .buttonStyle(.bordered)
+                            Text(lanProbe.note)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
 
                         overlayCard
 
@@ -78,21 +93,28 @@ struct NDIMobileCameraHostScreen: View {
                                 .foregroundStyle(.secondary)
                             HStack {
                                 Button(session.ble.phase == .scanning ? "스캔 중…" : "OM 스캔") {
+                                    session.ble.showAllNearby = false
                                     session.ble.startScan()
                                 }
                                 .buttonStyle(.borderedProminent)
+                                Button("근처 전부") {
+                                    session.ble.showAllNearby = true
+                                    session.ble.startScan()
+                                }
+                                .buttonStyle(.bordered)
                                 Button("BLE 끊기") { session.ble.disconnect() }
                                     .buttonStyle(.bordered)
                             }
-                            if !session.ble.seen.isEmpty {
-                                ForEach(session.ble.seen) { item in
+                            let list = session.ble.showAllNearby ? session.ble.rawNearby : session.ble.seen
+                            if !list.isEmpty {
+                                ForEach(list) { item in
                                     Button("\(item.kind.title) \(item.name) · \(item.rssi)dBm") {
                                         session.ble.connect(item)
                                     }
                                     .buttonStyle(.bordered)
                                 }
                             } else if session.ble.phase == .scanning {
-                                Text("후보 없음 · 무시 \(session.ble.ignoredNearbyCount) · DJI 앱 연결 해제·짐벌 전원 확인")
+                                Text("목록 없음 · DJI/Osmo 앱 연결 해제 · 짐벌 전원 · 블루투스 권한")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -128,6 +150,8 @@ struct NDIMobileCameraHostScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .onAppear {
+                // 로컬 네트워크 알림을 먼저 띄움(Multicast와 별개).
+                lanProbe.probe()
                 // NDI 먼저. BLE 자동스캔 안 함.
                 if !session.hostMode {
                     session.startHostMode(scanBle: false)
@@ -135,6 +159,7 @@ struct NDIMobileCameraHostScreen: View {
                     session.ndi.startSending()
                 }
             }
+            .onDisappear { lanProbe.stop() }
         }
     }
 

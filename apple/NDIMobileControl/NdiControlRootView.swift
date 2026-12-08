@@ -16,6 +16,7 @@ struct NdiControlRootView: View {
             panel.ignoresSafeArea()
             VStack(spacing: 0) {
                 header
+                osmoBar
                 #if os(iOS)
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     phoneLayout
@@ -44,6 +45,56 @@ struct NdiControlRootView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Color.black.opacity(0.35))
+    }
+
+    /// 이 기기에서 OM BLE 스캔(짐벌이 이 기기 옆일 때). 카메라 폰 경로와 병행.
+    private var osmoBar: some View {
+        let ble = slots.slot(0).session.ble
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("오즈모 BLE(이 기기)")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(ink)
+                Button(ble.phase == .scanning ? "스캔중" : "스캔") {
+                    ble.showAllNearby = false
+                    ble.startScan()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                Button("전부") {
+                    ble.showAllNearby = true
+                    ble.startScan()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Button("끊기") { ble.disconnect() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Spacer(minLength: 0)
+            }
+            let list = ble.showAllNearby ? ble.rawNearby : ble.seen
+            if !list.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(list) { item in
+                            Button("\(item.kind.title) \(item.name)") {
+                                ble.connect(item)
+                            }
+                            .font(.caption2)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+            Text(ble.note.isEmpty ? "짐벌이 카메라 폰에 있으면 그 폰 Camera 앱에서 스캔" : ble.note)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.05))
     }
 
     private var threeColumnLayout: some View {

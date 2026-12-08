@@ -41,6 +41,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @Published private(set) var connectFailCount = 0
     /// 이름/FFF0 필터에 안 걸린 근처 BLE 수(진단용). soft/hard 무관.
     @Published private(set) var ignoredNearbyCount = 0
+    /// true면 필터 없이 근처 BLE를 모두 목록에 넣음(탭 후 FFF0 탐색).
+    @Published var showAllNearby = false
+    @Published private(set) var rawNearby: [Seen] = []
 
     /// OM GATT 서비스. 광고에 이 UUID가 있으면 이름 없어도 후보.
     static let omServiceUUID = CBUUID(string: "FFF0")
@@ -97,6 +100,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     func startScan() {
         seen.removeAll()
+        rawNearby.removeAll()
         ignoredNearbyCount = 0
         switch central.state {
         case .poweredOn:
@@ -114,21 +118,21 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             return
         }
         phase = .scanning
-        note = "OM 이름·FFF0 서비스로 스캔 중(다른 앱이 붙었으면 끊기)"
-        // 1) FFF0 광고 기기 우선 2) 이름 기반은 전체 스캔으로 보완
+        note = showAllNearby
+            ? "근처 BLE 전부 표시 · DJI 앱 연결 해제 후 탭"
+            : "OM 이름·FFF0·DJI바이트 스캔 · DJI 앱 끊기"
+        // 광고에 FFF0 없는 OM이 많아 처음부터 전체 스캔.
+        central.stopScan()
         central.scanForPeripherals(
-            withServices: [Self.omServiceUUID],
-            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
+            withServices: nil,
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
         )
-        // 일부 OM은 FFF0를 광고에 안 넣고 이름만 냄 → 짧은 뒤 전체 스캔 병행
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self, self.phase == .scanning else { return }
-            self.central.scanForPeripherals(
-                withServices: nil,
-                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
-            )
-            self.note = "전체 BLE 스캔 중 · 이름/FFF0 필터 · 무시 \(self.ignoredNearbyCount)"
-        }
+    }
+
+    /// 목록의 임의 항목에 연결 시도(전체표시 모드용). FFF0 없으면 실패 노트.
+    func connectRaw(_ item: Seen) {
+        showAllNearby = true
+        connect(item)
     }
 
     func stopScan() {
@@ -348,25 +352,44 @@ extension PhoneCamBleGimbal: CBCentralManagerDelegate {
             ?? ""
         let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         let hasFFF0 = services.contains(Self.omServiceUUID)
+        let mfg = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+        let looksDji = OsmoMobileKind.looksLikeDjiManufacturer(mfg)
         Task { @MainActor in
-            guard OsmoMobileKind.isCandidate(name: name, hasFFF0: hasFFF0),
-                  let kind = OsmoMobileKind.detect(name: name, hasFFF0: hasFFF0)
-            else {
-                self.ignoredNearbyCount += 1
-                if self.phase == .scanning {
-                    self.note = "스캔 중 · 후보 \(self.seen.count) · 무시 \(self.ignoredNearbyCount)(이름/FFF0 아님)"
-                }
-                return
-            }
             self.peripherals[peripheral.identifier] = peripheral
-            let label = name.isEmpty ? "FFF0-\(peripheral.identifier.uuidString.prefix(4))" : name
-            let item = Seen(id: peripheral.identifier, name: label, kind: kind, rssi: RSSI.intValue)
-            if let i = self.seen.firstIndex(where: { $0.id == item.id }) {
-                self.seen[i] = item
+            let label = name.isEmpty
+                ? (hasFFF0 ? "FFF0-\(peripheral.identifier.uuidString.prefix(4))"
+                   : looksDji ? "DJI-\(peripheral.identifier.uuidString.prefix(4))"
+                   : "BLE-\(peripheral.identifier.uuidString.prefix(4))")
+                : name
+            let rawItem = Seen(
+                id: peripheral.identifier,
+                name: label,
+                kind: OsmoMobileKind.detect(name: name, hasFFF0: hasFFF0, looksLikeDji: looksDji) ?? .unknown,
+                rssi: RSSI.intValue
+            )
+            if let i = self.rawNearby.firstIndex(where: { $0.id == rawItem.id }) {
+                self.rawNearby[i] = rawItem
             } else {
-                self.seen.append(item)
+                self.rawNearby.append(rawItem)
             }
-            self.note = "후보 \(self.seen.count)대 · 탭해서 연결 · 무시 \(self.ignoredNearbyCount)"
+
+            let matched = OsmoMobileKind.isCandidate(name: name, hasFFF0: hasFFF0, looksLikeDji: looksDji)
+            if matched, let kind = OsmoMobileKind.detect(name: name, hasFFF0: hasFFF0, looksLikeDji: looksDji) {
+                let item = Seen(id: peripheral.identifier, name: label, kind: kind, rssi: RSSI.intValue)
+                if let i = self.seen.firstIndex(where: { $0.id == item.id }) {
+                    self.seen[i] = item
+                } else {
+                    self.seen.append(item)
+                }
+            } else {
+                self.ignoredNearbyCount += 1
+            }
+
+            if self.showAllNearby {
+                self.note = "전체 \(self.rawNearby.count) · 후보 \(self.seen.count) · 탭 후 FFF0 확인"
+            } else if self.phase == .scanning {
+                self.note = "후보 \(self.seen.count) · 근처 \(self.rawNearby.count) · 무시 \(self.ignoredNearbyCount)"
+            }
         }
     }
 

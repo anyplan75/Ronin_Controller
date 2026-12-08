@@ -35,21 +35,28 @@ enum OsmoMobileKind: String, Equatable {
         return nil
     }
 
-    /// 이름 또는 FFF0 서비스 광고면 후보.
-    static func isCandidate(name: String, hasFFF0: Bool) -> Bool {
-        if hasFFF0 { return true }
+    /// 이름 · FFF0 · DJI 제조사바이트면 후보.
+    static func isCandidate(name: String, hasFFF0: Bool, looksLikeDji: Bool = false) -> Bool {
+        if hasFFF0 || looksLikeDji { return true }
         return detect(name: name) != nil
     }
 
     static func isCandidate(name: String) -> Bool {
-        isCandidate(name: name, hasFFF0: false)
+        isCandidate(name: name, hasFFF0: false, looksLikeDji: false)
     }
 
-    /// FFF0만 있고 이름이 비면 osmoOther로 잡고 연결 후 확인.
-    static func detect(name: String, hasFFF0: Bool) -> OsmoMobileKind? {
+    /// FFF0/DJI 바이트만 있고 이름이 비면 osmoOther로 잡고 연결 후 확인.
+    static func detect(name: String, hasFFF0: Bool, looksLikeDji: Bool = false) -> OsmoMobileKind? {
         if let k = detect(name: name) { return k }
-        if hasFFF0 { return .osmoOther }
+        if hasFFF0 || looksLikeDji { return .osmoOther }
         return nil
+    }
+
+    /// RoninControl OsmoRadio와 동일 DJI 제조사 패턴(0xAA 0x08 … 0xFA).
+    static func looksLikeDjiManufacturer(_ data: Data?) -> Bool {
+        guard let data, data.count > 4 else { return false }
+        let raw = [UInt8](data)
+        return raw[0] == 0xAA && raw[1] == 0x08 && raw[4] == 0xFA
     }
 }
 
