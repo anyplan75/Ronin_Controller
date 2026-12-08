@@ -86,6 +86,10 @@ class BleGimbal(private val context: Context) {
             else -> "idle"
         }
 
+    /** GATT 쓰기 가능(연결·핸드셰이크 후). UI 연결됨 표시용. */
+    val isDriveReady: Boolean
+        get() = loopbackEnabled || phase == Phase.READY || phase == Phase.WRITING
+
     fun enableLoopback(kind: OsmoMobileKind = OsmoMobileKind.OM5) {
         linkedKind = kind
         adapter = GimbalProtocolAdapters.make(kind)

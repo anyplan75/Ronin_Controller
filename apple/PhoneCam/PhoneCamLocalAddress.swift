@@ -45,4 +45,18 @@ enum PhoneCamLocalAddress {
         }
         return list.joined(separator: " · ")
     }
+
+    /// IP 전환용. 목록이 비면 nil. index는 순환.
+    static func pick(at index: inout Int) -> String? {
+        let list = ipv4List()
+        guard !list.isEmpty else { return nil }
+        if index < 0 || index >= list.count { index = 0 }
+        let chosen = list[index]
+        index = (index + 1) % list.count
+        return chosen
+    }
+
+    static func preferred() -> String {
+        ipv4List().first ?? "IP 없음"
+    }
 }
