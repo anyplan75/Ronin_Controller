@@ -338,12 +338,12 @@ struct StageFanControl: View {
 
     private var headerRow: some View {
         HStack(spacing: 6) {
-            Text(title)
-                .font(.caption.weight(.semibold))
+            Text("팬 / 틸트 조작")
+                .font(.caption.weight(.bold))
                 .foregroundStyle(ink)
                 .lineLimit(1)
             statusChip
-            Text("손가락 MV · 좌틸트·우줌 · soft±\(Int(panHalf.rounded()))° 감속정지")
+            Text("soft±\(Int(panHalf.rounded()))°")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
