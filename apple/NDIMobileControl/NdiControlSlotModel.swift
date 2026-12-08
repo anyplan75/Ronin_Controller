@@ -47,6 +47,7 @@ final class NdiControlSlotModel: ObservableObject {
     private var lastPtzSent = Date.distantPast
     /// 장소 저장 콜백(루트에서 붙임).
     var onAppSettingsChanged: (() -> Void)?
+    private var sessionBag = Set<AnyCancellable>()
 
     init(index: Int) {
         self.index = index
@@ -69,6 +70,26 @@ final class NdiControlSlotModel: ObservableObject {
         }
         let port = UserDefaults.standard.integer(forKey: driveKey + "_port")
         if port > 0 { ptzViscaPort = port }
+        // Session/Osmo BLE 변경 → 칸·패드·상태줄 즉시 갱신(재진입 없이).
+        session.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &sessionBag)
+        session.ble.$phase
+            .receive(on: RunLoop.main)
+            .sink { [weak self] phase in
+                guard let self else { return }
+                if phase == .ready || phase == .writing {
+                    if self.driveKind != .osmoBle {
+                        self.driveKind = .osmoBle
+                        self.saveDrive()
+                    }
+                    self.driveNote = self.osmoPairLine
+                } else if self.driveKind == .osmoBle {
+                    self.driveNote = self.osmoPairLine
+                }
+            }
+            .store(in: &sessionBag)
     }
 
     /// 장소용 앱 로컬 스냅샷(칸·연결·프리셋·속도·모드). 기기 memory 아님.
@@ -226,15 +247,32 @@ final class NdiControlSlotModel: ObservableObject {
         case .previewOnly:
             return session.ndiName.isEmpty ? "미리보기만" : "NDI·조종없음"
         case .osmoBle:
-            if session.ble.isDriveReady {
-                return session.ble.linkedName.isEmpty ? "Osmo" : session.ble.linkedName
-            }
-            return "Osmo 미연결"
+            return osmoPairLine
         case .cameraTcp:
             return session.linkState == .online ? "Camera TCP" : "TCP 미연결"
         case .viscaPtz:
             let h = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             return h.isEmpty ? "PTZ IP" : "PTZ \(h)"
+        }
+    }
+
+    /// Osmo 페어 상태 한 줄 고정. 스캔 → 목록 탭 → 연결됨. 애매한 중간 문구 없음.
+    var osmoPairLine: String {
+        let ble = session.ble
+        if ble.isDriveReady {
+            let n = ble.linkedName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "연결됨 · \(n.isEmpty ? "Osmo" : n)"
+        }
+        switch ble.phase {
+        case .scanning:
+            let count = ble.showAllNearby ? ble.rawNearby.count : ble.seen.count
+            return count > 0 ? "목록 탭" : "스캔 중"
+        case .connecting:
+            return "연결 중"
+        case .failed:
+            return "실패 · 다시 스캔"
+        case .idle, .ready, .writing:
+            return "끊김"
         }
     }
 

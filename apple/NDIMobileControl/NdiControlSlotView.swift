@@ -3,6 +3,8 @@ import SwiftUI
 /// 한 칸: 큰 16:9 미리보기 · 시트에서만 NDI 선택 · 앱 프리셋 · Osmo/Visca 조종.
 struct NdiControlSlotView: View {
     @ObservedObject var slot: NdiControlSlotModel
+    /// Osmo BLE를 직접 관찰 → 연결됨 즉시 상태·패드 활성(재진입 없이).
+    @ObservedObject private var ble: PhoneCamBleGimbal
     let index: Int
     @ObservedObject var ndiSources: PhoneCamNdiSourceBrowser
     @ObservedObject var claims: NdiClaimBus
@@ -17,6 +19,21 @@ struct NdiControlSlotView: View {
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let board = Color(red: 0.12, green: 0.13, blue: 0.15)
+
+    init(
+        slot: NdiControlSlotModel,
+        index: Int,
+        ndiSources: PhoneCamNdiSourceBrowser,
+        claims: NdiClaimBus,
+        onRequestNdi: @escaping (String) -> Void
+    ) {
+        self.slot = slot
+        self._ble = ObservedObject(wrappedValue: slot.session.ble)
+        self.index = index
+        self.ndiSources = ndiSources
+        self.claims = claims
+        self.onRequestNdi = onRequestNdi
+    }
 
     /// 탭/칸 라벨: 선택 후 카메라 이름만. 미선택이면 「카메라」.
     var tabTitle: String {
@@ -226,31 +243,61 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// 기본: Osmo · PTZ. TCP는 고급만.
+    /// 기본: Osmo · PTZ. TCP는 고급만. Osmo는 상태 한 줄.
     private var driveBar: some View {
-        HStack(spacing: 6) {
-            driveChip(.osmoBle, "Osmo")
-            driveChip(.viscaPtz, "PTZ")
-            Spacer(minLength: 0)
-            Menu {
-                Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
-                    slot.setDriveKind(.previewOnly)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                driveChip(.osmoBle, "Osmo")
+                driveChip(.viscaPtz, "PTZ")
+                Spacer(minLength: 0)
+                Menu {
+                    Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
+                        slot.setDriveKind(.previewOnly)
+                    }
+                    Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
+                        showTcpAdvanced.toggle()
+                        if showTcpAdvanced {
+                            slot.setDriveKind(.cameraTcp)
+                            slot.session.startDiscover()
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
                 }
-                Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
-                    showTcpAdvanced.toggle()
-                    if showTcpAdvanced {
-                        slot.setDriveKind(.cameraTcp)
-                        slot.session.startDiscover()
+            }
+            if slot.driveKind == .osmoBle {
+                Button { showDriveMenu = true } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(osmoDotColor)
+                            .frame(width: 8, height: 8)
+                        Text(slot.osmoPairLine)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text("페어")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
                     }
                 }
-                if slot.driveKind == .osmoBle {
-                    Button("Osmo 스캔…") { showDriveMenu = true }
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
             }
+        }
+    }
+
+    private var osmoDotColor: Color {
+        switch slot.osmoPairLine {
+        case let s where s.hasPrefix("연결됨"):
+            return Color(red: 0.35, green: 0.82, blue: 0.45)
+        case let s where s.hasPrefix("실패") || s == "끊김":
+            return Color.gray.opacity(0.55)
+        case "스캔 중", "목록 탭", "연결 중":
+            return Color(red: 0.95, green: 0.78, blue: 0.28)
+        default:
+            return Color.gray.opacity(0.55)
         }
     }
 
@@ -277,44 +324,91 @@ struct NdiControlSlotView: View {
         .buttonStyle(.plain)
     }
 
+    /// 스캔 → 목록 탭 → 연결됨. 상태 문구 고정. 애매한 단계·진단 문구 없음.
     private var drivePickSheet: some View {
-        let ble = slot.session.ble
+        let list = ble.seen
         return NavigationStack {
-            List {
-                Section {
-                    Text(ble.isDriveReady
-                         ? (ble.linkedName.isEmpty ? ble.linkedKind.title : ble.linkedName)
-                         : "미연결")
-                        .font(.subheadline)
-                    Button(ble.phase == .scanning ? "스캔 중…" : "스캔") {
-                        slot.setDriveKind(.osmoBle)
-                        ble.showAllNearby = false
-                        ble.startScan()
-                    }
-                    Button("끊기", role: .destructive) {
-                        ble.disconnect()
-                        slot.session.gimbalName = ""
-                    }
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(osmoDotColor)
+                        .frame(width: 10, height: 10)
+                    Text(slot.osmoPairLine)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
                 }
-                Section("근처") {
-                    let list = ble.showAllNearby ? ble.rawNearby : ble.seen
-                    ForEach(list) { item in
-                        Button("\(item.kind.title) \(item.name)") {
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Color.black.opacity(0.35))
+
+                List {
+                    Section {
+                        Button {
                             slot.setDriveKind(.osmoBle)
-                            ble.connect(item)
-                            slot.session.gimbalName = item.name
-                            showDriveMenu = false
+                            ble.showAllNearby = false
+                            ble.startScan()
+                        } label: {
+                            Text(ble.phase == .scanning ? "스캔 중…" : "스캔")
+                                .font(.body.weight(.semibold))
+                        }
+                        if ble.isDriveReady || ble.phase == .connecting {
+                            Button("끊기", role: .destructive) {
+                                ble.disconnect()
+                                slot.session.gimbalName = ""
+                            }
+                        }
+                    } footer: {
+                        Text("스캔 → 목록 탭 → 연결됨")
+                            .font(.caption2)
+                    }
+
+                    Section("목록") {
+                        if list.isEmpty {
+                            Text(ble.phase == .scanning ? "찾는 중…" : "스캔을 누르세요")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(list) { item in
+                            Button {
+                                slot.setDriveKind(.osmoBle)
+                                ble.connect(item)
+                                slot.session.gimbalName = item.name
+                            } label: {
+                                HStack {
+                                    Text(item.name.isEmpty ? item.kind.title : item.name)
+                                    Spacer()
+                                    if ble.linkedName == item.name, ble.isDriveReady {
+                                        Text("연결됨")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(.green)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+                .listStyle(.insetGrouped)
             }
-            .navigationTitle("Osmo")
+            .navigationTitle("Osmo 페어")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("닫기") { showDriveMenu = false }
+                }
+            }
+            .onAppear {
+                slot.setDriveKind(.osmoBle)
+                if !ble.isDriveReady, ble.phase != .scanning, ble.phase != .connecting {
+                    ble.showAllNearby = false
+                    ble.startScan()
+                }
+            }
+            .onChange(of: ble.phase) { phase in
+                if phase == .ready || phase == .writing {
+                    showDriveMenu = false
                 }
             }
         }

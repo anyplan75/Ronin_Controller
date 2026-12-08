@@ -48,11 +48,18 @@ final class PhoneCamSession: ObservableObject {
     private var host: PhoneCamHost?
     private let shortId: String
     private var smokeTask: Task<Void, Never>?
+    private var bleForward: AnyCancellable?
 
     init() {
         let id = String(UUID().uuidString.prefix(4)).uppercased()
         shortId = id
         ndi = PhoneCamNdiBridge(deviceId: id)
+        // Osmo BLE 연결·phase가 바뀌면 Session이 즉시 다시 알림(재진입/새로고침 없이).
+        bleForward = Publishers.CombineLatest3(ble.$phase, ble.$linkedName, ble.$handshakeDone)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] phase, name, _ in
+                self?.applyBleMirror(phase: phase, name: name)
+            }
         socket.onState = { [weak self] st in
             Task { @MainActor in
                 self?.linkState = st
@@ -86,6 +93,27 @@ final class PhoneCamSession: ObservableObject {
         if let last = PhoneCamControlSocket.lastHost {
             let port = PhoneCamControlSocket.lastPort
             ipDraft = port == PhoneCamProto.controlPort ? last : "\(last):\(port)"
+        }
+    }
+
+    /// Control 칸이 읽는 @Published 값으로 Osmo 상태를 바로 미러.
+    private func applyBleMirror(phase: PhoneCamBleGimbal.Phase, name: String) {
+        objectWillChange.send()
+        switch phase {
+        case .ready, .writing:
+            let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !n.isEmpty { gimbalName = n }
+            bleStatus = "연결됨"
+            lastCommandNote = n.isEmpty ? "연결됨 · Osmo" : "연결됨 · \(n)"
+        case .scanning:
+            bleStatus = "스캔 중"
+        case .connecting:
+            bleStatus = "연결 중"
+        case .failed:
+            bleStatus = "실패"
+            lastCommandNote = "실패 · 다시 스캔"
+        case .idle:
+            bleStatus = "끊김"
         }
     }
 

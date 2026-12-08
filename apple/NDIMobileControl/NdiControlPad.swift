@@ -3,11 +3,17 @@ import SwiftUI
 /// 상위 레이아웃이 남긴 사각에 원 맞춤(임의 확대 없음). 그 사각에서 원 밖 네 모서리=줌/요.
 struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
+    @ObservedObject private var ble: PhoneCamBleGimbal
     @State private var pan: Double = 0
     @State private var tilt: Double = 0
     @State private var yaw: Double = 0
     @State private var zoom: Double = 0
     @State private var cornerHold: CornerAxis?
+
+    init(slot: NdiControlSlotModel) {
+        self.slot = slot
+        self._ble = ObservedObject(wrappedValue: slot.session.ble)
+    }
 
     private enum CornerAxis {
         case zoomIn, zoomOut, yawLeft, yawRight
@@ -21,12 +27,18 @@ struct NdiControlPad: View {
         }
     }
 
+    /// Osmo는 ble 관찰로 즉시 활성. 재진입 불필요.
+    private var padReady: Bool {
+        if slot.driveKind == .osmoBle { return ble.isDriveReady }
+        return slot.driveStatusReady
+    }
+
     var body: some View {
         VStack(spacing: 4) {
             HStack(spacing: 6) {
-                Text(slot.driveStatusTitle)
+                Text(slot.driveKind == .osmoBle ? slot.osmoPairLine : slot.driveStatusTitle)
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(slot.driveStatusReady
+                    .foregroundStyle(padReady
                                      ? Color(red: 0.35, green: 0.85, blue: 0.45)
                                      : .secondary)
                     .lineLimit(1)
