@@ -487,13 +487,13 @@ struct FixedPresetBesidePad: View {
             if let onSaveScene, !volunteerLock {
                 Button("현재 각도 저장", action: onSaveScene)
                     .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-                    .frame(minHeight: 40)
+                    .frame(minHeight: StudioPalette.buttonMinHeight)
             }
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(StudioPalette.slate, lineWidth: 1))
+        .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: StudioPalette.cardRadius).stroke(StudioPalette.slate, lineWidth: 1))
         .opacity(enabled ? 1 : 0.55)
     }
 
@@ -524,7 +524,7 @@ struct FixedPresetBesidePad: View {
         } label: {
             VStack(spacing: 2) {
                 Text("\(scene.number)")
-                    .font(.title3.weight(.bold))
+                    .font(.title3.weight(.bold).monospacedDigit())
                     .foregroundStyle(ink)
                 Text("고정")
                     .font(.system(size: 10, weight: .bold))
@@ -540,13 +540,14 @@ struct FixedPresetBesidePad: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minHeight: StudioPalette.buttonMinHeight)
             .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(selected ? accent.opacity(0.55) : Color.white.opacity(0.06))
+                RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                    .fill(selected ? StudioPalette.accent : StudioPalette.panel)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(selected ? accent : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
+                RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                    .stroke(selected ? StudioPalette.accent : StudioPalette.slate, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -609,7 +610,7 @@ struct MusicBankPanel: View {
                 Button(action: onStop) {
                     Text("정지")
                         .font(.caption.weight(.bold))
-                        .frame(minWidth: 52, minHeight: 32)
+                        .frame(minWidth: 52, minHeight: StudioPalette.buttonMinHeight)
                 }
                 .buttonStyle(DeskButtonStyle(tone: .stop))
             }
@@ -679,13 +680,14 @@ struct MusicBankPanel: View {
             .font(.subheadline.weight(.bold))
             .foregroundStyle(selected ? ink : ink.opacity(0.8))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minHeight: StudioPalette.buttonMinHeight)
             .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(selected ? tone.opacity(0.35) : Color.white.opacity(0.06))
+                RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                    .fill(selected ? StudioPalette.accent : StudioPalette.panel)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(selected ? tone : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
+                RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                    .stroke(selected ? StudioPalette.accent : StudioPalette.slate, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -718,14 +720,14 @@ struct MusicBankPanel: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 14)
-                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(selected ? accent.opacity(0.55) : Color.white.opacity(0.07))
+                            RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
+                                .fill(selected ? StudioPalette.accent : StudioPalette.panel)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .stroke(selected ? accent : Color.white.opacity(0.16), lineWidth: selected ? 2 : 1)
+                            RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
+                                .stroke(selected ? StudioPalette.accent : StudioPalette.slate, lineWidth: 1)
                         )
                     }
                     .buttonStyle(.plain)

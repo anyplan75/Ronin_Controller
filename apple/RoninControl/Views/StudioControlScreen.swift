@@ -130,34 +130,33 @@ struct StudioControlScreen: View {
             let workW = max(640, root.size.width - safe.leading - safe.trailing)
             VStack(spacing: 0) {
                 transport
-                VStack(spacing: 0) {
-                    folderTabStrip
-                    HStack(spacing: 0) {
-                        tabRail
-                            .frame(width: min(210, max(168, workW * 0.18)))
-                        Rectangle().fill(line).frame(width: 1)
-                        VStack(spacing: 0) {
-                            floor
-                                .frame(maxHeight: .infinity)
-                                .clipped()
-                            bottomStage
-                                .frame(height: bottomStageHeight(workH))
-                                .clipped()
-                        }
-                        Rectangle().fill(line).frame(width: 1)
-                        inspector
-                            .frame(width: min(228, max(168, workW * 0.18)))
+                HStack(spacing: 0) {
+                    tabRail
+                        .frame(width: min(210, max(168, workW * 0.18)))
+                    Rectangle().fill(StudioPalette.slate).frame(width: 1)
+                    VStack(spacing: 0) {
+                        floor
+                            .frame(maxHeight: .infinity)
+                            .clipped()
+                        Rectangle().fill(StudioPalette.slate).frame(height: 1)
+                        bottomStage
+                            .frame(height: bottomStageHeight(workH))
+                            .clipped()
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Rectangle().fill(StudioPalette.slate).frame(width: 1)
+                    inspector
+                        .frame(width: min(228, max(168, workW * 0.18)))
                 }
-                .background(StudioFolderChrome.board)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.horizontal, 6)
-                .padding(.top, 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(StudioPalette.panel)
+                .overlay(RoundedRectangle(cornerRadius: StudioPalette.cardRadius).stroke(StudioPalette.slate, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: StudioPalette.cardRadius))
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
                 statusBar
-                    .padding(.horizontal, 6)
-                    .padding(.bottom, 4)
-                    .padding(.top, 4)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+                    .padding(.top, 6)
             }
             .frame(width: workW, height: workH, alignment: .top)
             .padding(.leading, safe.leading)
@@ -313,7 +312,7 @@ struct StudioControlScreen: View {
         }
     }
 
-    /// 상단 얇은 헤더: 제목 · 전체 녹화/정지 · A/B/C · 장소 · 설정 · 잠금. 서류철 탭은 바로 아래.
+    /// 상단 1줄: 제목 · PTZ/로닌/고정/조명 · 전체녹화/정지·A/B/C · 장소·설정·잠금.
     private var transport: some View {
         HStack(alignment: .center, spacing: 8) {
             Label("로닌 컨트롤", systemImage: "viewfinder")
@@ -321,9 +320,11 @@ struct StudioControlScreen: View {
                 .foregroundStyle(ink)
                 .labelStyle(.titleAndIcon)
                 .symbolRenderingMode(.hierarchical)
+                .lineLimit(1)
+            StudioTabBar(tab: $sideTab, compact: true)
             if link.state == .online {
                 Text(recordCount)
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(record)
             }
             Spacer(minLength: 4)
@@ -342,11 +343,11 @@ struct StudioControlScreen: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(volunteerLock ? StudioPalette.warn : StudioPalette.muted)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .frame(height: 42)
-        .background(panel)
-        .overlay(alignment: .bottom) { Rectangle().fill(line).frame(height: 1) }
+        .frame(minHeight: StudioPalette.buttonMinHeight + 8)
+        .background(StudioPalette.canvas)
+        .overlay(alignment: .bottom) { Rectangle().fill(StudioPalette.slate).frame(height: 1) }
         .alert("장소 이름", isPresented: $askVenueSave) {
             TextField("예: 본당, FOH", text: $venueNameDraft)
             Button("저장") { studio.saveVenue(named: venueNameDraft) }
@@ -365,14 +366,6 @@ struct StudioControlScreen: View {
             }
             Button("취소", role: .cancel) { askVenueRename = nil }
         }
-    }
-
-    /// 서류철 탭 줄 — 판과 붙어 PTZ/로닌/고정/조명.
-    private var folderTabStrip: some View {
-        StudioTabBar(tab: $sideTab)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
     }
 
     private var recordTransportCluster: some View {
@@ -524,11 +517,11 @@ struct StudioControlScreen: View {
             LogList()
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .frame(minHeight: 26)
-        .background(panel.opacity(0.92), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(line, lineWidth: 1))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 36)
+        .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: StudioPalette.cardRadius).stroke(StudioPalette.slate, lineWidth: 1))
     }
 
     private var statusSummaryChip: some View {
@@ -584,8 +577,9 @@ struct StudioControlScreen: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(ink)
-                        .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .frame(width: StudioPalette.buttonMinHeight, height: StudioPalette.buttonMinHeight)
+                        .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
+                        .overlay(RoundedRectangle(cornerRadius: StudioPalette.buttonRadius).stroke(StudioPalette.slate, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("연결 기기 새로고침")
@@ -624,7 +618,7 @@ struct StudioControlScreen: View {
             } label: {
                 Label("원점 복귀", systemImage: "house.fill")
                     .font(.caption.weight(.bold))
-                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .frame(maxWidth: .infinity, minHeight: StudioPalette.buttonMinHeight)
             }
             .buttonStyle(DeskButtonStyle(expand: true))
             .accessibilityLabel("원점 복귀")
@@ -633,7 +627,7 @@ struct StudioControlScreen: View {
             } label: {
                 Label("시선 고정", systemImage: "scope")
                     .font(.caption.weight(.bold))
-                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .frame(maxWidth: .infinity, minHeight: StudioPalette.buttonMinHeight)
             }
             .buttonStyle(DeskButtonStyle(selected: true, expand: true))
             .disabled(volunteerLock && sideTab != .ptz && sideTab != .ronin)
@@ -664,12 +658,13 @@ struct StudioControlScreen: View {
         } label: {
             Text("+ 기기 검색")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(Color.white.opacity(0.85))
-                .frame(maxWidth: .infinity, minHeight: 40)
-                .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                        .foregroundStyle(Color.white.opacity(0.35))
+                .foregroundStyle(StudioPalette.muted)
+                .frame(maxWidth: .infinity, minHeight: StudioPalette.buttonMinHeight)
+                .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                        .foregroundStyle(StudioPalette.slate)
                 )
         }
         .buttonStyle(.plain)

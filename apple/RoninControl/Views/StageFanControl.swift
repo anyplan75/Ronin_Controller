@@ -299,34 +299,38 @@ struct StageFanControl: View {
     private var panHalf: Double { StageAxisLimits.softPanHalf(softPanHalfDegrees) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             headerRow
             GeometryReader { geo in
-                // 속도·틸트·줌 레일 좁게 → 사다리꼴이 주. 줌=오른쪽(틸트 대칭).
+                let panH: CGFloat = 36
                 let railW: CGFloat = max(54, min(72, geo.size.width * 0.105))
-                let tiltW: CGFloat = max(33, min(42, geo.size.width * 0.0525))
+                let tiltW: CGFloat = max(36, min(44, geo.size.width * 0.055))
                 let zoomW: CGFloat = showZoom ? tiltW : 0
-                let slotH = max(160, geo.size.height - 4)
+                let slotH = max(140, geo.size.height - panH - 8)
                 let slotW = max(180, geo.size.width - railW - tiltW - zoomW - 8)
-                HStack(alignment: .center, spacing: 0) {
-                    speedStopRail
-                        .frame(width: railW, height: slotH)
-                    tiltSlide
-                        .frame(width: tiltW, height: slotH)
-                    mainTrapezoidSlot
-                        .frame(width: slotW, height: slotH)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if showZoom {
-                        zoomSlide
-                            .frame(width: zoomW, height: slotH)
+                VStack(spacing: 4) {
+                    HStack(alignment: .center, spacing: 4) {
+                        speedStopRail
+                            .frame(width: railW, height: slotH)
+                        tiltSlide
+                            .frame(width: tiltW, height: slotH)
+                        mainTrapezoidSlot
+                            .frame(width: slotW, height: slotH)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if showZoom {
+                            zoomSlide
+                                .frame(width: zoomW, height: slotH)
+                        }
                     }
+                    panSlide
+                        .frame(height: panH)
                 }
-                .padding(4)
+                .padding(6)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
-                .background(pad, in: RoundedRectangle(cornerRadius: 14))
+                .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.cardRadius))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
+                        .stroke(StudioPalette.slate, lineWidth: 1)
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -418,13 +422,12 @@ struct StageFanControl: View {
                         .foregroundStyle(ink)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(speedTier == item.rawValue ? accent.opacity(0.45) : Color.white.opacity(0.06))
+                            RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                                .fill(speedTier == item.rawValue ? StudioPalette.accent : StudioPalette.panel)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(speedTier == item.rawValue ? accent : Color.white.opacity(0.2),
-                                        lineWidth: speedTier == item.rawValue ? 2 : 1)
+                            RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                                .stroke(speedTier == item.rawValue ? StudioPalette.accent : StudioPalette.slate, lineWidth: 1)
                         )
                     }
                     .buttonStyle(.plain)
@@ -443,8 +446,8 @@ struct StageFanControl: View {
                     }
                     .foregroundStyle(ink)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.25), lineWidth: 1))
+                    .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
+                    .overlay(RoundedRectangle(cornerRadius: StudioPalette.buttonRadius).stroke(StudioPalette.record, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .frame(width: innerW, height: each)
@@ -460,7 +463,7 @@ struct StageFanControl: View {
 
     private var tiltSlide: some View {
         GeometryReader { geo in
-            let track = RoundedRectangle(cornerRadius: 8)
+            let track = RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
             let knobY = geo.size.height * 0.5 - CGFloat(tiltNorm) * (geo.size.height * 0.42)
             ZStack {
                 track.fill(Color.black.opacity(0.55))
@@ -513,7 +516,7 @@ struct StageFanControl: View {
     /// 오른쪽 줌 축 — 틸트와 대칭. 위=줌인 · 아래=줌아웃.
     private var zoomSlide: some View {
         GeometryReader { geo in
-            let track = RoundedRectangle(cornerRadius: 8)
+            let track = RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
             let knobY = geo.size.height * 0.5 - CGFloat(zoomNorm) * (geo.size.height * 0.42)
             ZStack {
                 track.fill(Color.black.opacity(0.55))
@@ -572,6 +575,59 @@ struct StageFanControl: View {
         }
     }
 
+    /// 하단 가로 팬 슬라이더(좌·우).
+    private var panSlide: some View {
+        GeometryReader { geo in
+            let track = RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+            let knobX = geo.size.width * 0.5 + CGFloat(fanPan) * (geo.size.width * 0.42)
+            ZStack {
+                track.fill(Color.black.opacity(0.45))
+                track.stroke(fanActive ? moveAmber : StudioPalette.slate, lineWidth: 1)
+                Path { p in
+                    p.move(to: CGPoint(x: geo.size.width * 0.5, y: 4))
+                    p.addLine(to: CGPoint(x: geo.size.width * 0.5, y: geo.size.height - 4))
+                }
+                .stroke(StudioPalette.dim, lineWidth: 1)
+                HStack {
+                    Text("좌").font(.system(size: 10, weight: .bold)).foregroundStyle(StudioPalette.muted)
+                    Spacer()
+                    Text("팬").font(.system(size: 11, weight: .bold).monospacedDigit()).foregroundStyle(ink)
+                    Spacer()
+                    Text("우").font(.system(size: 10, weight: .bold)).foregroundStyle(StudioPalette.muted)
+                }
+                .padding(.horizontal, 10)
+                Circle()
+                    .fill(fanActive ? moveAmber : Color.white.opacity(0.85))
+                    .frame(width: 22, height: 22)
+                    .position(x: min(geo.size.width - 14, max(14, knobX)), y: geo.size.height * 0.5)
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let mid = geo.size.width * 0.5
+                        let span = geo.size.width * 0.42
+                        let raw = Double((value.location.x - mid) / span)
+                        fanPan = min(1, max(-1, raw))
+                        fanActive = true
+                        emitMotion()
+                        startHoldRefresh()
+                    }
+                    .onEnded { _ in
+                        fanActive = false
+                        fanPan = 0
+                        if tiltActive || zoomActive || sideHold != nil {
+                            emitMotion()
+                        } else {
+                            stopHoldRefresh()
+                            onStop()
+                        }
+                    }
+            )
+            .accessibilityLabel("팬 가로 슬라이드. 좌·우.")
+        }
+    }
+
     /// 슬롯=큰 사다리꼴 + 빗변밖 직각삼각형(위=요 2/3·아래=팬 1/3). 가운데 줌 버튼 없음.
     private var trapezoidSurface: some View {
         GeometryReader { geo in
@@ -612,7 +668,7 @@ struct StageFanControl: View {
                         .fill(moveAmber)
                         .frame(width: 20, height: 20)
                         .position(finger)
-                        .shadow(color: moveAmber.opacity(0.55), radius: 6)
+
                 }
             }
             .contentShape(Rectangle())

@@ -157,30 +157,35 @@ struct DeviceThumbCard: View {
     }
 }
 
-/// 목표 목업(`ronin-main-ui-target-2026-12-08.jpg`)에서 뽑은 공통 색.
-/// canvas #13161B · panel #181C24 · card #202428 · accent #2C7FE9 · green #37A26A · red #E85254 · muted #91949B · slate #343844.
+/// 애플 프로 / 블랙매직 플랫 다크. 그라데이션·드롭섀도우 금지.
+/// 배경 #0D0F12 · 패널 #15181E · 테두리 #262B35 · 활성 #2F80ED · 녹화 #E5484D · 연결 #22C55E
+/// 텍스트 #F1F5F9 / #94A3B8 / #475569 · 카드 r8 · 버튼 r6 · 버튼 높이 ≥44.
 enum StudioPalette {
-    static let canvas = Color(red: 19 / 255, green: 22 / 255, blue: 27 / 255)
-    static let header = Color(red: 16 / 255, green: 20 / 255, blue: 24 / 255)
-    static let panel = Color(red: 24 / 255, green: 28 / 255, blue: 36 / 255)
-    static let card = Color(red: 32 / 255, green: 36 / 255, blue: 40 / 255)
-    static let board = Color(red: 40 / 255, green: 44 / 255, blue: 52 / 255)
-    static let accent = Color(red: 44 / 255, green: 127 / 255, blue: 233 / 255)
-    static let accentPressed = Color(red: 36 / 255, green: 108 / 255, blue: 210 / 255)
-    static let ok = Color(red: 55 / 255, green: 162 / 255, blue: 106 / 255)
-    static let record = Color(red: 232 / 255, green: 82 / 255, blue: 84 / 255)
-    static let ink = Color(red: 240 / 255, green: 242 / 255, blue: 245 / 255)
-    static let muted = Color(red: 145 / 255, green: 148 / 255, blue: 155 / 255)
-    static let slate = Color(red: 52 / 255, green: 56 / 255, blue: 68 / 255)
-    static let line = Color.white.opacity(0.12)
-    static let warn = Color(red: 0.95, green: 0.72, blue: 0.28)
-    static let fail = Color(red: 0.95, green: 0.45, blue: 0.25)
+    static let canvas = Color(red: 0x0D / 255, green: 0x0F / 255, blue: 0x12 / 255)
+    static let header = Color(red: 0x0D / 255, green: 0x0F / 255, blue: 0x12 / 255)
+    static let panel = Color(red: 0x15 / 255, green: 0x18 / 255, blue: 0x1E / 255)
+    static let card = Color(red: 0x15 / 255, green: 0x18 / 255, blue: 0x1E / 255)
+    static let board = Color(red: 0x15 / 255, green: 0x18 / 255, blue: 0x1E / 255)
+    static let accent = Color(red: 0x2F / 255, green: 0x80 / 255, blue: 0xED / 255)
+    static let accentPressed = Color(red: 0x28 / 255, green: 0x6F / 255, blue: 0xD4 / 255)
+    static let ok = Color(red: 0x22 / 255, green: 0xC5 / 255, blue: 0x5E / 255)
+    static let record = Color(red: 0xE5 / 255, green: 0x48 / 255, blue: 0x4D / 255)
+    static let ink = Color(red: 0xF1 / 255, green: 0xF5 / 255, blue: 0xF9 / 255)
+    static let muted = Color(red: 0x94 / 255, green: 0xA3 / 255, blue: 0xB8 / 255)
+    static let dim = Color(red: 0x47 / 255, green: 0x55 / 255, blue: 0x69 / 255)
+    static let slate = Color(red: 0x26 / 255, green: 0x2B / 255, blue: 0x35 / 255)
+    static let line = Color(red: 0x26 / 255, green: 0x2B / 255, blue: 0x35 / 255)
+    static let warn = Color(red: 0xF5 / 255, green: 0xB8 / 255, blue: 0x47 / 255)
+    static let fail = Color(red: 0xE5 / 255, green: 0x48 / 255, blue: 0x4D / 255)
+    static let cardRadius: CGFloat = 8
+    static let buttonRadius: CGFloat = 6
+    static let buttonMinHeight: CGFloat = 44
 }
 
-/// 서류철 판·탭. 색은 StudioPalette(목업 추출)를 씁니다.
+/// 탭·판 크롬. 플랫 패널과 동일 계열.
 enum StudioFolderChrome {
-    static let board = StudioPalette.board
-    static let idleTab = StudioPalette.header
+    static let board = StudioPalette.panel
+    static let idleTab = StudioPalette.canvas
     static let selectedTab = StudioPalette.accent
     static let selectedInk = Color.white
     static let idleInk = StudioPalette.muted
@@ -227,14 +232,48 @@ private struct RectFolderTabShape: Shape {
 /// 4칸 균등 분배·글자 축소로 잘림 방지.
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
+    /// 헤더 한 줄용 컴팩트 세그먼트(서류철 혀 모양 없음).
+    var compact = false
 
     var body: some View {
+        if compact { compactBar } else { folderBar }
+    }
+
+    private var compactBar: some View {
+        HStack(spacing: 4) {
+            ForEach(StudioSideTab.allCases) { item in
+                let on = tab == item
+                Button { tab = item } label: {
+                    Text(item.title)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(on ? Color.white : StudioPalette.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(minWidth: 52, minHeight: StudioPalette.buttonMinHeight)
+                        .padding(.horizontal, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                                .fill(on ? StudioPalette.accent : StudioPalette.panel)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
+                                .stroke(on ? StudioPalette.accent : StudioPalette.slate, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(item.title) 탭")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("장치 탭")
+    }
+
+    private var folderBar: some View {
         HStack(alignment: .bottom, spacing: 2) {
             ForEach(StudioSideTab.allCases) { item in
                 let on = tab == item
-                Button {
-                    tab = item
-                } label: {
+                Button { tab = item } label: {
                     Text(item.title)
                         .font(.system(size: on ? 14 : 11, weight: .bold))
                         .foregroundStyle(on ? StudioFolderChrome.selectedInk : StudioFolderChrome.idleInk)
