@@ -245,32 +245,30 @@ final class NdiControlSlotModel: ObservableObject {
         Self.isCertainPtzNdi(session.ndiName)
     }
 
-    /// 폰→Osmo · 확실 PTZ→Visca · 그 외 일반 NDI→미리보기만(PTZ 오인 금지).
+    /// NDI 힌트만. Osmo BLE/WiFi는 **명시 UI**가 우선(자동이 선택 덮지 않음).
     func syncDriveToConnectedCam() {
         let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.isEmpty {
-            applyAutoDrive(.previewOnly, note: "카메라 없음")
+        // 이미 Osmo 경로를 고른 칸은 NDI 없어도 유지.
+        if driveKind == .osmoBle || driveKind == .cameraTcp {
             return
         }
-        if Self.isPhoneCamNdi(name) {
-            if driveKind != .osmoBle && driveKind != .cameraTcp {
-                applyAutoDrive(.osmoBle, note: osmoPairLine)
-            }
+        if name.isEmpty {
             return
         }
         if Self.isCertainPtzNdi(name) {
             applyAutoDrive(.viscaPtz, note: "PTZ · Visca")
             return
         }
-        // 일반 NDI: 영상만. Visca로 올리지 않음.
-        applyAutoDrive(.previewOnly, note: "NDI 미리보기")
+        // 폰캠 NDI면 WiFi(폰경유) 힌트만(이미 Osmo면 위에서 return).
+        if Self.isPhoneCamNdi(name), driveKind == .previewOnly {
+            applyAutoDrive(.cameraTcp, note: session.wifiOsmoLine)
+            session.ensurePhoneCamTcpLink()
+        }
     }
 
     private func applyAutoDrive(_ kind: DriveKind, note: String) {
         guard driveKind != kind else {
-            if driveKind == .previewOnly, driveNote != note {
-                driveNote = note
-            }
+            if driveNote != note { driveNote = note }
             return
         }
         driveKind = kind
@@ -279,11 +277,16 @@ final class NdiControlSlotModel: ObservableObject {
         bumpPlace()
     }
 
-    /// 폰캠일 때만 BLE↔WiFi. PTZ 칸에서는 호출해도 무시.
+    /// 명시 UI: 직접 BLE ↔ 폰경유 WiFi. NDI 폰 연결과 무관.
     func setOsmoLink(_ kind: DriveKind) {
         guard kind == .osmoBle || kind == .cameraTcp else { return }
-        guard isPhoneCamConnected else { return }
         setDriveKind(kind)
+        if kind == .cameraTcp {
+            session.ensurePhoneCamTcpLink()
+            driveNote = session.wifiOsmoLine
+        } else {
+            driveNote = osmoPairLine
+        }
     }
 
     func ensurePresetCount(_ count: Int) {
@@ -403,7 +406,7 @@ final class NdiControlSlotModel: ObservableObject {
         case .osmoBle:
             return osmoPairLine
         case .cameraTcp:
-            return session.linkState == .online ? "Camera TCP" : "TCP 미연결"
+            return session.wifiOsmoLine
         case .viscaPtz:
             let h = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             return h.isEmpty ? "PTZ IP" : "PTZ \(h)"
@@ -531,5 +534,29 @@ final class NdiControlSlotModel: ObservableObject {
         case .viscaPtz, .previewOnly:
             driveNote = "모드(Lock/Follow/FPV)는 Osmo·Camera TCP만"
         }
+    }
+
+    /// 피사체추적 토글(미모 후보). ActiveTrack 전용 DUML 없음 · Follow+가운데.
+    func toggleSubjectTracking() {
+        switch driveKind {
+        case .osmoBle, .cameraTcp:
+            session.toggleSubjectTracking()
+            driveNote = session.lastCommandNote
+        case .viscaPtz, .previewOnly:
+            driveNote = "추적은 Osmo·폰경유만"
+        }
+        bumpPlace()
+    }
+
+    /// 폰 카메라 스틸 → 앨범. BLE 셔터 아님.
+    func captureStill() {
+        switch driveKind {
+        case .osmoBle, .cameraTcp:
+            session.captureStill()
+            driveNote = session.lastCommandNote
+        case .viscaPtz, .previewOnly:
+            driveNote = "스틸은 Osmo·폰경유만"
+        }
+        bumpPlace()
     }
 }

@@ -262,35 +262,37 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// 자동: 폰→Osmo(BLE/WiFi) · 확실 PTZ→Visca · 일반 NDI→미리보기(오인 금지).
+    /// Osmo는 NDI와 무관 · 칸마다 BLE/WiFi **명시 선택**. 연결되면 상태 즉시.
     private var driveBar: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                if slot.isPhoneCamConnected {
-                    osmoLinkChip(.osmoBle, "BLE")
-                    osmoLinkChip(.cameraTcp, "WiFi")
-                } else if slot.isCertainPtzConnected {
-                    Text("PTZ · Visca")
+                osmoLinkChip(.osmoBle, "BLE")
+                osmoLinkChip(.cameraTcp, "WiFi")
+                if slot.isCertainPtzConnected || slot.driveKind == .viscaPtz {
+                    Text("PTZ")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(ink.opacity(0.85))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
-                                .fill(Color.white.opacity(0.12))
+                                .fill(slot.driveKind == .viscaPtz
+                                      ? Color.white.opacity(0.22)
+                                      : Color.white.opacity(0.08))
                         )
-                } else if slot.session.ndiName.isEmpty {
-                    Text("카메라 선택")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("NDI 미리보기")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(slot.driveKind == .viscaPtz
+                                        ? Color.cyan.opacity(0.7) : Color.clear, lineWidth: 1)
+                        )
+                        .foregroundStyle(ink)
+                        .onTapGesture {
+                            slot.setDriveKind(.viscaPtz)
+                            showPtzSheet = true
+                        }
                 }
                 Spacer(minLength: 0)
             }
-            // 상태 한 줄 높이 고정 — 칸끼리 레이아웃 동일.
+            // 상태 한 줄 — 탭하면 페어/TCP/IP 시트.
             Button {
                 switch slot.driveKind {
                 case .osmoBle: showDriveMenu = true
@@ -298,7 +300,10 @@ struct NdiControlSlotView: View {
                     showTcpAdvanced = true
                     slot.session.startDiscover()
                 case .viscaPtz: showPtzSheet = true
-                case .previewOnly: break
+                case .previewOnly:
+                    // 미선택이면 WiFi 시트로 유도(폰경유 오즈모).
+                    slot.setOsmoLink(.cameraTcp)
+                    showTcpAdvanced = true
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -317,20 +322,18 @@ struct NdiControlSlotView: View {
                 .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
             }
             .buttonStyle(.plain)
-            .disabled(slot.driveKind == .previewOnly)
         }
     }
 
     private var pathStatusLine: String {
         switch slot.driveKind {
         case .osmoBle: return slot.osmoPairLine
-        case .cameraTcp:
-            return slot.session.linkState == .online ? "WiFi · 연결됨" : "WiFi · 끊김"
+        case .cameraTcp: return slot.session.wifiOsmoLine
         case .viscaPtz:
             let h = slot.ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             return h.isEmpty ? "PTZ · IP 없음" : "PTZ · \(h)"
         case .previewOnly:
-            return "미리보기만"
+            return "Osmo: BLE 또는 WiFi 선택"
         }
     }
 
@@ -339,17 +342,14 @@ struct NdiControlSlotView: View {
         case .osmoBle: return "페어"
         case .cameraTcp: return "연결"
         case .viscaPtz: return "IP"
-        case .previewOnly: return ""
+        case .previewOnly: return "선택"
         }
     }
 
     private var pathDotColor: Color {
         switch slot.driveKind {
         case .osmoBle: return osmoDotColor
-        case .cameraTcp:
-            return slot.session.linkState == .online
-                ? Color(red: 0.35, green: 0.82, blue: 0.45)
-                : Color.gray.opacity(0.55)
+        case .cameraTcp: return wifiOsmoDotColor
         case .viscaPtz:
             return slot.ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? Color.gray.opacity(0.55)
@@ -372,7 +372,18 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// Osmo 연결 방식만(BLE 근거리 / WiFi 폰경유). PTZ 칩 아님.
+    private var wifiOsmoDotColor: Color {
+        let line = slot.session.wifiOsmoLine
+        if line.contains("연결됨") {
+            return Color(red: 0.35, green: 0.82, blue: 0.45)
+        }
+        if line.contains("연결 중") || line.contains("찾는") {
+            return Color(red: 0.95, green: 0.78, blue: 0.28)
+        }
+        return Color.gray.opacity(0.55)
+    }
+
+    /// 직접 BLE / 폰경유 WiFi — 항상 표시(NDI 없어도 활성화).
     private func osmoLinkChip(_ kind: NdiControlSlotModel.DriveKind, _ title: String) -> some View {
         let on = slot.driveKind == kind
         return Button {
@@ -383,6 +394,7 @@ struct NdiControlSlotView: View {
             case .cameraTcp:
                 showTcpAdvanced = true
                 slot.session.startDiscover()
+                slot.session.ensurePhoneCamTcpLink()
             default:
                 break
             }

@@ -143,21 +143,14 @@ final class PhoneCamHost {
         switch msg.op {
         case "hello":
             Task { @MainActor in
-                let gimbal = self.ble?.linkedKind.title ?? "?"
-                let bleSt = self.ble?.bleStatusText ?? "idle"
-                let ndiName = self.ndi?.sourceName ?? "RoninPhoneCam-\(self.deviceId)"
-                client.send(PhoneCamMessage.helloOk(
-                    deviceId: self.deviceId,
-                    name: self.displayName,
-                    ndiName: ndiName,
-                    gimbal: gimbal,
-                    ble: bleSt
-                ))
+                client.send(self.makeHelloOk())
             }
         case "ping":
             let echo = msg.fields["ts"] as? Int ?? 0
             Task { @MainActor in
+                // Heartbeat마다 짐벌/BLE 상태를 같이 밀어 Control 칸이 즉시 갱신.
                 client.send(PhoneCamMessage.pong(echoTs: echo, batt: Self.batteryPercent(), tempC: nil))
+                client.send(self.makeStatus())
             }
         case "ctrl":
             if let keys = msg.fields["keys"] as? [String: Any] {
@@ -194,6 +187,49 @@ final class PhoneCamHost {
         default:
             break
         }
+    }
+
+    /// Control에 Osmo 연결 변화를 바로 알림(hello 이후에도).
+    func broadcastGimbalStatus() {
+        workQueue.async {
+            Task { @MainActor in
+                let msg = self.makeStatus()
+                self.workQueue.async {
+                    for c in self.connections.values { c.send(msg) }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    fileprivate func makeHelloOk() -> PhoneCamMessage {
+        PhoneCamMessage.helloOk(
+            deviceId: deviceId,
+            name: displayName,
+            ndiName: ndi?.sourceName ?? "RoninPhoneCam-\(deviceId)",
+            gimbal: gimbalLabel(),
+            ble: ble?.bleStatusText ?? "idle"
+        )
+    }
+
+    @MainActor
+    fileprivate func makeStatus() -> PhoneCamMessage {
+        PhoneCamMessage.status(
+            batt: Self.batteryPercent(),
+            tempC: nil,
+            awake: true,
+            blackout: wake?.blackout ?? false,
+            ndiName: ndi?.sourceName ?? "",
+            gimbal: gimbalLabel(),
+            ble: ble?.bleStatusText ?? "idle"
+        )
+    }
+
+    @MainActor
+    private func gimbalLabel() -> String {
+        let n = ble?.linkedName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !n.isEmpty { return n }
+        return ble?.linkedKind.title ?? "?"
     }
 
     @MainActor

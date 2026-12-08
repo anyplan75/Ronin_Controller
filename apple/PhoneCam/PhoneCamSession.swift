@@ -61,6 +61,10 @@ final class PhoneCamSession: ObservableObject {
             .sink { [weak self] phase, name, _ in
                 guard phase != .writing else { return }
                 self?.applyBleMirror(phase: phase, name: name)
+                // Camera 호스트면 접속 중인 Control에 Osmo 상태 즉시 푸시.
+                if self?.hostMode == true {
+                    self?.host?.broadcastGimbalStatus()
+                }
             }
         socket.onState = { [weak self] st in
             Task { @MainActor in
@@ -83,10 +87,12 @@ final class PhoneCamSession: ObservableObject {
         }
         socket.onHello = { [weak self] _, name, ndiName, gimbal, ble in
             Task { @MainActor in
+                // 폰 경유 Osmo 상태(helloOk·status). 빈 필드는 덮지 않음.
                 if !name.isEmpty { self?.deviceName = name }
                 if !ndiName.isEmpty { self?.ndiName = ndiName }
                 if !gimbal.isEmpty { self?.gimbalName = gimbal }
                 if !ble.isEmpty { self?.bleStatus = ble }
+                self?.objectWillChange.send()
             }
         }
         socket.onLog = { [weak self] line in
@@ -98,24 +104,72 @@ final class PhoneCamSession: ObservableObject {
         }
     }
 
-    /// Control 칸이 읽는 @Published 값으로 Osmo 상태를 바로 미러.
+    /// 로컬 BLE(호스트·Control 직접) 미러. 폰 경유는 hello/status의 bleStatus·gimbalName.
     private func applyBleMirror(phase: PhoneCamBleGimbal.Phase, name: String) {
         objectWillChange.send()
+        // Control이 TCP로 붙인 원격 상태를 로컬 idle이 덮어쓰지 않음.
+        if !hostMode, linkState == .online, !bleStatus.isEmpty {
+            return
+        }
         switch phase {
         case .ready, .writing:
             let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !n.isEmpty { gimbalName = n }
-            bleStatus = "연결됨"
+            bleStatus = "online"
             lastCommandNote = n.isEmpty ? "연결됨 · Osmo" : "연결됨 · \(n)"
         case .scanning:
-            bleStatus = "스캔 중"
+            bleStatus = "linking"
         case .connecting:
-            bleStatus = "연결 중"
+            bleStatus = "linking"
         case .failed:
-            bleStatus = "실패"
+            bleStatus = "fail"
             lastCommandNote = "실패 · 다시 스캔"
         case .idle:
-            bleStatus = "끊김"
+            bleStatus = "idle"
+        }
+    }
+
+    /// 폰 경유(TCP) Osmo 한 줄. Control 칸·패드가 씀.
+    var wifiOsmoLine: String {
+        switch linkState {
+        case .online:
+            let g = gimbalName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let b = bleStatus.lowercased()
+            if b.contains("online") || b.contains("연결") || b == "ready" || b == "writing" {
+                return "WiFi · 연결됨 · \(g.isEmpty ? "Osmo" : g)"
+            }
+            if b.contains("link") || b.contains("연결 중") || b.contains("스캔") {
+                return "WiFi · Osmo 연결 중"
+            }
+            if b.contains("fail") || b.contains("실패") {
+                return "WiFi · Osmo 실패"
+            }
+            if b.contains("idle") || b.contains("끊") || b.isEmpty {
+                return "WiFi · 폰연결 · Osmo 없음"
+            }
+            return "WiFi · \(b)\(g.isEmpty ? "" : " · \(g)")"
+        case .connecting, .reconnecting:
+            return "WiFi · 연결 중"
+        case .discovering:
+            return "WiFi · 폰 찾는 중"
+        case .offline:
+            return "WiFi · 끊김"
+        }
+    }
+
+    /// 폰캠 NDI 선택 시 TCP 자동 시도(마지막 IP → 발견 목록).
+    func ensurePhoneCamTcpLink() {
+        if linkState == .online || linkState == .connecting || linkState == .reconnecting {
+            return
+        }
+        if PhoneCamControlSocket.lastHost != nil {
+            tryAutoReconnectLast()
+            return
+        }
+        startDiscover()
+        let found = discovery.found
+        if let first = found.first {
+            connectFound(first)
         }
     }
 
