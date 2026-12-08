@@ -1,12 +1,14 @@
 import SwiftUI
 
 /// 플랫 다크 버튼. 높이 ≥44 · 모서리 r6 · 그림자/그라데이션 없음.
+/// slim=true 이면 H12/V8 칩(무대 배치설정 등). 기본은 높이 ≥44.
 struct DeskButtonStyle: ButtonStyle {
     var selected = false
     var tone: DeskTone = .normal
     var expand = false
     var fillHeader = false
-@Environment(\.isEnabled) private var enabled
+    var slim = false
+    @Environment(\.isEnabled) private var enabled
 
     enum DeskTone { case normal, record, stop }
 
@@ -14,17 +16,18 @@ struct DeskButtonStyle: ButtonStyle {
         let pressed = configuration.isPressed
         let r = StudioPalette.buttonRadius
         configuration.label
-            .font(.caption.weight(selected || pressed ? .bold : .semibold))
+            .font((slim ? Font.caption2 : Font.caption).weight(selected || pressed ? .bold : .semibold))
             .multilineTextAlignment(.center)
             .foregroundStyle(ink(pressed))
-            .padding(.horizontal, fillHeader ? 10 : 12)
-            .padding(.vertical, fillHeader ? 0 : 10)
+            .padding(.horizontal, slim || !fillHeader ? 12 : 10)
+            .padding(.vertical, slim ? 8 : (fillHeader ? 0 : 10))
             .frame(
                 maxWidth: expand ? .infinity : nil,
-                minHeight: fillHeader ? nil : StudioPalette.buttonMinHeight,
+                minHeight: (slim || fillHeader) ? nil : StudioPalette.buttonMinHeight,
                 maxHeight: fillHeader ? .infinity : nil,
                 alignment: .center
             )
+            .fixedSize(horizontal: slim, vertical: slim)
             .background(fill(pressed), in: RoundedRectangle(cornerRadius: r))
             .overlay(RoundedRectangle(cornerRadius: r).stroke(line(pressed), lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: r))

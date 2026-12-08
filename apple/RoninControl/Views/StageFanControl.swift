@@ -320,12 +320,23 @@ struct StageFanControl: View {
                         speedStopRail
                             .frame(width: railW, height: slotH)
                         tiltSlide
+                            .padding(.top, compactChrome ? 10 : 0)
                             .frame(width: tiltW, height: slotH)
                         mainTrapezoidSlot
                             .frame(width: slotW, height: slotH)
                         if showZoom {
                             zoomSlide
                                 .frame(width: zoomW, height: slotH)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        // 목업: 팬/틸트 각도는 패드 하단 정중앙.
+                        if compactChrome, let angleReadout {
+                            Text(angleReadout)
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(StudioPalette.muted)
+                                .lineLimit(1)
+                                .padding(.bottom, 6)
                         }
                     }
                     panSlide
@@ -364,12 +375,12 @@ struct StageFanControl: View {
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-            }
-            if let angleReadout {
-                Text(angleReadout)
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(StudioPalette.muted)
-                    .lineLimit(1)
+                if let angleReadout {
+                    Text(angleReadout)
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(StudioPalette.muted)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
             if !compactChrome, let onHome {
@@ -495,14 +506,16 @@ struct StageFanControl: View {
                     p.addLine(to: CGPoint(x: geo.size.width - 4, y: geo.size.height * 0.5))
                 }
                 .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                VStack {
-                    Text("위").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.8))
-                    Spacer()
-                    Text("틸트").font(.system(size: 11, weight: .bold)).foregroundStyle(ink)
-                    Spacer()
-                    Text("아래").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.8))
+                if !compactChrome {
+                    VStack {
+                        Text("위").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.8))
+                        Spacer()
+                        Text("틸트").font(.system(size: 11, weight: .bold)).foregroundStyle(ink)
+                        Spacer()
+                        Text("아래").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.8))
+                    }
+                    .padding(.vertical, 6)
                 }
-                .padding(.vertical, 6)
                 Circle()
                     .fill(tiltActive ? moveAmber : Color.white.opacity(0.85))
                     .frame(width: 22, height: 22)
@@ -548,14 +561,16 @@ struct StageFanControl: View {
                     p.addLine(to: CGPoint(x: geo.size.width - 4, y: geo.size.height * 0.5))
                 }
                 .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                VStack {
-                    Text("인").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.8))
-                    Spacer()
-                    Text("줌").font(.system(size: 11, weight: .bold)).foregroundStyle(ink)
-                    Spacer()
-                    Text("아웃").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.8))
+                if !compactChrome {
+                    VStack {
+                        Text("인").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.8))
+                        Spacer()
+                        Text("줌").font(.system(size: 11, weight: .bold)).foregroundStyle(ink)
+                        Spacer()
+                        Text("아웃").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.8))
+                    }
+                    .padding(.vertical, 6)
                 }
-                .padding(.vertical, 6)
                 Circle()
                     .fill(zoomActive ? moveAmber : Color.white.opacity(0.85))
                     .frame(width: 22, height: 22)
@@ -610,14 +625,16 @@ struct StageFanControl: View {
                     p.addLine(to: CGPoint(x: geo.size.width * 0.5, y: geo.size.height - 4))
                 }
                 .stroke(StudioPalette.dim, lineWidth: 1)
-                HStack {
-                    Text("좌").font(.system(size: 10, weight: .bold)).foregroundStyle(StudioPalette.muted)
-                    Spacer()
-                    Text("팬").font(.system(size: 11, weight: .bold).monospacedDigit()).foregroundStyle(ink)
-                    Spacer()
-                    Text("우").font(.system(size: 10, weight: .bold)).foregroundStyle(StudioPalette.muted)
+                if !compactChrome {
+                    HStack {
+                        Text("좌").font(.system(size: 10, weight: .bold)).foregroundStyle(StudioPalette.muted)
+                        Spacer()
+                        Text("팬").font(.system(size: 11, weight: .bold).monospacedDigit()).foregroundStyle(ink)
+                        Spacer()
+                        Text("우").font(.system(size: 10, weight: .bold)).foregroundStyle(StudioPalette.muted)
+                    }
+                    .padding(.horizontal, 10)
                 }
-                .padding(.horizontal, 10)
                 Circle()
                     .fill(fanActive ? moveAmber : Color.white.opacity(0.85))
                     .frame(width: 22, height: 22)

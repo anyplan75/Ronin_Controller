@@ -480,8 +480,9 @@ struct StudioControlScreen: View {
                             Text(name)
                                 .font(.caption.weight(.bold))
                         }
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 6)
+                        .fixedSize(horizontal: true, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .background(
@@ -492,6 +493,7 @@ struct StudioControlScreen: View {
                         RoundedRectangle(cornerRadius: StudioPalette.buttonRadius)
                             .stroke(StudioPalette.slate, lineWidth: 1)
                     )
+                    .fixedSize(horizontal: true, vertical: true)
                     .disabled(volunteerLock)
                     .contextMenu {
                         Button("\(name) 묶음 정지") {
@@ -501,6 +503,8 @@ struct StudioControlScreen: View {
                     .accessibilityLabel("\(name) 묶음 녹화")
                 }
             }
+            .fixedSize(horizontal: true, vertical: true)
+            .layoutPriority(2)
             .padding(3)
             .background(StudioPalette.canvas, in: RoundedRectangle(cornerRadius: StudioPalette.buttonRadius))
             if !camRecordFailed.isEmpty {
@@ -513,6 +517,8 @@ struct StudioControlScreen: View {
         .padding(.vertical, 4)
         .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: StudioPalette.cardRadius))
         .overlay(RoundedRectangle(cornerRadius: StudioPalette.cardRadius).stroke(StudioPalette.slate, lineWidth: 1))
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(1)
         .frame(maxHeight: .infinity)
     }
 
@@ -1802,17 +1808,16 @@ struct StudioControlScreen: View {
             onMoveLight: { id, x, y in lightMeters[id] = CGPoint(x: x, y: y) }
         )
         .overlay(alignment: .topLeading) {
+            // slim 칩(H12 V8). 무대 아이콘·오프라인 라벨과 겹치지 않게 모서리만.
             Button {
                 showLayoutSettings = true
             } label: {
                 Label("배치 설정", systemImage: "gearshape")
-                    .font(.caption.weight(.bold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: StudioPalette.buttonMinHeight)
+                    .labelStyle(.titleAndIcon)
             }
-            .buttonStyle(DeskButtonStyle())
-            .padding(8)
+            .buttonStyle(DeskButtonStyle(slim: true))
+            .padding(.leading, 6)
+            .padding(.top, 6)
             .accessibilityLabel("배치 설정")
         }
         .onChange(of: link.tallyNote) { note in
@@ -3529,7 +3534,8 @@ private struct FloorPlan: View {
         )
     }
 
-    private let pad: CGFloat = 28
+    /// 좌상단 배치설정 칩과 조명·오프라인 라벨이 겹치지 않게 여유.
+    private let pad: CGFloat = 36
     private let brass = Color(red: 0.54, green: 0.42, blue: 0.20)
 
     private func paint(
@@ -3678,7 +3684,8 @@ private struct FloorPlan: View {
         }
         let spot = studio.stageSpot(for: unit.boardId)
         let spread = count <= 1 ? 0.0 : (Double(index) - Double(count - 1) / 2.0) * 1.8
-        return (spot.x + spread, spot.y)
+        // 좌상단 배치설정 slim 칩·오프라인 라벨과 겹치지 않게 조금 아래로.
+        return (spot.x + spread, max(spot.y + 0.9, 2.2))
     }
 
     /// 무대 칸 위쪽(작은 y)에만 기본 배치합니다.

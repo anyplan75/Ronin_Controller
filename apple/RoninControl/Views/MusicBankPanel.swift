@@ -710,14 +710,14 @@ struct MusicBankPanel: View {
                 let gap: CGFloat = 8
                 let count = max(1, rows.count)
                 let each = max(44, (geo.size.height - gap * CGFloat(count - 1)) / CGFloat(count))
-                VStack(spacing: gap) {
+                VStack(alignment: .center, spacing: gap) {
                     ForEach(rows) { skill in
                         skillCard(skill)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(height: each)
                     }
                 }
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -739,9 +739,9 @@ struct MusicBankPanel: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: skillIcon(for: skill.title))
-                    .font(.title3.weight(.semibold))
+                    .font(.system(size: hideChrome ? 22 : 17, weight: .semibold))
                     .foregroundStyle(selected ? ink : skillTone)
-                    .frame(width: 28)
+                    .frame(width: hideChrome ? 28 : 28)
                 Text(skill.title)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(ink)
@@ -759,7 +759,7 @@ struct MusicBankPanel: View {
                 maxWidth: .infinity,
                 minHeight: hideChrome ? 44 : 72,
                 maxHeight: hideChrome ? .infinity : nil,
-                alignment: .leading
+                alignment: hideChrome ? .center : .leading
             )
             .background(
                 RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
