@@ -33,9 +33,10 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * NDI Mobile Camera 호스트 UI — iOS 목업(2026-12-08) 동일.
- * 가로: 미리보기 좌 + 우측 패널. 세로: 미리보기 위 + 아래 컨트롤.
- * LIVE·이름·해상도·오디오미터·격자. 헤더(상태바) 가림 금지.
+ * NDI Mobile Camera — Control과 동일 플랫 다크.
+ * #0D0F12/#15181E/#262B35/#2F80ED/#E5484D/#22C55E · tabular-nums.
+ * 세로: LIVE+이름+해상도 · 16:9+격자+미터(영상 위 버튼 금지) · IP·OM · 송출/스틸/절전 · 중지+설정
+ * 가로: 좌~68% 뷰파인더 · 우~32% 사이드바
  */
 class MainActivity : Activity() {
     private lateinit var deviceId: String
@@ -73,11 +74,14 @@ class MainActivity : Activity() {
     private var audioThread: Thread? = null
     @Volatile private var audioRunning = false
 
-    private val ink = 0xFFEEEFF0.toInt()
-    private val panelBg = 0xFF17171A.toInt()
-    private val cardBg = 0xFF242428.toInt()
-    private val accentBlue = 0xFF3B82F6.toInt()
-    private val stopRed = 0xFFE53935.toInt()
+    private val ink = 0xFFEBEEF2.toInt()
+    private val bg = 0xFF0D0F12.toInt()
+    private val panelBg = 0xFF15181E.toInt()
+    private val cardBg = 0xFF262B35.toInt()
+    private val accentBlue = 0xFF2F80ED.toInt()
+    private val stopRed = 0xFFE5484D.toInt()
+    private val green = 0xFF22C55E.toInt()
+    private val muted = 0x8CFFFFFF.toInt()
     private val ui = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,7 +124,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(9), dp(5), dp(9), dp(5))
-            background = roundRect(0xE6E53935.toInt(), 8)
+            setBackgroundColor(cardBg)
             val dot = View(this@MainActivity).apply { setBackgroundColor(Color.WHITE) }
             addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)).also { it.rightMargin = dp(5) })
             addView(liveLabel)
@@ -143,20 +147,20 @@ class MainActivity : Activity() {
             setSingleLine()
         }
         ipDot = View(this).apply {
-            background = oval(0xFF4CD973.toInt())
+            setBackgroundColor(green)
         }
         osmoDot = View(this).apply {
-            background = oval(0xFF888888.toInt())
+            setBackgroundColor(muted)
         }
         orientBtn = tileButton("가로 송출", accentBlue) {
             ndi.toggleSendOrientation()
             refreshUi()
         }
-        stopBtn = wideButton("■  송출 중지", stopRed) {
+        stopBtn = wideButton("송출 중지", stopRed) {
             if (ndi.sending) ndi.stop() else ndi.start(preview)
             refreshUi()
         }
-        sleepBtn = tileButton("화면 절전", cardBg) {
+        sleepBtn = tileButton("절전", cardBg) {
             wake.setBlackout(!wake.blackout)
             refreshUi()
         }
@@ -236,75 +240,82 @@ class MainActivity : Activity() {
         detach(meterView)
 
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        gearBtn.visibility = if (landscape) View.GONE else View.VISIBLE
+        // 영상 위 버튼 금지 — gear는 사이드/하단 설정만
+        gearBtn.visibility = View.GONE
 
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = roundRect(0x6B000000, 14)
-            val row = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(liveChip)
-                addView(
-                    nameLabel,
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ).also { it.leftMargin = dp(8) },
-                )
-            }
-            addView(row)
-            addView(
-                techLabel,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).also { it.topMargin = dp(4) },
-            )
-        }
-
-        overlay.addView(
-            gridView,
-            matchParentFrame(),
-        )
+        // overlay = 격자·미터만 (버튼 없음)
+        overlay.addView(gridView, matchParentFrame())
         overlay.addView(
             meterView,
-            FrameLayout.LayoutParams(dp(18), dp(140), Gravity.END or Gravity.CENTER_VERTICAL).also {
-                it.rightMargin = dp(10)
+            FrameLayout.LayoutParams(dp(14), dp(96), Gravity.END or Gravity.CENTER_VERTICAL).also {
+                it.rightMargin = dp(8)
             },
-        )
-        val headerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-            setPadding(dp(12), statusPad(), dp(12), 0)
-            addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(gearBtn, LinearLayout.LayoutParams(dp(40), dp(40)).also { it.leftMargin = dp(8) })
-        }
-        overlay.addView(
-            headerRow,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP,
-            ),
         )
 
         val controls = if (landscape) buildLandscapePanel() else buildPortraitPanel()
         controlHost.addView(controls, matchParentFrame())
 
-        val previewStack = FrameLayout(this)
+        val previewStack = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         previewStack.addView(preview, matchParentFrame())
         previewStack.addView(overlay, matchParentFrame())
 
         if (landscape) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            // 좌~68% / 우~32% · HUD는 사이드바에
+            val side = (resources.displayMetrics.widthPixels * 0.32f).toInt()
+            val sideHead = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, 0, 0, dp(8))
+                addView(liveChip)
+                addView(nameLabel, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).also { it.topMargin = dp(6) })
+                addView(techLabel)
+            }
+            // inject header into landscape panel top
+            (controls as? LinearLayout)?.addView(sideHead, 0)
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setBackgroundColor(bg)
+            }
             row.addView(previewStack, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-            row.addView(controlHost, LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT))
+            row.addView(controlHost, LinearLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT))
             root.addView(row, matchParentFrame())
         } else {
-            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            col.addView(previewStack, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            // LIVE+이름+해상도 는 영상 밖
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), statusPad(), dp(14), dp(10))
+                setBackgroundColor(bg)
+                val textCol = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(nameLabel)
+                    addView(techLabel)
+                }
+                addView(liveChip)
+                addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
+                    it.leftMargin = dp(10)
+                })
+            }
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(bg)
+            }
+            col.addView(header)
+            // 16:9 뷰파인더
+            val vfHost = FrameLayout(this)
+            vfHost.addView(previewStack, matchParentFrame())
+            col.addView(vfHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+            vfHost.post {
+                val w = vfHost.width.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels - dp(28))
+                vfHost.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (w * 9 / 16)).also {
+                    it.leftMargin = dp(14)
+                    it.rightMargin = dp(14)
+                }
+                vfHost.requestLayout()
+            }
             col.addView(
                 controlHost,
                 LinearLayout.LayoutParams(
@@ -315,6 +326,7 @@ class MainActivity : Activity() {
             root.addView(col, matchParentFrame())
         }
         root.addView(blackoutLayer, matchParentFrame())
+        root.setBackgroundColor(bg)
     }
 
     private fun matchParentFrame(): FrameLayout.LayoutParams =
@@ -372,7 +384,7 @@ class MainActivity : Activity() {
     private fun statusCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundRect(cardBg, 16)
+            setBackgroundColor(cardBg)
         }
         card.addView(statusRow("네트워크 IP", ipValue, ipDot, "IP 전환") { refreshIp(advance = true) })
         card.addView(View(this).apply {
@@ -442,7 +454,7 @@ class MainActivity : Activity() {
             textSize = 13f
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
-            background = roundRect(bg, 16)
+            setBackgroundColor(bg)
             setPadding(dp(8), dp(16), dp(8), dp(16))
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
@@ -455,7 +467,7 @@ class MainActivity : Activity() {
             textSize = 16f
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
-            background = roundRect(bg, 16)
+            setBackgroundColor(bg)
             setPadding(dp(8), dp(14), dp(8), dp(14))
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
@@ -468,7 +480,7 @@ class MainActivity : Activity() {
             textSize = 12f
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
-            background = roundRect(bg, 20)
+            setBackgroundColor(bg)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             setOnClickListener { onClick() }
         }
@@ -476,24 +488,19 @@ class MainActivity : Activity() {
     private fun refreshUi() {
         runOnUiThread {
             orientBtn.text = if (ndi.sendPortrait) "세로 송출" else "가로 송출"
-            orientBtn.background = roundRect(accentBlue, 16)
-            stopBtn.text = if (ndi.sending) "■  송출 중지" else "▶  송출 시작"
-            stopBtn.background = roundRect(if (ndi.sending) stopRed else accentBlue, 16)
-            sleepBtn.background = roundRect(if (wake.blackout) accentBlue else cardBg, 16)
+            orientBtn.setBackgroundColor(accentBlue)
+            stopBtn.text = if (ndi.sending) "송출 중지" else "송출 시작"
+            stopBtn.setBackgroundColor(if (ndi.sending) stopRed else accentBlue)
+            sleepBtn.setBackgroundColor(if (wake.blackout) accentBlue else cardBg)
 
             liveLabel.text = if (ndi.sending) "LIVE" else "OFF"
-            liveChip.background = roundRect(
-                if (ndi.sending) 0xE6E53935.toInt() else 0x66FFFFFF,
-                8,
-            )
+            liveChip.setBackgroundColor(if (ndi.sending) stopRed else cardBg)
             nameLabel.text = displayCamName()
             techLabel.text = techLine()
 
             ipValue.text = currentIp
             osmoValue.text = osmoStatusLine()
-            osmoDot.background = oval(
-                if (ble.isDriveReady) 0xFF4D9FFA.toInt() else 0xFF888888.toInt(),
-            )
+            osmoDot.setBackgroundColor(if (ble.isDriveReady) accentBlue else muted)
             gridView.visibility = if (showGrid) View.VISIBLE else View.GONE
             blackoutLayer.visibility = if (wake.blackout) View.VISIBLE else View.GONE
         }
@@ -754,7 +761,8 @@ class MainActivity : Activity() {
     private fun roundRect(color: Int, radiusDp: Int): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
-            cornerRadius = dp(radiusDp).toFloat()
+            // 플랫: 둥근 모서리 최소화
+            cornerRadius = if (radiusDp <= 4) 0f else dp(2).toFloat()
         }
 
     private fun oval(color: Int): GradientDrawable =
