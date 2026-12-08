@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 로닌·iOS Control과 동일 플랫 다크 팔레트. 그라데이션·섀도우 금지. -->
+<resources>
+    <color name="ndi_canvas">#0D0F12</color>
+    <color name="ndi_panel">#15181E</color>
+    <color name="ndi_chip">#262B35</color>
+    <color name="ndi_accent">#2F80ED</color>
+    <color name="ndi_live">#22C55E</color>
+    <color name="ndi_stop">#E5484D</color>
+    <color name="ndi_ink">#EDEFF2</color>
+    <color name="ndi_ink_dim">#8A9099</color>
+</resources>

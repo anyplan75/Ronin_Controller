@@ -19,9 +19,9 @@ struct NdiControlSlotView: View {
     @State private var showPresetSave = false
     @State private var presetNameDraft = ""
 
-    private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
-    private let board = Color(red: 0.10, green: 0.11, blue: 0.13)
-    private let accent = Color(red: 0.22, green: 0.48, blue: 0.95)
+    private let ink = NdiControlTheme.ink
+    private let board = NdiControlTheme.panel
+    private let accent = NdiControlTheme.accent
 
     init(
         slot: NdiControlSlotModel,
@@ -50,8 +50,8 @@ struct NdiControlSlotView: View {
         return "CAM \(index + 1) · \(displayCamName(raw))"
     }
 
-    private let camBarH: CGFloat = 30
-    private let presetsH: CGFloat = 64
+    private let camBarH: CGFloat = 44
+    private let presetsH: CGFloat = 88 // 2행 × 40pt + 간격
 
     var body: some View {
         GeometryReader { geo in
@@ -79,9 +79,8 @@ struct NdiControlSlotView: View {
                         .frame(height: presetsH)
                 }
                 .background(
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: NdiControlTheme.radiusCard)
                         .fill(board)
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
                 )
                 .padding(.bottom, 4)
 
@@ -89,9 +88,8 @@ struct NdiControlSlotView: View {
                 NdiControlPad(slot: slot, uiLocked: uiLocked)
                     .frame(width: geo.size.width, height: padH)
                     .background(
-                        RoundedRectangle(cornerRadius: 10)
+                        RoundedRectangle(cornerRadius: NdiControlTheme.radiusCard)
                             .fill(board)
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
                     )
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
@@ -191,7 +189,7 @@ struct NdiControlSlotView: View {
         return claims.labelIfHeld(kind: "ndi", key: name)
     }
 
-    /// 할당된 16:9 틀 안 aspect-fit + LIVE/무신호 오버레이.
+    /// 할당된 16:9 틀 안 aspect-fit + 3×3 격자 + LIVE/무신호.
     private var ndiPreview: some View {
         GeometryReader { geo in
             ZStack {
@@ -209,36 +207,52 @@ struct NdiControlSlotView: View {
                     VStack(spacing: 6) {
                         Text("신호 대기 중")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(NdiControlTheme.inkDim)
                         Label("NO SIGNAL", systemImage: "video.slash")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(NdiControlTheme.inkDim)
                     }
                 } else if !previewOn {
                     Text("미리보기 끔")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(NdiControlTheme.inkDim)
                 }
+
+                // 3×3 격자(플랫 1px)
+                Path { p in
+                    let w = geo.size.width
+                    let h = geo.size.height
+                    for i in 1...2 {
+                        let x = w * CGFloat(i) / 3
+                        p.move(to: CGPoint(x: x, y: 0))
+                        p.addLine(to: CGPoint(x: x, y: h))
+                        let y = h * CGFloat(i) / 3
+                        p.move(to: CGPoint(x: 0, y: y))
+                        p.addLine(to: CGPoint(x: w, y: y))
+                    }
+                }
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                .allowsHitTesting(false)
 
                 VStack {
                     HStack {
                         Text(hasNdiSignal ? "1080p60 · NDI" : "NDI")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.85))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(Color.black.opacity(0.45), in: Capsule())
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(NdiControlTheme.ink)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.55)))
                         Spacer()
                         if hasNdiSignal && previewOn {
                             HStack(spacing: 4) {
-                                Circle().fill(Color.green).frame(width: 6, height: 6)
+                                Circle().fill(NdiControlTheme.live).frame(width: 6, height: 6)
                                 Text("LIVE")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.white)
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(NdiControlTheme.ink)
                             }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(Color.black.opacity(0.45), in: Capsule())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.55)))
                         }
                     }
                     .padding(6)
@@ -246,11 +260,11 @@ struct NdiControlSlotView: View {
                     if slot.session.subjectTracking {
                         Text("추적 중")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(NdiControlTheme.live)
                             .padding(6)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .stroke(Color.green.opacity(0.85), lineWidth: 1.5)
+                                RoundedRectangle(cornerRadius: NdiControlTheme.radiusControl)
+                                    .stroke(NdiControlTheme.live, lineWidth: 1.5)
                             )
                             .padding(.bottom, 10)
                     }
@@ -320,18 +334,14 @@ struct NdiControlSlotView: View {
     private func chipButton(title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 10, weight: .bold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(on ? accent : Color.white.opacity(0.08))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(on ? accent.opacity(0.9) : Color.white.opacity(0.18), lineWidth: 1)
-                )
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(ink)
+                .frame(height: NdiControlTheme.chipH)
+                .padding(.horizontal, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: NdiControlTheme.radiusControl)
+                        .fill(on ? accent : NdiControlTheme.chip)
+                )
         }
         .buttonStyle(.plain)
         .disabled(uiLocked)
@@ -609,12 +619,10 @@ struct NdiControlSlotView: View {
 
     private var linkColor: Color {
         switch slot.session.linkState {
-        case .online: return Color(red: 0.35, green: 0.82, blue: 0.45)
+        case .online: return NdiControlTheme.live
         case .connecting, .reconnecting, .discovering: return Color(red: 0.95, green: 0.78, blue: 0.28)
         case .offline:
-            return hasNdiSignal
-                ? Color(red: 0.35, green: 0.82, blue: 0.45)
-                : Color.gray.opacity(0.55)
+            return hasNdiSignal ? NdiControlTheme.live : NdiControlTheme.inkDim
         }
     }
 }
@@ -629,26 +637,19 @@ private struct NdiPresetCell: View {
 
     private var fill: Color {
         if selected { return accent }
-        if saved { return Color.white.opacity(0.12) }
-        return Color.white.opacity(0.06)
-    }
-
-    private var stroke: Color {
-        if selected { return accent.opacity(0.9) }
-        if saved { return Color.white.opacity(0.25) }
-        return Color.white.opacity(0.12)
+        if saved { return NdiControlTheme.chip }
+        return NdiControlTheme.chip.opacity(0.7)
     }
 
     var body: some View {
         Text(title)
-            .font(.caption.weight(.bold))
+            .font(.system(size: 13, weight: .bold))
             .multilineTextAlignment(.center)
             .foregroundStyle(ink)
             .lineLimit(1)
             .frame(maxWidth: .infinity)
-            .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 6).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(stroke, lineWidth: 1))
+            .frame(height: NdiControlTheme.chipH)
+            .background(RoundedRectangle(cornerRadius: NdiControlTheme.radiusControl).fill(fill))
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
     }

@@ -436,9 +436,10 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         videoConnection = nil
     }
 
-    /// 디지털 줌. 캡처 중일 때만.
+    /// 디지털 줌. 캡처 중일 때만(iOS AVCapture).
     func setZoom(_ factor: CGFloat, done: @escaping (CGFloat, CGFloat) -> Void) {
         queue.async {
+            #if os(iOS)
             guard let device = self.cameraDevice else {
                 done(1, 1)
                 return
@@ -453,6 +454,9 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             } catch {
                 done(device.videoZoomFactor, maxZ)
             }
+            #else
+            done(max(1, factor), 6)
+            #endif
         }
     }
 

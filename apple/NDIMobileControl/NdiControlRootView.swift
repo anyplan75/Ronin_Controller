@@ -27,12 +27,8 @@ struct NdiControlRootView: View {
     @State private var previewOn = true
     @State private var uiLocked = false
 
-    private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
-    private let panel = Color(red: 0.06, green: 0.07, blue: 0.08)
-    private let accent = Color(red: 0.22, green: 0.48, blue: 0.95)
-
     var body: some View {
-        // 상단 safe area·헤더가 칸 내용을 가리지 않게: 인셋은 직접 짧게, 헤더는 얇게.
+        // 상단 safe area·헤더가 칸 내용을 가리지 않게: 인셋은 직접 짧게.
         GeometryReader { geo in
             let topPad = min(max(geo.safeAreaInsets.top, 0), 6)
             let bottomPad = min(max(geo.safeAreaInsets.bottom, 0), 4)
@@ -52,7 +48,7 @@ struct NdiControlRootView: View {
             .padding(.bottom, bottomPad)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .background(panel.ignoresSafeArea())
+        .background(NdiControlTheme.canvas.ignoresSafeArea())
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
         #if os(iOS)
@@ -152,35 +148,34 @@ struct NdiControlRootView: View {
         places.saveCurrent(from: slots.all)
     }
 
-    /// 스크린샷 헤더: 제목 · 호출/저장/삭제 · 전체원점/정지 · 미리보기 · 설정 · 잠금.
+    /// 플랫 헤더: 제목 · 호출/저장/삭제 · 전체원점/정지 · 미리보기 · 설정 · 잠금.
     private var header: some View {
         HStack(spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "camera.aperture")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(ink)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(NdiControlTheme.ink)
                 Text("NDI · 오즈모 컨트롤")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(ink)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(NdiControlTheme.ink)
                     .lineLimit(1)
             }
 
             presetModeGroup
 
-            headerAction(
+            NdiControlTheme.flatButton(
                 title: "전체 원점",
                 system: "arrow.counterclockwise",
-                fill: Color.white.opacity(0.08),
-                inkColor: ink
+                fill: NdiControlTheme.chip
             ) {
                 for s in slots.all { s.recenter() }
             }
 
-            headerAction(
+            NdiControlTheme.flatButton(
                 title: "전체 정지",
                 system: "stop.circle.fill",
-                fill: Color(red: 0.78, green: 0.22, blue: 0.22),
-                inkColor: .white
+                fill: NdiControlTheme.stop,
+                ink: .white
             ) {
                 for s in slots.all { s.panicStop() }
             }
@@ -188,8 +183,8 @@ struct NdiControlRootView: View {
             Spacer(minLength: 4)
 
             Text("미리보기")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(ink)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(NdiControlTheme.ink)
             Toggle("", isOn: $previewOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -201,16 +196,17 @@ struct NdiControlRootView: View {
                 showSettings = true
             } label: {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(ink.opacity(uiLocked ? 0.35 : 1))
-                    .frame(width: 28, height: 28)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(NdiControlTheme.ink.opacity(uiLocked ? 0.35 : 1))
+                    .frame(width: NdiControlTheme.chipH, height: NdiControlTheme.chipH)
+                    .background(RoundedRectangle(cornerRadius: NdiControlTheme.radiusControl).fill(NdiControlTheme.chip))
             }
             .buttonStyle(.plain)
             .disabled(uiLocked)
 
             Text("잠금")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(ink)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(NdiControlTheme.ink)
             Toggle("", isOn: $uiLocked)
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -218,9 +214,8 @@ struct NdiControlRootView: View {
                 .accessibilityLabel("잠금")
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .frame(height: 36)
-        .background(Color.black.opacity(0.55))
+        .frame(height: 48)
+        .background(NdiControlTheme.panel)
     }
 
     private var presetModeGroup: some View {
@@ -230,39 +225,15 @@ struct NdiControlRootView: View {
                     guard !uiLocked || mode == .recall else { return }
                     presetMode = mode
                 }
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(presetMode == mode ? Color.white : ink.opacity(0.85))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(presetMode == mode ? accent : Color.white.opacity(0.08))
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(NdiControlTheme.ink)
+                .frame(height: NdiControlTheme.buttonH)
+                .padding(.horizontal, 14)
+                .background(NdiControlTheme.segmentFill(on: presetMode == mode))
                 .disabled(uiLocked && mode != .recall)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
-    }
-
-    private func headerAction(
-        title: String,
-        system: String,
-        fill: Color,
-        inkColor: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: system)
-                    .font(.system(size: 11, weight: .bold))
-                Text(title)
-                    .font(.caption2.weight(.bold))
-            }
-            .foregroundStyle(inkColor)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 6).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
+        .clipShape(RoundedRectangle(cornerRadius: NdiControlTheme.radiusControl))
     }
 
     private var settingsSheet: some View {

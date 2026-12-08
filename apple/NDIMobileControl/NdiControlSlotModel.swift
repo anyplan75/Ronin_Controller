@@ -363,6 +363,18 @@ final class NdiControlSlotModel: ObservableObject {
         }
     }
 
+    /// 페이더로 고른 줌 배율 적용.
+    func applyZoomFactor() {
+        switch driveKind {
+        case .previewOnly:
+            return
+        case .osmoBle, .cameraTcp:
+            session.setZoom(max(1, min(6, zoomFactor)))
+        case .viscaPtz:
+            break
+        }
+    }
+
     private func speedZoom() -> Float {
         switch speedTier {
         case 0: return 0.25
