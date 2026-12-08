@@ -1,56 +1,214 @@
 package com.anyplan75.phonecam
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
+import android.view.TextureView
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 
 /**
- * 카메라 폰 스텁 진입 화면. 표시명 NDI Mobile Camera.
- * NDI/BLE/TCP 실연동은 자리만 두고, APK 설치·표시명 확인용.
+ * NDI Mobile Camera 호스트 UI.
+ * 카메라 미리보기 + TCP 9091 + OM BLE + WakeLock 오버레이.
  */
 class MainActivity : Activity() {
+    private lateinit var deviceId: String
+    private lateinit var host: ControlHost
+    private lateinit var ble: BleGimbal
+    private lateinit var wake: WakeLockHelper
+    private lateinit var ndi: NdiBridge
+    private lateinit var statusView: TextView
+    private lateinit var preview: TextureView
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val deviceId = android.provider.Settings.Secure.getString(
+        val androidId = android.provider.Settings.Secure.getString(
             contentResolver,
             android.provider.Settings.Secure.ANDROID_ID,
         ) ?: "unknown"
-        val shortId = deviceId.takeLast(6)
-        val displayName = "${NdiBridgeStub.APP_DISPLAY_NAME}-$shortId"
+        deviceId = androidId.takeLast(6)
+        val displayName = "${PhoneCamProto.APP_DISPLAY_NAME}-$deviceId"
 
-        val host = ControlHostStub(deviceId = shortId, displayName = displayName)
-        host.startPlaceholder()
-        val wake = WakeLockStub()
-        wake.setWake(true)
-        val ndi = NdiBridgeStub(deviceId = shortId)
-        ndi.startPlaceholder()
+        ble = BleGimbal(this)
+        wake = WakeLockHelper(this)
+        ndi = NdiBridge(this, deviceId)
+        host = ControlHost(this, deviceId, displayName)
+        host.attach(ble, wake, ndi)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 96, 48, 48)
+        preview = TextureView(this)
+        statusView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0x99000000.toInt())
+            textSize = 13f
+            setPadding(24, 24, 24, 24)
         }
+
+        val scanBtn = Button(this).apply { text = "OM 스캔" }
+        val loopBtn = Button(this).apply { text = "루프백" }
+        val wakeBtn = Button(this).apply { text = "화면유지" }
+        val blackBtn = Button(this).apply { text = "블랙아웃" }
+
+        scanBtn.setOnClickListener {
+            ensureBlePerms()
+            ble.startScan()
+            refreshStatus()
+        }
+        loopBtn.setOnClickListener {
+            ble.enableLoopback(OsmoMobileKind.OM5)
+            refreshStatus()
+        }
+        wakeBtn.setOnClickListener {
+            wake.setWake(!wake.awake)
+            refreshStatus()
+        }
+        blackBtn.setOnClickListener {
+            wake.setBlackout(!wake.blackout)
+            refreshStatus()
+        }
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xCC000000.toInt())
+            addView(scanBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(loopBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(wakeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(blackBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+
+        val seenBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0x88000000.toInt())
+            setPadding(16, 8, 16, 8)
+        }
+        val seenScroll = ScrollView(this).apply {
+            addView(seenBox)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                280,
+                Gravity.BOTTOM,
+            ).also { it.bottomMargin = 140 }
+        }
+
+        ble.onChange = {
+            seenBox.removeAllViews()
+            for (item in ble.seen) {
+                val row = Button(this).apply {
+                    text = "${item.kind.title} · ${item.name} · ${item.rssi}dBm"
+                    setOnClickListener {
+                        ble.connect(item)
+                        refreshStatus()
+                    }
+                }
+                seenBox.addView(row)
+            }
+            refreshStatus()
+        }
+        ndi.onChange = { refreshStatus() }
+        host.onLog = { refreshStatus() }
+
+        val root = FrameLayout(this)
         root.addView(
-            TextView(this).apply {
-                text = getString(R.string.app_name)
-                textSize = 24f
-            },
+            preview,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
         )
         root.addView(
-            TextView(this).apply {
-                text = getString(R.string.stub_status)
-                textSize = 16f
-                setPadding(0, 24, 0, 0)
-            },
+            statusView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ),
         )
+        root.addView(seenScroll)
         root.addView(
-            TextView(this).apply {
-                text = host.lastLog + "\n" + ndi.note + "\n" + wake.note
-                textSize = 14f
-                setPadding(0, 32, 0, 0)
-            },
+            buttons,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ),
         )
         setContentView(root)
+
+        requestRuntimePerms()
+        wake.setWake(true)
+        host.start()
+        ndi.start(preview)
+        refreshStatus()
+    }
+
+    private fun refreshStatus() {
+        runOnUiThread {
+            val res = ndi.resolutionText ?: "-"
+            val fps = ndi.fpsText ?: "-"
+            statusView.text = buildString {
+                appendLine(PhoneCamProto.APP_DISPLAY_NAME)
+                appendLine("TCP :${PhoneCamProto.CONTROL_PORT} · 클라 ${host.clientCount} · ${host.lastLog}")
+                appendLine("BLE ${ble.bleStatusText} · ${ble.linkedKind.title} · ${ble.note}")
+                appendLine("NDI ${if (ndi.sending) "송출" else "대기"} · $res · $fps")
+                appendLine(ndi.note)
+                appendLine("Wake ${if (wake.awake) "ON" else "OFF"} · ${wake.note}")
+            }
+        }
+    }
+
+    private fun requestRuntimePerms() {
+        val need = mutableListOf(Manifest.permission.CAMERA)
+        if (Build.VERSION.SDK_INT >= 31) {
+            need += Manifest.permission.BLUETOOTH_SCAN
+            need += Manifest.permission.BLUETOOTH_CONNECT
+        } else {
+            need += Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        val missing = need.filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), 1001)
+        }
+    }
+
+    private fun ensureBlePerms() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val ok = checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+                checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+            if (!ok) {
+                Toast.makeText(this, "블루투스 권한 필요", Toast.LENGTH_SHORT).show()
+                requestRuntimePerms()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1001 && grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+            ndi.start(preview)
+            refreshStatus()
+        }
+    }
+
+    override fun onDestroy() {
+        host.stop()
+        ble.disconnect()
+        ndi.stop()
+        wake.release()
+        super.onDestroy()
     }
 }

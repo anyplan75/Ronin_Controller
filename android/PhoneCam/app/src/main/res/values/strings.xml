@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NDI Mobile Camera</string>
-    <string name="stub_status">스텁 APK · NDI·BLE·TCP는 다음 단계</string>
 </resources>

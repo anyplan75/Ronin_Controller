@@ -112,14 +112,15 @@ def main() -> int:
     assert "0xFE, 0x01" in duml
 
     android_wake = (
-        ROOT / "android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/WakeLockStub.kt"
+        ROOT / "android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/WakeLockHelper.kt"
     ).read_text()
     assert "setBlackout" in android_wake and "송출유지" in android_wake
 
     android_ndi = (
-        ROOT / "android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/NdiBridgeStub.kt"
+        ROOT / "android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/NdiBridge.kt"
     ).read_text()
-    assert "isolationNote" in android_ndi
+    assert "ronin.phonecam.ndi" in android_ndi or "NDI_QUEUE" in android_ndi
+    assert "System.loadLibrary" in android_ndi
 
     print("폰캠 명령·IP UI 시험 통과")
     return 0

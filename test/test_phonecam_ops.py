@@ -30,10 +30,16 @@ def main():
     assert "com.anyplan75.NDIMobileCamera" in pbx
     assert "com.anyplan75.RoninControl" in pbx
     assert 'INFOPLIST_KEY_CFBundleDisplayName = "NDI Mobile Camera"' in pbx
+    strings=(ROOT/"android/PhoneCam/app/src/main/res/values/strings.xml").read_text()
+    assert "NDI Mobile Camera" in strings
     man=(ROOT/"android/PhoneCam/app/src/main/AndroidManifest.xml").read_text()
-    assert "NDI Mobile Camera" in man
-    android_ble=(ROOT/"android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/BleGimbalStub.kt").read_text()
-    assert "WRITE_INTERVAL_MS = 40" in android_ble and "CONNECT_FAIL_REFRESH_LIMIT = 3" in android_ble
+    assert "@string/app_name" in man and "BLUETOOTH_SCAN" in man
+    android_ble=(ROOT/"android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/BleGimbal.kt").read_text()
+    assert "BLE_WRITE_INTERVAL_MS" in (ROOT/"android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/PhoneCamProto.kt").read_text()
+    assert "FFF0" in android_ble and "panicStop" in android_ble and "registerConnectFail" in android_ble
+    host=(ROOT/"android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/ControlHost.kt").read_text()
+    assert "CONTROL_PORT" in (ROOT/"android/PhoneCam/app/src/main/java/com/anyplan75/phonecam/PhoneCamProto.kt").read_text()
+    assert "ServerSocket" in host and "helloOk" in host
     print("폰캠 운영(스로틀·핸드셰이크·패닉·NDI Mobile Camera) 시험 통과")
     return 0
 if __name__=="__main__":
