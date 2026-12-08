@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 무대·로닌 공통 soft/hard(도). UI·보드 setConfig와 동기.
-/// RS·SC·Osmo 모두 이 값을 읽고, soft 감속 규칙은 `RoninSoftAbsolute` 공통.
+/// RS·SC 공통. soft 감속 규칙은 `RoninSoftAbsolute`.
 final class StageAxisLimitsStore: ObservableObject {
     static let shared = StageAxisLimitsStore()
     /// v2: 기본 soft/hard를 여유 있게(옛 ±45 저장값 폐기).
@@ -34,15 +34,42 @@ final class StageAxisLimitsStore: ObservableObject {
         save()
     }
 
+    /// 시선세팅 직후: 틸트·요 hard=하드웨어 최고치 80%, soft=최소 자동.
+    func applyGazeLimitDefaults() {
+        hardPanHalf = StageAxisLimits.panHardHalfCap
+        softPanHalf = StageAxisLimits.softMinHalf
+        hardYawHalf = StageAxisLimits.yawHardwareMaxHalf * 0.80
+        softYawHalf = StageAxisLimits.softMinHalf
+        hardTiltUp = StageAxisLimits.tiltHardwareMaxUp * 0.80
+        hardTiltDown = StageAxisLimits.tiltHardwareMaxDown * 0.80
+        softTiltUp = StageAxisLimits.softMinTilt
+        softTiltDown = StageAxisLimits.softMinTilt
+        clampSelf()
+        save()
+    }
+
+    /// 무대맵에서 팬 한계(반각 °)만 잡을 때. soft는 최소 자동.
+    func setPanHardHalfFromStage(_ half: Double) {
+        hardPanHalf = min(StageAxisLimits.panHardHalfCap, max(StageAxisLimits.softMinHalf + 4, half))
+        softPanHalf = StageAxisLimits.softMinHalf
+        clampSelf()
+        save()
+    }
+
     func clampSelf() {
-        softPanHalf = min(hardPanHalf, max(8, softPanHalf))
+        softPanHalf = min(hardPanHalf, max(StageAxisLimits.softMinHalf, softPanHalf))
         hardPanHalf = min(StageAxisLimits.panHardHalfCap, max(softPanHalf, hardPanHalf))
-        softYawHalf = min(hardYawHalf, max(8, softYawHalf))
+        softYawHalf = min(hardYawHalf, max(StageAxisLimits.softMinHalf, softYawHalf))
         hardYawHalf = min(StageAxisLimits.yawHardHalfCap, max(softYawHalf, hardYawHalf))
-        softTiltUp = min(hardTiltUp, max(5, softTiltUp))
-        softTiltDown = min(hardTiltDown, max(5, softTiltDown))
+        softTiltUp = min(hardTiltUp, max(StageAxisLimits.softMinTilt, softTiltUp))
+        softTiltDown = min(hardTiltDown, max(StageAxisLimits.softMinTilt, softTiltDown))
         hardTiltUp = min(StageAxisLimits.tiltHardUpCap, max(softTiltUp, hardTiltUp))
         hardTiltDown = min(StageAxisLimits.tiltHardDownCap, max(softTiltDown, hardTiltDown))
+    }
+
+    func persistNow() {
+        clampSelf()
+        save()
     }
 
     private func save() {
@@ -75,35 +102,42 @@ final class StageAxisLimitsStore: ObservableObject {
 enum StageAxisLimits {
     /// TF121: 기본 soft를 여유 있게(±45는 너무 좁다는 피드백).
     static let panSoftHalfDefault = 80.0
+    /// prefs: 팬 하드캡 좌우 각 120° 미만.
     static let panHardHalfCap = 110.0
-    /// 요(롤)도 팬과 같은 soft/hard.
-    static let yawSoftHalfDefault = 80.0
-    static let yawHardHalfCap = 110.0
-    static let tiltSoftUpDefault = 40.0
-    static let tiltSoftDownDefault = 35.0
-    static let tiltHardUpCap = 90.0
-    static let tiltHardDownCap = 56.0
+    /// 요(롤)도 팬과 같은 soft/hard. TF124: 기본 hard=하드웨어 80%.
+    static let yawHardwareMaxHalf = 110.0
+    static let yawSoftHalfDefault = 8.0
+    static let yawHardHalfCap = yawHardwareMaxHalf * 0.80
+    static let tiltHardwareMaxUp = 90.0
+    static let tiltHardwareMaxDown = 56.0
+    static let tiltSoftUpDefault = 8.0
+    static let tiltSoftDownDefault = 8.0
+    static let tiltHardUpCap = tiltHardwareMaxUp * 0.80
+    static let tiltHardDownCap = tiltHardwareMaxDown * 0.80
+    /// soft(부드럽게 멈추는 구간) 최소 자동.
+    static let softMinHalf = 8.0
+    static let softMinTilt = 5.0
 
     static func softPanHalf(_ configured: Double? = nil) -> Double {
         let store = StageAxisLimitsStore.shared
         let raw = configured ?? store.softPanHalf
-        return min(store.hardPanHalf, max(8, raw))
+        return min(store.hardPanHalf, max(softMinHalf, raw))
     }
 
     static func softYawHalf(_ configured: Double? = nil) -> Double {
         let store = StageAxisLimitsStore.shared
         let raw = configured ?? store.softYawHalf
-        return min(store.hardYawHalf, max(8, raw))
+        return min(store.hardYawHalf, max(softMinHalf, raw))
     }
 
     static func softTiltUp(_ configured: Double? = nil) -> Double {
         let store = StageAxisLimitsStore.shared
-        return min(store.hardTiltUp, max(5, configured ?? store.softTiltUp))
+        return min(store.hardTiltUp, max(softMinTilt, configured ?? store.softTiltUp))
     }
 
     static func softTiltDown(_ configured: Double? = nil) -> Double {
         let store = StageAxisLimitsStore.shared
-        return min(store.hardTiltDown, max(5, configured ?? store.softTiltDown))
+        return min(store.hardTiltDown, max(softMinTilt, configured ?? store.softTiltDown))
     }
 
     static var panHardHalfCapLive: Double { StageAxisLimitsStore.shared.hardPanHalf }
@@ -137,7 +171,7 @@ enum StageAxisLimits {
     }
 }
 
-/// RS·SC·Osmo 공통: 홈 기준 절대각 + soft 감속(하드스톱 금지).
+/// RS·SC 공통: 홈 기준 절대각 + soft 감속(하드스톱 금지).
 enum RoninSoftAbsolute {
     struct Pose: Equatable {
         var yaw: Double

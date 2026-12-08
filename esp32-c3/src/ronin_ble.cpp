@@ -81,9 +81,9 @@ static constexpr int16_t kMaxHardTilt = 500;
 static constexpr int16_t kMaxSoftRoll = 600;
 static constexpr int16_t kMaxHardRoll = 700;
 // 앱 3단(빠름 pan70)과 맞춤. 세팅 슬라이더가 천장에 막혀 되돌아가지 않게.
-static constexpr float kMaxRatePan = 70.0f;
-static constexpr float kMaxRatePitch = 58.0f;
-static constexpr float kMaxRateRoll = 40.0f;
+static constexpr float kMaxRatePan = 120.0f;
+static constexpr float kMaxRatePitch = 100.0f;
+static constexpr float kMaxRateRoll = 100.0f;
 static constexpr uint16_t kDefaultHoldGapMs = 100;
 #else
 // OLED RS2: 무대 UI soft±80 · 하드캡 좌우 각 <120(prefs). 예전 ±30/±35는
@@ -95,9 +95,9 @@ static constexpr int16_t kMaxHardTilt = 500;
 static constexpr int16_t kMaxSoftRoll = 450;
 static constexpr int16_t kMaxHardRoll = 600;
 // RS rate 천장=앱 3단(빠름 pan70/tilt58). 예전 22는 세팅 저장이 바로 되돌아감.
-static constexpr float kMaxRatePan = 70.0f;
-static constexpr float kMaxRatePitch = 58.0f;
-static constexpr float kMaxRateRoll = 40.0f;
+static constexpr float kMaxRatePan = 120.0f;
+static constexpr float kMaxRatePitch = 100.0f;
+static constexpr float kMaxRateRoll = 100.0f;
 static constexpr uint16_t kDefaultHoldGapMs = 120;
 #endif
 static constexpr uint16_t kMinHoldGapMs = 50;
@@ -909,9 +909,7 @@ static bool streamAbsNow(float panDeg, float pitchDeg, float rollDeg, bool home)
     pitchDeg = 0;
     rollDeg = 0;
   }
-#if defined(BOARD_SLOT_RMSID)
-  rollDeg = -rollDeg;
-#endif
+  // TF124: tip(#34 미포함)에서 SC 요가 반대 → RMSID 롤 부호 반전을 한 번 더 맞춤(앱/실기 동일 방향).
   // 이미 follow 면 재전송 없음(이동 중 끼어듦 방지). 미설정일 때만 1회.
   if (!followModeSet && !ensureFollow(true)) return false;
   uint8_t frame[48];
@@ -919,8 +917,8 @@ static bool streamAbsNow(float panDeg, float pitchDeg, float rollDeg, bool home)
   if (home) {
     len = dumlRecenter(frame, sizeof(frame), dumlSeq++);
   } else {
-    // 스트림도 눈확인 가능한 시간(≥0.8s). 너무 짧으면 웹캠에서 안 보임.
-    len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, 0.8f, rollDeg);
+    // TF124: 연속 패드 체감 — 0.8s는 최고단이 너무 느림. 논홈 0.22s(하드웨어 따라잡기).
+    len = dumlAbsAngle(frame, sizeof(frame), dumlSeq++, panDeg, pitchDeg, 0.22f, rollDeg);
   }
   if (len == 0) return false;
   clearRx();
@@ -1138,7 +1136,7 @@ static bool streamRateNow(float panDps, float pitchDps, float rollDps) {
     rampOutPan = rampOutPitch = rampOutRoll = 0;
     panDps = pitchDps = rollDps = 0;
   }
-  rollDps = -rollDps;
+  // TF124: SC rate 롤 부호도 tip 반대 → 반전 제거(한 번 더 맞춤).
   if (!stopAll && !scLimitKill && (motorWakePending || stickWriteFailStreak >= 2)) {
     ensureMotorAwake();
   }
@@ -1896,11 +1894,8 @@ bool roninBleMove(float panDeg, float pitchDeg, bool home, char* reason, size_t 
     pitchDeg = 0;
     rollDeg = 0;
   }
-  // 준 확인: 같은 요 명령에 RS2·SC가 서로 반대로 기울음 → SC(RMSID) 롤 부호를 뒤집어 RS2와 같은 쪽으로 맞춤.
+  // TF124: tip에서 SC 요 반대 → RMSID 롤 부호 반전을 제거(한 번 더 맞춤).
   const float reportRoll = rollDeg;
-#if defined(BOARD_SLOT_RMSID)
-  rollDeg = -rollDeg;
-#endif
 
   char path[48] = {};
   char txHex[40] = {};

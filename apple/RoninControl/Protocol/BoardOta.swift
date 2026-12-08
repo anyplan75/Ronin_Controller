@@ -1,14 +1,16 @@
 import Foundation
 
 /// C3·S3 보드 와이파이 OTA. USB는 비상만. 연결되면 `/version` 을 보고 다르면 `/update` 로 올립니다.
+/// TF124: 기동 직후 3대 동시 OTA + bin 메모리 적재가 iPad jetsam/강제종료 원인이라
+/// **한 번에 하나만** 올리고, multipart는 임시 파일로 스트리밍합니다.
 enum BoardOta {
     /// 슬롯별 기대 펌웨어. RMSID(SC Force)·OLED(RS2)를 섞어 올리지 않습니다.
     static func expectedFw(slot: String) -> String {
         switch slot {
-        case "rmsid", "sc": return "1.0.110"
-        case "oled", "rs2": return "1.0.110"
-        case "s3", "light": return "1.0.89"
-        default: return "1.0.110"
+        case "rmsid", "sc": return "1.0.111"
+        case "oled", "rs2": return "1.0.111"
+        case "s3", "light": return "1.0.90"
+        default: return "1.0.111"
         }
     }
 
@@ -68,27 +70,44 @@ enum BoardOta {
         return nil
     }
 
+    /// multipart를 임시 파일에 쓰고 uploadTask로 보냅니다(전량 httpBody 적재 금지).
     static func upload(host: String, file: URL) async -> Outcome {
         guard let url = LocalHTTP.url(host: host, port: 80, path: "/update") else {
             return .failed("OTA 주소를 만들지 못했습니다.")
         }
-        guard let bodyFile = try? Data(contentsOf: file) else {
-            return .failed("펌웨어 파일을 읽지 못했습니다.")
-        }
         let boundary = "RoninOTA\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
-        var body = Data()
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"update\"; filename=\"firmware.bin\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: application/octet-stream\r\n\r\n".data(using: .utf8)!)
-        body.append(bodyFile)
-        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ronin-ota-\(UUID().uuidString).multipart")
+        defer { try? FileManager.default.removeItem(at: tmp) }
 
-        var request = URLRequest(url: url, timeoutInterval: 120)
+        do {
+            FileManager.default.createFile(atPath: tmp.path, contents: nil)
+            let out = try FileHandle(forWritingTo: tmp)
+            func write(_ s: String) throws {
+                guard let d = s.data(using: .utf8) else { return }
+                try out.write(contentsOf: d)
+            }
+            try write("--\(boundary)\r\n")
+            try write("Content-Disposition: form-data; name=\"update\"; filename=\"firmware.bin\"\r\n")
+            try write("Content-Type: application/octet-stream\r\n\r\n")
+            let bin = try FileHandle(forReadingFrom: file)
+            while true {
+                let chunk = try bin.read(upToCount: 256 * 1024) ?? Data()
+                if chunk.isEmpty { break }
+                try out.write(contentsOf: chunk)
+            }
+            try bin.close()
+            try write("\r\n--\(boundary)--\r\n")
+            try out.close()
+        } catch {
+            return .failed("OTA 임시 파일을 만들지 못했습니다: \(error.localizedDescription)")
+        }
+
+        var request = URLRequest(url: url, timeoutInterval: 180)
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.upload(for: request, fromFile: tmp)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let text = String(data: data, encoding: .utf8) ?? ""
             if code == 200, text.trimmingCharacters(in: .whitespacesAndNewlines) == "ok" {
@@ -100,8 +119,14 @@ enum BoardOta {
         }
     }
 
-    /// 연결 직후 호출. 판본이 같으면 건너뛰고, 다르면 **해당 슬롯** bin 만 올립니다.
+    /// 연결 직후 호출. 판본이 같으면 건너뛰고, 다르면 **해당 슬롯** bin 만 올립니다(전역 직렬).
     static func ensureOnConnect(host: String, slot: String, reportedFw: String) async -> Outcome {
+        await BoardOtaGate.shared.run {
+            await ensureOnConnectUnlocked(host: host, slot: slot, reportedFw: reportedFw)
+        }
+    }
+
+    private static func ensureOnConnectUnlocked(host: String, slot: String, reportedFw: String) async -> Outcome {
         let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanHost.isEmpty else { return .failed("보드 주소가 없습니다.") }
         let want = expectedFw(slot: slot)
@@ -122,5 +147,13 @@ enum BoardOta {
             return .updated("OTA 전송은 끝났습니다. 재연결 후 fw 를 확인하세요.")
         }
         return result
+    }
+}
+
+/// 앱 전역 OTA 한 줄. 기동 시 3대 동시 `/update` 금지.
+actor BoardOtaGate {
+    static let shared = BoardOtaGate()
+    func run<T: Sendable>(_ work: @Sendable () async -> T) async -> T {
+        await work()
     }
 }

@@ -3,7 +3,22 @@ import SwiftUI
 import UIKit
 #endif
 
-/// CompatibleNavigation 은 PhoneCam/PhoneCamNavigation.swift (공유).
+/// iOS 15에서도 Navigation을 열 수 있게 맞춥니다. iOS 16+ 는 NavigationStack.
+/// (PhoneCam 공유 파일을 RoninControl 타깃에서 빼면서 여기로 옮김)
+struct CompatibleNavigation<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            NavigationStack { content() }
+        } else {
+            NavigationView { content() }
+            #if os(iOS)
+                .navigationViewStyle(.stack)
+            #endif
+        }
+    }
+}
 
 /// 실행 기기·OS를 한 줄로 적습니다. 구형 iPad 문제 추적에 씁니다.
 enum DeviceBootLog {

@@ -56,7 +56,7 @@ struct RoninDeviceSettingsPanel: View {
                     .buttonStyle(DeskButtonStyle(expand: false))
                     .disabled(busy)
             }
-            Text("soft/hard는 여유 기본. OTA 없이 즉시 적용. RS·SC·Osmo 공통 감속.")
+            Text("soft/hard는 여유 기본. OTA 없이 즉시 적용. RS·SC 공통 감속. 무대맵 「시선세팅」권장.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 

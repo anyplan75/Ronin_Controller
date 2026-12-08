@@ -29,29 +29,30 @@ struct RoninRuntimeConfig: Equatable {
     static func defaults(for slot: C3Slot?) -> RoninRuntimeConfig {
         switch slot {
         case .rmsid:
+            // TF124: rate 천장=빠름(하드웨어 최대). 틸트·요 hard는 하드웨어 최고치의 80%.
             return RoninRuntimeConfig(
                 softPan: 800, hardPan: 900,
-                softTilt: 450, hardTilt: 500,
-                softRoll: 600, hardRoll: 700,
-                ratePan: 40, ratePitch: 28, rateRoll: 22,
+                softTilt: 400, hardTilt: 448,
+                softRoll: 640, hardRoll: 704,
+                ratePan: 48, ratePitch: 40, rateRoll: 40,
                 holdGapMs: 100,
                 maxSoftPan: 800, maxHardPan: 900,
-                maxSoftTilt: 450, maxHardTilt: 500,
-                maxSoftRoll: 600, maxHardRoll: 700,
-                maxRatePan: 70, maxRatePitch: 58, maxRateRoll: 40
+                maxSoftTilt: 400, maxHardTilt: 448,
+                maxSoftRoll: 640, maxHardRoll: 704,
+                maxRatePan: 120, maxRatePitch: 100, maxRateRoll: 100
             )
         case .oled:
-            // rate 천장=패드 3단(빠름~70)과 맞춤. 예전 22는 슬라이더가 바로 되돌아감.
+            // TF124: rate 천장=빠름(하드웨어 최대 ~120). 틸트·요 hard=최고치 80%.
             return RoninRuntimeConfig(
                 softPan: 800, hardPan: 1100,
-                softTilt: 350, hardTilt: 500,
-                softRoll: 450, hardRoll: 600,
-                ratePan: 40, ratePitch: 28, rateRoll: 22,
+                softTilt: 400, hardTilt: 448,
+                softRoll: 640, hardRoll: 704,
+                ratePan: 48, ratePitch: 40, rateRoll: 40,
                 holdGapMs: 120,
                 maxSoftPan: 800, maxHardPan: 1100,
-                maxSoftTilt: 350, maxHardTilt: 500,
-                maxSoftRoll: 450, maxHardRoll: 600,
-                maxRatePan: 70, maxRatePitch: 58, maxRateRoll: 40
+                maxSoftTilt: 400, maxHardTilt: 448,
+                maxSoftRoll: 640, maxHardRoll: 704,
+                maxRatePan: 120, maxRatePitch: 100, maxRateRoll: 100
             )
         case .s3, .none:
             return RoninRuntimeConfig()
