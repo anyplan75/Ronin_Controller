@@ -1083,8 +1083,9 @@ final class Studio: ObservableObject {
         guard board.link.shoots else { return }
         if board.boardSlot == .rmsid {
             // 저지연 패드: WS fire 대신 UDP rate. ensureOnline은 최초 1회만(페어·상태용).
+            // SC 요(roll)만 부호 반전. 팬·틸트는 그대로.
             _ = await c3Socket(for: board).ensureOnline(board)
-            RoninUdp.sendRate(host: board.socketHost, panDps: panDps, pitchDps: pitchDps, rollDps: rollDps)
+            RoninUdp.sendRate(host: board.socketHost, panDps: panDps, pitchDps: pitchDps, rollDps: -rollDps)
             return
         }
         if !(await c3Socket(for: board).ensureOnline(board)) { return }
@@ -1152,7 +1153,10 @@ final class Studio: ObservableObject {
             return
         }
         var payload: [String: Any] = ["op": "ronin", "pan": yaw, "yaw": yaw, "pitch": pitch]
-        if roll != 0 { payload["roll"] = roll }
+        if roll != 0 {
+            // SC 요만 부호 반전. RS2는 그대로.
+            payload["roll"] = board.boardSlot == .rmsid ? -roll : roll
+        }
         if home { payload["home"] = true }
         // 연속 팬·틸트(quiet): ack 대기 없이 fire — 체감 <0.5s. 제자리·일반은 command.
         if quiet && !home {
@@ -1245,7 +1249,9 @@ final class Studio: ObservableObject {
             if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
             return
         }
-        let payload: [String: Any] = ["op": "ronin", "action": "yaw", "roll": roll, "yaw": roll]
+        // SC만 요 부호 반전(카메라가 보는 방향). RS2·PTZ 팬(#33)과 섞지 않음.
+        let sendRoll = board.boardSlot == .rmsid ? -roll : roll
+        let payload: [String: Any] = ["op": "ronin", "action": "yaw", "roll": sendRoll, "yaw": sendRoll]
         let result = await c3Socket(for: board).command(payload, timeout: quiet ? 1.5 : 4)
         if quiet && result.ack { return }
         note(result.sent ? result.reason : "\(board.listTitle) 에 요를 보내지 않았습니다. \(result.reason)")
