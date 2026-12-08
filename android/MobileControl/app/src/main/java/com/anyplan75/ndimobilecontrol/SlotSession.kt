@@ -21,14 +21,19 @@ class SlotSession(
 ) {
     enum class DriveKind(val raw: String, val shortTitle: String) {
         PREVIEW("미리보기만", "미리보기"),
-        OSMO("Osmo BLE", "Osmo"),
-        TCP("Camera TCP", "TCP"),
+        /** Control ↔ Osmo 직접 BLE(근거리). */
+        OSMO("Osmo 직접 BLE", "BLE"),
+        /** Control ↔ 폰 Camera TCP ↔ 폰의 Osmo(거리·WiFi). */
+        TCP("Osmo 폰 경유", "WiFi"),
         PTZ("Visca PTZ", "PTZ"),
         ;
 
         companion object {
-            fun fromRaw(raw: String?): DriveKind =
-                entries.firstOrNull { it.raw == raw } ?: PREVIEW
+            fun fromRaw(raw: String?): DriveKind = when (raw) {
+                "Osmo BLE", "Osmo 직접 BLE" -> OSMO
+                "Camera TCP", "Osmo 폰 경유" -> TCP
+                else -> entries.firstOrNull { it.raw == raw } ?: PREVIEW
+            }
         }
     }
 
@@ -46,11 +51,14 @@ class SlotSession(
     }
     val ble = BleGimbal(context).also { b ->
         b.onChange = {
-            if (b.isDriveReady && driveKind != DriveKind.OSMO) {
-                driveKind = DriveKind.OSMO
-                saveDrive()
+            // writing 깜빡임 무시. BLE 준비 시 Osmo 경로만 살림(TCP 유지).
+            if (b.phase != BleGimbal.Phase.WRITING) {
+                if (b.isDriveReady && driveKind != DriveKind.OSMO && driveKind != DriveKind.TCP) {
+                    driveKind = DriveKind.OSMO
+                    saveDrive()
+                }
+                main.post { onUi() }
             }
-            main.post { onUi() }
         }
     }
 
@@ -66,8 +74,11 @@ class SlotSession(
     @Volatile var selectedMode: Int = 1
     @Volatile var selectedPresetId: String? = null
     @Volatile var gimbalName: String = ""
+    /** 피사체추적 UI 상태(Follow+가운데). ActiveTrack 전용 프레임 없음. */
+    @Volatile var subjectTracking: Boolean = false
+        private set
 
-    var presets: MutableList<PosePreset> = defaultPresets(12)
+    var presets: MutableList<PosePreset> = defaultPresets(8)
         private set
 
     private var recvHandle: Long = 0
@@ -82,7 +93,7 @@ class SlotSession(
     init {
         load()
         scrubJunk()
-        ensurePresetCount(12)
+        ensurePresetCount(8)
         syncDriveToConnectedCam()
     }
 
@@ -116,9 +127,18 @@ class SlotSession(
 
     fun applyDriveKind(kind: DriveKind) {
         driveKind = kind
+        if (kind != DriveKind.OSMO && kind != DriveKind.TCP) {
+            subjectTracking = false
+        }
         saveDrive()
         bump()
         onUi()
+    }
+
+    /** BLE/WiFi 칩 — Osmo 연결 방식만(NDI와 무관). */
+    fun setOsmoLink(kind: DriveKind) {
+        if (kind != DriveKind.OSMO && kind != DriveKind.TCP) return
+        applyDriveKind(kind)
     }
 
     /**
@@ -175,27 +195,58 @@ class SlotSession(
             }
         }
 
-    val driveStatusTitle: String
-        get() = when (driveKind) {
-            DriveKind.PREVIEW -> if (ndiName.isEmpty()) "미리보기만" else "NDI·조종없음"
-            DriveKind.OSMO -> osmoPairLine
-            DriveKind.TCP -> if (linkNote.contains("온라인")) "Camera TCP" else "TCP 미연결"
-            DriveKind.PTZ -> {
-                val h = ptzHostDraft.trim()
-                if (h.isEmpty() || isLoopback(h)) "PTZ IP" else "PTZ $h"
+    /** 폰 경유(TCP) Osmo 한 줄. */
+    val wifiOsmoLine: String
+        get() {
+            val note = linkNote
+            return when {
+                note.contains("온라인") || client.isOnline -> {
+                    val g = gimbalName.trim()
+                    "WiFi · 연결됨 · ${if (g.isEmpty()) "Osmo" else g}"
+                }
+                note.contains("연결 중") -> "WiFi · 연결 중"
+                note.contains("찾는") || note.contains("발견") -> "WiFi · 폰 찾는 중"
+                note.contains("실패") -> "WiFi · Osmo 실패"
+                note.contains("오프라인") || note.isEmpty() -> "WiFi · 끊김"
+                else -> "WiFi · $note"
             }
         }
+
+    val pathStatusLine: String
+        get() = when (driveKind) {
+            DriveKind.OSMO -> osmoPairLine
+            DriveKind.TCP -> wifiOsmoLine
+            DriveKind.PTZ -> {
+                val h = ptzHostDraft.trim()
+                if (h.isEmpty() || isLoopback(h)) "PTZ · IP 없음" else "PTZ · $h"
+            }
+            DriveKind.PREVIEW -> "Osmo: BLE 또는 WiFi 선택"
+        }
+
+    val pathActionLabel: String
+        get() = when (driveKind) {
+            DriveKind.OSMO -> "페어"
+            DriveKind.TCP -> "연결"
+            DriveKind.PTZ -> "IP"
+            DriveKind.PREVIEW -> "선택"
+        }
+
+    val driveStatusTitle: String
+        get() = pathStatusLine
 
     val driveStatusReady: Boolean
         get() = when (driveKind) {
             DriveKind.PREVIEW -> false
             DriveKind.OSMO -> ble.isDriveReady
-            DriveKind.TCP -> linkNote.contains("온라인")
+            DriveKind.TCP -> linkNote.contains("온라인") || client.isOnline
             DriveKind.PTZ -> {
                 val h = ptzHostDraft.trim()
                 h.isNotEmpty() && !isLoopback(h)
             }
         }
+
+    val osmoActionsEnabled: Boolean
+        get() = driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP
 
     fun connectFromDraft() {
         val host = scrubHost(ipDraft)
@@ -254,13 +305,48 @@ class SlotSession(
     }
 
     fun setMode(mode: Int) {
+        subjectTracking = false
         selectedMode = mode.coerceIn(0, 2)
         when (driveKind) {
             DriveKind.OSMO -> ble.setMode(selectedMode)
-            DriveKind.TCP -> Unit // TCP 모드는 Camera 호스트가 처리(자리)
+            DriveKind.TCP -> client.sendMode(selectedMode)
             else -> Unit
         }
         bump()
+        onUi()
+    }
+
+    /** 피사체추적 토글 · Follow(1)+가운데 기준. */
+    fun toggleSubjectTracking() {
+        if (!osmoActionsEnabled) return
+        if (subjectTracking) {
+            subjectTracking = false
+            setMode(0)
+            return
+        }
+        subjectTracking = true
+        selectedMode = 1
+        when (driveKind) {
+            DriveKind.OSMO -> ble.setMode(1)
+            DriveKind.TCP -> {
+                client.sendMode(1)
+                client.setControl(
+                    JSONObject().put("track", 1).put("trackCenter", 1),
+                )
+            }
+            else -> Unit
+        }
+        bump()
+        onUi()
+    }
+
+    /** 스틸 요청(폰 카메라). BLE 셔터 아님. */
+    fun captureStill() {
+        if (!osmoActionsEnabled) return
+        if (driveKind == DriveKind.TCP) {
+            client.setControl(JSONObject().put("still", 1))
+        }
+        linkNote = scrubText("스틸 요청 · 폰 카메라")
         onUi()
     }
 
@@ -307,6 +393,11 @@ class SlotSession(
     }
 
     fun ensurePresetCount(count: Int) {
+        if (presets.size > count) {
+            presets = presets.take(count).toMutableList()
+            savePresets()
+            return
+        }
         if (presets.size >= count) return
         val start = presets.size + 1
         for (i in start..count) {
@@ -358,7 +449,7 @@ class SlotSession(
                 )
             }
         }
-        ensurePresetCount(12)
+        ensurePresetCount(8)
         // 장소 저장 driveKind보다 연결된 카메라 종류가 우선.
         syncDriveToConnectedCam()
         // 폰캠이면 장소의 BLE/TCP 선택을 다시 살림.

@@ -8,11 +8,11 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.hypot
-import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 상위가 남긴 사각에 원 맞춤. 원 안=팬/틸트, 원 밖 네 모서리=줌/요.
+ * iOS Control24 패드: 원 지름 = min(w,h)×2/3 (확대 금지).
+ * 원 안=팬/틸트, 원 밖 모서리=줌/요. 남은 사각 버튼은 상위 FrameLayout이 선점.
  */
 class ControlPadView @JvmOverloads constructor(
     context: Context,
@@ -34,7 +34,7 @@ class ControlPadView @JvmOverloads constructor(
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f
-        color = 0x33FFFFFF
+        color = 0x38FFFFFF
     }
     private val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -44,15 +44,16 @@ class ControlPadView @JvmOverloads constructor(
     private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEBFFFFFF.toInt() }
     private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        textSize = 28f
+        textSize = 26f
         isFakeBoldText = true
     }
+    private val markBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        canvas.drawRoundRect(0f, 0f, w, h, 20f, 20f, bg)
-        val r = min(w, h) * 0.5f
+        canvas.drawRoundRect(0f, 0f, w, h, 16f, 16f, bg)
+        val r = min(w, h) / 3f
         val cx = w / 2f
         val cy = h / 2f
         val reach = r * 0.82f
@@ -61,15 +62,16 @@ class ControlPadView @JvmOverloads constructor(
         canvas.drawLine(cx, cy - reach, cx, cy + reach, cross)
 
         fun markAt(text: String, x: Float, y: Float, active: Boolean) {
-            mark.color = if (active) Color.CYAN else 0x66FFFFFF
-            canvas.drawText(text, x, y, mark)
+            canvas.drawCircle(x, y, 18f, markBg)
+            mark.color = if (active) Color.CYAN else 0xC7FFFFFF.toInt()
+            canvas.drawText(text, x, y + 8f, mark)
         }
-        markAt("＋", w * 0.07f, h * 0.12f, cornerHold == Corner.ZOOM_IN)
-        markAt("−", w * 0.93f, h * 0.12f, cornerHold == Corner.ZOOM_OUT)
-        markAt("◀", w * 0.07f, h * 0.94f, cornerHold == Corner.YAW_LEFT)
-        markAt("▶", w * 0.93f, h * 0.94f, cornerHold == Corner.YAW_RIGHT)
+        markAt("＋", 24f, 22f, cornerHold == Corner.ZOOM_IN)
+        markAt("−", w - 24f, 22f, cornerHold == Corner.ZOOM_OUT)
+        markAt("↺", 24f, h - 22f, cornerHold == Corner.YAW_LEFT)
+        markAt("↻", w - 24f, h - 22f, cornerHold == Corner.YAW_RIGHT)
 
-        canvas.drawCircle(cx + pan * reach, cy - tilt * reach, 22f, knob)
+        canvas.drawCircle(cx + pan * reach, cy - tilt * reach, 18f, knob)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -77,8 +79,8 @@ class ControlPadView @JvmOverloads constructor(
         val h = height.toFloat()
         val cx = w / 2f
         val cy = h / 2f
-        val r = min(w, h) * 0.5f
-        val reach = max(1f, r * 0.82f)
+        val r = min(w, h) / 3f
+        val reach = r * 0.82f.coerceAtLeast(1f)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val dx = event.x - cx
@@ -93,7 +95,7 @@ class ControlPadView @JvmOverloads constructor(
                 } else {
                     pan = 0f
                     tilt = 0f
-                    applyCorner(cornerAt(event.x, event.y, cx, cy, r))
+                    applyCorner(cornerAt(event.x, event.y, cx, cy, r, w, h))
                 }
                 emit()
                 invalidate()
@@ -111,7 +113,7 @@ class ControlPadView @JvmOverloads constructor(
                 } else {
                     pan = 0f
                     tilt = 0f
-                    applyCorner(cornerAt(event.x, event.y, cx, cy, r) ?: cornerHold)
+                    applyCorner(cornerAt(event.x, event.y, cx, cy, r, w, h) ?: cornerHold)
                 }
                 emit()
                 invalidate()
@@ -132,10 +134,21 @@ class ControlPadView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
-    private fun cornerAt(x: Float, y: Float, cx: Float, cy: Float, r: Float): Corner? {
+    private fun cornerAt(
+        x: Float,
+        y: Float,
+        cx: Float,
+        cy: Float,
+        r: Float,
+        w: Float,
+        h: Float,
+    ): Corner? {
         val dx = x - cx
         val dy = y - cy
         if (hypot(dx.toDouble(), dy.toDouble()) <= r) return null
+        val edgeX = min(x, w - x)
+        val edgeY = min(y, h - y)
+        if (edgeX > 56f && edgeY > 40f) return null
         val left = x < cx
         val top = y < cy
         return when {

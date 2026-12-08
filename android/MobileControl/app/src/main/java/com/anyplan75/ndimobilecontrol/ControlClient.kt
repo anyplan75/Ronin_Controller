@@ -116,6 +116,36 @@ class ControlClient(
         }
     }
 
+    /** 모드 0=Lock · 1=Follow · 2=FPV. Camera 호스트가 Osmo에 중계. */
+    fun sendMode(mode: Int) {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "mode")
+                    .put("v", VERSION)
+                    .put("mode", mode.coerceIn(0, 2))
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    /** 추가 키(track·still 등). */
+    fun setControl(extra: JSONObject) {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "ctrl")
+                    .put("v", VERSION)
+                    .put("keys", extra)
+                    .put("seq", seq.incrementAndGet())
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    val isOnline: Boolean
+        get() = socket?.isConnected == true && running.get()
+
     private fun sendStick(pan: Float, tilt: Float, roll: Float) {
         val keys = JSONObject()
             .put("pan", pan.toDouble())
