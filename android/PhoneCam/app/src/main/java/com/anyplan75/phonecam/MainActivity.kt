@@ -33,10 +33,10 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * NDI Mobile Camera — Control과 동일 플랫 다크.
+ * NDI Mobile Camera — iOS Camera와 동일 플랫 다크·레이아웃.
  * #0D0F12/#15181E/#262B35/#2F80ED/#E5484D/#22C55E · tabular-nums.
- * 세로: LIVE+이름+해상도 · 16:9+격자+미터(영상 위 버튼 금지) · IP·OM · 송출/스틸/절전 · 중지+설정
- * 가로: 좌~68% 뷰파인더 · 우~32% 사이드바
+ * 세로: 헤더(LIVE·이름·해상도·설정) 바로 아래 16:9 · IP·OM · 아이콘타일 · 중지+설정
+ * 가로: 좌~68% 뷰파인더 HUD · 우~32% 사이드바(2×2+중지)
  */
 class MainActivity : Activity() {
     private lateinit var deviceId: String
@@ -62,9 +62,13 @@ class MainActivity : Activity() {
     private lateinit var osmoValue: TextView
     private lateinit var osmoDot: View
     private lateinit var ipDot: View
-    private lateinit var orientBtn: TextView
-    private lateinit var stopBtn: TextView
-    private lateinit var sleepBtn: TextView
+    private lateinit var orientTile: IconTile
+    private lateinit var stillTile: IconTile
+    private lateinit var sleepTile: IconTile
+    private lateinit var settingsTile: IconTile
+    private lateinit var stopBtn: LinearLayout
+    private lateinit var stopIcon: TextView
+    private lateinit var stopLabel: TextView
 
     private var ipIndex = 0
     private var currentIp = "IP 없음"
@@ -124,13 +128,18 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(9), dp(5), dp(9), dp(5))
-            setBackgroundColor(cardBg)
-            val dot = View(this@MainActivity).apply { setBackgroundColor(Color.WHITE) }
-            addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)).also { it.rightMargin = dp(5) })
+            background = roundRect(cardBg, 6)
+            val dot = View(this@MainActivity).apply { background = oval(Color.WHITE) }
+            addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).also { it.rightMargin = dp(5) })
             addView(liveLabel)
         }
-        gearBtn = textAction("⚙", cardBg) { showMoreSheet() }.apply {
-            textSize = 16f
+        gearBtn = TextView(this).apply {
+            text = "⚙"
+            setTextColor(ink)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            background = roundRect(cardBg, 10)
+            setOnClickListener { showMoreSheet() }
             visibility = View.GONE
         }
 
@@ -146,23 +155,47 @@ class MainActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
             setSingleLine()
         }
-        ipDot = View(this).apply {
-            setBackgroundColor(green)
-        }
-        osmoDot = View(this).apply {
-            setBackgroundColor(muted)
-        }
-        orientBtn = tileButton("가로 송출", accentBlue) {
+        ipDot = View(this).apply { background = oval(green) }
+        osmoDot = View(this).apply { background = oval(muted) }
+        orientTile = iconTile("▭", "가로 송출", accentBlue) {
             ndi.toggleSendOrientation()
             refreshUi()
         }
-        stopBtn = wideButton("송출 중지", stopRed) {
-            if (ndi.sending) ndi.stop() else ndi.start(preview)
-            refreshUi()
+        stillTile = iconTile("◎", "스틸", cardBg) {
+            Toast.makeText(this, "스틸은 앨범 연동 자리", Toast.LENGTH_SHORT).show()
         }
-        sleepBtn = tileButton("화면 절전", cardBg) {
+        sleepTile = iconTile("☾", "화면 절전", cardBg) {
             wake.setBlackout(!wake.blackout)
             refreshUi()
+        }
+        settingsTile = iconTile("⚙", "설정", cardBg) { showMoreSheet() }
+        stopIcon = TextView(this).apply {
+            text = "■"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            gravity = Gravity.CENTER
+        }
+        stopLabel = TextView(this).apply {
+            text = "송출 중지"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        stopBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = roundRect(stopRed, 14)
+            setPadding(dp(8), dp(14), dp(8), dp(14))
+            addView(stopIcon, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                it.rightMargin = dp(8)
+            })
+            addView(stopLabel)
+            setOnClickListener {
+                if (ndi.sending) ndi.stop() else ndi.start(preview)
+                refreshUi()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
 
         overlay = FrameLayout(this)
@@ -233,9 +266,11 @@ class MainActivity : Activity() {
         detach(nameLabel)
         detach(techLabel)
         detach(gearBtn)
-        detach(orientBtn)
+        detach(orientTile.root)
+        detach(stillTile.root)
+        detach(sleepTile.root)
+        detach(settingsTile.root)
         detach(stopBtn)
-        detach(sleepBtn)
         detach(gridView)
         detach(meterView)
 
@@ -243,6 +278,7 @@ class MainActivity : Activity() {
         // 가로: 뷰파인더 HUD. 세로: 헤더 분리(미리보기 바로 아래).
         gearBtn.visibility = if (landscape) View.GONE else View.VISIBLE
         gearBtn.text = "⚙"
+        gearBtn.background = roundRect(cardBg, 10)
 
         overlay.addView(gridView, matchParentFrame())
         overlay.addView(
@@ -261,7 +297,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(8))
-            if (landscape) setBackgroundColor(0x6B000000)
+            if (landscape) background = roundRect(0x6B000000, 12)
             addView(liveChip)
             addView(hudText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
                 it.leftMargin = dp(8)
@@ -353,17 +389,22 @@ class MainActivity : Activity() {
         box.addView(statusCard())
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(12), 0, dp(12))
+            setPadding(0, dp(12), 0, 0)
         }
-        grid.addView(rowOf(orientBtn, tileButton("스틸", cardBg) {
-            Toast.makeText(this, "스틸은 앨범 연동 자리", Toast.LENGTH_SHORT).show()
-        }))
-        grid.addView(rowOf(sleepBtn, tileButton("설정", cardBg) { showMoreSheet() }), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).also { it.topMargin = dp(10) })
+        // iOS 가로: 2×2 아이콘타일(송출·스틸·절전·설정) + 중지
+        grid.addView(
+            rowOf(orientTile.root, stillTile.root),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)),
+        )
+        grid.addView(
+            rowOf(sleepTile.root, settingsTile.root),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)).also { it.topMargin = dp(10) },
+        )
         box.addView(grid)
-        box.addView(stopBtn)
+        box.addView(
+            stopBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).also { it.topMargin = dp(12) },
+        )
         return box
     }
 
@@ -375,15 +416,13 @@ class MainActivity : Activity() {
         }
         box.addView(statusCard())
         box.addView(
-            rowOf(orientBtn, tileButton("스틸", cardBg) {
-                Toast.makeText(this, "스틸은 앨범 연동 자리", Toast.LENGTH_SHORT).show()
-            }, sleepBtn),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(88)).also { it.topMargin = dp(12) },
+            rowOf(orientTile.root, stillTile.root, sleepTile.root),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)).also { it.topMargin = dp(12) },
         )
-        val settingsBtn = tileButton("설정", cardBg) { showMoreSheet() }
-        settingsBtn.layoutParams = LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.MATCH_PARENT)
+        stopBtn.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        settingsTile.root.layoutParams = LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.MATCH_PARENT)
         box.addView(
-            rowOf(stopBtn, settingsBtn),
+            rowOf(stopBtn, settingsTile.root),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).also { it.topMargin = dp(10) },
         )
         return box
@@ -392,14 +431,14 @@ class MainActivity : Activity() {
     private fun statusCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(cardBg)
+            background = roundRect(cardBg, 14)
         }
-        card.addView(statusRow("네트워크 IP", ipValue, ipDot, "IP 전환") { refreshIp(advance = true) })
+        card.addView(statusRow("네트워크 IP", ipValue, ipDot, "⇄ IP 전환") { refreshIp(advance = true) })
         card.addView(View(this).apply {
             setBackgroundColor(0x14FFFFFF)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
         })
-        card.addView(statusRow("오즈모 짐벌", osmoValue, osmoDot, "OM 스캔") {
+        card.addView(statusRow("오즈모 짐벌", osmoValue, osmoDot, "⌁ OM 스캔") {
             ensureBlePerms()
             ble.startScan()
             refreshUi()
@@ -434,7 +473,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(12))
             addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(textAction(action, 0x14FFFFFF.toInt(), onClick))
+            addView(textAction(action, panelBg, onClick))
         }
         return row
     }
@@ -455,60 +494,68 @@ class MainActivity : Activity() {
             }
         }
 
-    private fun tileButton(title: String, bg: Int, onClick: () -> Unit): TextView =
-        TextView(this).apply {
+    /** iOS iconTile과 동일 — 아이콘 + 라벨. */
+    private fun iconTile(icon: String, title: String, bgColor: Int, onClick: () -> Unit): IconTile {
+        val iconView = TextView(this).apply {
+            text = icon
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            gravity = Gravity.CENTER
+        }
+        val label = TextView(this).apply {
             text = title
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 12f
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
-            setBackgroundColor(bg)
-            setPadding(dp(8), dp(16), dp(8), dp(16))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundRect(bgColor, 14)
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+            addView(iconView)
+            addView(label, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.topMargin = dp(8) })
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
+        return IconTile(root, iconView, label)
+    }
 
-    private fun wideButton(title: String, bg: Int, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            text = title
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setTypeface(typeface, Typeface.BOLD)
-            setBackgroundColor(bg)
-            setPadding(dp(8), dp(14), dp(8), dp(14))
-            setOnClickListener { onClick() }
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-        }
-
-    private fun textAction(title: String, bg: Int, onClick: () -> Unit): TextView =
+    private fun textAction(title: String, bgColor: Int, onClick: () -> Unit): TextView =
         TextView(this).apply {
             text = title
             setTextColor(ink)
             textSize = 12f
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
-            setBackgroundColor(bg)
+            background = roundRect(bgColor, 20)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             setOnClickListener { onClick() }
         }
 
     private fun refreshUi() {
         runOnUiThread {
-            orientBtn.text = if (ndi.sendPortrait) "세로 송출" else "가로 송출"
-            orientBtn.setBackgroundColor(accentBlue)
-            stopBtn.text = if (ndi.sending) "송출 중지" else "송출 시작"
-            stopBtn.setBackgroundColor(if (ndi.sending) stopRed else accentBlue)
-            sleepBtn.setBackgroundColor(if (wake.blackout) accentBlue else cardBg)
+            val portrait = ndi.sendPortrait
+            orientTile.icon.text = if (portrait) "▮" else "▭"
+            orientTile.label.text = if (portrait) "세로 송출" else "가로 송출"
+            orientTile.root.background = roundRect(accentBlue, 14)
+            stopIcon.text = if (ndi.sending) "■" else "▶"
+            stopLabel.text = if (ndi.sending) "송출 중지" else "송출 시작"
+            stopBtn.background = roundRect(if (ndi.sending) stopRed else accentBlue, 14)
+            sleepTile.root.background = roundRect(if (wake.blackout) accentBlue else cardBg, 14)
 
             liveLabel.text = if (ndi.sending) "LIVE" else "OFF"
-            liveChip.setBackgroundColor(if (ndi.sending) stopRed else cardBg)
+            liveChip.background = roundRect(if (ndi.sending) stopRed else cardBg, 6)
             nameLabel.text = displayCamName()
             techLabel.text = techLine()
 
             ipValue.text = currentIp
             osmoValue.text = osmoStatusLine()
-            osmoDot.setBackgroundColor(if (ble.isDriveReady) accentBlue else muted)
+            osmoDot.background = oval(if (ble.isDriveReady) accentBlue else muted)
             gridView.visibility = if (showGrid) View.VISIBLE else View.GONE
             blackoutLayer.visibility = if (wake.blackout) View.VISIBLE else View.GONE
         }
@@ -769,8 +816,7 @@ class MainActivity : Activity() {
     private fun roundRect(color: Int, radiusDp: Int): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
-            // 플랫: 둥근 모서리 최소화
-            cornerRadius = if (radiusDp <= 4) 0f else dp(2).toFloat()
+            cornerRadius = dp(radiusDp).toFloat()
         }
 
     private fun oval(color: Int): GradientDrawable =
@@ -778,6 +824,13 @@ class MainActivity : Activity() {
             shape = GradientDrawable.OVAL
             setColor(color)
         }
+
+    /** iOS iconTile 대응 — 아이콘·라벨을 따로 갱신. */
+    private data class IconTile(
+        val root: LinearLayout,
+        val icon: TextView,
+        val label: TextView,
+    )
 }
 
 /** 3×3 격자(점선). */

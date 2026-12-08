@@ -10,7 +10,7 @@
 | OM BLE FFF0 / FFF5 WwR / FFF4 · 40ms · 핸드셰이크 | 실구현 (`BleGimbal`) |
 | WakeLock · 블랙아웃 | 실구현 (`WakeLockHelper`) |
 | 카메라 미리보기 (Camera2) | 실구현 (`NdiBridge`) |
-| NDI 송출 | `libndi`+JNI · UI=iOS TF8(LIVE·세로송출·IP·더보기) · 기본 가로 1280×720 · 세로 송출 토글(송출만) · 커스텀에도 `RoninPhoneCam-` 접두 유지. 실기 눈확인 전 「된다」 금지 |
+| NDI 송출 | `libndi`+JNI · UI=iOS Camera 헤더→미리보기·아이콘타일(LIVE·세로송출·IP·더보기) · 기본 가로 1280×720 · 세로 송출 토글(송출만) · 커스텀에도 `RoninPhoneCam-` 접두 유지. APK **1.7**(vc8). 실기 눈확인 전 「된다」 금지 |
 
 ## NDI SDK (Desktop tar)
 
@@ -25,11 +25,11 @@ cd android/PhoneCam
 # local.properties 에 sdk.dir=… (git 무시) · ndkVersion 26.1.10909125
 ./gradlew assembleRelease
 cp app/build/outputs/apk/release/app-release.apk \
-  ../../EXE/안드로이드/NDIMobileCamera-안드로이드-1.5.apk
+  ../../EXE/안드로이드/NDIMobileCamera-안드로이드-1.7.apk
 # Drive: Dev/Ronin_Controller/EXE/안드로이드/ (공용 안드로이드 금지)
 ```
 
 ## APK 보관
-`Dev/Ronin_Controller/EXE/안드로이드/NDIMobileCamera-안드로이드-<버전>.apk` (git 미포함 · Drive 미러 동일)
+`Dev/Ronin_Controller/EXE/안드로이드/NDIMobileCamera-안드로이드-1.7.apk` (git 미포함 · Drive 미러 동일)
 
 컨트롤러는 iOS **RoninControl**(기존 TF). 이 앱은 ASC/TF **별도 등록**. soft/hard ° 추측 금지.
