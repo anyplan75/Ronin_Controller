@@ -6,7 +6,7 @@ import Network
 final class PhoneCamControlSocket {
     var onState: ((PhoneCamLinkState) -> Void)?
     var onStatus: ((_ batt: Int?, _ tempC: Double?, _ rttMs: Int?, _ blackout: Bool, _ detail: String) -> Void)?
-    var onHello: ((_ deviceId: String, _ name: String, _ ndiName: String) -> Void)?
+    var onHello: ((_ deviceId: String, _ name: String, _ ndiName: String, _ gimbal: String, _ ble: String) -> Void)?
     var onLog: ((String) -> Void)?
     /// 재연결 시도 횟수(워치독·실패). 수동 connect 시 0으로 리셋.
     var onReconnectCount: ((Int) -> Void)?
@@ -185,7 +185,7 @@ final class PhoneCamControlSocket {
             setState(.online, detail: "\(name.isEmpty ? host : name)")
             saveLast()
             DispatchQueue.main.async {
-                self.onHello?(id, name, ndi)
+                self.onHello?(id, name, ndi, gimbal, ble)
                 if !gimbal.isEmpty || !ble.isEmpty {
                     self.onStatus?(nil, nil, nil, self.blackout, "\(gimbal) · BLE \(ble)")
                 }
@@ -203,6 +203,14 @@ final class PhoneCamControlSocket {
             let batt = msg.fields["batt"] as? Int
             let temp = (msg.fields["tempC"] as? Double) ?? (msg.fields["tempC"] as? NSNumber)?.doubleValue
             if let b = msg.fields["blackout"] as? Bool { blackout = b }
+            let gimbal = msg.fields["gimbal"] as? String ?? ""
+            let ble = msg.fields["ble"] as? String ?? ""
+            let ndi = msg.fields["ndiName"] as? String ?? ""
+            if !gimbal.isEmpty || !ble.isEmpty || !ndi.isEmpty {
+                DispatchQueue.main.async {
+                    self.onHello?("", "", ndi, gimbal, ble)
+                }
+            }
             publishStatus(batt: batt, tempC: temp, rttMs: nil)
         case "err":
             let m = msg.fields["msg"] as? String ?? "오류"

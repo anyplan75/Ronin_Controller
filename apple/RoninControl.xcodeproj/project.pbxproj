@@ -14,6 +14,10 @@
 		B20000000000000000000001 /* NDIMobileCamera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NDIMobileCamera.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000000000000000000002 /* NDIMobileCamera-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "NDIMobileCamera-Info.plist"; sourceTree = "<group>"; };
 		B20000000000000000000003 /* NDIMobileCamera.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NDIMobileCamera.entitlements; sourceTree = "<group>"; };
+		C30000000000000000000001 /* NDIMobileControl.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NDIMobileControl.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C30000000000000000000002 /* NDIMobileControl-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "NDIMobileControl-Info.plist"; sourceTree = "<group>"; };
+		C30000000000000000000003 /* NDIMobileControl.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NDIMobileControl.entitlements; sourceTree = "<group>"; };
+		C30000000000000000000013 /* NDIMobileControl-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "NDIMobileControl-iOS.entitlements"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -30,6 +34,11 @@
 		B20000000000000000000005 /* PhoneCam */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = PhoneCam;
+			sourceTree = "<group>";
+		};
+		C30000000000000000000004 /* NDIMobileControl */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = NDIMobileControl;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -49,6 +58,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C30000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -58,6 +74,7 @@
 				A10000000000000000000004 /* RoninControl */,
 				B20000000000000000000005 /* PhoneCam */,
 				B20000000000000000000004 /* NDIMobileCamera */,
+				C30000000000000000000004 /* NDIMobileControl */,
 				A10000000000000000000007 /* Support */,
 				A10000000000000000000008 /* Products */,
 			);
@@ -71,6 +88,9 @@
 				A10000000000000000000013 /* RoninControl-iOS.entitlements */,
 				B20000000000000000000002 /* NDIMobileCamera-Info.plist */,
 				B20000000000000000000003 /* NDIMobileCamera.entitlements */,
+				C30000000000000000000002 /* NDIMobileControl-Info.plist */,
+				C30000000000000000000003 /* NDIMobileControl.entitlements */,
+				C30000000000000000000013 /* NDIMobileControl-iOS.entitlements */,
 			);
 			path = Support;
 			sourceTree = "<group>";
@@ -80,6 +100,7 @@
 			children = (
 				A10000000000000000000001 /* RoninControl.app */,
 				B20000000000000000000001 /* NDIMobileCamera.app */,
+				C30000000000000000000001 /* NDIMobileControl.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -101,7 +122,6 @@
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000004 /* RoninControl */,
-				B20000000000000000000005 /* PhoneCam */,
 			);
 			name = RoninControl;
 			packageProductDependencies = (
@@ -133,6 +153,29 @@
 			productReference = B20000000000000000000001 /* NDIMobileCamera.app */;
 			productType = "com.apple.product-type.application";
 		};
+		C30000000000000000000009 /* NDIMobileControl */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C3000000000000000000000C /* Build configuration list for PBXNativeTarget "NDIMobileControl" */;
+			buildPhases = (
+				C3000000000000000000000A /* Sources */,
+				C30000000000000000000006 /* Frameworks */,
+				C3000000000000000000000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C30000000000000000000004 /* NDIMobileControl */,
+				B20000000000000000000005 /* PhoneCam */,
+			);
+			name = NDIMobileControl;
+			packageProductDependencies = (
+			);
+			productName = NDIMobileControl;
+			productReference = C30000000000000000000001 /* NDIMobileControl.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -146,6 +189,9 @@
 						CreatedOnToolsVersion = 16.0;
 					};
 					B20000000000000000000009 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					C30000000000000000000009 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -167,6 +213,7 @@
 			targets = (
 				A10000000000000000000009 /* RoninControl */,
 				B20000000000000000000009 /* NDIMobileCamera */,
+				C30000000000000000000009 /* NDIMobileControl */,
 			);
 		};
 /* End PBXProject section */
@@ -186,6 +233,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C3000000000000000000000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -197,6 +251,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B2000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C3000000000000000000000A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -222,7 +283,7 @@
 					"DEBUG=1",
 					"$(inherited)",
 				);
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = auto;
@@ -241,7 +302,7 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				SDKROOT = auto;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -257,20 +318,31 @@
 				CODE_SIGN_ENTITLEMENTS = Support/RoninControl-iOS.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/RoninControl.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 122;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
 				INFOPLIST_FILE = Support/Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "기판 처음 설정과 오즈모·OM 짐벌을 블루투스로 찾습니다. 와이파이 비밀번호는 기판에만 보냅니다.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "고프로 랩스 연결 QR을 읽습니다. 영상 녹화에는 쓰지 않습니다.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "고프로 랩스 연결 QR을 읽습니다. NDI 미리보기는 폰캠 소스만 수신합니다.";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "기판 처음 설정과 오즈모·OM 짐벌을 블루투스로 찾습니다.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 집 망에서 올리멕스, C3, PTZ, NDI Mobile Camera에 연결합니다.";
 				INFOPLIST_KEY_NSBonjourServices = (
 					"_ronin-c3._tcp",
 					"_gopro-web._tcp",
 					"_ronin-phonecam._tcp",
+					"_ndi._tcp",
 				);
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -282,7 +354,22 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.RoninControl;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
@@ -290,6 +377,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -303,20 +391,31 @@
 				CODE_SIGN_ENTITLEMENTS = Support/RoninControl-iOS.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/RoninControl.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 122;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
 				INFOPLIST_FILE = Support/Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "기판 처음 설정과 오즈모·OM 짐벌을 블루투스로 찾습니다. 와이파이 비밀번호는 기판에만 보냅니다.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "고프로 랩스 연결 QR을 읽습니다. 영상 녹화에는 쓰지 않습니다.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "고프로 랩스 연결 QR을 읽습니다. NDI 미리보기는 폰캠 소스만 수신합니다.";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "기판 처음 설정과 오즈모·OM 짐벌을 블루투스로 찾습니다.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 집 망에서 올리멕스, C3, PTZ, NDI Mobile Camera에 연결합니다.";
 				INFOPLIST_KEY_NSBonjourServices = (
 					"_ronin-c3._tcp",
 					"_gopro-web._tcp",
 					"_ronin-phonecam._tcp",
+					"_ndi._tcp",
 				);
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -328,7 +427,22 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.RoninControl;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
@@ -336,6 +450,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -348,10 +463,20 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Support/NDIMobileCamera.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
 				INFOPLIST_FILE = "Support/NDIMobileCamera-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "NDI Mobile Camera";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -364,13 +489,29 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.NDIMobileCamera;
 				PRODUCT_NAME = NDIMobileCamera;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -383,10 +524,20 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Support/NDIMobileCamera.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
 				INFOPLIST_FILE = "Support/NDIMobileCamera-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "NDI Mobile Camera";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -399,12 +550,239 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.NDIMobileCamera;
 				PRODUCT_NAME = NDIMobileCamera;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+
+		C30000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Support/NDIMobileControl-iOS.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/NDIMobileControl.entitlements;
+				CODE_SIGN_STYLE = Manual;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "3rd Party Mac Developer Application";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "AppStore-com.anyplan75.NDIMobileControl";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "MacAppStore-com.anyplan75.NDIMobileControl";
+				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "1dcbc323-b2b7-41a7-be8f-0e7371b9fb95";
+				"PROVISIONING_PROFILE[sdk=macosx*]" = "53564335-559d-4506-9d18-ca6aa8561d31";
+
+				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
+				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/macOS",
+				);
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				"OTHER_LDFLAGS[sdk=macosx*]" = (
+					"$(inherited)",
+					"-lndi",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Support/NDIMobileControl-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "NDI Mobile Control";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 LAN에서 NDI Mobile Camera를 찾아 TCP 9091로 조종합니다.";
+				INFOPLIST_KEY_NSBonjourServices = (
+					"_ronin-phonecam._tcp",
+					"_ndi._tcp",
+				);
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiresFullScreen = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.NDIMobileControl;
+				PRODUCT_NAME = NDIMobileControl;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C30000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Support/NDIMobileControl-iOS.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/NDIMobileControl.entitlements;
+				CODE_SIGN_STYLE = Manual;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "3rd Party Mac Developer Application";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "AppStore-com.anyplan75.NDIMobileControl";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "MacAppStore-com.anyplan75.NDIMobileControl";
+				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "1dcbc323-b2b7-41a7-be8f-0e7371b9fb95";
+				"PROVISIONING_PROFILE[sdk=macosx*]" = "53564335-559d-4506-9d18-ca6aa8561d31";
+
+				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
+				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/macOS",
+				);
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				"OTHER_LDFLAGS[sdk=macosx*]" = (
+					"$(inherited)",
+					"-lndi",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Support/NDIMobileControl-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "NDI Mobile Control";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 LAN에서 NDI Mobile Camera를 찾아 TCP 9091로 조종합니다.";
+				INFOPLIST_KEY_NSBonjourServices = (
+					"_ronin-phonecam._tcp",
+					"_ndi._tcp",
+				);
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiresFullScreen = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.NDIMobileControl;
+				PRODUCT_NAME = NDIMobileControl;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -437,6 +815,15 @@
 			buildConfigurations = (
 				B20000000000000000000011 /* Debug */,
 				B20000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C3000000000000000000000C /* Build configuration list for PBXNativeTarget "NDIMobileControl" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C30000000000000000000011 /* Debug */,
+				C30000000000000000000012 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

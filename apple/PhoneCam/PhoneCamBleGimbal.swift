@@ -39,6 +39,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @Published private(set) var handshakeDone = false
     @Published private(set) var lastPanicAt: Date?
     @Published private(set) var connectFailCount = 0
+    /// 이름/FFF0 필터에 안 걸린 근처 BLE 수(진단용). soft/hard 무관.
+    @Published private(set) var ignoredNearbyCount = 0
+
+    /// OM GATT 서비스. 광고에 이 UUID가 있으면 이름 없어도 후보.
+    static let omServiceUUID = CBUUID(string: "FFF0")
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -92,13 +97,38 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     func startScan() {
         seen.removeAll()
-        guard central.state == .poweredOn else {
+        ignoredNearbyCount = 0
+        switch central.state {
+        case .poweredOn:
+            break
+        case .unauthorized:
+            note = "설정 → NDI Mobile Camera → 블루투스 허용"
+            phase = .failed
+            return
+        case .poweredOff:
             note = "블루투스를 켜 주세요."
+            phase = .failed
+            return
+        default:
+            note = "블루투스 준비 중(\(central.state.rawValue))"
             return
         }
         phase = .scanning
-        note = "OM4/OM5/OM6/Osmo 이름만 찾습니다."
-        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        note = "OM 이름·FFF0 서비스로 스캔 중(다른 앱이 붙었으면 끊기)"
+        // 1) FFF0 광고 기기 우선 2) 이름 기반은 전체 스캔으로 보완
+        central.scanForPeripherals(
+            withServices: [Self.omServiceUUID],
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
+        )
+        // 일부 OM은 FFF0를 광고에 안 넣고 이름만 냄 → 짧은 뒤 전체 스캔 병행
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self, self.phase == .scanning else { return }
+            self.central.scanForPeripherals(
+                withServices: nil,
+                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
+            )
+            self.note = "전체 BLE 스캔 중 · 이름/FFF0 필터 · 무시 \(self.ignoredNearbyCount)"
+        }
     }
 
     func stopScan() {
@@ -312,18 +342,31 @@ extension PhoneCamBleGimbal: CBCentralManagerDelegate {
         advertisementData: [String: Any],
         rssi RSSI: NSNumber
     ) {
-        let name = peripheral.name
-            ?? (advertisementData[CBAdvertisementDataLocalNameKey] as? String)
+        let local = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        let name = (peripheral.name?.isEmpty == false ? peripheral.name : nil)
+            ?? (local?.isEmpty == false ? local : nil)
             ?? ""
-        guard OsmoMobileKind.isCandidate(name: name), let kind = OsmoMobileKind.detect(name: name) else { return }
+        let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        let hasFFF0 = services.contains(Self.omServiceUUID)
         Task { @MainActor in
-            peripherals[peripheral.identifier] = peripheral
-            let item = Seen(id: peripheral.identifier, name: name, kind: kind, rssi: RSSI.intValue)
-            if let i = seen.firstIndex(where: { $0.id == item.id }) {
-                seen[i] = item
-            } else {
-                seen.append(item)
+            guard OsmoMobileKind.isCandidate(name: name, hasFFF0: hasFFF0),
+                  let kind = OsmoMobileKind.detect(name: name, hasFFF0: hasFFF0)
+            else {
+                self.ignoredNearbyCount += 1
+                if self.phase == .scanning {
+                    self.note = "스캔 중 · 후보 \(self.seen.count) · 무시 \(self.ignoredNearbyCount)(이름/FFF0 아님)"
+                }
+                return
             }
+            self.peripherals[peripheral.identifier] = peripheral
+            let label = name.isEmpty ? "FFF0-\(peripheral.identifier.uuidString.prefix(4))" : name
+            let item = Seen(id: peripheral.identifier, name: label, kind: kind, rssi: RSSI.intValue)
+            if let i = self.seen.firstIndex(where: { $0.id == item.id }) {
+                self.seen[i] = item
+            } else {
+                self.seen.append(item)
+            }
+            self.note = "후보 \(self.seen.count)대 · 탭해서 연결 · 무시 \(self.ignoredNearbyCount)"
         }
     }
 

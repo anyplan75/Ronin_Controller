@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 카메라 폰 전용 호스트 UI. 표시명 NDI Mobile Camera.
-/// NDI SDK·soft/hard 추측 없음. BLE Write 40ms · 오버레이 · 패닉 수신은 Session/Host.
+/// NDI 송출과 BLE(OM)는 분리. soft/hard 추측 없음.
 struct NDIMobileCameraHostScreen: View {
     @StateObject private var session = PhoneCamSession()
     private let panel = Color(red: 0.08, green: 0.09, blue: 0.11)
@@ -11,51 +11,108 @@ struct NDIMobileCameraHostScreen: View {
         CompatibleNavigation {
             ZStack {
                 panel.ignoresSafeArea()
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(PhoneCamNdiBridge.appDisplayName)
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(ink)
-                    Text("카메라 폰 호스트 · 제어 TCP :\(PhoneCamProto.controlPort)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(PhoneCamNdiBridge.appDisplayName)
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(ink)
+                        Text("카메라 폰 호스트 · NDI 송출과 BLE(OM)는 분리 · TCP :\(PhoneCamProto.controlPort)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
 
-                    overlayCard
+                        nameCard
 
-                    Toggle("호스트 켜기", isOn: Binding(
-                        get: { session.hostMode },
-                        set: { on in
-                            if on { session.startHostMode() } else { session.stopHostMode() }
-                        }
-                    ))
-                    .tint(Color(red: 0.93, green: 0.78, blue: 0.42))
-
-                    HStack {
-                        Button(session.ble.phase == .scanning ? "스캔 중…" : "OM 스캔") {
-                            session.ble.startScan()
-                        }
-                        Button("Heartbeat 스모크") { session.startHeartbeatSmoke() }
-                            .disabled(session.smokeRunning)
-                        Button("명령경로 스모크") { session.startCommandPathSmoke() }
-                            .disabled(session.smokeRunning)
-                    }
-
-                    if !session.ble.seen.isEmpty {
-                        ForEach(session.ble.seen) { item in
-                            Button("\(item.kind.title) \(item.name) · \(item.rssi)dBm") {
-                                session.ble.connect(item)
+                        ZStack {
+                            Color.black.opacity(0.55)
+                            if let img = session.ndi.previewImage {
+                                Image(decorative: img, scale: 1.0)
+                                    .resizable()
+                                    .scaledToFit()
+                            } else {
+                                Text(session.ndi.note)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .padding(8)
                             }
                         }
-                    }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 200)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                    Text(session.ble.note).font(.caption2).foregroundStyle(.secondary)
-                    Text(session.wake.note).font(.caption2).foregroundStyle(.secondary)
-                    Text(session.ndi.note).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                    if !session.smokeNote.isEmpty {
-                        Text(session.smokeNote).font(.caption2.weight(.semibold))
+                        HStack {
+                            Button(session.ndi.sending ? "송출 중…" : "NDI 송출 시작") {
+                                session.ndi.startSending()
+                            }
+                            .disabled(session.ndi.sending)
+                            Button("NDI 송출 중지") { session.ndi.stop() }
+                        }
+
+                        // Multicast Y22WH76D9S 승인 전엔 수신기에 안 보일 수 있음(광고/발견).
+                        Text("수신기 안 보이면: Apple Multicast(Y22WH76D9S) 승인 대기·같은 Wi‑Fi·카메라 권한·송출 ON·이름 확인. 「된다」 판정 금지.")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color(red: 0.95, green: 0.75, blue: 0.35))
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        overlayCard
+
+                        Toggle("제어 호스트(TCP 9091)", isOn: Binding(
+                            get: { session.hostMode },
+                            set: { on in
+                                if on {
+                                    session.startHostMode(scanBle: false)
+                                } else {
+                                    session.stopHostMode()
+                                }
+                            }
+                        ))
+                        .tint(Color(red: 0.93, green: 0.78, blue: 0.42))
+
+                        // Osmo 인식은 카메라 폰 BLE(Control은 TCP로 상태만 봄).
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("오즈모 / OM BLE")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(ink)
+                            Text("짐벌은 이 폰에서만 스캔·연결합니다. Control 앱은 TCP로 조종만.")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                            HStack {
+                                Button(session.ble.phase == .scanning ? "스캔 중…" : "OM 스캔") {
+                                    session.ble.startScan()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                Button("BLE 끊기") { session.ble.disconnect() }
+                                    .buttonStyle(.bordered)
+                            }
+                            if !session.ble.seen.isEmpty {
+                                ForEach(session.ble.seen) { item in
+                                    Button("\(item.kind.title) \(item.name) · \(item.rssi)dBm") {
+                                        session.ble.connect(item)
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            } else if session.ble.phase == .scanning {
+                                Text("후보 없음 · 무시 \(session.ble.ignoredNearbyCount) · DJI 앱 연결 해제·짐벌 전원 확인")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(session.ble.note)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+
+                        Text(session.wake.note).font(.caption2).foregroundStyle(.secondary)
+                        Text(session.ndi.note).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
+                        if !session.smokeNote.isEmpty {
+                            Text(session.smokeNote).font(.caption2.weight(.semibold))
+                        }
                     }
-                    Spacer()
+                    .padding(16)
                 }
-                .padding(16)
 
                 if session.wake.blackout {
                     Color.black.ignoresSafeArea()
@@ -71,20 +128,66 @@ struct NDIMobileCameraHostScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .onAppear {
+                // NDI 먼저. BLE 자동스캔 안 함.
                 if !session.hostMode {
-                    session.startHostMode()
+                    session.startHostMode(scanBle: false)
+                } else if !session.ndi.sending {
+                    session.ndi.startSending()
                 }
             }
         }
     }
 
+    private var nameCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("이 폰 이름 (NDI에 보임)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(ink)
+            TextField(
+                "예: 무대왼쪽 / Cam1",
+                text: Binding(
+                    get: { session.ndi.customNameDraft },
+                    set: { session.ndi.customNameDraft = $0 }
+                )
+            )
+                .textFieldStyle(.roundedBorder)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                #endif
+            HStack {
+                Button("이름 저장·적용") {
+                    let applied = session.ndi.applyCustomNameFromDraft()
+                    session.lastCommandNote = "NDI 이름 \(applied)"
+                    // 호스트 hello의 ndiName도 갱신되도록 재시작
+                    if session.hostMode {
+                        session.stopHostMode()
+                        session.startHostMode(scanBle: false)
+                    } else {
+                        session.ndi.startSending()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                Text("지금 \(session.ndi.sourceName)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Text("비우면 기본 RoninPhoneCam-<id>. 저장은 이 기기에만.")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+    }
+
     private var overlayCard: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("오버레이").font(.caption.weight(.semibold)).foregroundStyle(ink)
-            Text("모델 \(session.ble.linkedKind.title)\(session.ble.linkedName.isEmpty ? "" : " · \(session.ble.linkedName)")")
-            Text("RSSI \(session.ble.linkedRssi.map { "\($0)dBm" } ?? "—")")
-            Text("NDI \(session.ndi.resolutionText ?? "—") · \(session.ndi.fpsText ?? "—") fps · SDK 자리")
-            Text("제어 RTT \(session.rttMs.map { "\($0)ms" } ?? "—") · 클라이언트 \(session.hostClients)")
+            Text("상태").font(.caption.weight(.semibold)).foregroundStyle(ink)
+            Text("NDI \(session.ndi.sending ? "송출 ON" : "송출 OFF") · \(session.ndi.sourceName)")
+            Text("해상도 \(session.ndi.resolutionText ?? "—") · \(session.ndi.fpsText ?? "—") fps\(session.ndi.sdkLinked ? "" : " · SDK미링크")")
+            Text("제어 호스트 \(session.hostMode ? "ON" : "OFF") · 클라이언트 \(session.hostClients)")
+            Text("BLE \(session.ble.linkedName.isEmpty ? "꺼짐/미연결 (NDI와 무관)" : session.ble.linkedName)")
             if session.ble.handshakeDone {
                 Text("핸드셰이크 OK · BLE Write 40ms")
                     .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 0.55))

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>NDI Mobile Control</string>
+	<key>CFBundleName</key>
+	<string>NDI Mobile Control</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>같은 LAN에서 NDI Mobile Camera를 찾아 TCP 9091로 조종합니다.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ronin-phonecam._tcp</string>
+		<string>_ndi._tcp</string>
+	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+</dict>
+</plist>

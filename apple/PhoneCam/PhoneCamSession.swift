@@ -72,10 +72,12 @@ final class PhoneCamSession: ObservableObject {
                 self?.refreshLinkWarn()
             }
         }
-        socket.onHello = { [weak self] _, name, ndiName in
+        socket.onHello = { [weak self] _, name, ndiName, gimbal, ble in
             Task { @MainActor in
-                self?.deviceName = name
-                self?.ndiName = ndiName
+                if !name.isEmpty { self?.deviceName = name }
+                if !ndiName.isEmpty { self?.ndiName = ndiName }
+                if !gimbal.isEmpty { self?.gimbalName = gimbal }
+                if !ble.isEmpty { self?.bleStatus = ble }
             }
         }
         socket.onLog = { [weak self] line in
@@ -261,7 +263,8 @@ final class PhoneCamSession: ObservableObject {
             return
         }
         hostMode = true
-        let name = "\(PhoneCamNdiBridge.appDisplayName)-\(shortId)"
+        // 표시/제어 이름은 사용자가 저장한 NDI 이름을 우선.
+        let name = ndi.sourceName
         ndi.startPlaceholder()
         wake.setWake(true)
         let h = PhoneCamHost(deviceId: shortId, displayName: name)

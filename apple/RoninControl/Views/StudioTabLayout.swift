@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// 왼쪽 큰 탭. 순서: PTZ · 로닌 · Osmo · 고정 · 조명. 아래 기기 목록이 탭에 맞춰집니다.
+/// 왼쪽 큰 탭. 순서: PTZ · 로닌 · 고정 · 조명. Osmo/폰캠은 NDI Mobile Control 앱으로 분리.
 enum StudioSideTab: String, CaseIterable, Identifiable {
     case ptz
     case ronin
-    case osmo
     case fixedCam
     case light
 
@@ -14,7 +13,6 @@ enum StudioSideTab: String, CaseIterable, Identifiable {
         switch self {
         case .ptz: return "PTZ"
         case .ronin: return "로닌"
-        case .osmo: return "Osmo"
         case .fixedCam: return "고정"
         case .light: return "조명"
         }
@@ -207,7 +205,7 @@ private struct RectFolderTabShape: Shape {
 }
 
 /// 직사각 서류철 탭. 떠 있지 않고 아래 판에 붙습니다. 흰 테두리 없음.
-/// 5칸(Osmo 포함) — 폭을 균등 분배·글자 축소로 잘림 방지.
+/// 4칸 균등 분배·글자 축소로 잘림 방지.
 struct StudioTabBar: View {
     @Binding var tab: StudioSideTab
 
