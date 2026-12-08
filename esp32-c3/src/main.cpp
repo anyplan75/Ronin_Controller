@@ -963,7 +963,10 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
     JsonDocument out;
     out["ack"] = ok;
     out["reason"] = reason;
-    ulanziBleFillSaved(out);
+    // set/all 응답에 목록·RSSI 를 매번 붙이지 않습니다(슬라이더 경로 지연). hello·scan 이 상태를 줍니다.
+    if (strcmp(action, "all") == 0) {
+      ulanziBleFillSaved(out);
+    }
     replyDoc(num, out);
     return;
   }
@@ -1022,6 +1025,8 @@ void loop() {
   if (joinAsked) finishJoin();
   else keepStation();
   boardOtaLoop();
+  // 슬라이더 set 을 BLE apply 보다 먼저 받아 예약·ack 합니다(apply 중 블로킹 완화).
+  boardNetPump();
 #if defined(BOARD_HAS_LIGHT)
   if (job == "light") {
     // 루프에서 자동페어·재스캔하지 않습니다. 붙인 BLE 를 유지하고, 끊김만 ulanziBleLoop 가 조용히 복구합니다.
