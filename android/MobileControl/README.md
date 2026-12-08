@@ -5,6 +5,23 @@
 | 앱 | 폴더 | 역할 |
 | --- | --- | --- |
 | NDI Mobile Camera | `android/PhoneCam` | 송출·OM BLE·TCP 서버 |
-| NDI Mobile Control | `android/MobileControl` | 조작(이 폴더) |
+| NDI Mobile Control | `android/MobileControl` | 조작(이 폴더) · 칸별 NDI 미리보기 |
+
+## 1.2 의도 (iOS TF17 동일)
+
+- 탭=카메라 이름(미선택 「카메라」) · NDI는 선택 시트만
+- 16:9 미리보기 letterbox · 남는 사각에 원 패드 · 모서리 줌/요
+- 프리셋 2열 · 탭=실행 · 길게=이름 입력 후 저장
+- Osmo 연결됨 즉시 표시 · 장소 저장/선택 · TCP 고급 숨김 · LOCALHOST 없음
+
+## 빌드·배치
+
+```bash
+cd android/MobileControl
+# local.properties sdk.dir · Vendor/NDI · jniLibs에 libndi.so
+./gradlew assembleRelease
+cp app/build/outputs/apk/release/app-release.apk \
+  ../../EXE/안드로이드/NDIMobileControl-안드로이드-1.2.apk
+```
 
 APK는 `Dev/Ronin_Controller/EXE/안드로이드/`에 둡니다. 「된다」·부분 TF 금지.

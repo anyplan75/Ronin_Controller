@@ -6,13 +6,30 @@ plugins {
 android {
     namespace = "com.anyplan75.ndimobilecontrol"
     compileSdk = 35
+    ndkVersion = "26.1.10909125"
 
     defaultConfig {
         applicationId = "com.anyplan75.ndimobilecontrol"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "1.2"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags += listOf("-std=c++17", "-O2")
+                arguments += listOf("-DANDROID_STL=c++_shared")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     buildTypes {
@@ -34,8 +51,14 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    packaging {
+        jniLibs {
+            keepDebugSymbols += listOf("**/libndi.so", "**/libndimobilecontrol_ndi.so")
+        }
+    }
 }
 
 dependencies {
-    // 없음 — TCP 클라이언트만. NDI SDK·카메라·BLE는 PhoneCam(호스트) 담당.
+    // NDI Find/Recv JNI · TCP 클라이언트. 카메라·BLE는 PhoneCam.
 }

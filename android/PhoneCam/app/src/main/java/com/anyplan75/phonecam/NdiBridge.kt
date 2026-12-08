@@ -17,6 +17,7 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import java.nio.ByteBuffer
@@ -27,16 +28,19 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 카메라 미리보기 + NDI 송출.
  * 제어/BLE Write와 큐·스레드 분리(`ronin.phonecam.ndi`).
  *
- * Android에서 NDI Bonjour(`_ndi._tcp`)가 보이려면:
- * - WifiMulticastLock 유지 (없으면 mDNS 드롭)
- * - NsdManager 인스턴스·`_ndi._tcp` discovery 유지
- * - 소스 이름 `RoninPhoneCam-<id>` · 같은 LAN
+ * 송출 기본 가로 1280×720. 세로 토글은 **송출만**(화면 orientation 잠금과 무관).
+ * 커스텀 NDI 이름은 SharedPreferences에 유지.
  */
 class NdiBridge(
     private val context: Context,
-    deviceId: String,
+    private val deviceId: String,
 ) {
-    val sourceName: String = "RoninPhoneCam-$deviceId"
+    @Volatile var sourceName: String = resolveSourceName(loadSavedCustomName(), deviceId)
+        private set
+    @Volatile var customNameDraft: String = loadSavedCustomName().orEmpty()
+    /** false=가로(기본 1280×720), true=세로(720×1280). UI 화면 방향과 별개. */
+    @Volatile var sendPortrait: Boolean = false
+        private set
     @Volatile var sending: Boolean = false
         private set
     @Volatile var note: String = "NDI 준비"
@@ -56,6 +60,7 @@ class NdiBridge(
     private var session: CameraCaptureSession? = null
     private var imageReader: ImageReader? = null
     private var previewSurface: Surface? = null
+    private var textureViewRef: TextureView? = null
     private var frameCount = 0
     private var fpsWindowStart = 0L
     private val sendBusy = AtomicBoolean(false)
@@ -72,8 +77,12 @@ class NdiBridge(
     private var yBuf = ByteArray(0)
     private var uBuf = ByteArray(0)
     private var vBuf = ByteArray(0)
+    private var rotY = ByteArray(0)
+    private var rotU = ByteArray(0)
+    private var rotV = ByteArray(0)
 
     fun start(textureView: TextureView) {
+        textureViewRef = textureView
         if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             note = "카메라 권한 필요"
             notifyUi()
@@ -81,25 +90,7 @@ class NdiBridge(
         }
         stopCameraOnly()
         acquireMulticastAndBonjour()
-
-        // NDI sender를 카메라보다 먼저 — 수신기에 이름이 먼저 뜨도록
-        ndiExec.execute {
-            val okLib = NdiNative.loaded && NdiNative.nativeAvailable()
-            if (!okLib) {
-                sending = false
-                note = "NDI 네이티브 로드 실패 · ${NdiNative.loadError ?: "미리보기만"}"
-                notifyUi()
-                return@execute
-            }
-            val started = NdiNative.nativeStart(sourceName)
-            sending = started
-            note = if (started) {
-                "NDI 송출 · $sourceName · 같은LAN·Bonjour"
-            } else {
-                "NDI sender 생성 실패 · $sourceName"
-            }
-            notifyUi()
-        }
+        startSender()
 
         val thread = HandlerThread(PhoneCamProto.NDI_QUEUE).also { it.start() }
         cameraThread = thread
@@ -130,7 +121,81 @@ class NdiBridge(
         releaseMulticastAndBonjour()
         resolutionText = null
         fpsText = null
+        textureViewRef = null
     }
+
+    /** 송출만 가로↔세로. 기기 화면 회전과 무관. */
+    fun setSendPortrait(portrait: Boolean) {
+        sendPortrait = portrait
+        note = if (portrait) "NDI 송출 세로 · 720×1280 자리" else "NDI 송출 가로 · 1280×720 자리"
+        notifyUi()
+    }
+
+    fun toggleSendOrientation() {
+        setSendPortrait(!sendPortrait)
+    }
+
+    /** 사용자 지정 이름 저장·적용. 빈 값이면 RoninPhoneCam-<id> 기본. */
+    fun applyCustomNameFromDraft(): String {
+        val trimmed = customNameDraft.trim()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(CUSTOM_NAME_KEY).apply()
+            customNameDraft = ""
+        } else {
+            val safe = sanitize(trimmed)
+            prefs.edit().putString(CUSTOM_NAME_KEY, safe).apply()
+            customNameDraft = safe
+        }
+        val resolved = resolveSourceName(loadSavedCustomName(), deviceId)
+        rebuildSender(resolved)
+        return resolved
+    }
+
+    private fun rebuildSender(resolved: String) {
+        sourceName = resolved
+        ndiExec.execute {
+            if (NdiNative.loaded) NdiNative.nativeStop()
+            val okLib = NdiNative.loaded && NdiNative.nativeAvailable()
+            if (!okLib) {
+                sending = false
+                note = "NDI 네이티브 로드 실패 · ${NdiNative.loadError ?: "미리보기만"}"
+                notifyUi()
+                return@execute
+            }
+            val started = NdiNative.nativeStart(sourceName)
+            sending = started
+            note = if (started) {
+                "이름 적용 · $sourceName · ${orientNote()}"
+            } else {
+                "NDI sender 생성 실패 · $sourceName"
+            }
+            notifyUi()
+        }
+    }
+
+    private fun startSender() {
+        ndiExec.execute {
+            val okLib = NdiNative.loaded && NdiNative.nativeAvailable()
+            if (!okLib) {
+                sending = false
+                note = "NDI 네이티브 로드 실패 · ${NdiNative.loadError ?: "미리보기만"}"
+                notifyUi()
+                return@execute
+            }
+            val started = NdiNative.nativeStart(sourceName)
+            sending = started
+            note = if (started) {
+                "NDI 송출 · $sourceName · ${orientNote()} · 같은LAN·Bonjour"
+            } else {
+                "NDI sender 생성 실패 · $sourceName"
+            }
+            notifyUi()
+        }
+    }
+
+    private fun orientNote(): String =
+        if (sendPortrait) "세로720×1280" else "가로1280×720"
 
     private fun acquireMulticastAndBonjour() {
         try {
@@ -144,7 +209,6 @@ class NdiBridge(
             note = "MulticastLock 실패 ${e.message}"
             notifyUi()
         }
-        // SDK Bonjour와 별도로 NsdManager discovery를 켜 스택을 깨움
         if (nsdDiscovery == null) {
             val listener = object : NsdManager.DiscoveryListener {
                 override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {}
@@ -206,11 +270,10 @@ class NdiBridge(
         }
         val map = mgr.getCameraCharacteristics(id)
             .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        val size = map?.getOutputSizes(SurfaceTexture::class.java)
-            ?.firstOrNull { it.width <= 1280 }
-            ?: map?.getOutputSizes(SurfaceTexture::class.java)?.firstOrNull()
-        val w = size?.width ?: 1280
-        val h = size?.height ?: 720
+        // 센서는 가로 버퍼(1280×720)로 잡고, 세로는 송출 시 회전만.
+        val size = pickLandscape1280(map?.getOutputSizes(ImageFormat.YUV_420_888))
+        val w = size.width
+        val h = size.height
         st.setDefaultBufferSize(w, h)
         previewSurface = Surface(st)
         imageReader = ImageReader.newInstance(w, h, ImageFormat.YUV_420_888, 2).also { reader ->
@@ -251,6 +314,16 @@ class NdiBridge(
         }
     }
 
+    private fun pickLandscape1280(sizes: Array<Size>?): Size {
+        if (sizes.isNullOrEmpty()) return Size(1280, 720)
+        sizes.firstOrNull { it.width == 1280 && it.height == 720 }?.let { return it }
+        return sizes
+            .filter { it.width >= it.height }
+            .minByOrNull { kotlin.math.abs(it.width - 1280) + kotlin.math.abs(it.height - 720) }
+            ?: sizes.minByOrNull { kotlin.math.abs(it.width - 1280) + kotlin.math.abs(it.height - 720) }
+            ?: Size(1280, 720)
+    }
+
     private fun startSession(camera: CameraDevice, w: Int, h: Int) {
         val surfaces = listOfNotNull(previewSurface, imageReader?.surface)
         camera.createCaptureSession(surfaces, object : CameraCaptureSession.StateCallback() {
@@ -263,9 +336,9 @@ class NdiBridge(
                         set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                     }.build()
                     s.setRepeatingRequest(req, null, cameraHandler)
-                    resolutionText = "${w}x${h}"
+                    resolutionText = sendLabel(w, h)
                     note = if (sending) {
-                        "NDI 송출 $sourceName · ${w}x${h}"
+                        "NDI 송출 $sourceName · ${orientNote()}"
                     } else if (NdiNative.loaded) {
                         "미리보기 ${w}x${h} · NDI 대기($sourceName)"
                     } else {
@@ -286,6 +359,10 @@ class NdiBridge(
         }, cameraHandler)
     }
 
+    private fun sendLabel(capW: Int, capH: Int): String {
+        return if (sendPortrait) "720x1280(회전자리 · 캡처 ${capW}x${capH})" else "${capW}x${capH}"
+    }
+
     private fun onFrame(image: Image, w: Int, h: Int) {
         frameCount++
         val now = System.currentTimeMillis()
@@ -294,7 +371,7 @@ class NdiBridge(
             fpsText = "${frameCount}fps · NDI ${sent}/s"
             frameCount = 0
             fpsWindowStart = now
-            resolutionText = "${w}x${h}"
+            resolutionText = sendLabel(w, h)
             notifyUi()
         }
         if (!sending || !NdiNative.loaded) return
@@ -305,23 +382,32 @@ class NdiBridge(
                 sendBusy.set(false)
                 return
             }
-            val yPlane = planes[0]
-            val uPlane = planes[1]
-            val vPlane = planes[2]
-            copyPlane(yPlane.buffer, yPlane.rowStride, w, h)
-            copyChroma(uPlane, vPlane, w / 2, h / 2)
+            copyPlane(planes[0].buffer, planes[0].rowStride, w, h)
+            copyChroma(planes[1], planes[2], w / 2, h / 2)
+            val portrait = sendPortrait
             val y = yBuf
             val u = uBuf
             val v = vBuf
             ndiExec.execute {
                 try {
-                    NdiNative.nativeSendI420(
-                        w, h,
-                        y, w,
-                        u, w / 2,
-                        v, w / 2,
-                        30000, 1001,
-                    )
+                    if (portrait) {
+                        rotateI420Cw90(y, u, v, w, h)
+                        NdiNative.nativeSendI420(
+                            h, w,
+                            rotY, h,
+                            rotU, h / 2,
+                            rotV, h / 2,
+                            30000, 1001,
+                        )
+                    } else {
+                        NdiNative.nativeSendI420(
+                            w, h,
+                            y, w,
+                            u, w / 2,
+                            v, w / 2,
+                            30000, 1001,
+                        )
+                    }
                     framesSent.incrementAndGet()
                 } finally {
                     sendBusy.set(false)
@@ -329,6 +415,37 @@ class NdiBridge(
             }
         } catch (_: Exception) {
             sendBusy.set(false)
+        }
+    }
+
+    /** I420 90° CW → 가로 w×h 가 세로 h×w. */
+    private fun rotateI420Cw90(y: ByteArray, u: ByteArray, v: ByteArray, w: Int, h: Int) {
+        val needY = w * h
+        val needUv = (w / 2) * (h / 2)
+        if (rotY.size < needY) rotY = ByteArray(needY)
+        if (rotU.size < needUv) rotU = ByteArray(needUv)
+        if (rotV.size < needUv) rotV = ByteArray(needUv)
+        val nw = h
+        for (row in 0 until h) {
+            for (col in 0 until w) {
+                val src = row * w + col
+                val dstCol = h - 1 - row
+                val dstRow = col
+                rotY[dstRow * nw + dstCol] = y[src]
+            }
+        }
+        val uw = w / 2
+        val uh = h / 2
+        val nuw = uh
+        for (row in 0 until uh) {
+            for (col in 0 until uw) {
+                val src = row * uw + col
+                val dstCol = uh - 1 - row
+                val dstRow = col
+                val dst = dstRow * nuw + dstCol
+                rotU[dst] = u[src]
+                rotV[dst] = v[src]
+            }
         }
     }
 
@@ -391,7 +508,31 @@ class NdiBridge(
         return mgr.cameraIdList.firstOrNull()
     }
 
+    private fun loadSavedCustomName(): String? {
+        val v = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(CUSTOM_NAME_KEY, null)
+            ?.trim()
+        return if (v.isNullOrEmpty()) null else v
+    }
+
     private fun notifyUi() {
         Handler(context.mainLooper).post { onChange?.invoke() }
+    }
+
+    companion object {
+        const val PREFS = "ndi_mobile_camera"
+        /** iOS와 동일 키 — 커스텀 NDI 이름 유지. */
+        const val CUSTOM_NAME_KEY = "[로닌컨트롤]_ndi_cam_custom_name"
+        const val SOURCE_PREFIX = "RoninPhoneCam"
+
+        fun resolveSourceName(custom: String?, deviceId: String): String {
+            if (!custom.isNullOrEmpty()) return sanitize(custom)
+            return "$SOURCE_PREFIX-$deviceId"
+        }
+
+        fun sanitize(raw: String): String {
+            val cleaned = raw.trim().replace(Regex("[\\r\\n\\t]"), " ")
+            return cleaned.take(64).ifEmpty { SOURCE_PREFIX }
+        }
     }
 }

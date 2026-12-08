@@ -1,0 +1,520 @@
+package com.anyplan75.ndimobilecontrol
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 한 칸: NDI 미리보기 + 조종 백엔드(Osmo·TCP·Visca) + 앱 로컬 프리셋.
+ * LOCALHOST 표시 금지. TCP는 고급 경로만.
+ */
+class SlotSession(
+    private val context: Context,
+    val index: Int,
+    private val onUi: () -> Unit,
+) {
+    enum class DriveKind(val raw: String, val shortTitle: String) {
+        PREVIEW("미리보기만", "미리보기"),
+        OSMO("Osmo BLE", "Osmo"),
+        TCP("Camera TCP", "TCP"),
+        PTZ("Visca PTZ", "PTZ"),
+        ;
+
+        companion object {
+            fun fromRaw(raw: String?): DriveKind =
+                entries.firstOrNull { it.raw == raw } ?: PREVIEW
+        }
+    }
+
+    data class PosePreset(val id: String, var title: String, var note: String)
+
+    private val main = Handler(Looper.getMainLooper())
+    private val recvExec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ndi.ctrl.recv.$index").apply { isDaemon = true }
+    }
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    val client = ControlClient { msg ->
+        linkNote = scrubText(msg)
+        main.post { onUi() }
+    }
+    val ble = BleGimbal(context).also { b ->
+        b.onChange = {
+            if (b.isDriveReady && driveKind != DriveKind.OSMO) {
+                driveKind = DriveKind.OSMO
+                saveDrive()
+            }
+            main.post { onUi() }
+        }
+    }
+
+    @Volatile var ndiName: String = ""
+    @Volatile var ipDraft: String = ""
+    @Volatile var linkNote: String = ""
+    @Volatile var preview: Bitmap? = null
+        private set
+    @Volatile var driveKind: DriveKind = DriveKind.PREVIEW
+    @Volatile var ptzHostDraft: String = "192.168.10.203"
+    @Volatile var ptzViscaPort: Int = 1259
+    @Volatile var speedTier: Int = 1
+    @Volatile var selectedMode: Int = 1
+    @Volatile var selectedPresetId: String? = null
+    @Volatile var gimbalName: String = ""
+
+    var presets: MutableList<PosePreset> = defaultPresets(12)
+        private set
+
+    private var recvHandle: Long = 0
+    private val recvRunning = AtomicBoolean(false)
+    private var recvLoop: Future<*>? = null
+    private var frameSkip = 0
+    private var lastUiMs = 0L
+    private var lastPtzSent = 0L
+
+    var onSettingsChanged: (() -> Unit)? = null
+
+    init {
+        load()
+        scrubJunk()
+        ensurePresetCount(12)
+    }
+
+    fun tabTitle(): String {
+        val raw = ndiName.trim()
+        if (raw.isEmpty()) return "카메라"
+        return displayCamName(raw)
+    }
+
+    fun selectNdi(name: String) {
+        if (isLoopback(name)) return
+        ndiName = name
+        prefs.edit().putString(nameKey(), name).apply()
+        startReceiving(name)
+        bump()
+        onUi()
+    }
+
+    fun clearNdi() {
+        stopReceiving()
+        ndiName = ""
+        prefs.edit().remove(nameKey()).apply()
+        client.disconnect()
+        linkNote = ""
+        bump()
+        onUi()
+    }
+
+    fun applyDriveKind(kind: DriveKind) {
+        driveKind = kind
+        saveDrive()
+        bump()
+        onUi()
+    }
+
+    fun applySpeedTier(tier: Int) {
+        speedTier = tier.coerceIn(0, 2)
+        saveDrive()
+        bump()
+        onUi()
+    }
+
+    val osmoPairLine: String
+        get() {
+            if (ble.isDriveReady) {
+                val n = ble.linkedName.trim().ifEmpty { gimbalName.trim() }
+                return "연결됨 · ${if (n.isEmpty()) "Osmo" else n}"
+            }
+            return when (ble.phase) {
+                BleGimbal.Phase.SCANNING -> if (ble.seen.isNotEmpty()) "목록 탭" else "스캔 중"
+                BleGimbal.Phase.CONNECTING -> "연결 중"
+                BleGimbal.Phase.FAILED -> "실패 · 다시 스캔"
+                else -> "끊김"
+            }
+        }
+
+    val driveStatusTitle: String
+        get() = when (driveKind) {
+            DriveKind.PREVIEW -> if (ndiName.isEmpty()) "미리보기만" else "NDI·조종없음"
+            DriveKind.OSMO -> osmoPairLine
+            DriveKind.TCP -> if (linkNote.contains("온라인")) "Camera TCP" else "TCP 미연결"
+            DriveKind.PTZ -> {
+                val h = ptzHostDraft.trim()
+                if (h.isEmpty() || isLoopback(h)) "PTZ IP" else "PTZ $h"
+            }
+        }
+
+    val driveStatusReady: Boolean
+        get() = when (driveKind) {
+            DriveKind.PREVIEW -> false
+            DriveKind.OSMO -> ble.isDriveReady
+            DriveKind.TCP -> linkNote.contains("온라인")
+            DriveKind.PTZ -> {
+                val h = ptzHostDraft.trim()
+                h.isNotEmpty() && !isLoopback(h)
+            }
+        }
+
+    fun connectFromDraft() {
+        val host = scrubHost(ipDraft)
+        if (host.isEmpty()) {
+            linkNote = "IP 없음"
+            onUi()
+            return
+        }
+        ipDraft = host
+        prefs.edit().putString(ipKey(), host).apply()
+        client.connect(host)
+        bump()
+    }
+
+    fun setAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
+        when (driveKind) {
+            DriveKind.PREVIEW -> Unit
+            DriveKind.OSMO -> ble.setStick(pan, tilt, yaw)
+            DriveKind.TCP -> client.setStick(pan, tilt, yaw)
+            DriveKind.PTZ -> {
+                val host = ptzHostDraft.trim()
+                if (host.isEmpty() || isLoopback(host)) return
+                val now = System.currentTimeMillis()
+                if (now - lastPtzSent < 60) return
+                lastPtzSent = now
+                ViscaClient.drive(host, ptzViscaPort, pan, tilt, zoom)
+            }
+        }
+    }
+
+    fun deadman() {
+        when (driveKind) {
+            DriveKind.PREVIEW -> Unit
+            DriveKind.OSMO -> ble.deadman()
+            DriveKind.TCP -> client.deadman()
+            DriveKind.PTZ -> ViscaClient.stop(ptzHostDraft.trim(), ptzViscaPort)
+        }
+    }
+
+    fun panicStop() {
+        when (driveKind) {
+            DriveKind.PREVIEW -> Unit
+            DriveKind.OSMO -> ble.panicStop()
+            DriveKind.TCP -> client.deadman()
+            DriveKind.PTZ -> ViscaClient.stop(ptzHostDraft.trim(), ptzViscaPort)
+        }
+    }
+
+    fun recenter() {
+        when (driveKind) {
+            DriveKind.PREVIEW -> Unit
+            DriveKind.OSMO -> ble.recenter()
+            DriveKind.TCP -> client.recenter()
+            DriveKind.PTZ -> ViscaClient.home(ptzHostDraft.trim(), ptzViscaPort)
+        }
+    }
+
+    fun setMode(mode: Int) {
+        selectedMode = mode.coerceIn(0, 2)
+        when (driveKind) {
+            DriveKind.OSMO -> ble.setMode(selectedMode)
+            DriveKind.TCP -> Unit // TCP 모드는 Camera 호스트가 처리(자리)
+            else -> Unit
+        }
+        bump()
+        onUi()
+    }
+
+    fun isPresetSaved(id: String): Boolean {
+        val p = presets.firstOrNull { it.id == id } ?: return false
+        val n = p.note.trim()
+        return n.isNotEmpty() && n != "빈 자리"
+    }
+
+    fun capturePreset(id: String, titleOverride: String?) {
+        val i = presets.indexOfFirst { it.id == id }
+        if (i < 0) return
+        if (!titleOverride.isNullOrBlank()) {
+            presets[i].title = titleOverride.trim().take(16)
+        }
+        val host = when (driveKind) {
+            DriveKind.PTZ -> ptzHostDraft
+            DriveKind.TCP -> ipDraft.ifEmpty { "TCP" }
+            DriveKind.OSMO -> ble.linkedName.ifEmpty { "Osmo" }
+            DriveKind.PREVIEW -> if (ndiName.isEmpty()) "미리보기" else ndiName
+        }
+        presets[i].note = "앱저장 $host · ${if (ndiName.isEmpty()) "NDI—" else ndiName}"
+        selectedPresetId = id
+        savePresets()
+        bump()
+        onUi()
+    }
+
+    fun clearPreset(id: String) {
+        val i = presets.indexOfFirst { it.id == id }
+        if (i < 0) return
+        presets[i].note = "빈 자리"
+        presets[i].title = "P${i + 1}"
+        if (selectedPresetId == id) selectedPresetId = null
+        savePresets()
+        bump()
+        onUi()
+    }
+
+    fun recallPreset(id: String) {
+        selectedPresetId = id
+        recenter()
+        onUi()
+    }
+
+    fun ensurePresetCount(count: Int) {
+        if (presets.size >= count) return
+        val start = presets.size + 1
+        for (i in start..count) {
+            presets.add(PosePreset("p$i", "P$i", "빈 자리"))
+        }
+        savePresets()
+    }
+
+    fun snapshotJson(): JSONObject {
+        val arr = JSONArray()
+        for (p in presets) {
+            arr.put(JSONObject().put("id", p.id).put("title", p.title).put("note", p.note))
+        }
+        return JSONObject()
+            .put("ndiName", ndiName)
+            .put("driveKind", driveKind.raw)
+            .put("ptzHost", ptzHostDraft)
+            .put("ptzViscaPort", ptzViscaPort)
+            .put("ipDraft", scrubHost(ipDraft))
+            .put("speedTier", speedTier)
+            .put("selectedMode", selectedMode)
+            .put("gimbalNameHint", gimbalName)
+            .put("presets", arr)
+            .put("selectedPresetId", selectedPresetId)
+    }
+
+    fun applySnapshot(o: JSONObject) {
+        ndiName = o.optString("ndiName")
+        if (isLoopback(ndiName)) ndiName = ""
+        driveKind = DriveKind.fromRaw(o.optString("driveKind"))
+        ptzHostDraft = o.optString("ptzHost", "192.168.10.203")
+        ptzViscaPort = o.optInt("ptzViscaPort", 1259).takeIf { it > 0 } ?: 1259
+        ipDraft = scrubHost(o.optString("ipDraft"))
+        speedTier = o.optInt("speedTier", 1).coerceIn(0, 2)
+        selectedMode = o.optInt("selectedMode", 1).coerceIn(0, 2)
+        gimbalName = o.optString("gimbalNameHint")
+        selectedPresetId = o.optString("selectedPresetId").ifEmpty { null }
+        val arr = o.optJSONArray("presets")
+        if (arr != null && arr.length() > 0) {
+            presets = mutableListOf()
+            for (i in 0 until arr.length()) {
+                val p = arr.getJSONObject(i)
+                presets.add(
+                    PosePreset(
+                        p.optString("id", "p${i + 1}"),
+                        p.optString("title", "P${i + 1}"),
+                        p.optString("note", "빈 자리"),
+                    ),
+                )
+            }
+        }
+        ensurePresetCount(12)
+        saveDrive()
+        savePresets()
+        prefs.edit().putString(nameKey(), ndiName).putString(ipKey(), ipDraft).apply()
+        if (ndiName.isEmpty()) stopReceiving() else startReceiving(ndiName)
+        if (driveKind == DriveKind.TCP && ipDraft.isNotEmpty()) connectFromDraft()
+        onUi()
+    }
+
+    fun startReceiving(nameHint: String) {
+        stopReceiving()
+        if (!NdiNative.loaded) {
+            linkNote = "NDI 미로드"
+            onUi()
+            return
+        }
+        recvRunning.set(true)
+        recvLoop = recvExec.submit {
+            val handle = NdiNative.nativeRecvCreate("RoninControl-preview-$index", true)
+            if (handle == 0L) {
+                linkNote = "NDI recv 실패"
+                main.post { onUi() }
+                return@submit
+            }
+            recvHandle = handle
+            NdiNative.nativeRecvConnect(handle, nameHint, 2500)
+            while (recvRunning.get()) {
+                val bmp = try {
+                    NdiNative.nativeRecvCaptureBitmap(handle, 80)
+                } catch (_: Exception) {
+                    null
+                }
+                if (bmp == null) {
+                    try {
+                        Thread.sleep(40)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    continue
+                }
+                frameSkip++
+                if (frameSkip % 2 != 0) {
+                    bmp.recycle()
+                    continue
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastUiMs < 120) {
+                    bmp.recycle()
+                    continue
+                }
+                lastUiMs = now
+                main.post {
+                    preview?.recycle()
+                    preview = bmp
+                    onUi()
+                }
+            }
+            if (handle != 0L) NdiNative.nativeRecvDestroy(handle)
+            if (recvHandle == handle) recvHandle = 0
+        }
+    }
+
+    fun stopReceiving() {
+        recvRunning.set(false)
+        recvLoop?.cancel(true)
+        recvLoop = null
+        val h = recvHandle
+        recvHandle = 0
+        if (h != 0L) {
+            recvExec.execute {
+                try {
+                    NdiNative.nativeRecvDestroy(h)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        main.post {
+            preview?.recycle()
+            preview = null
+        }
+    }
+
+    fun dispose() {
+        stopReceiving()
+        client.disconnect()
+        ble.disconnect()
+        recvExec.shutdownNow()
+    }
+
+    fun saveDrive() {
+        prefs.edit()
+            .putString(driveKey(), driveKind.raw)
+            .putString(driveKey() + "_host", ptzHostDraft)
+            .putInt(driveKey() + "_port", ptzViscaPort)
+            .putInt(driveKey() + "_speed", speedTier)
+            .apply()
+    }
+
+    private fun savePresets() {
+        val arr = JSONArray()
+        for (p in presets) {
+            arr.put(JSONObject().put("id", p.id).put("title", p.title).put("note", p.note))
+        }
+        prefs.edit().putString(presetsKey(), arr.toString()).apply()
+    }
+
+    private fun load() {
+        ndiName = scrubHost(prefs.getString(nameKey(), "").orEmpty()).let {
+            // ndi names aren't hosts — only strip loopback labels
+            if (isLoopback(it)) "" else prefs.getString(nameKey(), "").orEmpty().trim()
+        }
+        if (isLoopback(ndiName)) ndiName = ""
+        ipDraft = scrubHost(prefs.getString(ipKey(), "").orEmpty())
+        driveKind = DriveKind.fromRaw(prefs.getString(driveKey(), null))
+        ptzHostDraft = prefs.getString(driveKey() + "_host", "192.168.10.203") ?: "192.168.10.203"
+        val port = prefs.getInt(driveKey() + "_port", 1259)
+        if (port > 0) ptzViscaPort = port
+        speedTier = prefs.getInt(driveKey() + "_speed", 1).coerceIn(0, 2)
+        val raw = prefs.getString(presetsKey(), null)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                if (arr.length() > 0) {
+                    presets = mutableListOf()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        presets.add(
+                            PosePreset(
+                                o.optString("id", "p${i + 1}"),
+                                o.optString("title", "P${i + 1}"),
+                                o.optString("note", "빈 자리"),
+                            ),
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun scrubJunk() {
+        if (isLoopback(ipDraft)) ipDraft = ""
+        if (isLoopback(ndiName)) ndiName = ""
+        if (linkNote.lowercase().let { it.contains("127.0.0.1") || it.contains("localhost") }) {
+            linkNote = ""
+        }
+    }
+
+    private fun bump() {
+        onSettingsChanged?.invoke()
+    }
+
+    private fun nameKey() = "[로닌컨트롤]_ndi_ctrl_slot${index}_ndi"
+    private fun ipKey() = "[로닌컨트롤]_ndi_ctrl_slot${index}_host"
+    private fun driveKey() = "[로닌컨트롤]_ndi_ctrl_drive_$index"
+    private fun presetsKey() = "[로닌컨트롤]_ndi_ctrl_presets_$index"
+
+    companion object {
+        const val PREFS = "ndi_mobile_control"
+
+        fun defaultPresets(count: Int): MutableList<PosePreset> =
+            (1..count).map { PosePreset("p$it", "P$it", "빈 자리") }.toMutableList()
+
+        fun isLoopback(host: String): Boolean {
+            val h = host.trim().lowercase()
+            if (h.isEmpty()) return true
+            if (h == "localhost" || h.startsWith("localhost:")) return true
+            if (h.contains("127.0.0.1")) return true
+            return false
+        }
+
+        fun scrubHost(raw: String): String {
+            val t = raw.trim()
+            if (t.isEmpty() || isLoopback(t)) return ""
+            // bare IPv4 alone as NDI label junk — keep as TCP host OK
+            return t
+        }
+
+        fun scrubText(raw: String): String {
+            val lower = raw.lowercase()
+            if (lower.contains("127.0.0.1") || lower.contains("localhost")) return ""
+            return raw
+        }
+
+        fun displayCamName(raw: String): String {
+            val t = raw.trim()
+            if (isLoopback(t)) return "카메라"
+            val open = t.lastIndexOf('(')
+            val close = t.lastIndexOf(')')
+            if (open >= 0 && close > open) {
+                val inner = t.substring(open + 1, close).trim()
+                if (inner.isNotEmpty()) return inner.take(18)
+            }
+            return t.take(18)
+        }
+    }
+}
