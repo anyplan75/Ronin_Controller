@@ -17,6 +17,9 @@
 // 재끊김 안정화 (2026-12-08):
 // - supervision 400(로닌과 동일) · 2대 동시엔 interval 완화 · 칸별 재연결 백오프
 // - 쓰기 실패/좀비 링크는 즉시 내리고 MAC 직결 재시도 · 슬라이더 40ms 간격 유지
+// 슬라이더 지연 (2026-12-08 · 1.0.90):
+// - 실측 ack~308ms = 켜기+밝기+색온도 3패킷(쓰기 응답) 직렬. 칸별 마지막값 대비 델타만 전송
+// - 붙어 있으면 WS에서 동기 apply 금지(루프 예약) · 칸별 16ms 게이트 · 2대 interval 8–16
 
 static constexpr size_t kMaxFound = 8;
 static UlanziFound found[kMaxFound];
@@ -45,11 +48,21 @@ struct PendingLight {
   int kelvin = 4500;
   bool on = true;
 };
+struct AppliedLight {
+  bool known = false;
+  bool on = false;
+  int brightness = -1;
+  int kelvin = -1;
+};
 static PendingLight pending[2];
-static uint32_t lastApplyMs = 0;
-static constexpr uint32_t kMinApplyGapMs = 40;
+static AppliedLight applied[2];
+static uint32_t lastApplyMs[2] = {0, 0};
+static constexpr uint32_t kMinApplyGapMs = 16;
 static uint32_t lastReconnectMs[2] = {0, 0};
 static uint8_t reconnectFails[2] = {0, 0};
+static int16_t cachedRssi[2] = {0, 0};
+static bool cachedRssiValid[2] = {false, false};
+static uint32_t lastRssiMs = 0;
 
 static void delayPump(uint32_t ms) {
   const uint32_t start = millis();
@@ -67,26 +80,16 @@ static uint32_t reconnectBackoffMs(uint8_t slot) {
   return table[n];
 }
 
-static uint8_t linkedCount() {
-  uint8_t n = 0;
-  for (uint8_t i = 0; i < 2; i++) {
-    if (links[i].linked && links[i].client != nullptr && links[i].client->isConnected() &&
-        links[i].writeChar != nullptr) {
-      n++;
-    }
-  }
-  return n;
-}
-
 static void applyConnParams(NimBLEClient* client) {
   if (client == nullptr) return;
-  // 로닌과 같이 supervision 400. 이미 다른 칸이 붙어 있으면 15–30ms 로 완화(10m·2대 RF).
-  // 슬라이더 적용 간격 40ms 안이라 빠른 반응은 유지합니다.
-  if (linkedCount() >= 1) {
-    client->updateConnParams(12, 24, 0, 400);
-  } else {
-    client->updateConnParams(6, 12, 0, 400);
-  }
+  // supervision 400 유지(끊김 안정). interval 은 항상 6–12(7.5–15ms).
+  // 2대 완화(8–16/12–24)는 쓰기 응답·RSSI 와 겹치면 슬라이더가 체감 느려집니다.
+  client->updateConnParams(6, 12, 0, 400);
+}
+
+static void forgetApplied(uint8_t slot) {
+  if (slot >= 2) return;
+  applied[slot] = {};
 }
 
 static void rememberSlot(uint8_t i, const char* name, const char* id, uint8_t addrType) {
@@ -157,6 +160,8 @@ static void clearOne(uint8_t slot, bool keepPrefs) {
   L.linked = false;
   L.name[0] = 0;
   L.id[0] = 0;
+  forgetApplied(slot);
+  cachedRssiValid[slot] = false;
   if (L.client != nullptr) {
     if (L.client->isConnected()) L.client->disconnect();
     delayPump(50);
@@ -230,10 +235,19 @@ uint8_t ulanziBleSavedCount() { return savedCount; }
 
 static bool writePkt(LightLink& L, const uint8_t* pkt, size_t len) {
   if (L.writeChar == nullptr || pkt == nullptr || len == 0) return false;
-  if (L.writeChar->canWriteNoResponse()) {
-    return L.writeChar->writeValue(pkt, len, false);
+  // 실기 FFF2 = write-without-response. 응답 대기 Write Request 는 패킷당~100ms 라 금지.
+  if (L.writeChar->writeValue(pkt, len, false)) return true;
+  if (L.writeChar->canWrite()) {
+    return L.writeChar->writeValue(pkt, len, true);
   }
-  return L.writeChar->writeValue(pkt, len, true);
+  return false;
+}
+
+static int slotOfLink(const LightLink& L) {
+  for (uint8_t i = 0; i < 2; i++) {
+    if (&links[i] == &L) return (int)i;
+  }
+  return -1;
 }
 
 static bool applyOnLink(LightLink& L, int brightness, int kelvin, bool on, char* reason, size_t reasonCap) {
@@ -243,6 +257,10 @@ static bool applyOnLink(LightLink& L, int brightness, int kelvin, bool on, char*
     snprintf(reason, reasonCap, "붙은 울란지가 없습니다. 앱에서 이름을 골라 붙이세요.");
     return false;
   }
+  const int slot = slotOfLink(L);
+  const uint32_t t0 = millis();
+  uint8_t pkts = 0;
+
   if (!on) {
     const uint8_t off1[] = {0xFF, 0xA1, 0x01, 0x30, 0x30, 0xAA};
     const uint8_t off2[] = {0xFF, 0xA1, 0x01, 0x01, 0x01, 0xAA};
@@ -250,12 +268,22 @@ static bool applyOnLink(LightLink& L, int brightness, int kelvin, bool on, char*
       snprintf(reason, reasonCap, "울란지 끄기(1단계)를 쓰지 못했습니다.");
       return false;
     }
-    delayPump(15);
+    pkts++;
+    delayPump(8);
     if (!writePkt(L, off2, sizeof(off2))) {
       snprintf(reason, reasonCap, "울란지 끄기(2단계)를 쓰지 못했습니다.");
       return false;
     }
+    pkts++;
+    if (slot >= 0) {
+      applied[slot].known = true;
+      applied[slot].on = false;
+      applied[slot].brightness = -1;
+      applied[slot].kelvin = -1;
+    }
     snprintf(reason, reasonCap, "울란지 %s 끄기를 보냈습니다.", L.name);
+    Serial.printf("ulanzi apply off slot=%d pkts=%u %lums\n", slot, (unsigned)pkts,
+                  (unsigned long)(millis() - t0));
     return true;
   }
 
@@ -266,27 +294,56 @@ static bool applyOnLink(LightLink& L, int brightness, int kelvin, bool on, char*
   if (cct < 2700) cct = 2700;
   if (cct > 6500) cct = 6500;
 
-  const uint8_t onPkt[] = {0xFF, 0xA1, 0x01, 0x00, 0x00, 0xAA};
-  if (!writePkt(L, onPkt, sizeof(onPkt))) {
-    snprintf(reason, reasonCap, "울란지 켜기를 쓰지 못했습니다.");
-    return false;
+  const bool know = slot >= 0 && applied[slot].known;
+  const bool needOn = !know || !applied[slot].on;
+  const bool needBri = !know || applied[slot].brightness != level || needOn;
+  const bool needCct = !know || applied[slot].kelvin != cct || needOn;
+
+  if (needOn) {
+    const uint8_t onPkt[] = {0xFF, 0xA1, 0x01, 0x00, 0x00, 0xAA};
+    if (pkts > 0) delayPump(4);
+    if (!writePkt(L, onPkt, sizeof(onPkt))) {
+      snprintf(reason, reasonCap, "울란지 켜기를 쓰지 못했습니다.");
+      return false;
+    }
+    pkts++;
   }
-  delayPump(10);
-  uint8_t bri[] = {0xFF, 0xA2, 0x01, (uint8_t)level, (uint8_t)level, 0xAA};
-  if (!writePkt(L, bri, sizeof(bri))) {
-    snprintf(reason, reasonCap, "울란지 밝기를 쓰지 못했습니다.");
-    return false;
+  if (needBri) {
+    uint8_t bri[] = {0xFF, 0xA2, 0x01, (uint8_t)level, (uint8_t)level, 0xAA};
+    if (pkts > 0) delayPump(4);
+    if (!writePkt(L, bri, sizeof(bri))) {
+      snprintf(reason, reasonCap, "울란지 밝기를 쓰지 못했습니다.");
+      return false;
+    }
+    pkts++;
   }
-  delayPump(10);
-  uint8_t hi = (uint8_t)((cct >> 8) & 0xFF);
-  uint8_t lo = (uint8_t)(cct & 0xFF);
-  uint8_t chk = (uint8_t)((hi + lo) & 0xFF);
-  uint8_t temp[] = {0xFF, 0xA3, 0x02, hi, lo, chk, 0xAA};
-  if (!writePkt(L, temp, sizeof(temp))) {
-    snprintf(reason, reasonCap, "울란지 색온도를 쓰지 못했습니다.");
-    return false;
+  if (needCct) {
+    uint8_t hi = (uint8_t)((cct >> 8) & 0xFF);
+    uint8_t lo = (uint8_t)(cct & 0xFF);
+    uint8_t chk = (uint8_t)((hi + lo) & 0xFF);
+    uint8_t temp[] = {0xFF, 0xA3, 0x02, hi, lo, chk, 0xAA};
+    if (pkts > 0) delayPump(4);
+    if (!writePkt(L, temp, sizeof(temp))) {
+      snprintf(reason, reasonCap, "울란지 색온도를 쓰지 못했습니다.");
+      return false;
+    }
+    pkts++;
   }
-  snprintf(reason, reasonCap, "울란지 %s 켜기·밝기 %d·색온도 %dK 를 보냈습니다.", L.name, level, cct);
+  if (slot >= 0) {
+    applied[slot].known = true;
+    applied[slot].on = true;
+    applied[slot].brightness = level;
+    applied[slot].kelvin = cct;
+  }
+  const uint32_t dt = millis() - t0;
+  if (pkts == 0) {
+    snprintf(reason, reasonCap, "울란지 %s 이미 밝기 %d·%dK 입니다.", L.name, level, cct);
+  } else {
+    snprintf(reason, reasonCap, "울란지 %s 켜기·밝기 %d·색온도 %dK 를 보냈습니다.", L.name, level, cct);
+  }
+  Serial.printf("ulanzi apply slot=%d pkts=%u need=%c%c%c %lums\n", slot, (unsigned)pkts,
+                needOn ? 'O' : '-', needBri ? 'B' : '-', needCct ? 'C' : '-',
+                (unsigned long)dt);
   return true;
 }
 
@@ -306,6 +363,8 @@ static bool openServices(NimBLEClient* next, LightLink& L, char* reason, size_t 
     snprintf(reason, reasonCap, "울란지 쓰기 특성 FFF2 를 찾지 못했습니다.");
     return false;
   }
+  Serial.printf("ulanzi FFF2 write=%d writeNR=%d\n", write->canWrite() ? 1 : 0,
+                write->canWriteNoResponse() ? 1 : 0);
   L.writeChar = write;
   return true;
 }
@@ -439,11 +498,11 @@ static bool connectSlot(uint8_t slot, const char* name, const char* id, char* re
   store.end();
   reconnectFails[slot] = 0;
   lastReconnectMs[slot] = millis();
-  // 두 번째 칸이 붙으면 첫 칸도 완화된 interval 로 맞춤(신호 유지 우선).
+  // 두 번째 칸이 붙으면 첫 칸도 6–12 로 맞춤.
   for (uint8_t i = 0; i < 2; i++) {
     if (i == slot) continue;
     if (linkAlive(i) && links[i].client != nullptr) {
-      links[i].client->updateConnParams(12, 24, 0, 400);
+      links[i].client->updateConnParams(6, 12, 0, 400);
     }
   }
   snprintf(reason, reasonCap, "울란지 %s 에 블루투스로 붙었습니다.", L.name);
@@ -462,6 +521,24 @@ void ulanziBleLoop() {
       reconnectFails[i] = 0;  // 살아 있던 링크 끊김 → 바로 재시도
       lastReconnectMs[i] = 0;
     }
+  }
+  // RSSI 는 set 응답·슬라이더 직후에 읽지 않습니다. 유휴 5초·최근 적용 0.5초 지나서만.
+  const bool anyPending = pending[0].valid || pending[1].valid;
+  const uint32_t nowMs = millis();
+  const bool recentApply =
+      (lastApplyMs[0] != 0 && (uint32_t)(nowMs - lastApplyMs[0]) < 500) ||
+      (lastApplyMs[1] != 0 && (uint32_t)(nowMs - lastApplyMs[1]) < 500);
+  if (!busy && !anyPending && !recentApply &&
+      (lastRssiMs == 0 || (uint32_t)(nowMs - lastRssiMs) >= 5000)) {
+    for (uint8_t i = 0; i < 2; i++) {
+      if (!linkAlive(i) || links[i].client == nullptr) {
+        cachedRssiValid[i] = false;
+        continue;
+      }
+      cachedRssi[i] = links[i].client->getRssi();
+      cachedRssiValid[i] = true;
+    }
+    lastRssiMs = nowMs;
   }
   if (busy) return;
   // 칸별 백오프. 예전의 lastApplyMs 800ms break 는 다른 칸 재연결까지 막아 편측 고착을 키웠습니다.
@@ -484,9 +561,9 @@ void ulanziBleLoop() {
     busy = false;
     return;  // 한 루프에 한 칸만(상대 칸 흔들림 최소화)
   }
-  if ((uint32_t)(millis() - lastApplyMs) < kMinApplyGapMs) return;
   for (uint8_t i = 0; i < 2; i++) {
     if (!pending[i].valid) continue;
+    if (lastApplyMs[i] != 0 && (uint32_t)(millis() - lastApplyMs[i]) < kMinApplyGapMs) continue;
     PendingLight job = pending[i];
     pending[i].valid = false;
     busy = true;
@@ -515,7 +592,7 @@ void ulanziBleLoop() {
       pending[i] = job;
       pending[i].valid = true;
     }
-    lastApplyMs = millis();
+    lastApplyMs[i] = millis();
     busy = false;
     return;  // 한 루프에 한 칸만(최신값 덮어쓰기와 맞춤)
   }
@@ -618,8 +695,8 @@ void ulanziBleFillSaved(JsonDocument& doc) {
     row["name"] = savedNames[i];
     const bool alive = linkAlive(i);
     row["linked"] = alive;
-    if (alive && links[i].client != nullptr) {
-      row["rssi"] = links[i].client->getRssi();
+    if (alive && cachedRssiValid[i]) {
+      row["rssi"] = cachedRssi[i];
     }
   }
   doc["savedLights"] = savedCount;
@@ -717,8 +794,8 @@ bool ulanziBleApplyIndex(uint8_t index, int brightness, int kelvin, bool on, cha
     snprintf(reason, reasonCap, "울란지 칸 %u 가 비어 있습니다. 먼저 스캔·붙이기를 하세요.", (unsigned)index);
     return false;
   }
-  // 이미 붙어 있고 바쁨이면 최신값만 남기고 즉시 응답(슬라이더 체감).
-  if (busy || ((uint32_t)(millis() - lastApplyMs) < kMinApplyGapMs && linkAlive(index))) {
+  // 붙어 있으면 항상 예약만(WS 스레드에서 3패킷 동기 쓰기~300ms 금지). 루프가 델타 적용.
+  if (linkAlive(index) || busy) {
     pending[index].valid = true;
     pending[index].brightness = brightness;
     pending[index].kelvin = kelvin;
@@ -727,14 +804,12 @@ bool ulanziBleApplyIndex(uint8_t index, int brightness, int kelvin, bool on, cha
     return true;
   }
   busy = true;
-  if (!linkAlive(index)) {
-    char pairReason[160];
-    lastReconnectMs[index] = millis();
-    if (!connectSlot(index, savedNames[index], savedIds[index], pairReason, sizeof(pairReason))) {
-      snprintf(reason, reasonCap, "%s", pairReason);
-      busy = false;
-      return false;
-    }
+  char pairReason[160];
+  lastReconnectMs[index] = millis();
+  if (!connectSlot(index, savedNames[index], savedIds[index], pairReason, sizeof(pairReason))) {
+    snprintf(reason, reasonCap, "%s", pairReason);
+    busy = false;
+    return false;
   }
   bool ok = applyOnLink(links[index], brightness, kelvin, on, reason, reasonCap);
   if (!ok) {
@@ -742,8 +817,7 @@ bool ulanziBleApplyIndex(uint8_t index, int brightness, int kelvin, bool on, cha
     reconnectFails[index] = 0;
     lastReconnectMs[index] = 0;
   }
-  lastApplyMs = millis();
-  // 예약이 더 있으면 남깁니다(루프가 비움).
+  lastApplyMs[index] = millis();
   busy = false;
   return ok;
 }
@@ -775,7 +849,9 @@ bool ulanziBleApplyAll(int brightness, int kelvin, bool on, char* reason, size_t
     strncat(notes, one, sizeof(notes) - strlen(notes) - 1);
     strncat(notes, " | ", sizeof(notes) - strlen(notes) - 1);
   }
-  lastApplyMs = millis();
+  const uint32_t now = millis();
+  lastApplyMs[0] = now;
+  lastApplyMs[1] = now;
   snprintf(reason, reasonCap, "울란지 %u/%u 성공. %s", (unsigned)okCount, (unsigned)savedCount, notes);
   return okCount > 0;
 }

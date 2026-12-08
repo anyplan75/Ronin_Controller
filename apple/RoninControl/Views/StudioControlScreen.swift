@@ -2781,12 +2781,12 @@ struct StudioControlScreen: View {
         return "\(boardId.uuidString)-\(ble.lowercased())"
     }
 
-    /// 대별 슬라이더: 최신값만 남기고 바로 보냅니다(짧은 간격으로 펌웨어 덮어쓰기와 맞춤).
+    /// 대별 슬라이더: 최신값만 남기고 바로 보냅니다(펌웨어 칸별 16ms 덮어쓰기와 맞춤).
     private func queueLight(_ boardId: UUID, light: SavedLight) {
         let key = lightKey(boardId, light)
         lightSendTask[key]?.cancel()
         lightSendTask[key] = Task {
-            try? await Task.sleep(nanoseconds: 20_000_000)
+            try? await Task.sleep(nanoseconds: 8_000_000)
             guard !Task.isCancelled else { return }
             let brightness = Int(lightLevel[key] ?? 40)
             let kelvin = Int(lightKelvin[key] ?? 4500)
