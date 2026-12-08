@@ -34,24 +34,30 @@ final class StageAxisLimitsStore: ObservableObject {
         save()
     }
 
-    /// 시선세팅 직후: 틸트·요 hard=하드웨어 최고치 80%, soft=최소 자동.
+    /// 시선세팅 직후: 틸트·요 hard=하드웨어 최고치 80%.
+    /// soft 최소 = hard 직전 최소 여유만(가동≈hard, 끝단만 감속). soft=±8 절대값이면 거의 안 움직임.
     func applyGazeLimitDefaults() {
         hardPanHalf = StageAxisLimits.panHardHalfCap
-        softPanHalf = StageAxisLimits.softMinHalf
         hardYawHalf = StageAxisLimits.yawHardwareMaxHalf * 0.80
-        softYawHalf = StageAxisLimits.softMinHalf
         hardTiltUp = StageAxisLimits.tiltHardwareMaxUp * 0.80
         hardTiltDown = StageAxisLimits.tiltHardwareMaxDown * 0.80
-        softTiltUp = StageAxisLimits.softMinTilt
-        softTiltDown = StageAxisLimits.softMinTilt
+        applySoftMinimumBands()
         clampSelf()
         save()
     }
 
-    /// 무대맵에서 팬 한계(반각 °)만 잡을 때. soft는 최소 자동.
+    /// soft를 hard 안쪽 최소 감속 구간으로. 앱 soft 창=가동 범위이므로 hard에 붙인다.
+    func applySoftMinimumBands() {
+        softPanHalf = max(StageAxisLimits.softMinHalf, hardPanHalf - StageAxisLimits.softMinHalf)
+        softYawHalf = max(StageAxisLimits.softMinHalf, hardYawHalf - StageAxisLimits.softMinHalf)
+        softTiltUp = max(StageAxisLimits.softMinTilt, hardTiltUp - StageAxisLimits.softMinTilt)
+        softTiltDown = max(StageAxisLimits.softMinTilt, hardTiltDown - StageAxisLimits.softMinTilt)
+    }
+
+    /// 무대맵에서 팬 한계(반각 °)만 잡을 때. soft는 hard 직전 최소 자동.
     func setPanHardHalfFromStage(_ half: Double) {
         hardPanHalf = min(StageAxisLimits.panHardHalfCap, max(StageAxisLimits.softMinHalf + 4, half))
-        softPanHalf = StageAxisLimits.softMinHalf
+        softPanHalf = max(StageAxisLimits.softMinHalf, hardPanHalf - StageAxisLimits.softMinHalf)
         clampSelf()
         save()
     }

@@ -1507,7 +1507,30 @@ struct StudioControlScreen: View {
         .onChange(of: link.tallyNote) { note in
             if !note.isEmpty { studio.note(note) }
         }
+        .onChange(of: roninSpeedTier) { _ in
+            // 빠름=보드 rate 천장도 하드웨어 최대(NVS에 낮은 캡이 남아 있으면 체감이 막힘).
+            pushRoninHardwareRateIfFast()
+        }
         .background(canvas)
+    }
+
+    /// 빠름 단이면 선택 로닌 보드 rate 천장을 하드웨어 최대로 맞춤(persist 없음·즉시).
+    private func pushRoninHardwareRateIfFast() {
+        guard (SpeedTier(rawValue: roninSpeedTier) ?? .normal) == .fast else { return }
+        guard case .c3(let id) = pick,
+              let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) else { return }
+        Task {
+            var cfg = await studio.fetchRoninRuntimeConfig(boardId: id)
+                ?? RoninRuntimeConfig.defaults(for: board.boardSlot)
+            cfg.maxRatePan = SpeedTier.hardwareMaxPanDps
+            cfg.maxRatePitch = SpeedTier.hardwareMaxTiltDps
+            cfg.maxRateRoll = SpeedTier.hardwareMaxYawDps
+            cfg.ratePan = SpeedTier.hardwareMaxPanDps
+            cfg.ratePitch = SpeedTier.hardwareMaxTiltDps
+            cfg.rateRoll = SpeedTier.hardwareMaxYawDps
+            cfg.clampToCeilings()
+            _ = await studio.applyRoninRuntimeConfig(cfg, boardId: id, persist: false)
+        }
     }
 
     /// 무대맵 위 시선·팬 한계 수정. 시선세팅 → 한계 범위 → soft 최소 자동 → 수정완료.
@@ -1525,7 +1548,7 @@ struct StudioControlScreen: View {
                     Button("한계 잡기") { gazeLimitPhase = .limits }
                         .buttonStyle(DeskButtonStyle(selected: true, expand: false))
                 } else if gazeLimitPhase == .limits {
-                    Text("팬 한계 ±\(Int(StageAxisLimitsStore.shared.hardPanHalf.rounded()))° · soft 최소 자동 · 틸트·요 hard 80%")
+                    Text("팬 hard ±\(Int(StageAxisLimitsStore.shared.hardPanHalf.rounded()))° · soft=hard직전 최소 · 틸트·요 hard 80%")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(2)
@@ -1587,12 +1610,10 @@ struct StudioControlScreen: View {
 
     private func finishGazeLimitEdit() {
         let store = StageAxisLimitsStore.shared
-        store.softPanHalf = StageAxisLimits.softMinHalf
-        store.softYawHalf = StageAxisLimits.softMinHalf
-        store.softTiltUp = StageAxisLimits.softMinTilt
-        store.softTiltDown = StageAxisLimits.softMinTilt
+        // soft 최소 = hard 직전 감속 여유만(가동 범위≈hard). ±8 절대 soft면 무대에서 거의 안 움직임.
+        store.applySoftMinimumBands()
         store.persistNow()
-        // 선택 로닌 보드에 soft/hard 즉시적용(속도 3단은 공용 유지).
+        // 선택 로닌 보드에 soft/hard 즉시적용(속도 천장=빠름=하드웨어 최대).
         if case .c3(let id) = pick,
            let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
             var cfg = RoninRuntimeConfig.defaults(for: board.boardSlot)
@@ -1608,7 +1629,7 @@ struct StudioControlScreen: View {
             cfg.clampToCeilings()
             Task {
                 _ = await studio.applyRoninRuntimeConfig(cfg, boardId: id, persist: true)
-                studio.note("수정완료 · 팬±\(Int(store.hardPanHalf))° · soft 최소 · 틸트·요 80%")
+                studio.note("수정완료 · 팬±\(Int(store.hardPanHalf))° · soft 최소여유 · 틸트·요 hard 80%")
             }
         } else {
             studio.note("수정완료 · 앱 soft/hard 저장(보드 미선택)")
