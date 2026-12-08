@@ -861,7 +861,10 @@ struct StageFanControl: View {
                 if case .yaw = sideHold { return true }
                 return false
             }()
-            onAxes(pan, tilt, roll, zoomFinal, panActive, tiltActive, rollActive)
+            // 줌만 움직일 때는 축 콜백을 생략 — 부모가 절대각 0을 재전송해 제자리로 가는 버그 방지.
+            if panActive || tiltActive || rollActive {
+                onAxes(pan, tilt, roll, zoomFinal, panActive, tiltActive, rollActive)
+            }
             emitZoomIfNeeded(zoomFinal, force: false)
             return
         }

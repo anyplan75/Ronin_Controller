@@ -17,7 +17,7 @@ struct RoninDeviceSettingsPanel: View {
                     expanded.toggle()
                 }
                 if expanded {
-                    cfg = RoninRuntimeConfig.defaults(for: board.boardSlot)
+                    // 기본값으로 먼저 덮지 않음 — 불러오기 실패 시 「원래 값으로 돌아감」처럼 보임.
                     Task { await reload() }
                 }
             } label: {
@@ -151,7 +151,16 @@ struct RoninDeviceSettingsPanel: View {
             StageAxisLimitsStore.shared.apply(from: cfg)
         }
         let reason = await studio.applyRoninRuntimeConfig(cfg, boardId: board.id, persist: persist)
-        note = reason
+        // 보드가 실제로 받은 값으로 UI를 맞춤(천장 clamp·NVS 반영 확인).
+        if let next = await studio.fetchRoninRuntimeConfig(boardId: board.id) {
+            cfg = next
+            await MainActor.run {
+                StageAxisLimitsStore.shared.apply(from: next)
+            }
+            note = persist ? "저장·적용됨 · \(reason)" : "즉시적용됨 · \(reason)"
+        } else {
+            note = reason
+        }
     }
 
     private func shortTest(axis: Int, dir: Int) async {

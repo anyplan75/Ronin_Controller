@@ -1302,9 +1302,13 @@ final class Studio: ObservableObject {
         if board.boardSlot == .rmsid {
             RoninUdp.sendConfig(host: board.socketHost, cfg: next, persist: persist)
         }
-        let result = await c3Socket(for: board).command(next.wsPayload(persist: persist), timeout: 3)
-        if result.ack, let refreshed = await fetchRoninRuntimeConfig(boardId: board.id) {
-            _ = refreshed
+        let sock = c3Socket(for: board)
+        let result = await sock.command(next.wsPayload(persist: persist), timeout: 3)
+        // setConfig ack에 fillConfig가 실려 옴 — 별도 getConfig 전에 반영.
+        if result.ack, !sock.lastAckObject.isEmpty {
+            var fromAck = next
+            fromAck.apply(json: sock.lastAckObject)
+            _ = fromAck
         }
         return result.sent ? result.reason : "적용 실패 · \(result.reason)"
     }

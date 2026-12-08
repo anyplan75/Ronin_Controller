@@ -80,10 +80,10 @@ static constexpr int16_t kMaxSoftTilt = 450;
 static constexpr int16_t kMaxHardTilt = 500;
 static constexpr int16_t kMaxSoftRoll = 600;
 static constexpr int16_t kMaxHardRoll = 700;
-// 앱 3단: 느림 더 느리·빠름 더 빠르게. 천장 올려 보통≈빠름 수렴을 줄입니다.
-static constexpr float kMaxRatePan = 28.0f;
-static constexpr float kMaxRatePitch = 22.0f;
-static constexpr float kMaxRateRoll = 18.0f;
+// 앱 3단(빠름 pan70)과 맞춤. 세팅 슬라이더가 천장에 막혀 되돌아가지 않게.
+static constexpr float kMaxRatePan = 70.0f;
+static constexpr float kMaxRatePitch = 58.0f;
+static constexpr float kMaxRateRoll = 40.0f;
 static constexpr uint16_t kDefaultHoldGapMs = 100;
 #else
 // OLED RS2: 무대 UI soft±80 · 하드캡 좌우 각 <120(prefs). 예전 ±30/±35는
@@ -94,10 +94,10 @@ static constexpr int16_t kMaxSoftTilt = 350;
 static constexpr int16_t kMaxHardTilt = 500;
 static constexpr int16_t kMaxSoftRoll = 450;
 static constexpr int16_t kMaxHardRoll = 600;
-// RS도 SC처럼 rate 손맛 — 캡·홀드 간격을 SC에 가깝게.
-static constexpr float kMaxRatePan = 22.0f;
-static constexpr float kMaxRatePitch = 16.0f;
-static constexpr float kMaxRateRoll = 14.0f;
+// RS rate 천장=앱 3단(빠름 pan70/tilt58). 예전 22는 세팅 저장이 바로 되돌아감.
+static constexpr float kMaxRatePan = 70.0f;
+static constexpr float kMaxRatePitch = 58.0f;
+static constexpr float kMaxRateRoll = 40.0f;
 static constexpr uint16_t kDefaultHoldGapMs = 120;
 #endif
 static constexpr uint16_t kMinHoldGapMs = 50;
