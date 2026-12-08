@@ -43,6 +43,16 @@ bool PhoneCamNdi_recvCaptureBGRA(
     int timeoutMs
 );
 
+/// NDI Find로 현재 소스 스냅샷. outNames/outUrls는 maxCount칸, 각 칸은 nameCap 바이트.
+/// 반환=채운 개수. waitMs 동안 대기 후 목록.
+int PhoneCamNdi_findListSources(
+    char *outNames,
+    char *outUrls,
+    int maxCount,
+    int nameCap,
+    int waitMs
+);
+
 #ifdef __cplusplus
 }
 #endif

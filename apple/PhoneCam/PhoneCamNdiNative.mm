@@ -9,6 +9,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <cstdio>
 #include <string>
 
 #if defined(RONIN_HAS_NDI_SDK) && RONIN_HAS_NDI_SDK
@@ -233,6 +234,48 @@ bool PhoneCamNdi_recvCaptureBGRA(
     return true;
 }
 
+int PhoneCamNdi_findListSources(
+    char *outNames,
+    char *outUrls,
+    int maxCount,
+    int nameCap,
+    int waitMs
+) {
+    if (outNames == nullptr || outUrls == nullptr || maxCount <= 0 || nameCap < 8) {
+        return 0;
+    }
+    if (!PhoneCamNdi_initialize()) {
+        return 0;
+    }
+    NDIlib_find_create_t findDesc;
+    std::memset(&findDesc, 0, sizeof(findDesc));
+    findDesc.show_local_sources = true;
+    findDesc.p_groups = nullptr;
+    findDesc.p_extra_ips = nullptr;
+    NDIlib_find_instance_t find = NDIlib_find_create_v2(&findDesc);
+    if (find == nullptr) {
+        return 0;
+    }
+    const int budget = waitMs > 0 ? waitMs : 1500;
+    NDIlib_find_wait_for_sources(find, (uint32_t)budget);
+    uint32_t count = 0;
+    const NDIlib_source_t *sources = NDIlib_find_get_current_sources(find, &count);
+    int filled = 0;
+    if (sources != nullptr) {
+        for (uint32_t i = 0; i < count && filled < maxCount; i++) {
+            const char *n = sources[i].p_ndi_name ? sources[i].p_ndi_name : "";
+            const char *u = sources[i].p_url_address ? sources[i].p_url_address : "";
+            char *nameSlot = outNames + (filled * nameCap);
+            char *urlSlot = outUrls + (filled * nameCap);
+            std::snprintf(nameSlot, (size_t)nameCap, "%s", n);
+            std::snprintf(urlSlot, (size_t)nameCap, "%s", u);
+            filled += 1;
+        }
+    }
+    NDIlib_find_destroy(find);
+    return filled;
+}
+
 #else // SDK 없음
 
 bool PhoneCamNdi_isAvailable(void) { return false; }
@@ -245,5 +288,6 @@ PhoneCamNdiRecvRef PhoneCamNdi_recvCreate(const char *) { return nullptr; }
 void PhoneCamNdi_recvDestroy(PhoneCamNdiRecvRef) {}
 bool PhoneCamNdi_recvConnectByNameContains(PhoneCamNdiRecvRef, const char *, int) { return false; }
 bool PhoneCamNdi_recvCaptureBGRA(PhoneCamNdiRecvRef, uint8_t **, int *, int *, int *, int) { return false; }
+int PhoneCamNdi_findListSources(char *, char *, int, int, int) { return 0; }
 
 #endif

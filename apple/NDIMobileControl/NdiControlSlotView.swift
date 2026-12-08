@@ -12,7 +12,6 @@ struct NdiControlSlotView: View {
         VStack(spacing: 0) {
             ndiPreview
                 .frame(maxWidth: .infinity)
-                .frame(minHeight: 80)
                 .layoutPriority(2)
             Divider().overlay(Color.white.opacity(0.12))
             presetsRow
@@ -33,28 +32,52 @@ struct NdiControlSlotView: View {
         .onAppear { slot.session.tryAutoReconnectLast() }
     }
 
-    /// NDI 수신 픽셀은 SDK 연동 자리. 지금은 구도 프레임·이름만.
+    /// NDI 미리보기: 소스 화면비 유지(레터박스·스트레치 금지).
     private var ndiPreview: some View {
-        ZStack {
+        ZStack(alignment: .bottomLeading) {
             Color.black
-            VStack(spacing: 6) {
-                Text("Cam \(index + 1)")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(ink.opacity(0.7))
-                Text(slot.session.ndiName.isEmpty ? "NDI 미리보기(구도)" : slot.session.ndiName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(ink)
-                    .lineLimit(1)
-                Text(slot.session.ndi.resolutionText.map { "\($0) · 구도만" } ?? "수신 SDK 자리 · 제어와 분리")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text(osmoLine)
-                    .font(.caption2)
-                    .foregroundStyle(osmoColor)
-                    .lineLimit(1)
-                linkDot
+            if let img = slot.session.ndi.previewImage {
+                let aspect = CGFloat(img.width) / max(CGFloat(img.height), 1)
+                Image(decorative: img, scale: 1.0)
+                    .resizable()
+                    .aspectRatio(aspect, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+            } else {
+                VStack(spacing: 6) {
+                    Text("Cam \(index + 1)")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(ink.opacity(0.7))
+                    Text(slot.session.ndiName.isEmpty ? "NDI 미리보기" : slot.session.ndiName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                    Text(slot.session.ndi.resolutionText.map { "\($0)" } ?? "수신 대기 · 소스 비율 맞춤")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(osmoLine)
+                        .font(.caption2)
+                        .foregroundStyle(osmoColor)
+                        .lineLimit(1)
+                    linkDot
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
             }
-            .padding(8)
+            if slot.session.ndi.previewImage != nil {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(slot.session.ndiName.isEmpty ? "Cam \(index + 1)" : slot.session.ndiName)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text(osmoLine)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                    linkDot
+                }
+                .padding(6)
+                .background(Color.black.opacity(0.45))
+            }
         }
     }
 

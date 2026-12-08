@@ -6,6 +6,7 @@ import UIKit
 /// Mac·iPad: 세로 3등분(최대 3대). iPhone: 한 칸 + 탭으로 선택.
 struct NdiControlRootView: View {
     @StateObject private var slots = NdiControlSlotStore()
+    @StateObject private var ndiSources = PhoneCamNdiSourceBrowser()
     @State private var phoneSlot = 0
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
@@ -16,6 +17,7 @@ struct NdiControlRootView: View {
             panel.ignoresSafeArea()
             VStack(spacing: 0) {
                 header
+                ndiListBar
                 osmoBar
                 #if os(iOS)
                 if UIDevice.current.userInterfaceIdiom == .phone {
@@ -29,6 +31,8 @@ struct NdiControlRootView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .onAppear { ndiSources.start() }
+        .onDisappear { ndiSources.stop() }
     }
 
     private var header: some View {
@@ -45,6 +49,70 @@ struct NdiControlRootView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Color.black.opacity(0.35))
+    }
+
+    /// 발견 NDI 소스 리스트(이름·상태). Multicast 미승인이면 Bonjour 위주.
+    private var ndiListBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("NDI 기기")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(ink)
+                if ndiSources.scanning {
+                    Text("갱신 중")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button("다시") { ndiSources.start() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+            if ndiSources.items.isEmpty {
+                Text("목록 비어 있음")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(ndiSources.items) { item in
+                            Button {
+                                // 현재 칸에 NDI 수신 미리보기(소스 비율). Multicast 한계 가능.
+                                let s = slots.slot(phoneSlot).session
+                                s.ndiName = item.name
+                                s.ndi.startReceiving(nameHint: item.name)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.name)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(ink)
+                                        .lineLimit(1)
+                                    Text("\(item.status) · \(item.via.rawValue)")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            Text(ndiSources.note)
+                .font(.system(size: 10))
+                .foregroundStyle(Color(red: 0.95, green: 0.75, blue: 0.35))
+                .lineLimit(2)
+            Text(ndiSources.multicastLimitLine)
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(0.25))
     }
 
     /// 이 기기에서 OM BLE 스캔(짐벌이 이 기기 옆일 때). 카메라 폰 경로와 병행.

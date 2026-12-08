@@ -5,6 +5,7 @@ import SwiftUI
 struct NDIMobileCameraHostScreen: View {
     @StateObject private var session = PhoneCamSession()
     @StateObject private var lanProbe = PhoneCamLocalNetworkProbe()
+    @State private var localIpLine = PhoneCamLocalAddress.summaryLine()
     private let panel = Color(red: 0.08, green: 0.09, blue: 0.11)
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
 
@@ -21,24 +22,51 @@ struct NDIMobileCameraHostScreen: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("이 폰 IP (Wi‑Fi/로컬)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(ink)
+                                Text(localIpLine)
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            Spacer(minLength: 0)
+                            Button("IP 새로고침") {
+                                localIpLine = PhoneCamLocalAddress.summaryLine()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+
                         nameCard
 
-                        ZStack {
-                            Color.black.opacity(0.55)
+                        // 소스 화면비 유지. 고정높이 레터박스·스트레치 금지.
+                        Group {
                             if let img = session.ndi.previewImage {
+                                let aspect = CGFloat(img.width) / max(CGFloat(img.height), 1)
                                 Image(decorative: img, scale: 1.0)
                                     .resizable()
-                                    .scaledToFit()
+                                    .aspectRatio(aspect, contentMode: .fit)
+                                    .frame(maxWidth: .infinity)
+                                    .background(Color.black)
                             } else {
-                                Text(session.ndi.note)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                    .padding(8)
+                                ZStack {
+                                    Color.black.opacity(0.55)
+                                    Text(session.ndi.note)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                        .padding(8)
+                                }
+                                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                                .frame(maxWidth: .infinity)
                             }
                         }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 200)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
 
                         HStack {
@@ -150,6 +178,7 @@ struct NDIMobileCameraHostScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .onAppear {
+                localIpLine = PhoneCamLocalAddress.summaryLine()
                 // 로컬 네트워크 알림을 먼저 띄움(Multicast와 별개).
                 lanProbe.probe()
                 // NDI 먼저. BLE 자동스캔 안 함.
