@@ -18,6 +18,10 @@ final class PhoneCamNdiBridge: ObservableObject {
     @Published private(set) var fpsText: String? = nil
     @Published private(set) var previewImage: CGImage? = nil
     @Published private(set) var sdkLinked = false
+    /// 폰 카메라 디지털 줌(공개 AVCapture). 짐벌 BLE 줌 아님.
+    @Published private(set) var zoomFactor: CGFloat = 1
+    @Published private(set) var zoomMax: CGFloat = 1
+    @Published private(set) var lastStillNote = ""
 
     static let isolationNote = "NDI≠control/Heartbeat/BLE Write · queue/socket 분리"
     static let queueLabel = PhoneCamProto.ndiQueueLabel
@@ -88,7 +92,33 @@ final class PhoneCamNdiBridge: ObservableObject {
         resolutionText = nil
         fpsText = nil
         previewImage = nil
+        zoomFactor = 1
         note = "NDI 중지 · 제어/BLE 소켓과 무관"
+    }
+
+    /// 디지털 줌 1…device.max. BLE DUML 줌 명령 없음.
+    func setZoom(_ factor: CGFloat) {
+        engine.setZoom(factor) { [weak self] current, maxZ in
+            Task { @MainActor in
+                self?.zoomFactor = current
+                self?.zoomMax = max(1, maxZ)
+            }
+        }
+    }
+
+    /// 미리보기 프레임을 앨범에 저장(공개 Photos). 짐벌 촬영 버튼 BLE 아님.
+    func captureStillToPhotos() {
+        #if canImport(UIKit) && !os(macOS)
+        guard let img = previewImage else {
+            lastStillNote = "미리보기 프레임 없음"
+            return
+        }
+        let ui = UIImage(cgImage: img)
+        UIImageWriteToSavedPhotosAlbum(ui, nil, nil, nil)
+        lastStillNote = "스틸 저장 요청 · 앨범 권한 필요"
+        #else
+        lastStillNote = "스틸은 iOS만"
+        #endif
     }
 
     private func rebuildEngine(sourceName: String) {
@@ -190,6 +220,7 @@ private struct PhoneCamNdiUISnapshot {
 private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let queue = DispatchQueue(label: PhoneCamProto.ndiQueueLabel, qos: .userInitiated)
     var onUI: ((PhoneCamNdiUISnapshot) -> Void)?
+    private weak var cameraDevice: AVCaptureDevice?
 
     private let sourceName: String
     private var sendRef: PhoneCamNdiSendRef?
@@ -327,6 +358,7 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             session.commitConfiguration()
             return false
         }
+        cameraDevice = device
         session.addInput(input)
         let output = AVCaptureVideoDataOutput()
         output.alwaysDiscardsLateVideoFrames = true
@@ -358,6 +390,27 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     private func teardownCaptureLocked() {
         captureSession?.stopRunning()
         captureSession = nil
+        cameraDevice = nil
+    }
+
+    /// 디지털 줌. 캡처 중일 때만.
+    func setZoom(_ factor: CGFloat, done: @escaping (CGFloat, CGFloat) -> Void) {
+        queue.async {
+            guard let device = self.cameraDevice else {
+                done(1, 1)
+                return
+            }
+            let maxZ = min(device.activeFormat.videoMaxZoomFactor, 6)
+            let z = max(1, min(maxZ, factor))
+            do {
+                try device.lockForConfiguration()
+                device.videoZoomFactor = z
+                device.unlockForConfiguration()
+                done(z, maxZ)
+            } catch {
+                done(device.videoZoomFactor, maxZ)
+            }
+        }
     }
 
     private func destroySendLocked() {

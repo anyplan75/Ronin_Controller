@@ -4,6 +4,10 @@ import SwiftUI
 /// 번들 com.anyplan75.NDIMobileControl. 카메라 호스트는 NDI Mobile Camera.
 @main
 struct NDIMobileControlApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(PhoneCamOrientationAppDelegate.self) private var orientationDelegate
+    #endif
+
     var body: some Scene {
         WindowGroup {
             NdiControlRootView()

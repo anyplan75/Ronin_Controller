@@ -4,6 +4,10 @@ import SwiftUI
 /// 번들 com.anyplan75.NDIMobileCamera. 컨트롤러는 NDI Mobile Control.
 @main
 struct NDIMobileCameraApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(PhoneCamOrientationAppDelegate.self) private var orientationDelegate
+    #endif
+
     var body: some Scene {
         WindowGroup {
             NDIMobileCameraHostScreen()

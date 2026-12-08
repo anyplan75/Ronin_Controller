@@ -119,10 +119,14 @@ final class PhoneCamHost {
         let pan = Self.floatVal(snap.keys["pan"])
         let tilt = Self.floatVal(snap.keys["tilt"])
         let roll = Self.floatVal(snap.keys["roll"])
+        let zoom = snap.keys["zoom"] != nil ? Self.floatVal(snap.keys["zoom"]) : nil
         let seq = snap.seq
         Task { @MainActor in
             // Latest-Wins 스냅샷 → BLE/루프백 DUML stick·deadman(0×3).
             self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
+            if let zoom {
+                self.ndi?.setZoom(CGFloat(zoom))
+            }
             self.onCtrlApplied?(pan, tilt, roll, seq)
         }
     }
@@ -162,6 +166,12 @@ final class PhoneCamHost {
                     Task { @MainActor in
                         self.ble?.setMode(1)
                         self.onLog?("피사체추적 · Follow(가운데 기준)")
+                    }
+                }
+                if keys["still"] != nil {
+                    Task { @MainActor in
+                        self.ndi?.captureStillToPhotos()
+                        self.onLog?("스틸(폰 카메라 프레임) · BLE 촬영 아님")
                     }
                 }
             }

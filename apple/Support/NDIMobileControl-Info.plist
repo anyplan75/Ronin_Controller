@@ -6,6 +6,10 @@
 	<string>NDI Mobile Control</string>
 	<key>CFBundleName</key>
 	<string>NDI Mobile Control</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Osmo Mobile(OM4/5/6) 짐벌을 이 기기 블루투스로 찾아 연결·조종합니다.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Osmo Mobile(OM4/5/6) 짐벌을 이 기기 블루투스로 찾아 연결·조종합니다.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>같은 LAN에서 NDI Mobile Camera를 찾아 TCP 9091로 조종합니다.</string>
 	<key>NSBonjourServices</key>

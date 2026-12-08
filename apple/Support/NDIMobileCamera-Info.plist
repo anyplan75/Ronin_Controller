@@ -21,6 +21,8 @@
 	<string>같은 LAN으로 NDI 영상을 보내기 위해 카메라를 켭니다. 제어 TCP·BLE와는 분리됩니다.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>필요 시 NDI 오디오 자리용입니다. 지금은 영상만 보냅니다.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>미리보기 스틸을 앨범에 저장합니다. 클라우드 업로드는 없습니다.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UIRequiresFullScreen</key>

@@ -78,6 +78,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
     }
 
+    /// 로컬 GATT 쓰기 가능(연결·핸드셰이크 후). Control 패드가 TCP와 병행할 때 사용.
+    var isDriveReady: Bool {
+        if loopbackEnabled { return true }
+        return phase == .ready || phase == .writing
+    }
+
     func enableLoopback(kind: OsmoMobileKind = .om5) {
         linkedKind = kind
         adapter = GimbalProtocolAdapters.make(kind)

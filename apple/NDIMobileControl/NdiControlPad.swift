@@ -1,43 +1,63 @@
 import SwiftUI
 
-/// PTZ식 간단 패드. 손 떼면 deadman. soft/hard 숫자는 추측하지 않음.
+/// DJI Mimo 감각: 팬/틸트·요·홈·모드·속도 3단.
+/// 로컬 Osmo BLE(DUML) 또는 Camera TCP 경유.
 struct NdiControlPad: View {
     @ObservedObject var session: PhoneCamSession
     @State private var pan: Double = 0
     @State private var tilt: Double = 0
-    @State private var speed: Float = 0.55
+    @State private var roll: Double = 0
+    /// 0=느림 1=보통 2=빠름
+    @State private var speedTier = 1
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
+    private var speed: Float {
+        switch speedTier {
+        case 0: return 0.28
+        case 2: return 1.0
+        default: return 0.55
+        }
+    }
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text("패드")
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Text(osmoStatusTitle)
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(ink)
-                Spacer()
-                Text("속도")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Slider(value: $speed, in: 0.2...1.0)
-                    .frame(maxWidth: 120)
-                Button("제자리") { session.recenter() }
-                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(osmoStatusColor)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                speedTierBar
+                Button("홈") { session.recenter() }
+                    .font(.caption2.weight(.semibold))
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("정지") { session.panicStop() }
+                    .font(.caption2.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(.red)
             }
             .padding(.horizontal, 10)
 
             GeometryReader { geo in
-                let size = min(geo.size.width, geo.size.height) * 0.9
+                let size = min(geo.size.width, geo.size.height) * 0.92
                 ZStack {
                     RoundedRectangle(cornerRadius: 12)
                         .fill(Color.black.opacity(0.45))
                     Circle()
                         .stroke(Color.white.opacity(0.15), lineWidth: 1)
-                        .frame(width: size * 0.7, height: size * 0.7)
+                        .frame(width: size * 0.72, height: size * 0.72)
+                    Path { p in
+                        p.move(to: CGPoint(x: geo.size.width / 2 - size * 0.32, y: geo.size.height / 2))
+                        p.addLine(to: CGPoint(x: geo.size.width / 2 + size * 0.32, y: geo.size.height / 2))
+                        p.move(to: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2 - size * 0.32))
+                        p.addLine(to: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2 + size * 0.32))
+                    }
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
                     Circle()
-                        .fill(Color.white.opacity(0.85))
-                        .frame(width: 28, height: 28)
+                        .fill(Color.white.opacity(0.9))
+                        .frame(width: 26, height: 26)
                         .offset(x: pan * size * 0.32, y: -tilt * size * 0.32)
                         .gesture(
                             DragGesture(minimumDistance: 0)
@@ -49,22 +69,47 @@ struct NdiControlPad: View {
                                     session.setStick(
                                         pan: Float(nx) * speed,
                                         tilt: Float(ny) * speed,
-                                        roll: 0
+                                        roll: Float(roll) * speed
                                     )
                                 }
                                 .onEnded { _ in
                                     pan = 0
                                     tilt = 0
-                                    session.deadman()
+                                    if abs(roll) < 0.02 {
+                                        session.deadman()
+                                    } else {
+                                        session.setStick(pan: 0, tilt: 0, roll: Float(roll) * speed)
+                                    }
                                 }
                         )
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
             }
             .padding(.horizontal, 8)
-            .padding(.bottom, 4)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Text("요")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Slider(value: $roll, in: -1...1)
+                    .onChange(of: roll) { v in
+                        session.setStick(
+                            pan: Float(pan) * speed,
+                            tilt: Float(tilt) * speed,
+                            roll: Float(v) * speed
+                        )
+                    }
+                Button("0") {
+                    roll = 0
+                    session.deadman()
+                }
+                .font(.caption2)
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 10)
+
+            HStack(spacing: 6) {
                 modeButton(0, "Lock")
                 modeButton(1, "Follow")
                 modeButton(2, "FPV")
@@ -73,10 +118,45 @@ struct NdiControlPad: View {
         }
     }
 
+    private var speedTierBar: some View {
+        HStack(spacing: 0) {
+            ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
+                Button(title) { speedTier = tier }
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(speedTier == tier ? Color.white.opacity(0.22) : Color.clear)
+            }
+        }
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private var osmoStatusTitle: String {
+        if session.ble.isDriveReady {
+            let n = session.ble.linkedName.isEmpty ? session.ble.linkedKind.title : session.ble.linkedName
+            return "Osmo \(n)"
+        }
+        if session.linkState == .online {
+            return "TCP·카메라폰 짐벌"
+        }
+        return "Osmo 미연결"
+    }
+
+    private var osmoStatusColor: Color {
+        if session.ble.isDriveReady {
+            return Color(red: 0.35, green: 0.85, blue: 0.45)
+        }
+        if session.linkState == .online {
+            return Color(red: 0.95, green: 0.78, blue: 0.28)
+        }
+        return .secondary
+    }
+
     private func modeButton(_ mode: Int, _ title: String) -> some View {
         Button(title) { session.setMode(mode) }
             .font(.caption2.weight(.bold))
             .buttonStyle(.bordered)
             .tint(session.selectedMode == mode ? .accentColor : .gray)
+            .controlSize(.small)
     }
 }

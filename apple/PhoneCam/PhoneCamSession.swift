@@ -173,9 +173,37 @@ final class PhoneCamSession: ObservableObject {
         detail = "끊음"
     }
 
+    /// 로컬 Osmo BLE가 붙었거나 Camera 호스트 모드면 이 기기에서 DUML 직접.
+    private var drivesLocalBle: Bool {
+        ble.isDriveReady || hostMode
+    }
+
     /// 조이스틱 정규화. 손 떼면 0,0,0 deadman.
+    /// TCP(카메라 폰 경유) + 로컬 BLE(Control에 짐벌이 붙을 때) 병행.
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         socket.setControl(["pan": pan, "tilt": tilt, "roll": roll])
+        if drivesLocalBle {
+            ble.setStick(pan: pan, tilt: tilt, roll: roll)
+        }
+    }
+
+    /// 폰 카메라 디지털 줌(1…). 짐벌 BLE 줌 명령 없음.
+    func setZoom(_ factor: Float) {
+        let z = max(1, factor)
+        socket.setControl(["zoom": z])
+        if hostMode || ble.loopbackEnabled {
+            ndi.setZoom(CGFloat(z))
+        }
+        lastCommandNote = String(format: "줌 ×%.1f", z)
+    }
+
+    /// 미리보기 스틸 → 앨범. BLE 셔터 아님.
+    func captureStill() {
+        socket.setControl(["still": 1])
+        if hostMode || ble.loopbackEnabled {
+            ndi.captureStillToPhotos()
+        }
+        lastCommandNote = "스틸 요청 · 폰 카메라"
     }
 
     func deadman() {
@@ -184,7 +212,7 @@ final class PhoneCamSession: ObservableObject {
 
     func panicStop() {
         socket.sendPanic()
-        if ble.loopbackEnabled || hostMode {
+        if drivesLocalBle {
             ble.panicStop()
         }
         lastCommandNote = "패닉스톱 · 0×3 + recenter"
@@ -192,7 +220,7 @@ final class PhoneCamSession: ObservableObject {
 
     func recenter() {
         socket.sendRecenter()
-        if ble.loopbackEnabled {
+        if drivesLocalBle {
             ble.recenter()
         }
         lastCommandNote = "제자리(recenter) 보냄"
@@ -203,14 +231,14 @@ final class PhoneCamSession: ObservableObject {
         subjectTracking = false
         selectedMode = m
         socket.sendMode(m)
-        if ble.loopbackEnabled || hostMode {
+        if drivesLocalBle {
             ble.setMode(UInt8(m))
         }
         let name = m == 0 ? "Lock" : (m == 1 ? "Follow" : "FPV")
         lastCommandNote = "모드 \(name)(\(m)) 보냄"
     }
 
-    /// 피사체추적 토글. 가운데 프레임 기준 움직이는 피사체 집중 → Follow 모드 진입.
+    /// 피사체추적 토글. 가운데 프레임 기준 → Follow(1). ActiveTrack 전용 DUML 없음.
     func toggleSubjectTracking() {
         if subjectTracking {
             subjectTracking = false
@@ -222,7 +250,7 @@ final class PhoneCamSession: ObservableObject {
         selectedMode = 1
         socket.sendMode(1)
         socket.setControl(["track": 1, "trackCenter": 1])
-        if ble.loopbackEnabled || hostMode {
+        if drivesLocalBle {
             ble.setMode(1)
         }
         lastCommandNote = "피사체추적 ON · 가운데 기준 Follow"
