@@ -22,6 +22,8 @@ final class PhoneCamNdiBridge: ObservableObject {
     @Published private(set) var zoomFactor: CGFloat = 1
     @Published private(set) var zoomMax: CGFloat = 1
     @Published private(set) var lastStillNote = ""
+    /// NDI 송출 방향. false=가로(기본 1280×720), true=세로(720×1280). UI 화면 방향과 별개.
+    @Published private(set) var sendPortrait = false
 
     static let isolationNote = "NDI≠control/Heartbeat/BLE Write · queue/socket 분리"
     static let queueLabel = PhoneCamProto.ndiQueueLabel
@@ -96,6 +98,17 @@ final class PhoneCamNdiBridge: ObservableObject {
         note = "NDI 중지 · 제어/BLE 소켓과 무관"
     }
 
+    /// 송출만 가로↔세로. 기기 화면 회전과 무관.
+    func setSendPortrait(_ portrait: Bool) {
+        sendPortrait = portrait
+        engine.setSendPortrait(portrait)
+        note = portrait ? "NDI 송출 세로 · 720×1280 자리" : "NDI 송출 가로 · 1280×720 자리"
+    }
+
+    func toggleSendOrientation() {
+        setSendPortrait(!sendPortrait)
+    }
+
     /// 디지털 줌 1…device.max. BLE DUML 줌 명령 없음.
     func setZoom(_ factor: CGFloat) {
         engine.setZoom(factor) { [weak self] current, maxZ in
@@ -123,9 +136,11 @@ final class PhoneCamNdiBridge: ObservableObject {
 
     private func rebuildEngine(sourceName: String) {
         let wasSending = sending
+        let keepPortrait = sendPortrait
         engine.stopAll()
         self.sourceName = sourceName
         engine = PhoneCamNdiEngine(sourceName: sourceName)
+        engine.setSendPortrait(keepPortrait)
         wireEngine()
         note = sdkLinked
             ? "이름 적용 · \(sourceName) · \(Self.isolationNote)"
@@ -221,11 +236,14 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     let queue = DispatchQueue(label: PhoneCamProto.ndiQueueLabel, qos: .userInitiated)
     var onUI: ((PhoneCamNdiUISnapshot) -> Void)?
     private weak var cameraDevice: AVCaptureDevice?
+    private weak var videoConnection: AVCaptureConnection?
 
     private let sourceName: String
     private var sendRef: PhoneCamNdiSendRef?
     private var recvRef: PhoneCamNdiRecvRef?
     private var captureSession: AVCaptureSession?
+    /// false=가로 송출(기본), true=세로 송출.
+    private var sendPortrait = false
     private var recvLoopRunning = false
     private var frameCountWindow = 0
     private var fpsWindowStarted = Date()
@@ -237,6 +255,14 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         self.sourceName = sourceName
         super.init()
         snap.sdkLinked = PhoneCamNdi_isAvailable()
+    }
+
+    func setSendPortrait(_ portrait: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.sendPortrait = portrait
+            self.applyVideoOrientationLocked()
+        }
     }
 
     func startSending() {
@@ -371,14 +397,8 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             return false
         }
         session.addOutput(output)
-        if let conn = output.connection(with: .video) {
-            if conn.isVideoOrientationSupported {
-                conn.videoOrientation = .portrait
-            }
-            if #available(iOS 17.0, *), conn.isVideoRotationAngleSupported(90) {
-                // portrait 유지
-            }
-        }
+        videoConnection = output.connection(with: .video)
+        applyVideoOrientationLocked()
         session.commitConfiguration()
         session.startRunning()
         captureSession = session
@@ -387,10 +407,26 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         return session.isRunning
     }
 
+    /// 기본 가로(landscapeRight→1280×720). 세로면 portrait→720×1280.
+    private func applyVideoOrientationLocked() {
+        guard let conn = videoConnection else { return }
+        let orient: AVCaptureVideoOrientation = sendPortrait ? .portrait : .landscapeRight
+        if conn.isVideoOrientationSupported {
+            conn.videoOrientation = orient
+        }
+        if #available(iOS 17.0, *) {
+            let angle: CGFloat = sendPortrait ? 90 : 0
+            if conn.isVideoRotationAngleSupported(angle) {
+                conn.videoRotationAngle = angle
+            }
+        }
+    }
+
     private func teardownCaptureLocked() {
         captureSession?.stopRunning()
         captureSession = nil
         cameraDevice = nil
+        videoConnection = nil
     }
 
     /// 디지털 줌. 캡처 중일 때만.

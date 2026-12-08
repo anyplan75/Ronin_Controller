@@ -32,9 +32,8 @@ struct NDIMobileCameraHostScreen: View {
         .onAppear {
             localIpLine = PhoneCamLocalAddress.summaryLine()
             lanProbe.probe()
-            #if os(iOS)
-            PhoneCamOrientationLock.shared.applyDefaultLandscapeIfPhone()
-            #endif
+            // 송출 기본 가로(1280×720). 화면 방향은 기기 돌림.
+            session.ndi.setSendPortrait(false)
             if !session.hostMode {
                 session.startHostMode(scanBle: false)
             } else if !session.ndi.sending {
@@ -87,9 +86,12 @@ struct NDIMobileCameraHostScreen: View {
             }
             Spacer(minLength: 0)
             liveDot
-            #if os(iOS)
-            PhoneCamOrientationToggleButton()
-            #endif
+            // UI 화면이 아니라 NDI 송출 가로/세로(1280×720 ↔ 720×1280).
+            Button(session.ndi.sendPortrait ? "가로 송출" : "세로 송출") {
+                session.ndi.toggleSendOrientation()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
             Button("더보기") { showMore = true }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
