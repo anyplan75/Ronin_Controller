@@ -134,12 +134,10 @@ struct NdiControlPad: View {
     private var osmoStatusTitle: String {
         if session.ble.isDriveReady {
             let n = session.ble.linkedName.isEmpty ? session.ble.linkedKind.title : session.ble.linkedName
-            return "Osmo \(n)"
+            return n
         }
-        if session.linkState == .online {
-            return "TCP·카메라폰 짐벌"
-        }
-        return "Osmo 미연결"
+        if session.linkState == .online { return "TCP" }
+        return "Osmo"
     }
 
     private var osmoStatusColor: Color {
