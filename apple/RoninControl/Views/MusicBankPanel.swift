@@ -650,7 +650,8 @@ struct MusicBankPanel: View {
                     moveGrid
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // 목업: 남은 높이를 카드가 아래까지 채움(임의 축소·스크롤 빈칸 금지).
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hideChrome ? .center : .top)
 
             if !enabled {
                 Text("왼쪽에서 PTZ 또는 로닌을 고르면 실행됩니다.")
@@ -700,50 +701,79 @@ struct MusicBankPanel: View {
         .accessibilityLabel("\(item.title) 탭")
     }
 
+    @ViewBuilder
     private var skillList: some View {
-        ScrollView {
-            LazyVStack(spacing: 8) {
-                ForEach(skills) { skill in
-                    let selected = selectedSkill == skill.id
-                    Button {
-                        tapSkill(skill.id)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: skillIcon(for: skill.title))
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(selected ? ink : skillTone)
-                                .frame(width: 28)
-                            Text(skill.title)
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(ink)
-                                .multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
-                            if selected && twoStep {
-                                Text("다시")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(ink.opacity(0.9))
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 14)
-                        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
-                                .fill(selected ? StudioPalette.accent : StudioPalette.panel)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
-                                .stroke(selected ? StudioPalette.accent : StudioPalette.slate, lineWidth: 1)
-                        )
+        // 목표 목업(hideChrome): 상위 5장을 같은 높이로 패널 아래까지 채움. 스크롤·고정 72pt 축소 금지.
+        if hideChrome {
+            GeometryReader { geo in
+                let rows = Array(skills.prefix(5))
+                let gap: CGFloat = 8
+                let count = max(1, rows.count)
+                let each = max(44, (geo.size.height - gap * CGFloat(count - 1)) / CGFloat(count))
+                VStack(spacing: gap) {
+                    ForEach(rows) { skill in
+                        skillCard(skill)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(height: each)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!enabled)
-                    .accessibilityLabel(skill.title)
-                    .accessibilityHint(skill.blurb)
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(skills) { skill in
+                        skillCard(skill)
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+        }
+    }
+
+    private func skillCard(_ skill: BankSkillRow) -> some View {
+        let selected = selectedSkill == skill.id
+        return Button {
+            tapSkill(skill.id)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: skillIcon(for: skill.title))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(selected ? ink : skillTone)
+                    .frame(width: 28)
+                Text(skill.title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ink)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if selected && twoStep {
+                    Text("다시")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(ink.opacity(0.9))
                 }
             }
-            .padding(.bottom, 8)
+            .padding(.horizontal, 12)
+            .padding(.vertical, hideChrome ? 10 : 14)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: hideChrome ? 44 : 72,
+                maxHeight: hideChrome ? .infinity : nil,
+                alignment: .leading
+            )
+            .background(
+                RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
+                    .fill(selected ? StudioPalette.accent : StudioPalette.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
+                    .stroke(selected ? StudioPalette.accent : StudioPalette.slate, lineWidth: 1)
+            )
         }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(skill.title)
+        .accessibilityHint(skill.blurb)
     }
 
     private var moveGrid: some View {

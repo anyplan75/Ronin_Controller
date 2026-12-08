@@ -302,8 +302,11 @@ struct StageFanControl: View {
     private var panHalf: Double { StageAxisLimits.softPanHalf(softPanHalfDegrees) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            headerRow
+        // compactChrome(목업): 헤더를 오버레이로 올려 조작 영역이 아래까지 꽉 차게 함. 임의 축소 금지.
+        VStack(alignment: .leading, spacing: compactChrome ? 0 : 4) {
+            if !compactChrome {
+                headerRow
+            }
             GeometryReader { geo in
                 // 목표 JPG: 팬슬라이더=조작H·17.39%, 속도/틸트/패드/줌 = fan폭 비율
                 let panH = max(28, geo.size.height * TargetLayoutMetrics.panSliderOfPad)
@@ -334,6 +337,13 @@ struct StageFanControl: View {
                     RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
                         .stroke(StudioPalette.slate, lineWidth: 1)
                 )
+                .overlay(alignment: .topLeading) {
+                    if compactChrome {
+                        headerRow
+                            .padding(.horizontal, 8)
+                            .padding(.top, 6)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if showFocus || showIris {
