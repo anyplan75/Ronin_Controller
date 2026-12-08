@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 한 칸: NDI 선택 · 미리보기 · 패드. IP는 고급(TCP 수동)만.
+/// 한 칸: NDI 선택 · 가로 미리보기(letterbox) · 프리셋 · 패드. IP는 고급만.
 struct NdiControlSlotView: View {
     @ObservedObject var slot: NdiControlSlotModel
     let index: Int
@@ -14,13 +14,13 @@ struct NdiControlSlotView: View {
         VStack(spacing: 0) {
             camPickBar
             ndiPreview
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .layoutPriority(5)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .background(Color.black)
             Divider().overlay(Color.white.opacity(0.12))
             presetsRow
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
             Divider().overlay(Color.white.opacity(0.12))
             NdiControlPad(session: slot.session)
                 .frame(maxWidth: .infinity)
@@ -31,28 +31,30 @@ struct NdiControlSlotView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
             }
+            Spacer(minLength: 0)
         }
         .background(board)
         .overlay(
             Rectangle()
                 .stroke(Color.white.opacity(0.08), lineWidth: 1)
         )
-        .onAppear { scrubLoopbackDraft() }
+        .onAppear {
+            scrubJunkLabels()
+            slot.ensurePresetCount(12)
+        }
     }
 
-    /// 스모크/루프백으로 남은 127.0.0.1·localhost 표시 제거.
-    private func scrubLoopbackDraft() {
-        let d = slot.session.ipDraft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if d.contains("127.0.0.1") || d.contains("localhost") {
-            slot.session.ipDraft = ""
-        }
-        if slot.session.lastCommandNote.lowercased().contains("127.0.0.1")
-            || slot.session.lastCommandNote.lowercased().contains("localhost") {
-            slot.session.lastCommandNote = ""
-        }
-        let det = slot.session.detail.lowercased()
-        if det.contains("127.0.0.1") || det.contains("localhost") {
+    /// localhost·IP·스모크 잔여 표시를 칸에서 지움.
+    private func scrubJunkLabels() {
+        if isJunkLabel(slot.session.ipDraft) { slot.session.ipDraft = "" }
+        if isJunkLabel(slot.session.deviceName) { slot.session.deviceName = "" }
+        if isJunkLabel(slot.session.ndiName) { slot.session.ndiName = "" }
+        if isJunkLabel(slot.session.detail) || slot.session.detail.lowercased().contains("127.0.0.1") {
             slot.session.detail = ""
+        }
+        if isJunkLabel(slot.session.lastCommandNote)
+            || slot.session.lastCommandNote.lowercased().contains("127.0.0.1") {
+            slot.session.lastCommandNote = ""
         }
     }
 
@@ -61,17 +63,11 @@ struct NdiControlSlotView: View {
             Text("Cam \(index + 1)")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(ink)
-            if !selectedLabel.isEmpty {
-                Text(selectedLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
             Spacer(minLength: 0)
-            if !ndiSources.items.isEmpty {
+            if !visibleSources.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(ndiSources.items) { item in
+                        ForEach(visibleSources) { item in
                             let on = slot.session.ndiName == item.name
                             Button {
                                 selectNdi(item.name)
@@ -101,8 +97,8 @@ struct NdiControlSlotView: View {
                 .frame(width: 8, height: 8)
             Menu {
                 Section("NDI") {
-                    if ndiSources.items.isEmpty { Text("소스 없음") }
-                    ForEach(ndiSources.items) { item in
+                    if visibleSources.isEmpty { Text("소스 없음") }
+                    ForEach(visibleSources) { item in
                         Button(item.name) { selectNdi(item.name) }
                     }
                 }
@@ -116,11 +112,11 @@ struct NdiControlSlotView: View {
                     if showTcpAdvanced { slot.session.startDiscover() }
                 }
             } label: {
-                Text("선택")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+                Image(systemName: "ellipsis.circle")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
             }
         }
         .padding(.horizontal, 8)
@@ -128,27 +124,34 @@ struct NdiControlSlotView: View {
         .background(Color.black.opacity(0.35))
     }
 
-    private var selectedLabel: String {
-        let n = slot.session.ndiName
-        if !n.isEmpty { return shortName(n) }
-        let d = slot.session.deviceName
-        if !d.isEmpty && !isLoopback(d) { return shortName(d) }
-        return ""
+    private var visibleSources: [PhoneCamNdiSourceBrowser.Item] {
+        ndiSources.items.filter { !isJunkLabel($0.name) }
     }
 
     private func shortName(_ raw: String) -> String {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isLoopback(t) { return "" }
+        if isJunkLabel(t) { return "" }
         return String(t.prefix(18))
     }
 
-    private func isLoopback(_ host: String) -> Bool {
-        let h = host.lowercased()
-        return h.contains("127.0.0.1") || h == "localhost" || h.hasPrefix("localhost:")
+    private func isJunkLabel(_ host: String) -> Bool {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if h.isEmpty { return true }
+        if h.contains("127.0.0.1") { return true }
+        if h == "localhost" || h.hasPrefix("localhost.") || h.hasPrefix("localhost:") { return true }
+        if h.contains("localhost") { return true }
+        // IPv4 단독·포트 붙은 IP는 칸 라벨로 쓰지 않음
+        if h.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
     }
+
+    private func isLoopback(_ host: String) -> Bool { isJunkLabel(host) }
 
     /// NDI만. TCP/IP는 고급 경로에서만.
     private func selectNdi(_ name: String) {
+        guard !isJunkLabel(name) else { return }
         slot.session.ndiName = name
         slot.session.ndi.startReceiving(nameHint: name)
     }
@@ -156,58 +159,50 @@ struct NdiControlSlotView: View {
     private func selectHost(_ item: PhoneCamDiscovery.Found) {
         guard !isLoopback(item.host) else { return }
         slot.session.connectFound(item)
-        slot.session.ndiName = item.name
-        slot.session.ndi.startReceiving(nameHint: item.name)
+        if !isJunkLabel(item.name) {
+            slot.session.ndiName = item.name
+            slot.session.ndi.startReceiving(nameHint: item.name)
+        }
     }
 
+    /// 가로 16:9 틀 고정. 세로 송출이면 틀 안 letterbox.
     private var ndiPreview: some View {
         GeometryReader { geo in
-            ZStack(alignment: .topLeading) {
+            ZStack {
                 Color.black
                 if let img = slot.session.ndi.previewImage {
                     let aspect = CGFloat(img.width) / max(CGFloat(img.height), 1)
-                    let drawH: CGFloat = {
-                        let byWidth = geo.size.width / max(aspect, 0.01)
-                        return byWidth <= geo.size.height ? byWidth : geo.size.height
-                    }()
+                    let boxW = geo.size.width
+                    let boxH = geo.size.height
+                    let fitByW = boxW / max(aspect, 0.01)
+                    let drawH = fitByW <= boxH ? fitByW : boxH
                     let drawW = drawH * aspect
                     Image(decorative: img, scale: 1.0)
                         .resizable()
                         .interpolation(.low)
                         .frame(width: drawW, height: drawH)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    if !selectedLabel.isEmpty {
-                        Text(selectedLabel)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(6)
-                            .background(Color.black.opacity(0.45))
-                    }
-                } else {
-                    Text(selectedLabel.isEmpty ? "카메라 선택" : selectedLabel)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(ink.opacity(0.7))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 
     private var presetsRow: some View {
-        HStack(spacing: 4) {
+        let cols = Array(repeating: GridItem(.flexible(minimum: 36), spacing: 4), count: 6)
+        return LazyVGrid(columns: cols, spacing: 4) {
             ForEach(slot.presets) { preset in
                 Button {
                     slot.recallPreset(preset.id)
                 } label: {
                     Text(preset.title)
-                        .font(.caption.weight(.bold))
+                        .font(.subheadline.weight(.bold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 12)
                         .background(
                             slot.selectedPresetId == preset.id
                                 ? Color.white.opacity(0.22)
                                 : Color.white.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 6)
+                            in: RoundedRectangle(cornerRadius: 8)
                         )
                 }
                 .buttonStyle(.plain)

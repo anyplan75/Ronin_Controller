@@ -41,7 +41,7 @@ struct NdiControlRootView: View {
                 Text("NDI Mobile Control")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(ink)
-                Text("칸마다 카메라 선택 · \(ndiSources.items.count)소스")
+                Text("NDI \(ndiSources.items.count)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -76,8 +76,7 @@ struct NdiControlRootView: View {
         VStack(spacing: 0) {
             Picker("칸", selection: $phoneSlot) {
                 ForEach(0..<3, id: \.self) { i in
-                    let name = slots.slot(i).session.ndiName
-                    Text(name.isEmpty ? "Cam \(i + 1)" : "Cam\(i + 1)·\(name)").tag(i)
+                    Text("Cam \(i + 1)").tag(i)
                 }
             }
             .pickerStyle(.segmented)
