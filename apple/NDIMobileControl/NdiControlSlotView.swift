@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// 한 칸: NDI 선택 · 가로 미리보기 · 프리셋(이름·저장 보임) · 넓은 오즈모 패드.
+/// 한 칸: 모든 NDI 미리보기 · 앱 전용 프리셋 · 조종(Osmo/TCP/PTZ) · LAN claim.
 struct NdiControlSlotView: View {
     @ObservedObject var slot: NdiControlSlotModel
     let index: Int
     @ObservedObject var ndiSources: PhoneCamNdiSourceBrowser
+    @ObservedObject var claims: NdiClaimBus
+    var onRequestNdi: (String) -> Void
     @State private var showTcpAdvanced = false
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
@@ -19,16 +21,25 @@ struct NdiControlSlotView: View {
                 .frame(maxHeight: 220)
                 .background(Color.black)
             Divider().overlay(Color.white.opacity(0.12))
+            driveBar
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+            Divider().overlay(Color.white.opacity(0.12))
             presetsBlock
                 .padding(.horizontal, 6)
                 .padding(.vertical, 6)
             Divider().overlay(Color.white.opacity(0.12))
-            NdiControlPad(session: slot.session)
+            NdiControlPad(slot: slot)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 300)
                 .layoutPriority(2)
-            if showTcpAdvanced {
+            if showTcpAdvanced || slot.driveKind == .cameraTcp {
                 tcpAdvancedBar
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            }
+            if slot.driveKind == .viscaPtz {
+                ptzHostBar
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
             }
@@ -69,7 +80,10 @@ struct NdiControlSlotView: View {
                         Text("소스 없음 · 헤더 NDI 다시")
                     }
                     ForEach(visibleSources) { item in
-                        Button(item.name) { selectNdi(item.name) }
+                        let held = claims.labelIfHeld(kind: "ndi", key: item.name)
+                        Button(held == nil ? item.name : "\(item.name) · \(held!)") {
+                            onRequestNdi(item.name)
+                        }
                     }
                     Button("해제", role: .destructive) {
                         slot.session.ndi.stop()
@@ -99,23 +113,36 @@ struct NdiControlSlotView: View {
                     HStack(spacing: 6) {
                         ForEach(visibleSources) { item in
                             let on = slot.session.ndiName == item.name
+                            let held = claims.labelIfHeld(kind: "ndi", key: item.name)
                             Button {
-                                selectNdi(item.name)
+                                onRequestNdi(item.name)
                             } label: {
-                                Text(shortName(item.name))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(ink)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .fill(on ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .stroke(on ? Color.red.opacity(0.75) : Color.clear, lineWidth: 1.2)
-                                    )
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(shortName(item.name))
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(ink)
+                                        .lineLimit(1)
+                                    if let held {
+                                        Text(held)
+                                            .font(.system(size: 8, weight: .medium))
+                                            .foregroundStyle(.orange)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(on ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(
+                                            on ? Color.red.opacity(0.75)
+                                                : (held != nil ? Color.orange.opacity(0.7) : Color.clear),
+                                            lineWidth: 1.2
+                                        )
+                                )
                             }
                             .buttonStyle(.plain)
                         }
@@ -150,19 +177,13 @@ struct NdiControlSlotView: View {
         return false
     }
 
-    private func selectNdi(_ name: String) {
-        guard !isLoopbackHost(name) else { return }
-        slot.session.ndiName = name
-        slot.session.ndi.startReceiving(nameHint: name)
-    }
-
     private func selectHost(_ item: PhoneCamDiscovery.Found) {
         guard !isLoopbackHost(item.host) else { return }
-        slot.session.connectFound(item)
-        if !item.name.isEmpty, !isLoopbackHost(item.name) {
-            slot.session.ndiName = item.name
-            slot.session.ndi.startReceiving(nameHint: item.name)
+        if let held = claims.labelIfHeld(kind: "tcp", key: item.host) {
+            slot.driveNote = "TCP 점유 · \(held)"
         }
+        slot.session.connectFound(item)
+        slot.onAppSettingsChanged?()
     }
 
     /// 가로 16:9 틀. 세로 송출은 letterbox. 높이 상한으로 아래 패드 공간 확보.
@@ -185,10 +206,86 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// 넓은 칸 + 이름 입력 + 저장 버튼 노출(길게 누르기 숨김 제거).
+    /// NDI 미리보기와 별개로 조종 백엔드 선택. Osmo는 그중 하나.
+    private var driveBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("조종")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(NdiControlSlotModel.DriveKind.allCases) { kind in
+                        let on = slot.driveKind == kind
+                        Button {
+                            slot.setDriveKind(kind)
+                            if kind == .cameraTcp {
+                                showTcpAdvanced = true
+                                slot.session.startDiscover()
+                            }
+                        } label: {
+                            Text(kind.shortTitle)
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(on ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(on ? Color.cyan.opacity(0.7) : Color.clear, lineWidth: 1)
+                                )
+                                .foregroundStyle(ink)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var ptzHostBar: some View {
+        HStack(spacing: 6) {
+            if let held = claims.labelIfHeld(kind: "ptz", key: slot.ptzHostDraft) {
+                Text(held)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+            TextField("PTZ IP", text: Binding(
+                get: { slot.ptzHostDraft },
+                set: {
+                    slot.ptzHostDraft = $0
+                    slot.saveDrive()
+                    slot.onAppSettingsChanged?()
+                }
+            ))
+            .textFieldStyle(.roundedBorder)
+            #if os(iOS)
+            .keyboardType(.numbersAndPunctuation)
+            .textInputAutocapitalization(.never)
+            #endif
+            TextField("Visca", text: Binding(
+                get: { String(slot.ptzViscaPort) },
+                set: {
+                    if let v = Int($0), v > 0 { slot.ptzViscaPort = v; slot.saveDrive() }
+                }
+            ))
+            .frame(width: 64)
+            .textFieldStyle(.roundedBorder)
+            #if os(iOS)
+            .keyboardType(.numberPad)
+            #endif
+            Text("ONVIF는 Studio·자리")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .font(.caption)
+    }
+
+    /// 넓은 칸 + 이름 + 저장/호출. Control 앱에만 저장(기기 프리셋 덮어쓰기 금지).
     private var presetsBlock: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("프리셋 · 이름 적고 저장 → 탭하면 호출")
+            Text("앱 프리셋 · 이름·저장·호출(기기 PTZ/Osmo 프리셋 안 건드림)")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
             let cols = Array(repeating: GridItem(.flexible(minimum: 72), spacing: 6), count: 4)

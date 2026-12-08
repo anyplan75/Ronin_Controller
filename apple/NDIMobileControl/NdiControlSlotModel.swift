@@ -1,9 +1,27 @@
 import Combine
 import Foundation
 
-/// 한 칸(카메라 1대)의 연결·프리셋·스틱 상태.
+/// 한 칸: NDI 미리보기(모든 소스) + 조종 백엔드(Osmo·Camera TCP·Visca PTZ).
 @MainActor
 final class NdiControlSlotModel: ObservableObject {
+    enum DriveKind: String, CaseIterable, Identifiable {
+        case previewOnly = "미리보기만"
+        case osmoBle = "Osmo BLE"
+        case cameraTcp = "Camera TCP"
+        case viscaPtz = "Visca PTZ"
+
+        var id: String { rawValue }
+
+        var shortTitle: String {
+            switch self {
+            case .previewOnly: return "미리보기"
+            case .osmoBle: return "Osmo"
+            case .cameraTcp: return "TCP"
+            case .viscaPtz: return "PTZ"
+            }
+        }
+    }
+
     let index: Int
     let session: PhoneCamSession
 
@@ -16,13 +34,25 @@ final class NdiControlSlotModel: ObservableObject {
 
     @Published var presets: [PosePreset]
     @Published var selectedPresetId: String?
+    @Published var driveKind: DriveKind = .previewOnly
+    @Published var ptzHostDraft: String = "192.168.10.203"
+    @Published var ptzViscaPort: Int = 1259
+    @Published var driveNote: String = ""
+    /// 0느림 1보통 2빠름 — 장소 스냅샷에 포함
+    @Published var speedTier: Int = 1
 
+    /// 레거시 단독 키(장소 도입 전). 장소 저장이 우선.
     private let presetsKey: String
+    private let driveKey: String
+    private var lastPtzSent = Date.distantPast
+    /// 장소 저장 콜백(루트에서 붙임).
+    var onAppSettingsChanged: (() -> Void)?
 
     init(index: Int) {
         self.index = index
         self.session = PhoneCamSession()
         self.presetsKey = "[로닌컨트롤]_ndi_ctrl_presets_\(index)"
+        self.driveKey = "[로닌컨트롤]_ndi_ctrl_drive_\(index)"
         if let data = UserDefaults.standard.data(forKey: presetsKey),
            let decoded = try? JSONDecoder().decode([PosePreset].self, from: data),
            !decoded.isEmpty {
@@ -30,13 +60,69 @@ final class NdiControlSlotModel: ObservableObject {
         } else {
             presets = Self.makePresets(count: 8)
         }
+        if let raw = UserDefaults.standard.string(forKey: driveKey),
+           let kind = DriveKind(rawValue: raw) {
+            driveKind = kind
+        }
+        if let host = UserDefaults.standard.string(forKey: driveKey + "_host"), !host.isEmpty {
+            ptzHostDraft = host
+        }
+        let port = UserDefaults.standard.integer(forKey: driveKey + "_port")
+        if port > 0 { ptzViscaPort = port }
+    }
+
+    /// 장소용 앱 로컬 스냅샷(칸·연결·프리셋·속도·모드). 기기 memory 아님.
+    func makeSnapshot() -> NdiSlotSnapshot {
+        NdiSlotSnapshot(
+            ndiName: session.ndiName,
+            driveKind: driveKind.rawValue,
+            ptzHost: ptzHostDraft,
+            ptzViscaPort: ptzViscaPort,
+            ipDraft: session.ipDraft,
+            speedTier: speedTier,
+            selectedMode: session.selectedMode,
+            gimbalNameHint: session.gimbalName,
+            presets: presets,
+            selectedPresetId: selectedPresetId
+        )
+    }
+
+    /// 장소에서 불러오기. NDI 수신만 다시 붙임. Visca memory/Osmo 기기 프리셋 안 씀.
+    func applySnapshot(_ snap: NdiSlotSnapshot) {
+        presets = snap.presets.isEmpty ? Self.makePresets(count: 8) : snap.presets
+        selectedPresetId = snap.selectedPresetId
+        driveKind = DriveKind(rawValue: snap.driveKind) ?? .previewOnly
+        ptzHostDraft = snap.ptzHost
+        ptzViscaPort = snap.ptzViscaPort > 0 ? snap.ptzViscaPort : 1259
+        speedTier = max(0, min(2, snap.speedTier))
+        session.ipDraft = snap.ipDraft
+        session.selectedMode = max(0, min(2, snap.selectedMode))
+        session.gimbalName = snap.gimbalNameHint
+        session.ndiName = snap.ndiName
+        if snap.ndiName.isEmpty {
+            session.ndi.stop()
+        } else {
+            session.ndi.startReceiving(nameHint: snap.ndiName)
+        }
+        if driveKind == .cameraTcp {
+            let host = snap.ipDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !host.isEmpty, !host.lowercased().contains("127.0.0.1"), host.lowercased() != "localhost" {
+                session.connectFromDraft()
+            }
+        }
+        saveDrive()
+        savePresets()
+        driveNote = "장소 세팅 적용 · \(driveKind.shortTitle)"
+    }
+
+    private func bumpPlace() {
+        onAppSettingsChanged?()
     }
 
     private static func makePresets(count: Int) -> [PosePreset] {
         (1...count).map { PosePreset(id: "p\($0)", title: "P\($0)", note: "빈 자리") }
     }
 
-    /// 넓은 이름 칸용(부족분만 채움, 줄이지는 않음).
     func ensurePresetCount(_ count: Int) {
         guard presets.count < count else { return }
         let start = presets.count + 1
@@ -44,6 +130,7 @@ final class NdiControlSlotModel: ObservableObject {
             presets.append(PosePreset(id: "p\(i)", title: "P\(i)", note: "빈 자리"))
         }
         savePresets()
+        bumpPlace()
     }
 
     func renamePreset(_ id: String, title: String) {
@@ -51,6 +138,7 @@ final class NdiControlSlotModel: ObservableObject {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         presets[i].title = t.isEmpty ? "P\(i + 1)" : String(t.prefix(16))
         savePresets()
+        bumpPlace()
     }
 
     func savePresets() {
@@ -59,22 +147,170 @@ final class NdiControlSlotModel: ObservableObject {
         }
     }
 
-    /// 현재 연결 메모를 프리셋에 저장(자세 숫자는 자리).
-    func capturePreset(_ id: String) {
-        guard let i = presets.firstIndex(where: { $0.id == id }) else { return }
-        let host = session.deviceName.isEmpty ? session.detail : session.deviceName
-        presets[i].note = "저장 \(host) · \(session.ndiName.isEmpty ? "NDI—" : session.ndiName)"
-        selectedPresetId = id
-        savePresets()
-        session.lastCommandNote = "프리셋 \(presets[i].title) 저장(자리)"
+    func saveDrive() {
+        UserDefaults.standard.set(driveKind.rawValue, forKey: driveKey)
+        UserDefaults.standard.set(ptzHostDraft, forKey: driveKey + "_host")
+        UserDefaults.standard.set(ptzViscaPort, forKey: driveKey + "_port")
+        UserDefaults.standard.set(speedTier, forKey: driveKey + "_speed")
     }
 
+    func setDriveKind(_ kind: DriveKind) {
+        driveKind = kind
+        saveDrive()
+        driveNote = "조종 \(kind.shortTitle)"
+        bumpPlace()
+    }
+
+    func setSpeedTier(_ tier: Int) {
+        speedTier = max(0, min(2, tier))
+        saveDrive()
+        bumpPlace()
+    }
+
+    /// Control 앱 UserDefaults에만 저장. PTZ/Osmo/로닌 기기 프리셋(Visca memory 등)은 절대 안 씀.
+    func capturePreset(_ id: String) {
+        guard let i = presets.firstIndex(where: { $0.id == id }) else { return }
+        let host: String = {
+            switch driveKind {
+            case .viscaPtz: return ptzHostDraft
+            case .cameraTcp: return session.deviceName.isEmpty ? session.detail : session.deviceName
+            case .osmoBle: return session.ble.linkedName.isEmpty ? "Osmo" : session.ble.linkedName
+            case .previewOnly: return session.ndiName.isEmpty ? "미리보기" : session.ndiName
+            }
+        }()
+        presets[i].note = "앱저장 \(host) · \(session.ndiName.isEmpty ? "NDI—" : session.ndiName)"
+        selectedPresetId = id
+        savePresets()
+        driveNote = "앱 프리셋 \(presets[i].title) 저장(기기 미기록)"
+        session.lastCommandNote = driveNote
+        bumpPlace()
+    }
+
+    /// 앱에 적어 둔 이름·메모만 고름. 기기 memory recall 금지. 호출 시 홈(제자리)만(자리).
     func recallPreset(_ id: String) {
         selectedPresetId = id
-        // 자세 복원 프로토콜은 자리. 지금은 제자리만 보냄.
-        session.recenter()
+        recenter()
         if let p = presets.first(where: { $0.id == id }) {
-            session.lastCommandNote = "프리셋 \(p.title) 호출(제자리·자리)"
+            driveNote = "앱 프리셋 \(p.title) 호출(기기 프리셋 안 씀)"
+            session.lastCommandNote = driveNote
+        }
+    }
+
+    // MARK: - 공통 패드 → 백엔드 라우팅
+
+    var driveStatusTitle: String {
+        switch driveKind {
+        case .previewOnly:
+            return session.ndiName.isEmpty ? "미리보기만" : "NDI·조종없음"
+        case .osmoBle:
+            if session.ble.isDriveReady {
+                return session.ble.linkedName.isEmpty ? "Osmo" : session.ble.linkedName
+            }
+            return "Osmo 미연결"
+        case .cameraTcp:
+            return session.linkState == .online ? "Camera TCP" : "TCP 미연결"
+        case .viscaPtz:
+            let h = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            return h.isEmpty ? "PTZ IP" : "PTZ \(h)"
+        }
+    }
+
+    var driveStatusReady: Bool {
+        switch driveKind {
+        case .previewOnly: return false
+        case .osmoBle: return session.ble.isDriveReady
+        case .cameraTcp: return session.linkState == .online
+        case .viscaPtz:
+            return !ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    func setStick(pan: Float, tilt: Float, roll: Float = 0) {
+        switch driveKind {
+        case .previewOnly:
+            return
+        case .osmoBle, .cameraTcp:
+            session.setStick(pan: pan, tilt: tilt, roll: roll)
+        case .viscaPtz:
+            let host = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !host.isEmpty else { return }
+            let now = Date()
+            guard now.timeIntervalSince(lastPtzSent) >= 0.06 else { return }
+            lastPtzSent = now
+            let port = UInt16(ptzViscaPort)
+            // PTZ: 요(roll) 슬라이더 → 줌
+            Task {
+                _ = await Visca.drive(
+                    host: host,
+                    port: port,
+                    pan: Double(pan),
+                    tilt: Double(tilt),
+                    zoom: Double(roll)
+                )
+            }
+        }
+    }
+
+    func deadman() {
+        switch driveKind {
+        case .previewOnly:
+            return
+        case .osmoBle, .cameraTcp:
+            session.deadman()
+        case .viscaPtz:
+            let host = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !host.isEmpty else { return }
+            let port = UInt16(ptzViscaPort)
+            Task { _ = await Visca.stop(host: host, port: port) }
+        }
+    }
+
+    func panicStop() {
+        switch driveKind {
+        case .previewOnly:
+            driveNote = "미리보기만 · 정지할 조종 없음"
+        case .osmoBle, .cameraTcp:
+            session.panicStop()
+        case .viscaPtz:
+            let host = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !host.isEmpty else { return }
+            let port = UInt16(ptzViscaPort)
+            Task {
+                let ok = await Visca.stop(host: host, port: port)
+                await MainActor.run {
+                    driveNote = ok ? "PTZ 정지" : "PTZ 정지 실패"
+                    session.lastCommandNote = driveNote
+                }
+            }
+        }
+    }
+
+    func recenter() {
+        switch driveKind {
+        case .previewOnly:
+            driveNote = "미리보기만 · 홈 없음"
+        case .osmoBle, .cameraTcp:
+            session.recenter()
+        case .viscaPtz:
+            let host = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !host.isEmpty else { return }
+            let port = UInt16(ptzViscaPort)
+            Task {
+                let ok = await Visca.absolute(host: host, port: port, pan: 0, tilt: 0, zoom: 0)
+                await MainActor.run {
+                    driveNote = ok ? "PTZ 홈" : "PTZ 홈 실패"
+                    session.lastCommandNote = driveNote
+                }
+            }
+        }
+    }
+
+    func setMode(_ mode: Int) {
+        switch driveKind {
+        case .osmoBle, .cameraTcp:
+            session.setMode(mode)
+        case .viscaPtz, .previewOnly:
+            driveNote = "모드(Lock/Follow/FPV)는 Osmo·Camera TCP만"
         }
     }
 }
