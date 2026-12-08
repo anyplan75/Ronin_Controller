@@ -43,31 +43,47 @@ struct NdiControlSlotView: View {
         return displayCamName(raw)
     }
 
+    /// 세 칸 동일 구조. 고정 크롬 + 16:9 미리보기(가능하면 풀) + 남은 높이=패드.
+    private let camBarH: CGFloat = 28
+    private let driveBarH: CGFloat = 48
+    private let dividerH: CGFloat = 1
+
     var body: some View {
-        // 미리보기 16:9 크게 우선. 패드는 남은 사각만(조작 임의 확대 금지).
-        VStack(spacing: 0) {
-            camBar
-                .frame(height: 28)
-            ndiPreview
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .fixedSize(horizontal: false, vertical: true)
-                .layoutPriority(10)
-                .background(Color.black)
-            Divider().overlay(Color.white.opacity(0.12))
-            driveBar
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .fixedSize(horizontal: false, vertical: true)
-            Divider().overlay(Color.white.opacity(0.12))
-            presetsBlock
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .fixedSize(horizontal: false, vertical: true)
-            Divider().overlay(Color.white.opacity(0.12))
-            NdiControlPad(slot: slot)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .layoutPriority(0)
+        GeometryReader { geo in
+            // 좁은 세로(아이폰 가로)만 프리셋·최소 패드 축소. iPad 3칸은 풀 예산.
+            let tight = geo.size.height < 520
+            let presetsH: CGFloat = tight ? 100 : 132 // 8·2열 유지, 칸 높이만↓
+            let minPadTotal: CGFloat = tight ? 88 : 124 // 패드크롬+원 최소
+            let fixed = camBarH + driveBarH + presetsH + dividerH * 3
+            let idealPreview = geo.size.width * 9.0 / 16.0
+            let maxPreview = max(72, geo.size.height - fixed - minPadTotal)
+            let previewH = min(idealPreview, maxPreview)
+            let padH = max(minPadTotal, geo.size.height - fixed - previewH)
+
+            VStack(spacing: 0) {
+                camBar
+                    .frame(height: camBarH)
+                ndiPreview
+                    .frame(width: geo.size.width, height: previewH)
+                    .clipped()
+                    .background(Color.black)
+                Divider().overlay(Color.white.opacity(0.12))
+                    .frame(height: dividerH)
+                driveBar
+                    .padding(.horizontal, 6)
+                    .frame(height: driveBarH)
+                Divider().overlay(Color.white.opacity(0.12))
+                    .frame(height: dividerH)
+                presetsBlock
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .frame(height: presetsH)
+                Divider().overlay(Color.white.opacity(0.12))
+                    .frame(height: dividerH)
+                NdiControlPad(slot: slot)
+                    .frame(width: geo.size.width, height: padH)
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(board)
@@ -226,7 +242,7 @@ struct NdiControlSlotView: View {
         ndiSources.items.filter { !isLoopbackHost($0.name) }
     }
 
-    /// 가로 16:9 틀 고정. 세로는 letterbox.
+    /// 할당된 16:9(또는 축소) 틀 안에 aspect-fit. 스트레치 금지.
     private var ndiPreview: some View {
         GeometryReader { geo in
             ZStack {
@@ -656,10 +672,9 @@ private struct NdiPresetCell: View {
             .multilineTextAlignment(.center)
             .foregroundStyle(ink)
             .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 28)
+            .frame(height: 28)
             .background(RoundedRectangle(cornerRadius: 8).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(stroke, lineWidth: 1))
             .contentShape(Rectangle())
