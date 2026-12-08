@@ -667,27 +667,31 @@ struct StageFanControl: View {
         }
     }
 
-    /// 슬롯=큰 사다리꼴 + 빗변밖 직각삼각형(위=요 2/3·아래=팬 1/3). 가운데 줌 버튼 없음.
+    /// 슬롯 히트/제스처는 사다리꼴 유지. compactChrome(목업) 보이는 면만 사각+크로스헤어+중앙 퍽.
     private var trapezoidSurface: some View {
         GeometryReader { geo in
             let geom = TrapezoidGeom(size: geo.size)
             let splitY = geom.yawPanSplitY
             ZStack {
-                Color.black.opacity(0.22)
-                leftoverTriangleFill(geom: geom, sign: -1, axis: .yaw, splitY: splitY)
-                leftoverTriangleFill(geom: geom, sign: -1, axis: .pan, splitY: splitY)
-                leftoverTriangleFill(geom: geom, sign: 1, axis: .yaw, splitY: splitY)
-                leftoverTriangleFill(geom: geom, sign: 1, axis: .pan, splitY: splitY)
-                geom.path
-                    .fill(StudioPalette.accent.opacity(0.40))
-                geom.path
-                    .stroke(fanActive ? moveAmber : accent.opacity(0.9), lineWidth: fanActive ? 3 : 2)
-                Path { p in
-                    p.move(to: geom.apex)
-                    p.addLine(to: CGPoint(x: geom.apex.x, y: geom.topY))
+                if compactChrome {
+                    mockSquarePadSurface(size: geo.size, center: geom.center)
+                } else {
+                    Color.black.opacity(0.22)
+                    leftoverTriangleFill(geom: geom, sign: -1, axis: .yaw, splitY: splitY)
+                    leftoverTriangleFill(geom: geom, sign: -1, axis: .pan, splitY: splitY)
+                    leftoverTriangleFill(geom: geom, sign: 1, axis: .yaw, splitY: splitY)
+                    leftoverTriangleFill(geom: geom, sign: 1, axis: .pan, splitY: splitY)
+                    geom.path
+                        .fill(StudioPalette.accent.opacity(0.40))
+                    geom.path
+                        .stroke(fanActive ? moveAmber : accent.opacity(0.9), lineWidth: fanActive ? 3 : 2)
+                    Path { p in
+                        p.move(to: geom.apex)
+                        p.addLine(to: CGPoint(x: geom.apex.x, y: geom.topY))
+                    }
+                    .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    triangleLabels(geom: geom, splitY: splitY)
                 }
-                .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                triangleLabels(geom: geom, splitY: splitY)
                 // 손가락 MV 궤적
                 if fingerTrail.count >= 2 {
                     Path { p in
@@ -701,13 +705,12 @@ struct StageFanControl: View {
                 Text(fanActive ? "팬 MV" : "손가락으로 팬 그리기")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(ink.opacity(0.65))
-                    .position(x: geom.center.x, y: geom.topY + 14)
+                    .position(x: geom.center.x, y: compactChrome ? 18 : geom.topY + 14)
                 if let finger = fingerInFan {
                     Circle()
                         .fill(moveAmber)
                         .frame(width: 20, height: 20)
                         .position(finger)
-
                 }
             }
             .contentShape(Rectangle())
@@ -733,8 +736,55 @@ struct StageFanControl: View {
                         }
                     }
             )
-            .accessibilityLabel("사다리꼴 팬. 빗변 밖 삼각형 위=요 2/3 아래=팬 1/3. 줌은 오른쪽 축.")
+            .accessibilityLabel(compactChrome
+                ? "팬 틸트 사각 패드. 크로스헤어와 중앙 퍽."
+                : "사다리꼴 팬. 빗변 밖 삼각형 위=요 2/3 아래=팬 1/3. 줌은 오른쪽 축.")
         }
+    }
+
+    /// 목표 목업 보이는 면: 사각 패널 + 십자선 + 중앙 원 가이드 + 퍽. 히트 로직은 건드리지 않음.
+    private func mockSquarePadSurface(size: CGSize, center: CGPoint) -> some View {
+        let inset: CGFloat = 6
+        let rect = CGRect(
+            x: inset,
+            y: inset,
+            width: max(1, size.width - inset * 2),
+            height: max(1, size.height - inset * 2)
+        )
+        let guideR = min(rect.width, rect.height) * 0.22
+        let puckR: CGFloat = 14
+        let stroke = fanActive ? moveAmber : StudioPalette.slate
+        return ZStack {
+            RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
+                .fill(StudioPalette.panel)
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+            RoundedRectangle(cornerRadius: StudioPalette.cardRadius)
+                .stroke(stroke, lineWidth: fanActive ? 2 : 1)
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+            // 크로스헤어
+            Path { p in
+                p.move(to: CGPoint(x: rect.minX + 10, y: center.y))
+                p.addLine(to: CGPoint(x: rect.maxX - 10, y: center.y))
+                p.move(to: CGPoint(x: center.x, y: rect.minY + 10))
+                p.addLine(to: CGPoint(x: center.x, y: rect.maxY - 10))
+            }
+            .stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            // 중앙 가이드 원
+            Circle()
+                .stroke(Color.white.opacity(0.22), lineWidth: 1.5)
+                .frame(width: guideR * 2, height: guideR * 2)
+                .position(center)
+            // 중앙 퍽(손가락 없을 때). 드래그 중엔 fingerInFan이 대체.
+            if fingerInFan == nil {
+                Circle()
+                    .fill(Color.white.opacity(0.55))
+                    .frame(width: puckR * 2, height: puckR * 2)
+                    .position(center)
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     private func leftoverTriangleFill(geom: TrapezoidGeom, sign: Double, axis: SideAxisKind, splitY: CGFloat) -> some View {
