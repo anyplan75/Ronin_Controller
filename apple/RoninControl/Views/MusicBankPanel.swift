@@ -477,9 +477,9 @@ struct FixedPresetBesidePad: View {
     var onSaveScene: (() -> Void)?
     var onRenameScene: ((Int, String) -> Void)?
 
-    private let ink = Color.white.opacity(0.92)
-    private let fixedTeal = Color(red: 0.30, green: 0.72, blue: 0.78)
-    private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
+    private let ink = StudioPalette.ink
+    private let fixedTeal = StudioPalette.muted
+    private let accent = StudioPalette.accent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -492,8 +492,8 @@ struct FixedPresetBesidePad: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color(red: 0.16, green: 0.17, blue: 0.19), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.14), lineWidth: 1))
+        .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(StudioPalette.slate, lineWidth: 1))
         .opacity(enabled ? 1 : 0.55)
     }
 
@@ -594,10 +594,10 @@ struct MusicBankPanel: View {
     var onRunMove: (Int) -> Void
     var onStop: () -> Void
 
-    private let ink = Color.white.opacity(0.92)
-    private let skillTone = Color(red: 0.55, green: 0.72, blue: 0.95)
-    private let pathAmber = Color(red: 0.92, green: 0.62, blue: 0.22)
-    private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
+    private let ink = StudioPalette.ink
+    private let skillTone = StudioPalette.accent
+    private let pathAmber = StudioPalette.warn
+    private let accent = StudioPalette.accent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

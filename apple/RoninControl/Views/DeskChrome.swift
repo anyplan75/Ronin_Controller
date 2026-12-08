@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 눌림과 선택이 바로 보이게 하는 버튼입니다. 어두운 화면에서 기본 버튼은 반응이 없어 보입니다.
+/// 눌림과 선택이 바로 보이게 하는 버튼입니다. 목업 파란 액센트(#2C7FE9) 기준.
 struct DeskButtonStyle: ButtonStyle {
     var selected = false
     var tone: DeskTone = .normal
@@ -29,7 +29,7 @@ struct DeskButtonStyle: ButtonStyle {
                 alignment: .center
             )
             .background(fill(pressed), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(line(pressed), lineWidth: pressed || selected ? 2.5 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(line(pressed), lineWidth: pressed || selected ? 2 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 8))
             .scaleEffect(pressed ? 0.96 : 1)
             .opacity(enabled ? 1 : 0.35)
@@ -39,24 +39,24 @@ struct DeskButtonStyle: ButtonStyle {
     private func fill(_ pressed: Bool) -> Color {
         if pressed {
             switch tone {
-            case .record: return Color(red: 0.86, green: 0.22, blue: 0.22)
-            case .stop: return Color.white.opacity(0.28)
-            case .normal: return Color(red: 0.72, green: 0.58, blue: 0.28)
+            case .record: return StudioPalette.record
+            case .stop: return Color.white.opacity(0.22)
+            case .normal: return StudioPalette.accentPressed
             }
         }
-        if selected { return Color(red: 0.36, green: 0.28, blue: 0.12) }
+        if selected { return StudioPalette.accent.opacity(0.55) }
         return Color.white.opacity(0.06)
     }
 
     private func line(_ pressed: Bool) -> Color {
-        if pressed || selected { return Color(red: 0.93, green: 0.78, blue: 0.42) }
+        if pressed || selected { return StudioPalette.accent }
         switch tone {
-        case .record: return Color(red: 0.86, green: 0.28, blue: 0.28)
-        case .stop, .normal: return Color.white.opacity(0.45)
+        case .record: return StudioPalette.record
+        case .stop, .normal: return StudioPalette.slate
         }
     }
 
     private func ink(_ pressed: Bool) -> Color {
-        pressed ? .white : Color(red: 0.93, green: 0.94, blue: 0.95)
+        pressed ? .white : StudioPalette.ink
     }
 }

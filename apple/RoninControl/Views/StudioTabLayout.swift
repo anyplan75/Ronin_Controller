@@ -66,10 +66,10 @@ struct DeviceThumbCard: View {
     var roleTone: RoleBadgeTone = .neutral
     var action: () -> Void
 
-    private let recordRed = Color(red: 0.86, green: 0.28, blue: 0.28)
-    private let moveAmber = Color(red: 0.95, green: 0.72, blue: 0.28)
-    private let okGreen = Color(red: 0.55, green: 0.85, blue: 0.55)
-    private let failOrange = Color(red: 0.95, green: 0.45, blue: 0.25)
+    private let recordRed = StudioPalette.record
+    private let moveAmber = StudioPalette.warn
+    private let okGreen = StudioPalette.ok
+    private let failOrange = StudioPalette.fail
 
     var body: some View {
         Button(action: action) {
@@ -93,7 +93,7 @@ struct DeviceThumbCard: View {
                     HStack(spacing: 6) {
                         Text(title)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color(red: 0.93, green: 0.94, blue: 0.95))
+                            .foregroundStyle(StudioPalette.ink)
                             .lineLimit(1)
                         if let role {
                             RoleBadge(text: role, tone: roleTone)
@@ -157,17 +157,34 @@ struct DeviceThumbCard: View {
     }
 }
 
-/// 서류철 판·탭이 같은 색으로 이어지게 합니다.
+/// 목표 목업(`ronin-main-ui-target-2026-12-08.jpg`)에서 뽑은 공통 색.
+/// canvas #13161B · panel #181C24 · card #202428 · accent #2C7FE9 · green #37A26A · red #E85254 · muted #91949B · slate #343844.
+enum StudioPalette {
+    static let canvas = Color(red: 19 / 255, green: 22 / 255, blue: 27 / 255)
+    static let header = Color(red: 16 / 255, green: 20 / 255, blue: 24 / 255)
+    static let panel = Color(red: 24 / 255, green: 28 / 255, blue: 36 / 255)
+    static let card = Color(red: 32 / 255, green: 36 / 255, blue: 40 / 255)
+    static let board = Color(red: 40 / 255, green: 44 / 255, blue: 52 / 255)
+    static let accent = Color(red: 44 / 255, green: 127 / 255, blue: 233 / 255)
+    static let accentPressed = Color(red: 36 / 255, green: 108 / 255, blue: 210 / 255)
+    static let ok = Color(red: 55 / 255, green: 162 / 255, blue: 106 / 255)
+    static let record = Color(red: 232 / 255, green: 82 / 255, blue: 84 / 255)
+    static let ink = Color(red: 240 / 255, green: 242 / 255, blue: 245 / 255)
+    static let muted = Color(red: 145 / 255, green: 148 / 255, blue: 155 / 255)
+    static let slate = Color(red: 52 / 255, green: 56 / 255, blue: 68 / 255)
+    static let line = Color.white.opacity(0.12)
+    static let warn = Color(red: 0.95, green: 0.72, blue: 0.28)
+    static let fail = Color(red: 0.95, green: 0.45, blue: 0.25)
+}
+
+/// 서류철 판·탭. 색은 StudioPalette(목업 추출)를 씁니다.
 enum StudioFolderChrome {
-    /// 고른 탭·아래 판(한 몸). 스크린샷처럼 밝은 슬레이트.
-    static let board = Color(red: 0.22, green: 0.25, blue: 0.31)
-    /// 비선택 탭. 판보다 어둡게.
-    static let idleTab = Color(red: 0.10, green: 0.11, blue: 0.14)
-    /// 고른 탭 파란 강조(서류철 활성).
-    static let selectedTab = Color(red: 0.18, green: 0.48, blue: 0.92)
+    static let board = StudioPalette.board
+    static let idleTab = StudioPalette.header
+    static let selectedTab = StudioPalette.accent
     static let selectedInk = Color.white
-    static let idleInk = Color.white.opacity(0.48)
-    static let stroke = Color(red: 0.86, green: 0.89, blue: 0.95)
+    static let idleInk = StudioPalette.muted
+    static let stroke = StudioPalette.slate
 }
 
 /// 직사각 탭. 고른 탭은 아래가 열려 판과 붙고, 안 고른 탭만 떠 보이지 않게 판에 붙입니다.

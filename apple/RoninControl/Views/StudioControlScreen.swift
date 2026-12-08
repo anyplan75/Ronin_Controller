@@ -99,11 +99,11 @@ struct StudioControlScreen: View {
     @State private var sceneRenameDraft = ""
     @State private var sceneRenameIsRonin = false
 
-    private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
-    private let panel = Color(red: 0.11, green: 0.12, blue: 0.14)
-    private let canvas = Color(red: 0.07, green: 0.08, blue: 0.09)
-    private let line = Color.white.opacity(0.14)
-    private let record = Color(red: 0.86, green: 0.28, blue: 0.28)
+    private let ink = StudioPalette.ink
+    private let panel = StudioPalette.panel
+    private let canvas = StudioPalette.canvas
+    private let line = StudioPalette.line
+    private let record = StudioPalette.record
 
     /// 고른 C3(없으면 첫 보드) 소켓. 기존 c3Link 호출을 가방(C3SocketBag)에 맞게 이어 줍니다.
     private var c3Link: C3JobSocket {
@@ -340,7 +340,7 @@ struct StudioControlScreen: View {
                 .accessibilityLabel("자원봉사자 잠금")
             Text("잠금")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(volunteerLock ? Color(red: 0.95, green: 0.72, blue: 0.28) : .secondary)
+                .foregroundStyle(volunteerLock ? StudioPalette.warn : StudioPalette.muted)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -401,7 +401,7 @@ struct StudioControlScreen: View {
                     } label: {
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(recCount > 0 ? record : (count > 0 ? Color(red: 0.35, green: 0.78, blue: 0.55) : Color.white.opacity(0.25)))
+                                .fill(recCount > 0 ? record : (count > 0 ? StudioPalette.ok : Color.white.opacity(0.25)))
                                 .frame(width: 7, height: 7)
                             Text(name)
                                 .font(.caption.weight(.bold))
@@ -432,7 +432,7 @@ struct StudioControlScreen: View {
             if !camRecordFailed.isEmpty {
                 Text("실패 \(camRecordFailed.count)")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
+                    .foregroundStyle(StudioPalette.fail)
             }
         }
         .frame(maxHeight: .infinity)
@@ -1101,7 +1101,7 @@ struct StudioControlScreen: View {
                 .font(.caption2.weight(.semibold))
             Text(roninBlePadStatus(for: board).0)
                 .font(.caption2.weight(.bold))
-                .foregroundStyle(roninBlePadStatus(for: board).1 == .connected ? Color(red: 0.35, green: 0.78, blue: 0.55) : Color(red: 0.95, green: 0.45, blue: 0.25))
+                .foregroundStyle(roninBlePadStatus(for: board).1 == .connected ? StudioPalette.ok : StudioPalette.fail)
             if showTabDetails {
                 Text("MAC \(board.wifiMac.isEmpty ? "없음" : board.wifiMac)")
                     .font(.caption2.monospaced())
@@ -1717,7 +1717,7 @@ struct StudioControlScreen: View {
                 } else {
                     Text("\(focusCam.name) · 소스 없음(오프라인/미리보기 없음)")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.25))
+                        .foregroundStyle(StudioPalette.fail)
                 }
                 if playing.count > 1 {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -2510,7 +2510,7 @@ struct StudioControlScreen: View {
             Text(ptzOnline.contains(camera.id) ? "온라인" : "오프라인")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(ptzOnline.contains(camera.id)
-                                 ? Color(red: 0.55, green: 0.85, blue: 0.55)
+                                 ? StudioPalette.ok
                                  : Color.white.opacity(0.55))
             Text("MAC \(camera.mac.isEmpty ? "아직 없음" : camera.mac)")
                 .font(.caption.monospaced())
@@ -3199,12 +3199,12 @@ private struct FloorPlan: View {
     var body: some View {
         GeometryReader { geo in
             Canvas { context, size in
-                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.08, green: 0.09, blue: 0.11)))
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(StudioPalette.canvas))
                 let room = rect(x0: -StageRoom.width / 2, y0: 0, x1: StageRoom.width / 2, y1: StageRoom.length, size: size)
-                context.fill(Path(room), with: .color(Color(red: 0.14, green: 0.15, blue: 0.17)))
-                context.stroke(Path(room), with: .color(.white.opacity(0.35)), lineWidth: 1.5)
-                paintZone(context: context, size: size, mark: stageMark, title: "무대", fill: Color(red: 0.45, green: 0.62, blue: 0.78).opacity(0.28), stroke: Color(red: 0.62, green: 0.78, blue: 0.9))
-                context.draw(Text("객석").font(.caption2).foregroundColor(.white.opacity(0.7)), at: CGPoint(x: size.width / 2, y: size.height - 12), anchor: .center)
+                context.fill(Path(room), with: .color(StudioPalette.card))
+                context.stroke(Path(room), with: .color(StudioPalette.slate), lineWidth: 1.5)
+                paintZone(context: context, size: size, mark: stageMark, title: "무대", fill: StudioPalette.accent.opacity(0.18), stroke: StudioPalette.accent.opacity(0.55))
+                context.draw(Text("객석").font(.caption2).foregroundColor(StudioPalette.muted), at: CGPoint(x: size.width / 2, y: size.height - 12), anchor: .center)
                 if let gimbal {
                     let spot = studio.stageSpot(for: gimbal.id)
                     let chosen = selected == gimbal.id.uuidString
@@ -3392,14 +3392,14 @@ private struct FloorPlan: View {
             path.addLine(to: plan(x: end.x, y: end.y, size: size))
         }
         path.closeSubpath()
-        context.fill(path, with: .color(Color(red: 0.20, green: 0.55, blue: 0.85).opacity(0.14)))
-        context.stroke(path, with: .color(Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.7)),
+        context.fill(path, with: .color(StudioPalette.accent.opacity(0.14)))
+        context.stroke(path, with: .color(StudioPalette.accent.opacity(0.7)),
                        style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
         let tip = offset(x: x, y: y, degrees: homeAim, meters: roomReach(x: x, y: y, degrees: homeAim) * 0.55)
         context.draw(
             Text("가동 ±\(Int(half.rounded()))°")
                 .font(.caption2.weight(.bold))
-                .foregroundColor(Color(red: 0.55, green: 0.85, blue: 1.0)),
+                .foregroundColor(StudioPalette.accent),
             at: plan(x: tip.x, y: tip.y, size: size),
             anchor: .center
         )
@@ -3434,7 +3434,7 @@ private struct FloorPlan: View {
             let base = throwMeters ?? lens.throwMeters
             return base * pitchScale
         }()
-        let recordRed = Color(red: 0.86, green: 0.28, blue: 0.28)
+        let recordRed = StudioPalette.record
         if useLens {
             var path = Path()
             path.move(to: at)
@@ -3476,7 +3476,7 @@ private struct FloorPlan: View {
         icon.shading = .color(.white)
         context.draw(icon, in: CGRect(x: at.x - side / 2, y: at.y - side / 2 - 4, width: side, height: side))
         let state = recording ? "녹화" : (online ? "온라인" : "오프라인")
-        let stateColor: Color = recording ? recordRed : (online ? Color(red: 0.55, green: 0.85, blue: 0.55) : Color.white.opacity(0.55))
+        let stateColor: Color = recording ? recordRed : (online ? StudioPalette.ok : Color.white.opacity(0.55))
         context.draw(Text(state).font(.caption2.weight(.bold)).foregroundColor(stateColor), at: CGPoint(x: at.x, y: box.maxY - 2), anchor: .bottom)
         context.draw(Text(title).font(.caption2.weight(chosen ? .bold : .regular)).foregroundColor(.white), at: CGPoint(x: at.x, y: box.minY - 4), anchor: .bottom)
     }
@@ -3617,7 +3617,7 @@ private struct LivePicture: View {
     var url: URL
     var recording: Bool = false
     @State private var player: AVPlayer?
-    private let recordRed = Color(red: 0.86, green: 0.28, blue: 0.28)
+    private let recordRed = StudioPalette.record
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

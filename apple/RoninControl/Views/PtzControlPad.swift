@@ -40,14 +40,14 @@ struct PtzControlPad: View {
     /// 모서리(줌 등) 홀드 틱. nil 이면 패드의 onNudge(holdPan/Tilt).
     @State private var holdCornerTick: (() -> Void)? = nil
 
-    private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
+    private let accent = StudioPalette.accent
     /// 준 표: App↔C3 UDP 20ms 고정.
     private let holdRefreshSec: TimeInterval = 0.02
-    private let pad = Color(red: 0.16, green: 0.17, blue: 0.19)
-    private let ink = Color.white.opacity(0.92)
-    private let moveAmber = Color(red: 0.95, green: 0.72, blue: 0.28)
-    private let okGreen = Color(red: 0.35, green: 0.78, blue: 0.55)
-    private let failOrange = Color(red: 0.95, green: 0.45, blue: 0.25)
+    private let pad = StudioPalette.panel
+    private let ink = StudioPalette.ink
+    private let moveAmber = StudioPalette.warn
+    private let okGreen = StudioPalette.ok
+    private let failOrange = StudioPalette.fail
 
     private var tier: SpeedTier { SpeedTier(rawValue: speedTier) ?? .normal }
 
@@ -158,11 +158,11 @@ struct PtzControlPad: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(selected ? Color(red: 0.36, green: 0.28, blue: 0.12) : Color.white.opacity(0.06))
+                    .fill(selected ? StudioPalette.accent.opacity(0.55) : Color.white.opacity(0.06))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(selected ? Color(red: 0.93, green: 0.78, blue: 0.42) : Color.white.opacity(0.25), lineWidth: selected ? 2 : 1)
+                    .stroke(selected ? StudioPalette.accent : StudioPalette.slate, lineWidth: selected ? 2 : 1)
             )
         }
         .buttonStyle(.plain)
@@ -187,7 +187,7 @@ struct PtzControlPad: View {
         switch statusKind {
         case .connected: return okGreen
         case .moving: return moveAmber
-        case .recording: return Color(red: 0.86, green: 0.28, blue: 0.28)
+        case .recording: return StudioPalette.record
         case .failed: return failOrange
         case .idle: return Color.white.opacity(0.55)
         }
@@ -315,7 +315,7 @@ struct PtzControlPad: View {
             .foregroundStyle(homeStickActive ? Color.black : ink)
             .frame(width: size, height: size)
             .background(
-                Circle().fill(homeStickActive ? moveAmber : Color(red: 0.28, green: 0.29, blue: 0.32))
+                Circle().fill(homeStickActive ? moveAmber : StudioPalette.card)
             )
             .overlay(
                 Circle().stroke(
@@ -434,7 +434,7 @@ struct PtzControlPad: View {
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(ink)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(red: 0.36, green: 0.28, blue: 0.12), in: RoundedRectangle(cornerRadius: 6))
+                .background(StudioPalette.accent.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
                 .buttonStyle(.plain)
                 .accessibilityLabel("조리개 자동")
         }

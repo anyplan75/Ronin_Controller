@@ -285,12 +285,12 @@ struct StageFanControl: View {
     /// 마지막으로 내보낸 줌 방향. 0을 매 틱 보내면 C3가 줌 BLE를 rate보다 우선해 속도가 흔들림.
     @State private var lastZoomDirSent: Int = 0
 
-    private let accent = Color(red: 0.18, green: 0.55, blue: 0.95)
-    private let moveAmber = Color(red: 0.95, green: 0.72, blue: 0.28)
-    private let okGreen = Color(red: 0.35, green: 0.78, blue: 0.55)
-    private let failOrange = Color(red: 0.95, green: 0.45, blue: 0.25)
-    private let pad = Color(red: 0.16, green: 0.17, blue: 0.19)
-    private let ink = Color.white.opacity(0.92)
+    private let accent = StudioPalette.accent
+    private let moveAmber = StudioPalette.warn
+    private let okGreen = StudioPalette.ok
+    private let failOrange = StudioPalette.fail
+    private let pad = StudioPalette.panel
+    private let ink = StudioPalette.ink
     /// C3 BLE gap≈40ms. 바로바로 반응하되 폭주는 막음.
     private let holdRefreshSec: TimeInterval = 0.04
     private let maxTrailPoints = 48
@@ -394,7 +394,7 @@ struct StageFanControl: View {
         switch statusKind {
         case .connected: return okGreen
         case .moving: return moveAmber
-        case .recording: return Color(red: 0.86, green: 0.28, blue: 0.28)
+        case .recording: return StudioPalette.record
         case .failed: return failOrange
         case .idle: return Color.white.opacity(0.55)
         }
@@ -584,7 +584,7 @@ struct StageFanControl: View {
                 leftoverTriangleFill(geom: geom, sign: 1, axis: .yaw, splitY: splitY)
                 leftoverTriangleFill(geom: geom, sign: 1, axis: .pan, splitY: splitY)
                 geom.path
-                    .fill(Color(red: 0.18, green: 0.42, blue: 0.72).opacity(0.40))
+                    .fill(StudioPalette.accent.opacity(0.40))
                 geom.path
                     .stroke(fanActive ? moveAmber : accent.opacity(0.9), lineWidth: fanActive ? 3 : 2)
                 Path { p in
