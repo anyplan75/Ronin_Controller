@@ -327,6 +327,7 @@ class MainActivity : Activity() {
         private lateinit var osmoChip: Button
         private lateinit var ptzChip: Button
         private lateinit var osmoRow: LinearLayout
+        private lateinit var trackBtn: Button
 
         init {
             root.orientation = LinearLayout.VERTICAL
@@ -398,6 +399,7 @@ class MainActivity : Activity() {
                     textSize = 11f
                 })
             }
+            // Osmo|PTZ|…|상태 — 상태 칸이 남는 가로를 채움(높이 고정, 「경유」와 동일).
             val driveRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(dp(6), dp(4), dp(6), dp(4))
@@ -405,10 +407,9 @@ class MainActivity : Activity() {
                 addView(osmoChip)
                 addView(ptzChip)
                 addView(moreBtn)
-                addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
                 addView(
                     osmoRow,
-                    LinearLayout.LayoutParams(dp(132), ViewGroup.LayoutParams.WRAP_CONTENT),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                 )
             }
 
@@ -437,6 +438,18 @@ class MainActivity : Activity() {
                 setPadding(dp(14), dp(10), dp(14), dp(10))
                 setOnClickListener { session.panicStop() }
             }
+            // 피사체 추적: 속도|추적|홈|정지 가운데(원과 겹치지 않음).
+            trackBtn = Button(this@MainActivity).apply {
+                text = "피사체 추적"
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = dp(44)
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                setOnClickListener {
+                    session.toggleSubjectTracking()
+                    bind()
+                }
+            }
             val speedBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(0x14FFFFFF)
@@ -458,11 +471,13 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(dp(6), dp(6), dp(6), dp(8))
                 gravity = Gravity.CENTER_VERTICAL
-                addView(driveStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(speedBar)
+                addView(speedBar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(trackBtn)
                 addView(homeBtn)
                 addView(stopBtn)
             }
+            // driveStatus는 모드 줄 등 다른 곳에 쓰이거나 숨김 — 하단은 속도|추적|홈|정지.
+            driveStatus.visibility = View.GONE
             pad.onAxes = { p, t, y, z ->
                 val sp = when (session.speedTier) {
                     0 -> 0.28f
@@ -472,11 +487,8 @@ class MainActivity : Activity() {
                 session.setAxes(p * sp, t * sp, y * sp, z * sp)
             }
             pad.onDeadman = { session.deadman() }
-            pad.onTrackTap = {
-                session.toggleSubjectTracking()
-                pad.trackingOn = session.subjectTracking
-                bind()
-            }
+            pad.onTrackTap = null
+            pad.showTrackButton = false
             zoomFader.onNudge = { d -> session.nudgeZoom(d); zoomFader.factor = session.zoomFactor }
             zoomFader.factor = session.zoomFactor
 
@@ -655,6 +667,17 @@ class MainActivity : Activity() {
             pad.trackingOn = session.subjectTracking
             pad.trackEnabled =
                 session.driveKind == SlotSession.DriveKind.OSMO || session.driveKind == SlotSession.DriveKind.TCP
+            if (::trackBtn.isInitialized) {
+                val on = session.subjectTracking
+                trackBtn.setBackgroundColor(if (on) 0xFF2E9E61.toInt() else 0x14FFFFFF)
+                trackBtn.alpha =
+                    if (session.driveKind == SlotSession.DriveKind.OSMO ||
+                        session.driveKind == SlotSession.DriveKind.TCP
+                    ) 1f else 0.4f
+                trackBtn.isEnabled =
+                    session.driveKind == SlotSession.DriveKind.OSMO ||
+                        session.driveKind == SlotSession.DriveKind.TCP
+            }
             preview.invalidate()
             pad.invalidate()
             zoomFader.invalidate()
@@ -792,6 +815,11 @@ class MainActivity : Activity() {
         private fun showOsmoSheet() {
             session.applyDriveKind(SlotSession.DriveKind.OSMO)
             bind()
+            // 이미 경유·로컬 연결이면 시트 없이 즉시 조종.
+            if (session.ble.isDriveReady || session.isRelayDriveReady) {
+                if (session.isPhoneCamNdi()) session.bindPhoneCamControl()
+                return
+            }
             val dlg = Dialog(this@MainActivity)
             dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val box = LinearLayout(this@MainActivity).apply {
@@ -817,15 +845,35 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            val scanBtn = smallBtn(if (session.ble.phase == BleGimbal.Phase.SCANNING) "스캔 중…" else "스캔") {}
+            val phoneCam = session.isPhoneCamNdi()
+            val primaryBtn = smallBtn(
+                when {
+                    phoneCam && session.client.online -> "경유 TCP 유지 · Osmo 확인"
+                    phoneCam -> "경유 TCP 다시 연결"
+                    session.ble.isDriveReady -> "이미 연결됨"
+                    session.ble.phase == BleGimbal.Phase.SCANNING -> "스캔 중…"
+                    else -> "Osmo만 스캔"
+                },
+            ) {}
             val closeBtn = smallBtn("닫기") { dlg.dismiss() }
             fun refreshList() {
                 status.text = session.osmoPairLine
-                scanBtn.text = if (session.ble.phase == BleGimbal.Phase.SCANNING) "스캔 중…" else "스캔"
+                primaryBtn.text = when {
+                    phoneCam && session.client.online -> "경유 TCP 유지 · Osmo 확인"
+                    phoneCam -> "경유 TCP 다시 연결"
+                    session.ble.isDriveReady -> "이미 연결됨"
+                    session.ble.phase == BleGimbal.Phase.SCANNING -> "스캔 중…"
+                    session.ble.hasSavedDevice -> "이전 기기 연결"
+                    else -> "Osmo만 스캔"
+                }
                 listBox.removeAllViews()
                 if (session.ble.seen.isEmpty()) {
                     listBox.addView(TextView(this@MainActivity).apply {
-                        text = if (session.ble.phase == BleGimbal.Phase.SCANNING) "찾는 중…" else "스캔을 누르세요"
+                        text = when {
+                            phoneCam -> "폰캠은 Camera BLE 경유 · 이 기기 스캔은 선택"
+                            session.ble.phase == BleGimbal.Phase.SCANNING -> "찾는 중…"
+                            else -> "스캔을 누르세요"
+                        }
                         setTextColor(0xFF888888.toInt())
                         setPadding(0, dp(8), 0, dp(8))
                     })
@@ -842,7 +890,7 @@ class MainActivity : Activity() {
                     }
                 }
                 actions.removeAllViews()
-                actions.addView(scanBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                actions.addView(primaryBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 if (session.ble.isDriveReady || session.ble.phase == BleGimbal.Phase.CONNECTING) {
                     actions.addView(
                         smallBtn("끊기") {
@@ -855,27 +903,51 @@ class MainActivity : Activity() {
                 }
                 actions.addView(closeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 bind()
+                if (session.ble.isDriveReady || session.isRelayDriveReady) {
+                    dlg.dismiss()
+                }
             }
-            scanBtn.setOnClickListener {
-                session.ble.startSmartConnect()
+            primaryBtn.setOnClickListener {
+                if (phoneCam) {
+                    session.bindPhoneCamControl(force = true)
+                } else {
+                    session.ble.startSmartConnect()
+                }
                 refreshList()
             }
             box.addView(title)
             box.addView(status)
             box.addView(TextView(this@MainActivity).apply {
-                text = "스캔 → 목록 탭 → 연결됨"
+                text = if (phoneCam) {
+                    "폰캠 · Camera Osmo 경유(이미 연결이면 즉시 사용)"
+                } else {
+                    "스캔 → 목록 탭 → 연결됨"
+                }
                 setTextColor(0xFF888888.toInt())
                 textSize = 11f
                 setPadding(0, dp(6), 0, dp(6))
             })
             box.addView(actions)
-            // 목록이 남는 공간을 쓰고, 하단 내비·패드와 겹치지 않게 시트 높이 제한
-            box.addView(
-                ScrollView(this@MainActivity).apply {
-                    addView(listBox)
-                },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-            )
+            if (!phoneCam || session.ble.seen.isNotEmpty()) {
+                box.addView(
+                    ScrollView(this@MainActivity).apply {
+                        addView(listBox)
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+                )
+            } else {
+                // 폰캠: 이 기기 직접 스캔 버튼(선택)
+                box.addView(smallBtn("이 기기에서 Osmo만 스캔") {
+                    session.ble.startSmartConnect()
+                    refreshList()
+                })
+                box.addView(
+                    ScrollView(this@MainActivity).apply {
+                        addView(listBox)
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+                )
+            }
             dlg.setContentView(
                 box,
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
@@ -892,7 +964,6 @@ class MainActivity : Activity() {
                 decorView.setPadding(0, 0, 0, systemNavBottom())
             }
             dlg.setOnDismissListener {
-                // 시트 닫을 때 슬롯 BLE 콜백 복구
                 session.ble.onChange = {
                     if (session.ble.isDriveReady && session.driveKind != SlotSession.DriveKind.OSMO) {
                         session.applyDriveKind(SlotSession.DriveKind.OSMO)
@@ -908,10 +979,9 @@ class MainActivity : Activity() {
                 }
             }
             dlg.show()
-            if (session.isPhoneCamNdi()) {
+            if (phoneCam) {
                 session.bindPhoneCamControl()
-            }
-            if (!session.ble.isDriveReady &&
+            } else if (!session.ble.isDriveReady &&
                 session.ble.phase != BleGimbal.Phase.SCANNING &&
                 session.ble.phase != BleGimbal.Phase.CONNECTING
             ) {

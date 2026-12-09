@@ -129,14 +129,29 @@ class SlotSession(
         onUi()
     }
 
-    /** 폰캠 NDI → TCP 9091 자동 바인딩(Camera Osmo 경유). */
-    fun bindPhoneCamControl(hint: String = ndiName) {
+    /**
+     * 폰캠 NDI → TCP 9091 자동 바인딩(Camera Osmo 경유).
+     * 이미 온라인이면 재탐색 없이 그 세션으로 즉시 조종.
+     */
+    fun bindPhoneCamControl(hint: String = ndiName, force: Boolean = false) {
+        if (!force && client.online) {
+            linkNote = "온라인 · 경유 유지"
+            // Camera에 Osmo가 이미 있으면 pong이 따라옴. 없으면 연결 유도.
+            client.requestBleEnsure()
+            bump()
+            onUi()
+            return
+        }
         val saved = scrubHost(ipDraft)
         if (saved.isNotEmpty()) {
             connectFromDraft()
+        } else {
+            linkNote = "경유 · TCP 찾는 중…"
+            onUi()
         }
         phoneCamBinder?.stop()
         val binder = PhoneCamBinder(context) { host, port, _ ->
+            if (PhoneCamBinder.isLoopback(host)) return@PhoneCamBinder
             ipDraft = if (port == ControlClient.PORT) host else "$host:$port"
             prefs.edit().putString(ipKey(), ipDraft).apply()
             client.connect(host, port)
@@ -208,9 +223,11 @@ class SlotSession(
                         val g = client.remoteGimbal.ifBlank { gimbalName }.ifBlank { "Osmo" }
                         "경유 · $g"
                     }
-                    client.online && remoteBleStatus == "linking" -> "경유 · 연결 중"
+                    client.online &&
+                        (remoteBleStatus == "linking" ||
+                            client.remoteBle.equals("linking", true)) -> "경유 · 연결 중"
                     client.online -> "경유 · Camera Osmo 대기"
-                    linkNote.contains("연결 중") -> "경유 · TCP…"
+                    linkNote.contains("찾는 중") || linkNote.contains("연결 중") -> "경유 · TCP…"
                     else -> "경유 · TCP 끊김"
                 }
             }
@@ -221,6 +238,10 @@ class SlotSession(
                 else -> "끊김"
             }
         }
+
+    /** 폰캠 경유: TCP 온라인이고 Camera Osmo가 쓰기 가능. */
+    val isRelayDriveReady: Boolean
+        get() = isPhoneCamNdi() && client.online && client.remoteBleOnline
 
     val driveStatusTitle: String
         get() = when (driveKind) {
@@ -238,8 +259,10 @@ class SlotSession(
             DriveKind.PREVIEW -> false
             DriveKind.OSMO -> {
                 if (ble.isDriveReady) true
-                else isPhoneCamNdi() && client.online &&
-                    (client.remoteBleOnline || remoteBleStatus == "linking")
+                else isRelayDriveReady ||
+                    (isPhoneCamNdi() && client.online &&
+                        (remoteBleStatus.equals("linking", true) ||
+                            client.remoteBle.equals("linking", true)))
             }
             DriveKind.TCP -> client.online || linkNote.contains("온라인")
             DriveKind.PTZ -> {
@@ -695,16 +718,24 @@ class SlotSession(
                 if (before.isNotEmpty()) candidates.add(0, before)
                 if (inner.isNotEmpty()) candidates.add(inner)
             }
+            var name = ""
             for (c in candidates) {
                 val lower = c.lowercase()
                 if (lower.contains("roninphonecam") || lower.startsWith("phonecam")) {
                     val s = stripPhoneCamPrefix(c)
-                    if (s.isNotEmpty()) return s.take(24)
+                    if (s.isNotEmpty()) {
+                        name = s.take(20)
+                        break
+                    }
                 }
             }
-            val s = stripPhoneCamPrefix(candidates[0])
-            if (s.isNotEmpty()) return s.take(24)
-            return candidates[0].take(24)
+            if (name.isEmpty()) {
+                val s = stripPhoneCamPrefix(candidates[0])
+                name = (if (s.isNotEmpty()) s else candidates[0]).take(20)
+            }
+            // Ronin 접두 없이 `지정이름 (Local)`.
+            if (name.endsWith("(Local)")) return name
+            return "$name (Local)"
         }
 
         fun stripPhoneCamPrefix(raw: String): String {

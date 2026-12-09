@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * `_ronin-phonecam._tcp` 로 Camera TCP 9091 호스트를 찾아 붙인다.
- * 폰캠 NDI 선택 시 Osmo 경유 바인딩용.
+ * 힌트 이름 우선 · 안 맞으면 첫 해석분을 써서 「경유 · TCP…」에 멈추지 않게 한다.
  */
 class PhoneCamBinder(
     context: Context,
@@ -20,10 +20,16 @@ class PhoneCamBinder(
     private val running = AtomicBoolean(false)
     private var discovery: NsdManager.DiscoveryListener? = null
     private val resolving = HashSet<String>()
+    private val pending = mutableListOf<Triple<String, Int, String>>()
+    private var delivered = false
+    private var softDeadline: Runnable? = null
+    private var hardDeadline: Runnable? = null
 
     fun start(hintName: String) {
         stop()
         running.set(true)
+        delivered = false
+        pending.clear()
         val hint = normalize(hintName)
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) {}
@@ -33,7 +39,7 @@ class PhoneCamBinder(
             }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (!running.get()) return
+                if (!running.get() || delivered) return
                 val name = serviceInfo.serviceName ?: return
                 if (resolving.contains(name)) return
                 resolving.add(name)
@@ -46,18 +52,17 @@ class PhoneCamBinder(
                             }
                             override fun onServiceResolved(resolved: NsdServiceInfo) {
                                 resolving.remove(name)
-                                if (!running.get()) return
+                                if (!running.get() || delivered) return
                                 val host = resolved.host?.hostAddress ?: return
+                                if (isLoopback(host)) return
                                 val port = if (resolved.port > 0) resolved.port else ControlClient.PORT
                                 val n = resolved.serviceName ?: name
-                                if (hint.isNotEmpty() && !namesMatch(n, hint) && !namesMatch(hint, n)) {
-                                    // 힌트와 다르면 일단 보류 — 유일 후보면 아래에서 허용.
-                                }
                                 main.post {
-                                    if (!running.get()) return@post
+                                    if (!running.get() || delivered) return@post
                                     if (hint.isEmpty() || namesMatch(n, hint) || namesMatch(hint, n)) {
-                                        onFound(host, port, n)
-                                        stop()
+                                        deliver(host, port, n)
+                                    } else {
+                                        pending.add(Triple(host, port, n))
                                     }
                                 }
                             }
@@ -74,13 +79,34 @@ class PhoneCamBinder(
             nsd.discoverServices("_ronin-phonecam._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
         } catch (_: Exception) {
             running.set(false)
+            return
         }
-        // 8초 뒤 힌트 무시하고 첫 해석분 허용은 SlotSession 쪽에서 last host로 보완.
-        main.postDelayed({ stop() }, 8_000L)
+        // 2.5초 뒤 힌트 불일치라도 첫 후보 허용(경유 TCP 고착 방지).
+        val soft = Runnable {
+            if (!running.get() || delivered) return@Runnable
+            val first = pending.firstOrNull() ?: return@Runnable
+            deliver(first.first, first.second, first.third)
+        }
+        softDeadline = soft
+        main.postDelayed(soft, 2_500L)
+        val hard = Runnable { stop() }
+        hardDeadline = hard
+        main.postDelayed(hard, 10_000L)
+    }
+
+    private fun deliver(host: String, port: Int, name: String) {
+        if (delivered) return
+        delivered = true
+        onFound(host, port, name)
+        stop()
     }
 
     fun stop() {
         running.set(false)
+        softDeadline?.let { main.removeCallbacks(it) }
+        softDeadline = null
+        hardDeadline?.let { main.removeCallbacks(it) }
+        hardDeadline = null
         val d = discovery
         discovery = null
         if (d != null) {
@@ -90,6 +116,7 @@ class PhoneCamBinder(
             }
         }
         resolving.clear()
+        pending.clear()
     }
 
     companion object {
@@ -109,6 +136,11 @@ class PhoneCamBinder(
             if (x.isEmpty() || y.isEmpty()) return false
             if (x == y) return true
             return x.contains(y) || y.contains(x)
+        }
+
+        fun isLoopback(host: String): Boolean {
+            val h = host.trim().lowercase()
+            return h == "127.0.0.1" || h == "::1" || h == "localhost" || h.startsWith("127.")
         }
     }
 }

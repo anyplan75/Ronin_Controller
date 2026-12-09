@@ -91,6 +91,13 @@ final class PhoneCamControlSocket {
         }
     }
 
+    /// Camera Osmo가 이미 연결돼 있으면 유지 · 아니면 smartConnect.
+    func sendBleEnsure() {
+        queue.async {
+            self.send(PhoneCamMessage.bleEnsure())
+        }
+    }
+
     // MARK: - 내부
 
     private func open(reason: String) {
@@ -184,6 +191,8 @@ final class PhoneCamControlSocket {
             let ble = msg.fields["ble"] as? String ?? ""
             setState(.online, detail: "\(name.isEmpty ? host : name)")
             saveLast()
+            // Camera Osmo 이미 연결이면 유지 · 아니면 smartConnect.
+            send(PhoneCamMessage.bleEnsure())
             DispatchQueue.main.async {
                 self.onHello?(id, name, ndi, gimbal, ble)
                 if !gimbal.isEmpty || !ble.isEmpty {

@@ -169,6 +169,13 @@ struct PhoneCamMessage {
             "ts": Int(Date().timeIntervalSince1970 * 1000)
         ])
     }
+
+    /// Camera Osmo 세션 유지/재연결 요청.
+    static func bleEnsure() -> PhoneCamMessage {
+        PhoneCamMessage(op: "bleEnsure", fields: [
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
+    }
 }
 
 /// Latest-Value-Wins. 키마다 최신 값 하나만.

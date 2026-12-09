@@ -367,6 +367,11 @@ final class NdiControlSlotModel: ObservableObject {
         }
     }
 
+    /// 폰캠 경유: TCP 온라인이고 Camera Osmo가 쓰기 가능.
+    var isRelayDriveReady: Bool {
+        isPhoneCamConnected && session.linkState == .online && session.remoteBleOnline
+    }
+
     /// Osmo 페어 상태. 로컬 BLE 우선 · 없으면 폰캠 TCP 경유 상태.
     var osmoPairLine: String {
         let ble = session.ble
@@ -381,7 +386,7 @@ final class NdiControlSlotModel: ObservableObject {
                     let g = session.gimbalName.trimmingCharacters(in: .whitespacesAndNewlines)
                     return "경유 · \(g.isEmpty ? "Osmo" : g)"
                 }
-                let st = session.bleStatus
+                let st = session.bleStatus.lowercased()
                 if st == "linking" { return "경유 · 연결 중" }
                 if st == "fail" { return "경유 · 끊김" }
                 return "경유 · Camera Osmo 대기"
@@ -393,8 +398,7 @@ final class NdiControlSlotModel: ObservableObject {
         }
         switch ble.phase {
         case .scanning:
-            let count = ble.showAllNearby ? ble.rawNearby.count : ble.seen.count
-            return count > 0 ? "목록 탭" : "스캔 중"
+            return ble.seen.isEmpty ? "스캔 중" : "목록 탭"
         case .connecting:
             return "연결 중"
         case .failed:
@@ -409,9 +413,11 @@ final class NdiControlSlotModel: ObservableObject {
         case .previewOnly: return false
         case .osmoBle:
             if session.ble.isDriveReady { return true }
-            // 폰캠 NDI + TCP 온라인 + Camera Osmo 준비(또는 연결 중).
-            if isPhoneCamConnected, session.linkState == .online {
-                return session.remoteBleOnline || session.bleStatus == "linking"
+            if isRelayDriveReady { return true }
+            // 폰캠 NDI + TCP 온라인 + Camera Osmo 연결 중이면 패드 활성 준비.
+            if isPhoneCamConnected, session.linkState == .online,
+               session.bleStatus.lowercased() == "linking" {
+                return true
             }
             return false
         case .cameraTcp: return session.linkState == .online

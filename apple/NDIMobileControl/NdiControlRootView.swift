@@ -237,8 +237,11 @@ struct NdiControlRootView: View {
         return shortCam(raw)
     }
 
+    /// 탭: Ronin 접두 없이 `지정이름 (Local)`.
     private func shortCam(_ raw: String) -> String {
-        PhoneCamNdiBridge.displayLabel(fromNdiName: raw, limit: 12)
+        let name = PhoneCamNdiBridge.displayLabel(fromNdiName: raw, limit: 12)
+        if name.hasSuffix("(Local)") { return name }
+        return "\(name) (Local)"
     }
 
     private func requestNdi(slotIndex: Int, name: String) {

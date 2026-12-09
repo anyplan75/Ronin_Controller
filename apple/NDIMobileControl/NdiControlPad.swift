@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Control25 기준: 모드 · 원형 레이더 패드 + 세로 줌 · 하단 속도/홈/정지.
-/// leftover: 위=요 · 아래=피사체 추적. 모서리 위=요 회전 · 아래=팬 화살표(큼).
+/// Control25 기준: 모드 · 원형 레이더 패드 + 세로 줌 · 하단 속도/추적/홈/정지.
+/// leftover: 위=요. 모서리 위=요 회전 · 아래=팬 화살표(큼). 피사체 추적은 하단 중간.
 struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
     @ObservedObject private var ble: PhoneCamBleGimbal
@@ -156,38 +156,6 @@ struct NdiControlPad: View {
                     .contentShape(Rectangle())
                     .gesture(padGesture(size: geo.size, circleR: circleR, stickReach: stickReach))
                     .disabled(slot.driveKind == .previewOnly)
-
-                // 아래 남는 공간: 피사체 추적(제스처 위에 올려 탭 선점).
-                Button {
-                    slot.toggleSubjectTracking()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "viewfinder")
-                            .font(.system(size: 11, weight: .bold))
-                        Text("피사체 추적")
-                            .font(.system(size: 11, weight: .bold))
-                    }
-                    .foregroundStyle(session.subjectTracking ? Color.white : ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(session.subjectTracking
-                                  ? Color(red: 0.18, green: 0.62, blue: 0.38)
-                                  : Color.white.opacity(0.10))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(session.subjectTracking ? Color.clear : Color.white.opacity(0.18), lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .opacity(osmoActionsEnabled ? 1 : 0.4)
-                .disabled(!osmoActionsEnabled)
-                .position(
-                    x: cx,
-                    y: min(geo.size.height - 18, cy + circleR + max(16, (geo.size.height - cy - circleR) * 0.55))
-                )
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -252,7 +220,7 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 하단 (Osmo 상태 줄 흡수분만큼 키움)
+    // MARK: - 하단: 속도 | 피사체 추적 | 홈 | 정지
 
     private var bottomBar: some View {
         HStack(spacing: 6) {
@@ -270,6 +238,30 @@ struct NdiControlPad: View {
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
 
             Spacer(minLength: 2)
+
+            // 원과 겹치지 않게 속도·홈·정지 줄 중간.
+            Button {
+                slot.toggleSubjectTracking()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "viewfinder")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("피사체 추적")
+                        .font(.system(size: 12, weight: .bold))
+                }
+                .foregroundStyle(session.subjectTracking ? Color.white : ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(session.subjectTracking
+                              ? Color(red: 0.18, green: 0.62, blue: 0.38)
+                              : Color.white.opacity(0.08))
+                )
+            }
+            .buttonStyle(.plain)
+            .opacity(osmoActionsEnabled ? 1 : 0.4)
+            .disabled(!osmoActionsEnabled)
 
             Button("홈") { slot.recenter() }
                 .font(.system(size: 13, weight: .bold))
@@ -363,7 +355,7 @@ struct NdiControlPad: View {
             applyCorner(hit)
             return
         }
-        // 아래 leftover는 피사체 추적 버튼 영역 — 팬 드래그 안 함.
+        // 아래 leftover: 팬 모서리만. (피사체 추적은 하단 바로 이동)
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         if point.y >= center.y {
             cornerHold = nil

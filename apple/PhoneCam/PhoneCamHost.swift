@@ -153,6 +153,11 @@ final class PhoneCamHost {
                     gimbal: gimbal,
                     ble: bleSt
                 ))
+                // Control 접속 시 Osmo가 이미 있으면 유지 · 없으면 smartConnect.
+                if let g = self.ble, !g.isDriveReady {
+                    g.startSmartConnect()
+                    self.onLog?("hello · Osmo smartConnect")
+                }
             }
         case "ping":
             let echo = msg.fields["ts"] as? Int ?? 0
@@ -196,6 +201,20 @@ final class PhoneCamHost {
         case "mode":
             let m = (msg.fields["mode"] as? Int) ?? 1
             Task { @MainActor in self.ble?.setMode(UInt8(clamping: m)) }
+        case "bleEnsure":
+            Task { @MainActor in
+                guard let g = self.ble else {
+                    self.onLog?("bleEnsure · BLE 없음")
+                    return
+                }
+                if g.isDriveReady {
+                    let n = g.linkedName.isEmpty ? "Osmo" : g.linkedName
+                    self.onLog?("bleEnsure · 이미 연결 · \(n)")
+                } else {
+                    self.onLog?("bleEnsure · smartConnect")
+                    g.startSmartConnect()
+                }
+            }
         case "blackout":
             let on = msg.fields["on"] as? Bool ?? false
             Task { @MainActor in self.wake?.setBlackout(on) }

@@ -73,6 +73,13 @@ class ControlClient(
                 )
                 online = true
                 onStatus("온라인 $host:$port")
+                // Camera Osmo가 이미 붙어 있으면 즉시 사용 · 없으면 smartConnect.
+                sendRaw(
+                    JSONObject()
+                        .put("op", "bleEnsure")
+                        .put("v", VERSION)
+                        .put("ts", System.currentTimeMillis()),
+                )
                 val pump = Executors.newSingleThreadScheduledExecutor { r ->
                     Thread(r, "ndi.mobile.stick").apply { isDaemon = true }
                 }
@@ -181,6 +188,18 @@ class ControlClient(
                     .put("op", "mode")
                     .put("v", VERSION)
                     .put("mode", mode)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    /** Camera에 Osmo가 이미 있으면 그 세션 유지 · 없으면 smartConnect 유도. */
+    fun requestBleEnsure() {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "bleEnsure")
+                    .put("v", VERSION)
                     .put("ts", System.currentTimeMillis()),
             )
         }

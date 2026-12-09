@@ -216,7 +216,13 @@ final class PhoneCamSession: ObservableObject {
     }
 
     /// 폰캠 NDI 선택 시 TCP 9091 자동 바인딩(Osmo는 Camera BLE → 경유).
-    func bindPhoneCamControl(hintName: String? = nil) {
+    /// 이미 온라인이면 재탐색 없이 그 세션으로 즉시 조종.
+    func bindPhoneCamControl(hintName: String? = nil, force: Bool = false) {
+        if !force, linkState == .online {
+            detail = "온라인 · 경유 유지"
+            socket.sendBleEnsure()
+            return
+        }
         let hint = (hintName ?? ndiName).trimmingCharacters(in: .whitespacesAndNewlines)
         // 1) 마지막 호스트 즉시 시도
         if let last = PhoneCamControlSocket.lastHost, !last.isEmpty {
@@ -224,17 +230,30 @@ final class PhoneCamSession: ObservableObject {
             ipDraft = port == PhoneCamProto.controlPort ? last : "\(last):\(port)"
             connect(host: last, port: port)
         }
-        // 2) Bonjour로 같은 이름 폰캠 찾아 붙임
+        // 2) Bonjour로 같은 이름 폰캠 찾아 붙임 · 2.5초 후 힌트 무시하고 첫 후보.
         discovery.start()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let deadline = Date().addingTimeInterval(8)
+            let soft = Date().addingTimeInterval(2.5)
+            let deadline = Date().addingTimeInterval(10)
+            var softFired = false
             while Date() < deadline {
                 if Task.isCancelled { return }
-                if self.linkState == .online { return }
+                if self.linkState == .online {
+                    self.socket.sendBleEnsure()
+                    return
+                }
                 if let hit = self.discovery.found.first(where: { Self.namesLikelyMatch($0.name, hint) }) {
                     self.ipDraft = hit.port == PhoneCamProto.controlPort ? hit.host : "\(hit.host):\(hit.port)"
                     self.connect(host: hit.host, port: hit.port)
+                    return
+                }
+                if !softFired, Date() >= soft, let any = self.discovery.found.first(where: {
+                    !$0.host.hasPrefix("127.") && $0.host.lowercased() != "localhost"
+                }) {
+                    softFired = true
+                    self.ipDraft = any.port == PhoneCamProto.controlPort ? any.host : "\(any.host):\(any.port)"
+                    self.connect(host: any.host, port: any.port)
                     return
                 }
                 if hint.isEmpty, let only = self.discovery.found.first {

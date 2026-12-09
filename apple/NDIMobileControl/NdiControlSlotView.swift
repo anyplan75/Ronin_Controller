@@ -258,7 +258,7 @@ struct NdiControlSlotView: View {
         return CGSize(width: box.height * aspect, height: box.height)
     }
 
-    /// Osmo · PTZ · … · 끊김/페어 — 한 줄 고정. 상태 칸 폭 고정 → 아래 줄 안 밀림.
+    /// Osmo · PTZ · … · 상태 — 한 줄. 상태 칸이 남는 가로를 채움(높이 고정).
     private var driveBar: some View {
         HStack(spacing: 6) {
             driveChip(.osmoBle, "Osmo")
@@ -267,7 +267,7 @@ struct NdiControlSlotView: View {
                 Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
                     slot.setDriveKind(.previewOnly)
                 }
-                Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
+                Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…" ) {
                     showTcpAdvanced.toggle()
                     if showTcpAdvanced {
                         slot.setDriveKind(.cameraTcp)
@@ -279,15 +279,15 @@ struct NdiControlSlotView: View {
                     .font(.body)
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 4)
-            // 항상 같은 폭 자리. Osmo/폰경유 상태 표시.
+            // 남는 가로를 상태 칩이 사용. 줄 높이 안 늘림.
             osmoStatusChip
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .opacity(slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp ? 1 : 0)
                 .allowsHitTesting(slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp)
         }
     }
 
-    /// 끊김/페어 상태. 고정 최소 폭으로 칩 줄 높이·옆 배치 유지.
+    /// 끊김/페어·경유 상태. 한 줄·말줄임 · 남는 폭 채움.
     private var osmoStatusChip: some View {
         Button { showDriveMenu = true } label: {
             HStack(spacing: 5) {
@@ -298,13 +298,16 @@ struct NdiControlSlotView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(ink)
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text("페어")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.secondary)
+                    .fixedSize()
             }
-            .frame(minWidth: 108, alignment: .leading)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Color.white.opacity(0.08))
@@ -372,14 +375,37 @@ struct NdiControlSlotView: View {
                 .background(Color.black.opacity(0.35))
 
                 List {
+                    if slot.isPhoneCamConnected {
+                        Section {
+                            Button {
+                                slot.session.bindPhoneCamControl(force: true)
+                            } label: {
+                                Text(slot.session.linkState == .online
+                                     ? "경유 TCP 유지 · Osmo 확인"
+                                     : "경유 TCP 다시 연결")
+                                    .font(.body.weight(.semibold))
+                            }
+                            if slot.isRelayDriveReady {
+                                Text("Camera Osmo 이미 연결 · 패드로 즉시 조종")
+                                    .font(.caption)
+                                    .foregroundStyle(.green)
+                            }
+                        } footer: {
+                            Text("폰캠은 Camera BLE를 경유합니다. 이 기기 스캔은 선택.")
+                                .font(.caption2)
+                        }
+                    }
+
                     Section {
                         Button {
                             slot.setDriveKind(.osmoBle)
                             ble.startSmartConnect()
                         } label: {
-                            Text(ble.phase == .scanning || ble.phase == .connecting
-                                 ? "연결 중…"
-                                 : (ble.hasSavedDevice ? "이전 기기 연결" : "Osmo만 스캔"))
+                            Text(ble.isDriveReady
+                                 ? "이미 연결됨"
+                                 : (ble.phase == .scanning || ble.phase == .connecting
+                                    ? "연결 중…"
+                                    : (ble.hasSavedDevice ? "이전 기기 연결" : "Osmo만 스캔")))
                                 .font(.body.weight(.semibold))
                         }
                         if ble.isDriveReady || ble.phase == .connecting {
@@ -389,7 +415,9 @@ struct NdiControlSlotView: View {
                             }
                         }
                     } footer: {
-                        Text("스캔 → 목록 탭 → 연결됨")
+                        Text(slot.isPhoneCamConnected
+                             ? "이 기기에서 Osmo 직접(선택)"
+                             : "스캔 → 목록 탭 → 연결됨")
                             .font(.caption2)
                     }
 
@@ -430,16 +458,34 @@ struct NdiControlSlotView: View {
             }
             .onAppear {
                 slot.setDriveKind(.osmoBle)
-                // 폰캠이면 Camera 경유 TCP 먼저. 로컬 BLE는 저장 기기/Osmo만.
+                // 폰캠: 경유 TCP만. 이미 연결이면 재스캔 금지 · 즉시 사용.
                 if slot.isPhoneCamConnected {
                     slot.session.bindPhoneCamControl()
+                    if slot.isRelayDriveReady {
+                        showDriveMenu = false
+                    }
+                    return
                 }
-                if !ble.isDriveReady, ble.phase != .scanning, ble.phase != .connecting {
+                if ble.isDriveReady {
+                    showDriveMenu = false
+                    return
+                }
+                if ble.phase != .scanning, ble.phase != .connecting {
                     ble.startSmartConnect()
                 }
             }
             .onChange(of: ble.phase) { phase in
                 if phase == .ready || phase == .writing {
+                    showDriveMenu = false
+                }
+            }
+            .onChange(of: slot.session.linkState) { st in
+                if slot.isPhoneCamConnected, st == .online, slot.isRelayDriveReady {
+                    showDriveMenu = false
+                }
+            }
+            .onChange(of: slot.session.bleStatus) { _ in
+                if slot.isPhoneCamConnected, slot.isRelayDriveReady {
                     showDriveMenu = false
                 }
             }
@@ -544,11 +590,13 @@ struct NdiControlSlotView: View {
         }
     }
 
+    /// 표시: Ronin 접두 없이 `지정이름 (Local)` 만.
     private func displayCamName(_ raw: String) -> String {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if isLoopbackHost(t) { return "카메라" }
-        // 접두 숨김 · 저장 이름만(검색용 전체 이름은 session.ndiName 유지).
-        return PhoneCamNdiBridge.displayLabel(fromNdiName: t, limit: 24)
+        let name = PhoneCamNdiBridge.displayLabel(fromNdiName: t, limit: 20)
+        if name.hasSuffix("(Local)") { return name }
+        return "\(name) (Local)"
     }
 
     private func isLoopbackHost(_ host: String) -> Bool {

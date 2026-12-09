@@ -119,18 +119,67 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
     }
 
-    /// 기본 연결: 저장 기기면 바로 재인식, 없으면 Osmo만 목록(근처 전부 금지).
+    /// 기본 연결: 이미 연결돼 있으면 그대로 씀 · 저장 기기면 재인식 · 없으면 Osmo만(근처 전부 금지).
     func startSmartConnect() {
         showAllNearby = false
+        if isDriveReady {
+            note = linkedName.isEmpty ? "이미 연결됨 · Osmo" : "이미 연결됨 · \(linkedName)"
+            return
+        }
+        switch central.state {
+        case .poweredOn:
+            break
+        case .unauthorized:
+            note = "설정 → NDI Mobile Camera → 블루투스 허용"
+            phase = .failed
+            return
+        case .poweredOff:
+            note = "블루투스를 켜 주세요."
+            phase = .failed
+            return
+        default:
+            note = "블루투스 준비 중(\(central.state.rawValue))"
+            return
+        }
+        // 시스템이 이미 FFF0에 붙인 기기가 있으면 스캔 없이 바로 사용.
+        if adoptAlreadyConnectedOsmo() {
+            return
+        }
         autoConnectLast = lastSavedId != nil
         if autoConnectLast {
             let label = savedDeviceName.isEmpty ? "Osmo" : savedDeviceName
             note = "이전 기기 \(label) 찾는 중…"
+            // 저장 UUID로 캐시된 주변기기 즉시 시도.
+            if let id = lastSavedId {
+                let known = central.retrievePeripherals(withIdentifiers: [id])
+                if let p = known.first {
+                    let name = savedDeviceName.isEmpty ? (p.name ?? "Osmo") : savedDeviceName
+                    let kind = OsmoMobileKind.detect(name: name, hasFFF0: true, looksLikeDji: true) ?? .osmoOther
+                    peripherals[p.identifier] = p
+                    connect(Seen(id: p.identifier, name: name, kind: kind, rssi: linkedRssi ?? 0))
+                    return
+                }
+            }
         }
         startScan()
     }
 
+    /// 이미 GATT(FFF0)로 연결된 Osmo가 있으면 목록 없이 붙인다.
+    @discardableResult
+    private func adoptAlreadyConnectedOsmo() -> Bool {
+        let connected = central.retrieveConnectedPeripherals(withServices: [Self.omServiceUUID])
+        guard let p = connected.first else { return false }
+        let name = p.name?.isEmpty == false ? (p.name ?? "Osmo") : (savedDeviceName.isEmpty ? "Osmo" : savedDeviceName)
+        let kind = OsmoMobileKind.detect(name: name, hasFFF0: true, looksLikeDji: true) ?? .osmoOther
+        peripherals[p.identifier] = p
+        note = "이미 연결됨 · \(name)"
+        connect(Seen(id: p.identifier, name: name, kind: kind, rssi: linkedRssi ?? 0))
+        return true
+    }
+
+    /// Osmo 후보만 스캔·목록. 근처 전부 나열 금지.
     func startScan() {
+        showAllNearby = false
         seen.removeAll()
         rawNearby.removeAll()
         ignoredNearbyCount = 0
@@ -150,9 +199,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             return
         }
         phase = .scanning
-        if showAllNearby {
-            note = "근처 BLE 전부 표시 · DJI 앱 연결 해제 후 탭"
-        } else if autoConnectLast {
+        if autoConnectLast {
             let label = savedDeviceName.isEmpty ? "Osmo" : savedDeviceName
             note = "이전 기기 \(label) 재연결…"
         } else {
@@ -166,9 +213,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         )
     }
 
-    /// 목록의 임의 항목에 연결 시도(전체표시 모드용). FFF0 없으면 실패 노트.
+    /// 목록 항목 연결(Osmo 후보만). 근처 전부 강제하지 않음.
     func connectRaw(_ item: Seen) {
-        showAllNearby = true
+        showAllNearby = false
         connect(item)
     }
 

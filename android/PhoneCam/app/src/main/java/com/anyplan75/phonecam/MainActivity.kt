@@ -705,10 +705,14 @@ class MainActivity : Activity() {
         })
         box.addView(section("오즈모 BLE"))
         box.addView(Button(this).apply {
-            text = "근처 스캔"
+            text = when {
+                ble.isDriveReady -> "이미 연결됨"
+                ble.hasSavedDevice -> "이전 Osmo 연결"
+                else -> "Osmo만 스캔"
+            }
             setOnClickListener {
                 ensureBlePerms()
-                ble.startScan()
+                ble.startSmartConnect()
                 refreshUi()
             }
         })

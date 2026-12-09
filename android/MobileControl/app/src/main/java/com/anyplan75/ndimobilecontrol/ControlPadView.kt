@@ -14,7 +14,8 @@ import kotlin.math.min
 
 /**
  * Control25 레이더 원 + leftover.
- * 원 안=팬/틸트 · 위 모서리=요 회전 · 아래 모서리=팬 화살표(큼) · 아래 leftover=피사체 추적.
+ * 원 안=팬/틸트 · 위 모서리=요 회전 · 아래 모서리=팬 화살표(큼).
+ * 피사체 추적은 하단 바(속도|추적|홈|정지) — 원과 겹치지 않음.
  * 세로 줌은 ZoomFaderView.
  */
 class ControlPadView @JvmOverloads constructor(
@@ -27,6 +28,12 @@ class ControlPadView @JvmOverloads constructor(
     var onAxes: ((pan: Float, tilt: Float, yaw: Float, zoom: Float) -> Unit)? = null
     var onDeadman: (() -> Unit)? = null
     var onTrackTap: (() -> Unit)? = null
+    /** false면 원 아래 추적 버튼을 그리지 않음(하단 바로 이동). */
+    var showTrackButton: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
     var trackingOn: Boolean = false
         set(value) {
             field = value
@@ -110,17 +117,20 @@ class ControlPadView @JvmOverloads constructor(
         stripPaint.color = if (stripHold == Strip.YAW) Color.CYAN else 0x59FFFFFF
         canvas.drawText("요", cx, max(28f, topLeftover * 0.65f), stripPaint)
 
-        // 아래 leftover: 피사체 추적
-        val trackY = min(h - 18f * dens, cy + r + max(16f * dens, (h - cy - r) * 0.45f))
-        val tw = 110f * dens
-        val th = 26f * dens
-        trackRect.set(cx - tw / 2, trackY - th / 2, cx + tw / 2, trackY + th / 2)
-        trackBg.color = if (trackingOn) 0xFF2E9E61.toInt() else 0x1AFFFFFF
-        trackBg.alpha = if (trackEnabled) 255 else 102
-        canvas.drawRoundRect(trackRect, 8f * dens, 8f * dens, trackBg)
-        trackText.color = if (trackingOn) Color.WHITE else 0xEDEFF2
-        trackText.alpha = if (trackEnabled) 255 else 102
-        canvas.drawText("피사체 추적", cx, trackY + 4f * dens, trackText)
+        if (showTrackButton) {
+            val trackY = min(h - 18f * dens, cy + r + max(16f * dens, (h - cy - r) * 0.45f))
+            val tw = 110f * dens
+            val th = 26f * dens
+            trackRect.set(cx - tw / 2, trackY - th / 2, cx + tw / 2, trackY + th / 2)
+            trackBg.color = if (trackingOn) 0xFF2E9E61.toInt() else 0x1AFFFFFF
+            trackBg.alpha = if (trackEnabled) 255 else 102
+            canvas.drawRoundRect(trackRect, 8f * dens, 8f * dens, trackBg)
+            trackText.color = if (trackingOn) Color.WHITE else 0xEDEFF2
+            trackText.alpha = if (trackEnabled) 255 else 102
+            canvas.drawText("피사체 추적", cx, trackY + 4f * dens, trackText)
+        } else {
+            trackRect.setEmpty()
+        }
 
         canvas.drawCircle(cx + pan * reach, cy - tilt * reach, 22f, knob)
     }

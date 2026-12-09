@@ -107,16 +107,78 @@ class BleGimbal(private val context: Context) {
         notifyUi()
     }
 
-    /** 저장 기기면 바로 재인식, 없으면 Osmo만 목록(근처 전부 금지). */
+    /**
+     * 이미 연결돼 있으면 그대로 씀.
+     * 저장 기기면 재인식 · 없으면 Osmo만 목록(근처 전부 금지).
+     */
     fun startSmartConnect() {
+        if (isDriveReady) {
+            note = if (linkedName.isBlank()) "이미 연결됨 · Osmo" else "이미 연결됨 · $linkedName"
+            notifyUi()
+            return
+        }
+        val a = btAdapter
+        if (a == null || !a.isEnabled) {
+            note = "블루투스를 켜 주세요."
+            phase = Phase.FAILED
+            notifyUi()
+            return
+        }
+        if (adoptAlreadyConnectedOsmo()) {
+            return
+        }
         autoConnectLast = hasSavedDevice
         if (autoConnectLast) {
             val label = prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
             note = "이전 기기 $label 찾는 중…"
+            val addr = lastSavedAddress
+            if (!addr.isNullOrBlank()) {
+                try {
+                    val device = a.getRemoteDevice(addr)
+                    devices[addr] = device
+                    val kind = OsmoMobileKind.detect(
+                        device.name ?: label,
+                        hasFff0 = true,
+                        looksLikeDji = true,
+                    ) ?: OsmoMobileKind.OSMO_OTHER
+                    connect(Seen(addr, label, kind, linkedRssi ?: 0))
+                    return
+                } catch (_: Exception) {
+                }
+            }
         }
         startScan()
     }
 
+    /** 시스템이 이미 GATT로 붙인 Osmo가 있으면 스캔 없이 사용. */
+    private fun adoptAlreadyConnectedOsmo(): Boolean {
+        return try {
+            val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+                ?: return false
+            val connected = mgr.getConnectedDevices(BluetoothProfile.GATT)
+            val hit = connected.firstOrNull { d ->
+                val n = d.name ?: ""
+                OsmoMobileKind.isCandidate(n, hasFff0 = true, looksLikeDji = true) ||
+                    (!lastSavedAddress.isNullOrBlank() &&
+                        d.address.equals(lastSavedAddress, ignoreCase = true))
+            } ?: return false
+            val addr = hit.address ?: return false
+            devices[addr] = hit
+            val label = hit.name?.ifBlank { null }
+                ?: prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null }
+                ?: "Osmo"
+            val kind = OsmoMobileKind.detect(label, hasFff0 = true, looksLikeDji = true)
+                ?: OsmoMobileKind.OSMO_OTHER
+            note = "이미 연결됨 · $label"
+            notifyUi()
+            connect(Seen(addr, label, kind, 0))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Osmo 후보만 스캔·목록. 근처 전부 나열 금지. */
     fun startScan() {
         seen = emptyList()
         val a = btAdapter

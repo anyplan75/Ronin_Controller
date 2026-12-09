@@ -426,13 +426,14 @@ struct NDIMobileCameraHostScreen: View {
                     Text(lanProbe.note).font(.caption2)
                 }
                 Section("오즈모 BLE") {
-                    Button("근처 전부 스캔") {
-                        session.ble.showAllNearby = true
-                        session.ble.startScan()
+                    Button(session.ble.isDriveReady
+                           ? "이미 연결됨"
+                           : (session.ble.hasSavedDevice ? "이전 Osmo 연결" : "Osmo만 스캔")) {
+                        session.ble.startSmartConnect()
                     }
                     Button("BLE 끊기") { session.ble.disconnect() }
-                    let list = session.ble.showAllNearby ? session.ble.rawNearby : session.ble.seen
-                    ForEach(list) { item in
+                    // Osmo 후보만. 근처 전부 나열 금지.
+                    ForEach(session.ble.seen) { item in
                         Button("\(item.kind.title) \(item.name) · \(item.rssi)dBm") {
                             session.ble.connect(item)
                         }
