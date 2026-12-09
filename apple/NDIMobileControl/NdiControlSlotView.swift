@@ -120,7 +120,7 @@ struct NdiControlSlotView: View {
         }
         .onAppear {
             scrubJunkHostFields()
-            slot.ensurePresetCount(12)
+            slot.ensurePresetCount(9)
         }
     }
 
@@ -462,13 +462,13 @@ struct NdiControlSlotView: View {
         .font(.caption)
     }
 
-    /// 3열×4줄=12. 칸은 컴팩트(가로 3칸에서 미리보기·패드를 안 먹음). 탭=실행·길게=저장.
+    /// Control25 비율 유지 · 공간 좁아 **3×3=9**. 탭=실행·길게=저장.
     private var presetsBlock: some View {
         LazyVGrid(
             columns: Array(repeating: GridItem(.flexible(minimum: 40), spacing: 4), count: 3),
             spacing: 4
         ) {
-            ForEach(slot.presets) { preset in
+            ForEach(slot.presets.prefix(9)) { preset in
                 NdiPresetCell(
                     title: preset.title,
                     selected: slot.selectedPresetId == preset.id,
@@ -582,7 +582,7 @@ private struct NdiPresetCell: View {
             .foregroundStyle(ink)
             .lineLimit(1)
             .padding(.horizontal, 4)
-            .padding(.vertical, 7) // TF 시절 12보다 낮게 — 3×4가 패드를 안 먹게
+            .padding(.vertical, 8) // Control25 비율 · 3×3=9
             .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: 6).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(stroke, lineWidth: 1))

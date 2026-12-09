@@ -40,6 +40,8 @@ final class NdiControlSlotModel: ObservableObject {
     @Published var driveNote: String = ""
     /// 0느림 1보통 2빠름 — 장소 스냅샷에 포함
     @Published var speedTier: Int = 1
+    /// Control25 세로 줌 페이더 표시값.
+    @Published var zoomFactor: Float = 1.0
 
     /// 레거시 단독 키(장소 도입 전). 장소 저장이 우선.
     private let presetsKey: String
@@ -59,7 +61,7 @@ final class NdiControlSlotModel: ObservableObject {
            !decoded.isEmpty {
             presets = decoded
         } else {
-            presets = Self.makePresets(count: 12)
+            presets = Self.makePresets(count: 9)
         }
         if let raw = UserDefaults.standard.string(forKey: driveKey),
            let kind = DriveKind(rawValue: raw) {
@@ -110,7 +112,8 @@ final class NdiControlSlotModel: ObservableObject {
 
     /// 장소에서 불러오기. NDI 수신만 다시 붙임. Visca memory/Osmo 기기 프리셋 안 씀.
     func applySnapshot(_ snap: NdiSlotSnapshot) {
-        presets = snap.presets.isEmpty ? Self.makePresets(count: 12) : snap.presets
+        presets = snap.presets.isEmpty ? Self.makePresets(count: 9) : snap.presets
+        ensurePresetCount(9)
         selectedPresetId = snap.selectedPresetId
         driveKind = DriveKind(rawValue: snap.driveKind) ?? .previewOnly
         ptzHostDraft = snap.ptzHost
@@ -218,13 +221,46 @@ final class NdiControlSlotModel: ObservableObject {
     }
 
     func ensurePresetCount(_ count: Int) {
-        guard presets.count < count else { return }
-        let start = presets.count + 1
-        for i in start...count {
-            presets.append(PosePreset(id: "p\(i)", title: "P\(i)", note: "빈 자리"))
+        if presets.count < count {
+            let start = presets.count + 1
+            for i in start...count {
+                presets.append(PosePreset(id: "p\(i)", title: "P\(i)", note: "빈 자리"))
+            }
+        } else if presets.count > count {
+            while presets.count > count {
+                guard let last = presets.last, !isPresetSaved(last.id) else { break }
+                presets.removeLast()
+            }
+            if presets.count > count {
+                presets = Array(presets.prefix(count))
+            }
+        } else {
+            return
         }
         savePresets()
         bumpPlace()
+    }
+
+    /// Control25 세로 줌 페이더.
+    func nudgeZoom(delta: Float) {
+        switch driveKind {
+        case .previewOnly:
+            return
+        case .osmoBle, .cameraTcp:
+            zoomFactor = max(1.0, min(6.0, zoomFactor + delta))
+            session.setZoom(zoomFactor)
+        case .viscaPtz:
+            let z: Float = delta >= 0 ? speedZoom() : -speedZoom()
+            setAxes(pan: 0, tilt: 0, yaw: 0, zoom: z)
+        }
+    }
+
+    private func speedZoom() -> Float {
+        switch speedTier {
+        case 0: return 0.25
+        case 2: return 0.9
+        default: return 0.5
+        }
     }
 
     func renamePreset(_ id: String, title: String) {

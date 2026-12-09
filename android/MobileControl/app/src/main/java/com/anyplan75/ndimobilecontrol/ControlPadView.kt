@@ -12,8 +12,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 상위가 남긴 사각에 원 맞춤.
- * 원 안=팬/틸트 · 네 모서리=줌±/요 L/R · 원 밖 위 띠=요 · 아래 띠=팬.
+ * Control25 레이더 원 + leftover.
+ * 원 안=팬/틸트 · 모서리 줌±/요 L/R · 원 밖 위 띠=요 · 아래 띠=팬.
+ * 세로 줌 페이더는 ZoomFaderView(옆).
  */
 class ControlPadView @JvmOverloads constructor(
     context: Context,
@@ -36,13 +37,18 @@ class ControlPadView @JvmOverloads constructor(
     private val bg = Paint().apply { color = 0x73000000 }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+        strokeWidth = 2f
+        color = 0x24FFFFFF
+    }
+    private val ringOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
         strokeWidth = 3f
-        color = 0x33FFFFFF
+        color = 0x4DFFFFFF
     }
     private val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2f
-        color = 0x1AFFFFFF
+        color = 0x2EFFFFFF
     }
     private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEBFFFFFF.toInt() }
     private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -60,11 +66,14 @@ class ControlPadView @JvmOverloads constructor(
         val w = width.toFloat()
         val h = height.toFloat()
         canvas.drawRoundRect(0f, 0f, w, h, 20f, 20f, bg)
-        val r = min(w, h) * 0.5f
+        // Control25: 원 = min×0.46 → leftover 띠 공간 확보.
+        val r = min(w, h) * 0.46f
         val cx = w / 2f
         val cy = h / 2f
-        val reach = r * 0.82f
-        canvas.drawCircle(cx, cy, r, ring)
+        val reach = r * 0.78f
+        for (t in floatArrayOf(0.33f, 0.66f, 1f)) {
+            canvas.drawCircle(cx, cy, r * t, if (t == 1f) ringOuter else ring)
+        }
         canvas.drawLine(cx - reach, cy, cx + reach, cy, cross)
         canvas.drawLine(cx, cy - reach, cx, cy + reach, cross)
 
@@ -92,8 +101,8 @@ class ControlPadView @JvmOverloads constructor(
         val h = height.toFloat()
         val cx = w / 2f
         val cy = h / 2f
-        val r = min(w, h) * 0.5f
-        val reach = max(1f, r * 0.82f)
+        val r = min(w, h) * 0.46f
+        val reach = max(1f, r * 0.78f)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val dx = event.x - cx

@@ -1,20 +1,24 @@
 import SwiftUI
 
-/// 상위 레이아웃이 남긴 사각에 원 맞춤.
-/// 원 안=팬/틸트 · 네 모서리=줌±/요 L/R · 원 밖 위쪽 남는 띠=요 · 아래 남는 띠=팬.
+/// Control25 기준: 모드 · 원형 레이더 패드 + 세로 줌 · 하단 속도/홈/정지.
+/// 최소 추가: 원 밖 남는 띠=요(위)·팬(아래) · 모서리 줌± 유지.
 struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
     @ObservedObject private var ble: PhoneCamBleGimbal
+    @ObservedObject private var session: PhoneCamSession
     @State private var pan: Double = 0
     @State private var tilt: Double = 0
     @State private var yaw: Double = 0
     @State private var zoom: Double = 0
     @State private var cornerHold: CornerAxis?
     @State private var stripHold: StripAxis?
+    @State private var zoomHold: Int = 0
+    @State private var zoomTimer: Timer?
 
     init(slot: NdiControlSlotModel) {
         self.slot = slot
         self._ble = ObservedObject(wrappedValue: slot.session.ble)
+        self._session = ObservedObject(wrappedValue: slot.session)
     }
 
     private enum CornerAxis {
@@ -25,6 +29,10 @@ struct NdiControlPad: View {
         case yaw, pan
     }
 
+    private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
+    private let accent = Color(red: 0.22, green: 0.48, blue: 0.95)
+    private let stopRed = Color(red: 0.78, green: 0.22, blue: 0.22)
+
     private var speed: Float {
         switch slot.speedTier {
         case 0: return 0.28
@@ -33,99 +41,231 @@ struct NdiControlPad: View {
         }
     }
 
-    /// Osmo는 ble 관찰로 즉시 활성. 재진입 불필요.
     private var padReady: Bool {
         if slot.driveKind == .osmoBle { return ble.isDriveReady }
         return slot.driveStatusReady
     }
 
+    private var osmoActionsEnabled: Bool {
+        slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp
+    }
+
     var body: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 6) {
-                Text(slot.driveKind == .osmoBle ? slot.osmoPairLine : slot.driveStatusTitle)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(padReady
-                                     ? Color(red: 0.35, green: 0.85, blue: 0.45)
-                                     : .secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                speedTierBar
-                Button("홈") { slot.recenter() }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                Button("정지") { slot.panicStop() }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .tint(.red)
-                    .controlSize(.small)
+        VStack(spacing: 6) {
+            // Control25: 모드 한 줄(원본 자리). 살짝만 키움.
+            modeRow
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
+
+            HStack(spacing: 8) {
+                radarPad
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                zoomColumn
+                    .frame(width: 44)
             }
-            .padding(.horizontal, 6)
-            .fixedSize(horizontal: false, vertical: true)
-
-            // 남은 사각 전체. 원 지름 = min(w,h)에 맞춤.
-            GeometryReader { geo in
-                let circleR = min(geo.size.width, geo.size.height) * 0.5
-                let stickReach = circleR * 0.82
-                ZStack {
-                    Color.black.opacity(0.45)
-
-                    // 원 밖 위·아래 띠 안내(모서리 줌/요와 겹치지 않는 가운데).
-                    stripMark("요", active: stripHold == .yaw)
-                        .position(x: geo.size.width * 0.5, y: max(14, (geo.size.height * 0.5 - circleR) * 0.55))
-                    stripMark("팬", active: stripHold == .pan)
-                        .position(
-                            x: geo.size.width * 0.5,
-                            y: min(
-                                geo.size.height - 14,
-                                geo.size.height * 0.5 + circleR + max(0, (geo.size.height * 0.5 - circleR) * 0.45)
-                            )
-                        )
-
-                    cornerMark("＋", active: cornerHold == .zoomIn)
-                        .position(x: geo.size.width * 0.07, y: geo.size.height * 0.09)
-                    cornerMark("−", active: cornerHold == .zoomOut)
-                        .position(x: geo.size.width * 0.93, y: geo.size.height * 0.09)
-                    cornerMark("◀", active: cornerHold == .yawLeft)
-                        .position(x: geo.size.width * 0.07, y: geo.size.height * 0.91)
-                    cornerMark("▶", active: cornerHold == .yawRight)
-                        .position(x: geo.size.width * 0.93, y: geo.size.height * 0.91)
-
-                    Circle()
-                        .stroke(Color.white.opacity(0.2), lineWidth: 1.5)
-                        .frame(width: circleR * 2, height: circleR * 2)
-                    Path { p in
-                        let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-                        p.move(to: CGPoint(x: c.x - stickReach, y: c.y))
-                        p.addLine(to: CGPoint(x: c.x + stickReach, y: c.y))
-                        p.move(to: CGPoint(x: c.x, y: c.y - stickReach))
-                        p.addLine(to: CGPoint(x: c.x, y: c.y + stickReach))
-                    }
-                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
-
-                    Circle()
-                        .fill(Color.white.opacity(0.92))
-                        .frame(width: 28, height: 28)
-                        .offset(x: pan * stickReach, y: -tilt * stickReach)
-                }
-                .contentShape(Rectangle())
-                .gesture(padGesture(size: geo.size, circleR: circleR, stickReach: stickReach))
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            }
+            .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Osmo 모드: TF 구조(패드 아래 한 줄) 유지 · 살짝만 키움(가로 비율 안 깨짐).
-            if slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp {
-                HStack(spacing: 6) {
-                    modeButton(0, "Lock")
-                    modeButton(1, "Follow")
-                    modeButton(2, "FPV")
+            bottomBar
+                .padding(.horizontal, 8)
+                .padding(.bottom, 6)
+        }
+        .onDisappear { stopZoomHold() }
+    }
+
+    // MARK: - 모드 (Control25 자리)
+
+    private var modeRow: some View {
+        HStack(spacing: 0) {
+            modeButton(0, "Lock")
+            modeButton(1, "Follow")
+            modeButton(2, "FPV")
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        .opacity(osmoActionsEnabled ? 1 : 0.45)
+        .disabled(!osmoActionsEnabled)
+    }
+
+    private func modeButton(_ mode: Int, _ title: String) -> some View {
+        let on = session.selectedMode == mode
+        return Button(title) { slot.setMode(mode) }
+            .font(.system(size: 12, weight: .bold)) // Control25 11 → 살짝만
+            .foregroundStyle(on ? Color.white : ink.opacity(0.85))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(on ? accent : Color.white.opacity(0.06))
+    }
+
+    // MARK: - 레이더 원형 패드 (Control25) + leftover 요/팬 + 모서리 줌
+
+    private var radarPad: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            let circleR = side * 0.46
+            let stickReach = circleR * 0.78
+            let cx = geo.size.width * 0.5
+            let cy = geo.size.height * 0.5
+            ZStack {
+                Color.black.opacity(0.35)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                // 원 밖 leftover 안내(가운데 띠만).
+                stripMark("요", active: stripHold == .yaw)
+                    .position(x: cx, y: max(14, (cy - circleR) * 0.55))
+                stripMark("팬", active: stripHold == .pan)
+                    .position(
+                        x: cx,
+                        y: min(geo.size.height - 14, cy + circleR + max(0, (geo.size.height - cy - circleR) * 0.45))
+                    )
+
+                // 모서리 줌± · 하단 요 L/R (줌 페이더와 병행).
+                cornerMark("＋", active: cornerHold == .zoomIn)
+                    .position(x: geo.size.width * 0.08, y: geo.size.height * 0.10)
+                cornerMark("−", active: cornerHold == .zoomOut)
+                    .position(x: geo.size.width * 0.92, y: geo.size.height * 0.10)
+                cornerMark("◀", active: cornerHold == .yawLeft)
+                    .position(x: geo.size.width * 0.08, y: geo.size.height * 0.90)
+                cornerMark("▶", active: cornerHold == .yawRight)
+                    .position(x: geo.size.width * 0.92, y: geo.size.height * 0.90)
+
+                ForEach([0.33, 0.66, 1.0], id: \.self) { t in
+                    Circle()
+                        .stroke(Color.white.opacity(t == 1.0 ? 0.28 : 0.12), lineWidth: t == 1.0 ? 1.5 : 1)
+                        .frame(width: circleR * 2 * t, height: circleR * 2 * t)
+                        .position(x: cx, y: cy)
+                        .allowsHitTesting(false)
                 }
-                .fixedSize(horizontal: false, vertical: true)
+
+                Path { p in
+                    p.move(to: CGPoint(x: cx - stickReach, y: cy))
+                    p.addLine(to: CGPoint(x: cx + stickReach, y: cy))
+                    p.move(to: CGPoint(x: cx, y: cy - stickReach))
+                    p.addLine(to: CGPoint(x: cx, y: cy + stickReach))
+                }
+                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                .allowsHitTesting(false)
+
+                Circle()
+                    .fill(Color.white.opacity(padReady ? 0.95 : 0.45))
+                    .frame(width: 26, height: 26)
+                    .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                    .position(x: cx + pan * stickReach, y: cy - tilt * stickReach)
+                    .allowsHitTesting(false)
+
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(padGesture(size: geo.size, circleR: circleR, stickReach: stickReach))
+                    .disabled(slot.driveKind == .previewOnly)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    // MARK: - 세로 줌 (Control25 원본)
+
+    private var zoomColumn: some View {
+        VStack(spacing: 4) {
+            Text("줌")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.secondary)
+            zoomHoldButton("+", dir: 1)
+            Text(String(format: "%.1fx", slot.zoomFactor))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(maxHeight: .infinity)
+            zoomHoldButton("−", dir: -1)
+        }
+        .padding(.vertical, 4)
+        .frame(maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.black.opacity(0.35))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        )
+        .opacity(slot.driveKind == .previewOnly ? 0.4 : 1)
+        .disabled(slot.driveKind == .previewOnly)
+    }
+
+    private func zoomHoldButton(_ title: String, dir: Int) -> some View {
+        Text(title)
+            .font(.system(size: 16, weight: .bold))
+            .foregroundStyle(zoomHold == dir ? accent : ink)
+            .frame(width: 36, height: 28)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in startZoomHold(dir) }
+                    .onEnded { _ in stopZoomHold() }
+            )
+    }
+
+    private func startZoomHold(_ dir: Int) {
+        guard zoomHold != dir else { return }
+        zoomHold = dir
+        slot.nudgeZoom(delta: Float(dir) * 0.08)
+        zoomTimer?.invalidate()
+        zoomTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { _ in
+            Task { @MainActor in
+                slot.nudgeZoom(delta: Float(dir) * 0.08)
             }
         }
     }
+
+    private func stopZoomHold() {
+        zoomHold = 0
+        zoomTimer?.invalidate()
+        zoomTimer = nil
+        if slot.driveKind == .viscaPtz {
+            slot.deadman()
+        }
+    }
+
+    // MARK: - 하단 (Control25 비율)
+
+    private var bottomBar: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 0) {
+                ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
+                    Button(title) { slot.setSpeedTier(tier) }
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(slot.speedTier == tier ? Color.white : ink.opacity(0.85))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .background(slot.speedTier == tier ? accent : Color.clear)
+                }
+            }
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+
+            Spacer(minLength: 2)
+
+            Button("홈") { slot.recenter() }
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(ink)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
+                .buttonStyle(.plain)
+                .disabled(slot.driveKind == .previewOnly)
+
+            Button {
+                slot.panicStop()
+            } label: {
+                Text("정지")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(stopRed))
+            }
+            .buttonStyle(.plain)
+            .disabled(slot.driveKind == .previewOnly)
+        }
+    }
+
+    // MARK: - 제스처
 
     private func cornerMark(_ title: String, active: Bool) -> some View {
         Text(title)
@@ -156,10 +296,12 @@ struct NdiControlPad: View {
                     stripHold = nil
                     yaw = 0
                     zoom = 0
-                    let nx = max(-1, min(1, value.translation.width / max(stickReach, 1)))
-                    let ny = max(-1, min(1, -value.translation.height / max(stickReach, 1)))
-                    pan = nx
-                    tilt = ny
+                    let dx = value.location.x - center.x
+                    let dy = value.location.y - center.y
+                    let dist = sqrt(dx * dx + dy * dy)
+                    let scale = dist > stickReach && stickReach > 0 ? stickReach / dist : 1
+                    pan = max(-1, min(1, Double((dx * scale) / max(stickReach, 1))))
+                    tilt = max(-1, min(1, Double((-dy * scale) / max(stickReach, 1))))
                     emitAxes()
                 } else {
                     applyOutside(at: value.location, size: size, circleR: circleR, fallback: start)
@@ -176,7 +318,6 @@ struct NdiControlPad: View {
             }
     }
 
-    /// 모서리 존 우선, 그다음 위=요·아래=팬 띠. 모서리 규칙과 충돌하지 않음.
     private func applyOutside(at point: CGPoint, size: CGSize, circleR: CGFloat, fallback: CGPoint) {
         let hit = corner(at: point, size: size, circleR: circleR)
             ?? corner(at: fallback, size: size, circleR: circleR)
@@ -204,7 +345,6 @@ struct NdiControlPad: View {
         emitAxes()
     }
 
-    /// 원 밖·모서리 inset 안만 줌/요 버튼. 가운데 띠는 남김.
     private func corner(at point: CGPoint, size: CGSize, circleR: CGFloat) -> CornerAxis? {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let dx = point.x - center.x
@@ -247,27 +387,5 @@ struct NdiControlPad: View {
             yaw: Float(yaw) * speed,
             zoom: Float(zoom) * speed
         )
-    }
-
-    private var speedTierBar: some View {
-        HStack(spacing: 0) {
-            ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
-                Button(title) { slot.setSpeedTier(tier) }
-                    .font(.system(size: 10, weight: .bold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 5)
-                    .background(slot.speedTier == tier ? Color.white.opacity(0.22) : Color.clear)
-            }
-        }
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    private func modeButton(_ mode: Int, _ title: String) -> some View {
-        Button(title) { slot.setMode(mode) }
-            .font(.caption.weight(.bold))
-            .buttonStyle(.bordered)
-            .tint(slot.session.selectedMode == mode ? .accentColor : .gray)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
     }
 }

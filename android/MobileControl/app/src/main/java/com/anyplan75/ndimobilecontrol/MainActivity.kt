@@ -319,6 +319,7 @@ class MainActivity : Activity() {
         private val osmoLine = TextView(this@MainActivity)
         private val osmoDot = View(this@MainActivity)
         private val pad = ControlPadView(this@MainActivity)
+        private val zoomFader = ZoomFaderView(this@MainActivity)
         private val presetsGrid = GridLayout(this@MainActivity)
         private val tcpBox = LinearLayout(this@MainActivity)
         private val ptzBox = LinearLayout(this@MainActivity)
@@ -405,13 +406,13 @@ class MainActivity : Activity() {
             }
 
             presetsGrid.apply {
-                // 3열×4줄=12. 높이 ~1.2배(공간 타이트하면 1.5배보다 우선).
+                // Control25 비율 · 공간 좁아 3×3=9.
                 columnCount = 3
                 useDefaultMargins = true
             }
             rebuildPresets()
 
-            // pad toolbar
+            // Control25: 모드 위 · 레이더+줌 · 하단 속도/홈/정지
             val homeBtn = smallBtn("홈") { session.recenter() }
             val stopBtn = smallBtn("정지") { session.panicStop() }
             val speedBar = LinearLayout(this@MainActivity).apply {
@@ -428,9 +429,9 @@ class MainActivity : Activity() {
                 }
             }
             driveStatus.setPadding(dp(6), 0, 0, 0)
-            val padTop = LinearLayout(this@MainActivity).apply {
+            val bottomBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), dp(4), dp(6), dp(2))
+                setPadding(dp(6), dp(4), dp(6), dp(6))
                 gravity = Gravity.CENTER_VERTICAL
                 addView(driveStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(speedBar)
@@ -446,10 +447,12 @@ class MainActivity : Activity() {
                 session.setAxes(p * sp, t * sp, y * sp, z * sp)
             }
             pad.onDeadman = { session.deadman() }
+            zoomFader.onNudge = { d -> session.nudgeZoom(d); zoomFader.factor = session.zoomFactor }
+            zoomFader.factor = session.zoomFactor
 
             val modeRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), dp(4), dp(6), dp(6))
+                setPadding(dp(6), dp(6), dp(6), dp(4))
                 listOf("Lock" to 0, "Follow" to 1, "FPV" to 2).forEach { (t, m) ->
                     addView(
                         modeBtn(t) { session.setMode(m); bind() },
@@ -545,11 +548,18 @@ class MainActivity : Activity() {
             val padBlock = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(board)
-                addView(padTop)
-                // 패드 높이: 화면의 ~32%·최소 180dp · 폭을 넘지 않음(원 맞춤)
-                val padH = padHeightPx()
-                addView(pad, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, padH))
                 addView(modeRow)
+                val padH = padHeightPx()
+                val padRow = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(6), 0, dp(6), 0)
+                    addView(pad, LinearLayout.LayoutParams(0, padH, 1f))
+                    addView(zoomFader, LinearLayout.LayoutParams(dp(44), padH).also {
+                        it.leftMargin = dp(6)
+                    })
+                }
+                addView(padRow)
+                addView(bottomBar)
             }
 
             root.addView(camBar)
@@ -596,21 +606,30 @@ class MainActivity : Activity() {
                 speedLabel[i]?.alpha = if (session.speedTier == i) 1f else 0.55f
             }
             rebuildPresets()
+            val h = padHeightPx()
             (pad.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                val h = padHeightPx()
                 if (lp.height != h) {
                     lp.height = h
                     pad.layoutParams = lp
                 }
             }
+            (zoomFader.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.height != h) {
+                    lp.height = h
+                    zoomFader.layoutParams = lp
+                }
+            }
+            zoomFader.factor = session.zoomFactor
+            zoomFader.enabledUi = session.driveKind != SlotSession.DriveKind.PREVIEW
             preview.invalidate()
             pad.invalidate()
+            zoomFader.invalidate()
         }
 
         private fun rebuildPresets() {
             presetsGrid.removeAllViews()
-            session.ensurePresetCount(12)
-            for (preset in session.presets) {
+            session.ensurePresetCount(9)
+            for (preset in session.presets.take(9)) {
                 val saved = session.isPresetSaved(preset.id)
                 val selected = session.selectedPresetId == preset.id
                 val cell = TextView(this@MainActivity).apply {
