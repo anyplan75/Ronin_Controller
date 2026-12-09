@@ -224,7 +224,8 @@ struct NdiControlSlotView: View {
     }
 
     private var visibleSources: [PhoneCamNdiSourceBrowser.Item] {
-        ndiSources.items.filter { !isLoopbackHost($0.name) }
+        // NDI 전체 이름 `LOCALHOST (RoninPhoneCam-…)` 는 아이폰 기본 호스트 — 목록 유지.
+        ndiSources.items.filter { !isPureLoopbackSourceName($0.name) }
     }
 
     /// 가로 16:9 틀 고정. 영상 비율에 맞춰 잘림·레터박스 없이 채움(틀=16:9).
@@ -600,8 +601,18 @@ struct NdiControlSlotView: View {
         return "\(name) (Local)"
     }
 
+    /// TCP 호스트·IP 초안용. LOCALHOST 단독은 버림.
     private func isLoopbackHost(_ host: String) -> Bool {
         PhoneCamNdiBridge.isJunkHostLabel(host)
+    }
+
+    /// NDI 목록용. `LOCALHOST (스트림)` 형태는 남겨 둔다.
+    private func isPureLoopbackSourceName(_ name: String) -> Bool {
+        let h = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if h.isEmpty { return true }
+        if h == "localhost" || h == "127.0.0.1" || h == "::1" { return true }
+        if h.hasPrefix("localhost:") || h.hasPrefix("127.0.0.1:") { return true }
+        return false
     }
 
     private var linkColor: Color {

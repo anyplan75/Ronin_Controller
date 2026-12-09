@@ -259,19 +259,23 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // TextureView detach 전에 카메라 세션을 멈춰 Surface 파괴 크래시를 막는다.
+        // 재사용 뷰(ipValue·osmoDot 등)는 rebuildChrome에서 detach 후 다시 붙인다.
+        ndi.pausePreviewForLayout()
         try {
-            ndi.pausePreviewForLayout()
             rebuildChrome()
-            preview.post {
-                try {
-                    ndi.resumePreviewAfterLayout(preview)
-                    refreshUi()
-                } catch (e: Exception) {
-                    Toast.makeText(this, "미리보기 재연결 실패", Toast.LENGTH_SHORT).show()
-                }
-            }
         } catch (e: Exception) {
-            Toast.makeText(this, "방향 전환 실패 · 앱 유지", Toast.LENGTH_SHORT).show()
+            // 레이아웃만 실패해도 앱은 유지. 원인 문구를 보여 준다.
+            Toast.makeText(this, "레이아웃 ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
+            android.util.Log.e("PhoneCam", "rebuildChrome on rotate", e)
+        }
+        preview.post {
+            try {
+                ndi.resumePreviewAfterLayout(preview)
+                refreshUi()
+            } catch (e: Exception) {
+                Toast.makeText(this, "미리보기 ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
+                android.util.Log.e("PhoneCam", "resumePreview on rotate", e)
+            }
         }
     }
 
@@ -294,6 +298,11 @@ class MainActivity : Activity() {
         detach(stopBtn)
         detach(gridView)
         detach(meterView)
+        // statusCard가 매 회전마다 재사용 — parent 잔재 제거(없으면 already has a parent).
+        detach(ipValue)
+        detach(osmoValue)
+        detach(ipDot)
+        detach(osmoDot)
 
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         // 가로: 뷰파인더 HUD. 세로: 헤더 분리(미리보기 바로 아래).
@@ -522,6 +531,8 @@ class MainActivity : Activity() {
         action: String,
         onClick: () -> Unit,
     ): View {
+        detach(value)
+        detach(dot)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(TextView(this@MainActivity).apply {
@@ -551,13 +562,8 @@ class MainActivity : Activity() {
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             for ((i, v) in views.withIndex()) {
-                val lp = (v.layoutParams as? LinearLayout.LayoutParams)
-                    ?: LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-                if (lp.width == 0 && lp.weight == 0f) {
-                    lp.width = 0
-                    lp.weight = 1f
-                    lp.height = ViewGroup.LayoutParams.MATCH_PARENT
-                }
+                detach(v)
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
                 if (i > 0) lp.leftMargin = dp(10)
                 addView(v, lp)
             }

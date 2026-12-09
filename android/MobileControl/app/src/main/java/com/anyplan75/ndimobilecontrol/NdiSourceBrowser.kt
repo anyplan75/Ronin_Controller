@@ -158,15 +158,22 @@ class NdiSourceBrowser(
     }
 
     companion object {
-        fun isLoopback(host: String): Boolean {
-            val h = host.lowercase()
-            return h.contains("127.0.0.1") || h == "localhost" || h.startsWith("localhost:") ||
-                h.contains("localhost (")
+        /**
+         * NDI 전체 이름용. `LOCALHOST (RoninPhoneCam-…)` 는 아이폰 기본 호스트명이라
+         * 목록에서 빼면 안 됨. 순수 loopback / 빈 이름만 제외.
+         */
+        fun isLoopback(name: String): Boolean {
+            val h = name.trim().lowercase()
+            if (h.isEmpty()) return true
+            if (h == "localhost" || h == "127.0.0.1" || h == "::1") return true
+            if (h.startsWith("localhost:") || h.startsWith("127.0.0.1:")) return true
+            // "localhost (스트림)" · "LOCALHOST (RoninPhoneCam-…)" → 유지
+            return false
         }
 
         fun shortName(raw: String): String {
             val t = raw.trim()
-            if (isLoopback(t)) return ""
+            if (t.isEmpty()) return "카메라"
             return SlotSession.displayCamName(t)
         }
     }
