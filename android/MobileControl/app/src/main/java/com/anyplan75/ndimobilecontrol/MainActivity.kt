@@ -490,6 +490,11 @@ class MainActivity : Activity() {
             pad.onTrackTap = null
             pad.showTrackButton = false
             zoomFader.onNudge = { d -> session.nudgeZoom(d); zoomFader.factor = session.zoomFactor }
+            // 세로 드래그 슬라이더(올리고 내리기) — +/- 버튼만이 아님.
+            zoomFader.onFactor = { f ->
+                session.applyZoom(f)
+                zoomFader.factor = session.zoomFactor
+            }
             zoomFader.factor = session.zoomFactor
 
             val modeRow = LinearLayout(this@MainActivity).apply {

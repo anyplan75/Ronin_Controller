@@ -118,6 +118,10 @@ class ControlHost(
             val tilt = snap.keys["tilt"] ?: 0f
             val roll = snap.keys["roll"] ?: 0f
             ble?.setStick(pan, tilt, roll)
+            val zoom = snap.keys["zoom"]
+            if (zoom != null) {
+                ndi?.setDigitalZoom(zoom)
+            }
         }, 40, 40, TimeUnit.MILLISECONDS)
     }
 

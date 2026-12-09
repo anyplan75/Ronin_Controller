@@ -150,6 +150,22 @@ class ControlClient(
         stickDirty = true
     }
 
+    /** 폰 카메라 디지털 줌(1…6). Camera ctrl zoom 키. */
+    fun setZoom(factor: Float) {
+        val z = factor.coerceIn(1f, 6f)
+        exec.execute {
+            val keys = JSONObject().put("zoom", z.toDouble())
+            sendRaw(
+                JSONObject()
+                    .put("op", "ctrl")
+                    .put("v", VERSION)
+                    .put("keys", keys)
+                    .put("seq", seq.incrementAndGet())
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
     fun deadman() {
         latestPan = 0f
         latestTilt = 0f

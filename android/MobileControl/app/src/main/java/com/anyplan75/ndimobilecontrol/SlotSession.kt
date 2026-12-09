@@ -452,7 +452,7 @@ class SlotSession(
         when (driveKind) {
             DriveKind.PREVIEW -> return
             DriveKind.OSMO, DriveKind.TCP -> {
-                zoomFactor = (zoomFactor + delta).coerceIn(1f, 6f)
+                applyZoom((zoomFactor + delta).coerceIn(1f, 6f))
             }
             DriveKind.PTZ -> {
                 val z = if (delta >= 0) {
@@ -462,6 +462,18 @@ class SlotSession(
                 }
                 setAxes(0f, 0f, 0f, z)
             }
+        }
+        onUi()
+    }
+
+    /** 세로 슬라이더 절대 배율. 폰캠 TCP로 전달. */
+    fun applyZoom(factor: Float) {
+        zoomFactor = factor.coerceIn(1f, 6f)
+        when (driveKind) {
+            DriveKind.OSMO, DriveKind.TCP -> {
+                if (client.online) client.setZoom(zoomFactor)
+            }
+            else -> Unit
         }
         onUi()
     }

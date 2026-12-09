@@ -15,6 +15,7 @@ import android.media.ImageReader
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Size
@@ -72,6 +73,9 @@ class NdiBridge(
     private val framesSent = java.util.concurrent.atomic.AtomicLong(0)
     /** 레이아웃 재조립 중 SurfaceTexture 파괴 방지. */
     @Volatile private var layoutRebuild = false
+    /** Control 세로 줌 슬라이더(디지털). 1…max. */
+    @Volatile private var digitalZoom: Float = 1f
+    private var zoomRatioRange: android.util.Range<Float>? = null
 
     /** NDI discovery용 — GC되지 않게 필드로 유지. */
     private val nsdManager: NsdManager =
@@ -308,8 +312,11 @@ class NdiBridge(
             notifyUi()
             return
         }
-        val map = mgr.getCameraCharacteristics(id)
-            .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val chars = mgr.getCameraCharacteristics(id)
+        if (Build.VERSION.SDK_INT >= 30) {
+            zoomRatioRange = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+        }
+        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         // 센서는 가로 버퍼(기본 1920×1080)로 잡고, 세로는 송출 시 회전만.
         val size = pickPreferredLandscape(map?.getOutputSizes(ImageFormat.YUV_420_888))
         val w = size.width
@@ -379,6 +386,28 @@ class NdiBridge(
             ?: Size(1920, 1080)
     }
 
+    /** Control·TCP 디지털 줌(1…). API30+ CONTROL_ZOOM_RATIO. */
+    fun setDigitalZoom(factor: Float) {
+        val range = zoomRatioRange
+        val maxZ = range?.upper ?: 6f
+        val minZ = range?.lower ?: 1f
+        digitalZoom = factor.coerceIn(minZ, maxZ)
+        val cam = cameraDevice ?: return
+        val s = session ?: return
+        try {
+            val req = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                previewSurface?.let { addTarget(it) }
+                imageReader?.surface?.let { addTarget(it) }
+                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                if (Build.VERSION.SDK_INT >= 30) {
+                    set(CaptureRequest.CONTROL_ZOOM_RATIO, digitalZoom)
+                }
+            }.build()
+            s.setRepeatingRequest(req, null, cameraHandler)
+        } catch (_: Exception) {
+        }
+    }
+
     /**
      * TextureView 기본(버퍼→뷰 전체 스트레치) 위에 centerCrop.
      * 버퍼 픽셀 스케일로 직접 그리면 위·옆이 심하게 잘리므로,
@@ -419,6 +448,9 @@ class NdiBridge(
                         previewSurface?.let { addTarget(it) }
                         imageReader?.surface?.let { addTarget(it) }
                         set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                        if (Build.VERSION.SDK_INT >= 30 && digitalZoom > 1.01f) {
+                            set(CaptureRequest.CONTROL_ZOOM_RATIO, digitalZoom)
+                        }
                     }.build()
                     s.setRepeatingRequest(req, null, cameraHandler)
                     resolutionText = sendLabel(w, h)
