@@ -106,15 +106,15 @@ class NdiBridge(
     }
 
     /**
-     * 회전·configChanges 시 Activity를 recreate하지 않을 때:
-     * 카메라만 잠깐 멈추고 뷰를 다시 붙인 뒤 세션을 재연결한다. NDI sender는 유지.
+     * 회전·configChanges: Camera2/NDI 세션은 **유지**.
+     * TextureView만 재배치하고 SurfaceTexture 파괴를 막는다.
+     * (매 회전 stop→open 하면 Camera2 콜백 레이스로 프로세스가 죽음.)
      */
-    fun pausePreviewForLayout() {
+    fun beginLayoutRebuild() {
         layoutRebuild = true
-        stopCameraOnly()
     }
 
-    fun resumePreviewAfterLayout(textureView: TextureView) {
+    fun endLayoutRebuild(textureView: TextureView) {
         textureViewRef = textureView
         layoutRebuild = false
         if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -122,8 +122,18 @@ class NdiBridge(
             notifyUi()
             return
         }
+        // 카메라가 살아 있으면 변환만. 죽었을 때만 재연결.
+        if (cameraDevice != null && session != null && textureView.isAvailable) {
+            applyPreviewTransform(textureView, captureWidth, captureHeight)
+            return
+        }
         bindPreviewSurface(textureView)
     }
+
+    /** @deprecated 호환용 — begin/endLayoutRebuild 사용. */
+    fun pausePreviewForLayout() = beginLayoutRebuild()
+
+    fun resumePreviewAfterLayout(textureView: TextureView) = endLayoutRebuild(textureView)
 
     private fun bindPreviewSurface(textureView: TextureView) {
         stopCameraOnly()
@@ -133,15 +143,17 @@ class NdiBridge(
 
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                if (layoutRebuild) return
                 openCamera(st)
             }
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                // 뷰 크기만 바뀌면 변환 행렬만 맞춤(카메라 세션 유지).
                 applyPreviewTransform(textureView, captureWidth, captureHeight)
             }
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                // 레이아웃 재조립 중이면 ST를 살려 두어 Camera2 크래시를 막는다.
-                return !layoutRebuild
+                // false = ST 유지. 같은 TextureView를 다시 붙일 때 Camera2 크래시 방지.
+                if (layoutRebuild) return false
+                // 정상 종료 경로에서도 ST를 뷰가 소유하게 둠(재시작 시 재사용).
+                return false
             }
             override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
         }
@@ -287,21 +299,54 @@ class NdiBridge(
     }
 
     private fun stopCameraOnly() {
+        // 세션 → 디바이스 → ImageReader → Surface 순. 핸들러에서 닫아 레이스 축소.
+        val handler = cameraHandler
+        val thread = cameraThread
+        val done = java.util.concurrent.CountDownLatch(1)
+        val closer = Runnable {
+            try {
+                try {
+                    session?.close()
+                } catch (_: Exception) {
+                }
+                session = null
+                try {
+                    cameraDevice?.close()
+                } catch (_: Exception) {
+                }
+                cameraDevice = null
+                try {
+                    imageReader?.close()
+                } catch (_: Exception) {
+                }
+                imageReader = null
+                try {
+                    previewSurface?.release()
+                } catch (_: Exception) {
+                }
+                previewSurface = null
+            } finally {
+                done.countDown()
+            }
+        }
+        if (handler != null) {
+            try {
+                handler.removeCallbacksAndMessages(null)
+                if (!handler.post(closer)) {
+                    closer.run()
+                } else {
+                    done.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+                }
+            } catch (_: Exception) {
+                closer.run()
+            }
+        } else {
+            closer.run()
+        }
         try {
-            session?.close()
+            thread?.quitSafely()
         } catch (_: Exception) {
         }
-        session = null
-        try {
-            cameraDevice?.close()
-        } catch (_: Exception) {
-        }
-        cameraDevice = null
-        imageReader?.close()
-        imageReader = null
-        previewSurface?.release()
-        previewSurface = null
-        cameraThread?.quitSafely()
         cameraThread = null
         cameraHandler = null
     }
@@ -410,9 +455,9 @@ class NdiBridge(
     }
 
     /**
-     * TextureView 기본(버퍼→뷰 전체 스트레치) 위에 centerCrop.
-     * 버퍼 픽셀 스케일로 직접 그리면 위·옆이 심하게 잘리므로,
-     * 뷰 종횡비 대비 버퍼 종횡비만 맞춰 가운데 기준으로 확대한다.
+     * 뷰파인더가 이미 버퍼와 같은 비율(16:9)이면 변환 없음.
+     * 비율이 다르면 centerCrop으로 채움(레터박스 대신 잘림).
+     * 회전 후 호스트가 16:9로 맞춰지면 잘림이 사라진다.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -422,21 +467,24 @@ class NdiBridge(
             if (vw <= 0f || vh <= 0f) return@post
             val viewAspect = vw / vh
             val bufAspect = bufW.toFloat() / bufH.toFloat()
-            val scaleX: Float
-            val scaleY: Float
-            if (bufAspect > viewAspect) {
-                // 버퍼가 더 가로로 김 → 좌우를 잘라 세로를 맞춤.
-                scaleX = bufAspect / viewAspect
-                scaleY = 1f
-            } else {
-                // 버퍼가 더 세로로 김 → 상하를 잘라 가로를 맞춤.
-                scaleX = 1f
-                scaleY = viewAspect / bufAspect
-            }
             val matrix = android.graphics.Matrix()
-            matrix.setScale(scaleX, scaleY, vw / 2f, vh / 2f)
+            if (kotlin.math.abs(viewAspect - bufAspect) < 0.02f) {
+                matrix.reset()
+            } else if (bufAspect > viewAspect) {
+                val scaleX = bufAspect / viewAspect
+                matrix.setScale(scaleX, 1f, vw / 2f, vh / 2f)
+            } else {
+                val scaleY = viewAspect / bufAspect
+                matrix.setScale(1f, scaleY, vw / 2f, vh / 2f)
+            }
             tv.setTransform(matrix)
         }
+    }
+
+    /** 레이아웃 후 호출 — 캡처 비율에 맞춰 변환 갱신. */
+    fun refreshPreviewTransform() {
+        val tv = textureViewRef ?: return
+        applyPreviewTransform(tv, captureWidth, captureHeight)
     }
 
     private fun startSession(camera: CameraDevice, w: Int, h: Int) {

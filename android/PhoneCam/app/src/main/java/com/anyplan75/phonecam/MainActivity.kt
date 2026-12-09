@@ -258,23 +258,23 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // TextureView detach 전에 카메라 세션을 멈춰 Surface 파괴 크래시를 막는다.
-        // 재사용 뷰(ipValue·osmoDot 등)는 rebuildChrome에서 detach 후 다시 붙인다.
-        ndi.pausePreviewForLayout()
+        // Camera2/NDI는 유지. TextureView만 재배치(매 회전 stop→open 하면 프로세스 죽음).
+        ndi.beginLayoutRebuild()
         try {
             rebuildChrome()
         } catch (e: Exception) {
-            // 레이아웃만 실패해도 앱은 유지. 원인 문구를 보여 준다.
             Toast.makeText(this, "레이아웃 ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
             android.util.Log.e("PhoneCam", "rebuildChrome on rotate", e)
-        }
-        preview.post {
-            try {
-                ndi.resumePreviewAfterLayout(preview)
-                refreshUi()
-            } catch (e: Exception) {
-                Toast.makeText(this, "미리보기 ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
-                android.util.Log.e("PhoneCam", "resumePreview on rotate", e)
+        } finally {
+            // 레이아웃 직후 변환·필요 시만 재연결.
+            preview.post {
+                try {
+                    ndi.endLayoutRebuild(preview)
+                    refreshUi()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "미리보기 ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
+                    android.util.Log.e("PhoneCam", "endLayoutRebuild on rotate", e)
+                }
             }
         }
     }
@@ -336,7 +336,8 @@ class MainActivity : Activity() {
         val hudRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
-            setPadding(dp(12), if (landscape) dp(12) else statusPad(), dp(12), if (landscape) 0 else dp(10))
+            // decorFitsSystemWindows(true)라 시스템바 높이 재가산하지 않음(이중 패딩·잘림 방지).
+            setPadding(dp(12), dp(12), dp(12), if (landscape) 0 else dp(10))
             addView(hudInner, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (!landscape) {
                 addView(gearBtn, LinearLayout.LayoutParams(dp(36), dp(36)).also { it.leftMargin = dp(8) })
@@ -379,13 +380,14 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(bg)
             }
-            // 좌측 패널을 미리보기·격자가 꽉 채움(레터박스 없음).
+            // 좌측: 가용 영역에 16:9 맞춤(비율 유지·잘림 최소화).
             val vfHost = FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
                 clipChildren = true
                 clipToPadding = true
             }
             vfHost.addView(previewStack, matchParentFrame())
+            bindViewfinderFill(vfHost, previewStack)
             row.addView(vfHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
             row.addView(controlHost, LinearLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT))
             root.addView(row, matchParentFrame())
@@ -394,7 +396,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(bg)
             }
-            // 세로: 헤더 → 남는 공간 전부 미리보기 → 하단 패널(잘림 없이 최대 채움).
+            // 세로: 헤더 → 16:9 뷰파인더 → 하단 패널. decorFits로 시스템바 침범 없음.
             col.addView(
                 hudRow,
                 LinearLayout.LayoutParams(
@@ -408,6 +410,7 @@ class MainActivity : Activity() {
                 clipToPadding = true
             }
             vfHost.addView(previewStack, matchParentFrame())
+            bindViewfinderFill(vfHost, previewStack)
             col.addView(
                 vfHost,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
@@ -428,22 +431,26 @@ class MainActivity : Activity() {
     private fun matchParentFrame(): FrameLayout.LayoutParams =
         FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
-    /** 가로 좌측 영역에 정확히 16:9 뷰파인더를 넣어 잘림/레터박스를 없앤다. */
-    private fun sizeViewfinderExact169(host: FrameLayout, stack: View) {
+    /** 호스트 안에 캡처 비율(기본 16:9)로 뷰파인더를 맞춰 비율 왜곡·과한 centerCrop 잘림을 줄인다. */
+    private fun bindViewfinderFill(host: FrameLayout, stack: View) {
+        val apply = {
+            sizeViewfinderToCapture(host, stack)
+            ndi.refreshPreviewTransform()
+        }
+        host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> apply() }
+        host.post { apply() }
+    }
+
+    private fun sizeViewfinderToCapture(host: FrameLayout, stack: View) {
         val availW = host.width
         val availH = host.height
         if (availW <= 0 || availH <= 0) return
-        val byW = availW
-        val byH = availH * 16 / 9
-        val w: Int
-        val h: Int
-        if (byW * 9 / 16 <= availH) {
-            w = byW
-            h = byW * 9 / 16
-        } else {
-            h = availH
-            w = byH.coerceAtMost(availW)
-        }
+        val capW = ndi.captureWidth.coerceAtLeast(16)
+        val capH = ndi.captureHeight.coerceAtLeast(9)
+        // contain: 가용 영역에 비율 유지로 최대 맞춤(검은 여백 가능, 영상 잘림 없음).
+        val scale = min(availW.toFloat() / capW, availH.toFloat() / capH)
+        val w = (capW * scale).toInt().coerceAtLeast(1)
+        val h = (capH * scale).toInt().coerceAtLeast(1)
         stack.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
         stack.requestLayout()
     }
@@ -484,8 +491,8 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
-            // 하단 홈/내비 밖으로
-            setPadding(dp(14), dp(14), dp(14), navPad())
+            // decorFits로 내비 영역은 이미 비움 — 여백만 유지.
+            setPadding(dp(14), dp(14), dp(14), dp(14))
         }
         box.addView(statusCard())
         box.addView(
@@ -882,19 +889,6 @@ class MainActivity : Activity() {
         ndi.stop()
         wake.release()
         super.onDestroy()
-    }
-
-    private fun statusPad(): Int {
-        val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
-        val status = if (resId > 0) resources.getDimensionPixelSize(resId) else dp(24)
-        return status + dp(4)
-    }
-
-    /** 홈/내비 제스처 바 높이 — 세로 하단 조작이 가리지 않게. */
-    private fun navPad(): Int {
-        val resId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        val nav = if (resId > 0) resources.getDimensionPixelSize(resId) else dp(24)
-        return nav + dp(4)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
