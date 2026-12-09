@@ -15,6 +15,8 @@
 namespace {
 std::mutex g_mu;
 bool g_inited = false;
+/** Control 목록용 Find — 매번 create/destroy하면 iPhone 소스를 자주 놓침. */
+NDIlib_find_instance_t g_listFind = nullptr;
 
 struct RecvBox {
     NDIlib_recv_instance_t recv = nullptr;
@@ -60,23 +62,25 @@ Java_com_anyplan75_ndimobilecontrol_NdiNative_nativeFindSources(
     if (!ensure_init_locked()) {
         return make_string_array(env, names);
     }
-    NDIlib_find_create_t findDesc{};
-    findDesc.show_local_sources = true;
-    NDIlib_find_instance_t find = NDIlib_find_create_v2(&findDesc);
-    if (!find) {
+    if (!g_listFind) {
+        NDIlib_find_create_t findDesc{};
+        findDesc.show_local_sources = true;
+        g_listFind = NDIlib_find_create_v2(&findDesc);
+    }
+    if (!g_listFind) {
         return make_string_array(env, names);
     }
-    const int budget = waitMs > 0 ? waitMs : 1200;
-    NDIlib_find_wait_for_sources(find, static_cast<uint32_t>(budget));
+    // iPhone Camera 광고가 늦게 잡히는 경우가 있어 최소 1.5s.
+    const int budget = waitMs > 0 ? waitMs : 1500;
+    NDIlib_find_wait_for_sources(g_listFind, static_cast<uint32_t>(budget));
     uint32_t count = 0;
-    const NDIlib_source_t* sources = NDIlib_find_get_current_sources(find, &count);
+    const NDIlib_source_t* sources = NDIlib_find_get_current_sources(g_listFind, &count);
     if (sources) {
         for (uint32_t i = 0; i < count; ++i) {
             const char* n = sources[i].p_ndi_name ? sources[i].p_ndi_name : "";
             if (n[0] != '\0') names.emplace_back(n);
         }
     }
-    NDIlib_find_destroy(find);
     return make_string_array(env, names);
 }
 

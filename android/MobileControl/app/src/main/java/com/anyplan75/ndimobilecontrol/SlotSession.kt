@@ -551,16 +551,41 @@ class SlotSession(
             return raw
         }
 
+        /**
+         * UI·탭·목록 표시용. 내부 식별 `RoninPhoneCam-` 접두는 숨기고
+         * 사용자가 저장한 이름(또는 접두 뒤 본문)만 보여 준다.
+         */
         fun displayCamName(raw: String): String {
             val t = raw.trim()
             if (isLoopback(t)) return "카메라"
-            val open = t.lastIndexOf('(')
+            val candidates = mutableListOf(t)
+            val open = t.indexOf('(')
             val close = t.lastIndexOf(')')
             if (open >= 0 && close > open) {
+                val before = t.substring(0, open).trim()
                 val inner = t.substring(open + 1, close).trim()
-                if (inner.isNotEmpty()) return inner.take(18)
+                if (before.isNotEmpty()) candidates.add(0, before)
+                if (inner.isNotEmpty()) candidates.add(inner)
             }
-            return t.take(18)
+            for (c in candidates) {
+                val lower = c.lowercase()
+                if (lower.contains("roninphonecam") || lower.startsWith("phonecam")) {
+                    val s = stripPhoneCamPrefix(c)
+                    if (s.isNotEmpty()) return s.take(24)
+                }
+            }
+            val s = stripPhoneCamPrefix(candidates[0])
+            if (s.isNotEmpty()) return s.take(24)
+            return candidates[0].take(24)
+        }
+
+        fun stripPhoneCamPrefix(raw: String): String {
+            var t = raw.trim()
+            val p = "roninphonecam"
+            while (t.lowercase().startsWith(p)) {
+                t = t.drop(p.length).trimStart('-', ' ', '_')
+            }
+            return t.trim()
         }
 
         /** RoninPhoneCam / PhoneCam / NDI Mobile Camera 표식. */

@@ -143,7 +143,7 @@ final class PhoneCamNdiSourceBrowser: ObservableObject {
                             up.baseAddress,
                             Int32(maxCount),
                             Int32(cap),
-                            1200
+                            1800
                         )
                     }
                 }

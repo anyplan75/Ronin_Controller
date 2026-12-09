@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 카메라 미리보기 + NDI 송출.
  * 제어/BLE Write와 큐·스레드 분리(`ronin.phonecam.ndi`).
  *
- * 송출 기본 가로 1280×720. 세로 토글은 **송출만**(화면 orientation 잠금과 무관).
+ * 송출 기본 가로 1920×1080(기종 없으면 1280×720 등). 세로 토글은 **송출만**.
  * 커스텀 NDI 이름은 SharedPreferences에 유지.
  */
 class NdiBridge(
@@ -38,7 +38,7 @@ class NdiBridge(
     @Volatile var sourceName: String = resolveSourceName(loadSavedCustomName(), deviceId)
         private set
     @Volatile var customNameDraft: String = loadSavedCustomName().orEmpty()
-    /** false=가로(기본 1280×720), true=세로(720×1280). UI 화면 방향과 별개. */
+    /** false=가로(기본 1920×1080), true=세로(1080×1920). UI 화면 방향과 별개. */
     @Volatile var sendPortrait: Boolean = false
         private set
     @Volatile var sending: Boolean = false
@@ -50,6 +50,11 @@ class NdiBridge(
     @Volatile var fpsText: String? = null
         private set
     @Volatile var onChange: (() -> Unit)? = null
+    /** 캡처 가로 폭(센서 버퍼). UI 레터박스 계산용. */
+    @Volatile var captureWidth: Int = 1920
+        private set
+    @Volatile var captureHeight: Int = 1080
+        private set
 
     private val ndiExec = Executors.newSingleThreadExecutor { r ->
         Thread(r, PhoneCamProto.NDI_QUEUE).apply { isDaemon = true }
@@ -65,6 +70,8 @@ class NdiBridge(
     private var fpsWindowStart = 0L
     private val sendBusy = AtomicBoolean(false)
     private val framesSent = java.util.concurrent.atomic.AtomicLong(0)
+    /** 레이아웃 재조립 중 SurfaceTexture 파괴 방지. */
+    @Volatile private var layoutRebuild = false
 
     /** NDI discovery용 — GC되지 않게 필드로 유지. */
     private val nsdManager: NsdManager =
@@ -91,26 +98,56 @@ class NdiBridge(
         stopCameraOnly()
         acquireMulticastAndBonjour()
         startSender()
+        bindPreviewSurface(textureView)
+    }
 
+    /**
+     * 회전·configChanges 시 Activity를 recreate하지 않을 때:
+     * 카메라만 잠깐 멈추고 뷰를 다시 붙인 뒤 세션을 재연결한다. NDI sender는 유지.
+     */
+    fun pausePreviewForLayout() {
+        layoutRebuild = true
+        stopCameraOnly()
+    }
+
+    fun resumePreviewAfterLayout(textureView: TextureView) {
+        textureViewRef = textureView
+        layoutRebuild = false
+        if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            note = "카메라 권한 필요"
+            notifyUi()
+            return
+        }
+        bindPreviewSurface(textureView)
+    }
+
+    private fun bindPreviewSurface(textureView: TextureView) {
+        stopCameraOnly()
         val thread = HandlerThread(PhoneCamProto.NDI_QUEUE).also { it.start() }
         cameraThread = thread
         cameraHandler = Handler(thread.looper)
 
+        textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                openCamera(st)
+            }
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                // 뷰 크기만 바뀌면 변환 행렬만 맞춤(카메라 세션 유지).
+                applyPreviewTransform(textureView, captureWidth, captureHeight)
+            }
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                // 레이아웃 재조립 중이면 ST를 살려 두어 Camera2 크래시를 막는다.
+                return !layoutRebuild
+            }
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+        }
         if (textureView.isAvailable) {
             openCamera(textureView.surfaceTexture!!)
-        } else {
-            textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                    openCamera(st)
-                }
-                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-            }
         }
     }
 
     fun stop() {
+        layoutRebuild = false
         stopCameraOnly()
         ndiExec.execute {
             if (NdiNative.loaded) NdiNative.nativeStop()
@@ -127,7 +164,7 @@ class NdiBridge(
     /** 송출만 가로↔세로. 기기 화면 회전과 무관. */
     fun setSendPortrait(portrait: Boolean) {
         sendPortrait = portrait
-        note = if (portrait) "NDI 송출 세로 · 720×1280 자리" else "NDI 송출 가로 · 1280×720 자리"
+        note = if (portrait) "NDI 송출 세로 · ${orientNote()}" else "NDI 송출 가로 · ${orientNote()}"
         notifyUi()
     }
 
@@ -194,8 +231,11 @@ class NdiBridge(
         }
     }
 
-    private fun orientNote(): String =
-        if (sendPortrait) "세로720×1280" else "가로1280×720"
+    private fun orientNote(): String {
+        val w = captureWidth.coerceAtLeast(1)
+        val h = captureHeight.coerceAtLeast(1)
+        return if (sendPortrait) "세로${h}×${w}" else "가로${w}×${h}"
+    }
 
     private fun acquireMulticastAndBonjour() {
         try {
@@ -270,12 +310,15 @@ class NdiBridge(
         }
         val map = mgr.getCameraCharacteristics(id)
             .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        // 센서는 가로 버퍼(1280×720)로 잡고, 세로는 송출 시 회전만.
-        val size = pickLandscape1280(map?.getOutputSizes(ImageFormat.YUV_420_888))
+        // 센서는 가로 버퍼(기본 1920×1080)로 잡고, 세로는 송출 시 회전만.
+        val size = pickPreferredLandscape(map?.getOutputSizes(ImageFormat.YUV_420_888))
         val w = size.width
         val h = size.height
+        captureWidth = w
+        captureHeight = h
         st.setDefaultBufferSize(w, h)
         previewSurface = Surface(st)
+        textureViewRef?.let { applyPreviewTransform(it, w, h) }
         imageReader = ImageReader.newInstance(w, h, ImageFormat.YUV_420_888, 2).also { reader ->
             reader.setOnImageAvailableListener({ r ->
                 val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
@@ -314,14 +357,46 @@ class NdiBridge(
         }
     }
 
-    private fun pickLandscape1280(sizes: Array<Size>?): Size {
-        if (sizes.isNullOrEmpty()) return Size(1280, 720)
-        sizes.firstOrNull { it.width == 1280 && it.height == 720 }?.let { return it }
-        return sizes
-            .filter { it.width >= it.height }
-            .minByOrNull { kotlin.math.abs(it.width - 1280) + kotlin.math.abs(it.height - 720) }
-            ?: sizes.minByOrNull { kotlin.math.abs(it.width - 1280) + kotlin.math.abs(it.height - 720) }
-            ?: Size(1280, 720)
+    /**
+     * 기본 1920×1080. 없으면 16:9 중 1080p에 가장 가까운 값으로 기종별 축소/확대.
+     */
+    private fun pickPreferredLandscape(sizes: Array<Size>?): Size {
+        if (sizes.isNullOrEmpty()) return Size(1920, 1080)
+        sizes.firstOrNull { it.width == 1920 && it.height == 1080 }?.let { return it }
+        val landscape = sizes.filter { it.width >= it.height }
+        val prefer = landscape.filter {
+            it.height in 720..2160 && it.width.toFloat() / it.height in 1.6f..1.9f
+        }
+        prefer.minByOrNull {
+            kotlin.math.abs(it.width - 1920) + kotlin.math.abs(it.height - 1080)
+        }?.let { return it }
+        return landscape.minByOrNull {
+            kotlin.math.abs(it.width - 1920) + kotlin.math.abs(it.height - 1080)
+        }
+            ?: sizes.minByOrNull {
+                kotlin.math.abs(it.width - 1920) + kotlin.math.abs(it.height - 1080)
+            }
+            ?: Size(1920, 1080)
+    }
+
+    /** TextureView를 캡처 비율에 맞춰 레터박스·잘림 없이 맞춤(영역=16:9 가정). */
+    private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
+        if (bufW <= 0 || bufH <= 0) return
+        tv.post {
+            val vw = tv.width
+            val vh = tv.height
+            if (vw <= 0 || vh <= 0) return@post
+            val matrix = android.graphics.Matrix()
+            val sx = vw.toFloat() / bufW
+            val sy = vh.toFloat() / bufH
+            // fitCenter: 잘림·레터박스 금지 → 컨테이너가 버퍼와 같아야 함. 다르면 맞춤 fit.
+            val scale = minOf(sx, sy)
+            val dx = (vw - bufW * scale) * 0.5f
+            val dy = (vh - bufH * scale) * 0.5f
+            matrix.setScale(scale, scale)
+            matrix.postTranslate(dx, dy)
+            tv.setTransform(matrix)
+        }
     }
 
     private fun startSession(camera: CameraDevice, w: Int, h: Int) {
@@ -360,7 +435,11 @@ class NdiBridge(
     }
 
     private fun sendLabel(capW: Int, capH: Int): String {
-        return if (sendPortrait) "720x1280(회전자리 · 캡처 ${capW}x${capH})" else "${capW}x${capH}"
+        return if (sendPortrait) {
+            "${capH}x${capW}(회전자리 · 캡처 ${capW}x${capH})"
+        } else {
+            "${capW}x${capH}"
+        }
     }
 
     private fun onFrame(image: Image, w: Int, h: Int) {
@@ -544,6 +623,34 @@ class NdiBridge(
                 t = t.drop(SOURCE_PREFIX.length).trimStart('-', ' ', '_')
             }
             return t.trim()
+        }
+
+        /**
+         * UI 표시용 이름. `RoninPhoneCam-` 접두는 보이지 않게.
+         * 검색·매칭·수신은 전체 NDI 이름을 그대로 쓴다.
+         */
+        fun displayLabel(fromNdiName: String, limit: Int = 24): String {
+            val t = fromNdiName.trim()
+            if (t.isEmpty()) return "카메라"
+            val candidates = mutableListOf(t)
+            val open = t.indexOf('(')
+            val close = t.lastIndexOf(')')
+            if (open >= 0 && close > open) {
+                val before = t.substring(0, open).trim()
+                val inner = t.substring(open + 1, close).trim()
+                if (before.isNotEmpty()) candidates.add(0, before)
+                if (inner.isNotEmpty()) candidates.add(inner)
+            }
+            for (c in candidates) {
+                val lower = c.lowercase()
+                if (lower.contains("roninphonecam") || lower.startsWith("phonecam")) {
+                    val s = stripSourcePrefix(c)
+                    if (s.isNotEmpty()) return s.take(limit)
+                }
+            }
+            val s = stripSourcePrefix(candidates[0])
+            if (s.isNotEmpty()) return s.take(limit)
+            return candidates[0].take(limit)
         }
 
         fun sanitize(raw: String): String {

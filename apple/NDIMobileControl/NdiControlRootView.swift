@@ -230,13 +230,7 @@ struct NdiControlRootView: View {
     }
 
     private func shortCam(_ raw: String) -> String {
-        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let open = t.lastIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
-            let inner = t[t.index(after: open)..<close]
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !inner.isEmpty { return String(inner.prefix(12)) }
-        }
-        return String(t.prefix(12))
+        PhoneCamNdiBridge.displayLabel(fromNdiName: raw, limit: 12)
     }
 
     private func requestNdi(slotIndex: Int, name: String) {

@@ -250,8 +250,13 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // TextureView detach 전에 카메라 세션을 멈춰 Surface 파괴 크래시를 막는다.
+        ndi.pausePreviewForLayout()
         rebuildChrome()
-        refreshUi()
+        preview.post {
+            ndi.resumePreviewAfterLayout(preview)
+            refreshUi()
+        }
     }
 
     private fun rebuildChrome() {
@@ -326,8 +331,16 @@ class MainActivity : Activity() {
         val controls = if (landscape) buildLandscapePanel() else buildPortraitPanel()
         controlHost.addView(controls, matchParentFrame())
 
-        val previewStack = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val previewStack = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            // 격자·오버레이가 뷰파인더(영상) 밖으로 나가지 않게 클립.
+            clipChildren = true
+            clipToPadding = true
+        }
         previewStack.addView(preview, matchParentFrame())
+        // 격자는 영상 TextureView와 같은 스택·같은 크기만(HUD/미터는 overlay).
+        overlay.clipChildren = true
+        overlay.clipToPadding = true
         previewStack.addView(overlay, matchParentFrame())
 
         if (landscape) {
@@ -336,9 +349,13 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(bg)
             }
-            row.addView(previewStack, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            // 좌측은 16:9 뷰파인더만(잘림·레터박스 금지). 남는 공간은 검정.
+            val vfHost = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+            vfHost.addView(previewStack, matchParentFrame())
+            row.addView(vfHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
             row.addView(controlHost, LinearLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT))
             root.addView(row, matchParentFrame())
+            vfHost.post { sizeViewfinderExact169(vfHost, previewStack) }
         } else {
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -352,14 +369,12 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
-            val vfHost = FrameLayout(this)
+            val vfHost = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
             vfHost.addView(previewStack, matchParentFrame())
-            col.addView(vfHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
-            vfHost.post {
-                val w = resources.displayMetrics.widthPixels
-                vfHost.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (w * 9 / 16))
-                vfHost.requestLayout()
-            }
+            col.addView(
+                vfHost,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
             col.addView(
                 controlHost,
                 LinearLayout.LayoutParams(
@@ -368,6 +383,13 @@ class MainActivity : Activity() {
                 ),
             )
             root.addView(col, matchParentFrame())
+            vfHost.post {
+                val w = vfHost.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+                val h = w * 9 / 16
+                vfHost.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
+                vfHost.requestLayout()
+                previewStack.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+            }
         }
         root.addView(blackoutLayer, matchParentFrame())
         root.setBackgroundColor(bg)
@@ -375,6 +397,26 @@ class MainActivity : Activity() {
 
     private fun matchParentFrame(): FrameLayout.LayoutParams =
         FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+
+    /** 가로 좌측 영역에 정확히 16:9 뷰파인더를 넣어 잘림/레터박스를 없앤다. */
+    private fun sizeViewfinderExact169(host: FrameLayout, stack: View) {
+        val availW = host.width
+        val availH = host.height
+        if (availW <= 0 || availH <= 0) return
+        val byW = availW
+        val byH = availH * 16 / 9
+        val w: Int
+        val h: Int
+        if (byW * 9 / 16 <= availH) {
+            w = byW
+            h = byW * 9 / 16
+        } else {
+            h = availH
+            w = byH.coerceAtMost(availW)
+        }
+        stack.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+        stack.requestLayout()
+    }
 
     private fun detach(v: View) {
         (v.parent as? ViewGroup)?.removeView(v)
@@ -564,8 +606,7 @@ class MainActivity : Activity() {
     private fun displayCamName(): String {
         val draft = ndi.customNameDraft.trim()
         if (draft.isNotEmpty()) return NdiBridge.stripSourcePrefix(draft)
-        val stripped = NdiBridge.stripSourcePrefix(ndi.sourceName)
-        return stripped.ifEmpty { ndi.sourceName }
+        return NdiBridge.displayLabel(ndi.sourceName)
     }
 
     private fun techLine(): String {
@@ -634,7 +675,7 @@ class MainActivity : Activity() {
             }
         })
         box.addView(TextView(this).apply {
-            text = "지금 ${ndi.sourceName}"
+            text = "지금 ${displayCamName()} · 광고 ${ndi.sourceName}"
             setTextColor(0xFF888888.toInt())
             textSize = 12f
         })
@@ -675,7 +716,7 @@ class MainActivity : Activity() {
         })
         box.addView(section("상태"))
         box.addView(TextView(this).apply {
-            text = "NDI ${if (ndi.sending) "ON" else "OFF"} · ${ndi.sourceName}"
+            text = "NDI ${if (ndi.sending) "ON" else "OFF"} · ${displayCamName()}"
             setTextColor(ink)
         })
         AlertDialog.Builder(this)
@@ -833,7 +874,7 @@ class MainActivity : Activity() {
     )
 }
 
-/** 3×3 격자(점선). */
+/** 3×3 격자(점선). 부모(뷰파인더) bounds 안에서만 그림. */
 private class GridOverlayView(context: android.content.Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x8CFFFFFF.toInt()
@@ -842,13 +883,25 @@ private class GridOverlayView(context: android.content.Context) : View(context) 
         pathEffect = DashPathEffect(floatArrayOf(8f, 8f), 0f)
     }
 
+    init {
+        // 스트로크가 뷰 밖으로 새지 않게.
+        setWillNotDraw(false)
+        clipToOutline = true
+    }
+
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        canvas.drawLine(w / 3f, 0f, w / 3f, h, paint)
-        canvas.drawLine(2f * w / 3f, 0f, 2f * w / 3f, h, paint)
-        canvas.drawLine(0f, h / 3f, w, h / 3f, paint)
-        canvas.drawLine(0f, 2f * h / 3f, w, 2f * h / 3f, paint)
+        if (w <= 0f || h <= 0f) return
+        val save = canvas.save()
+        canvas.clipRect(0f, 0f, w, h)
+        // 가장자리 0.5px 안쪽 — stroke가 인접 패널로 번지지 않게.
+        val inset = 1f
+        canvas.drawLine(w / 3f, inset, w / 3f, h - inset, paint)
+        canvas.drawLine(2f * w / 3f, inset, 2f * w / 3f, h - inset, paint)
+        canvas.drawLine(inset, h / 3f, w - inset, h / 3f, paint)
+        canvas.drawLine(inset, 2f * h / 3f, w - inset, 2f * h / 3f, paint)
+        canvas.restoreToCount(save)
     }
 }
 

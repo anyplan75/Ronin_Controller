@@ -9,16 +9,48 @@ enum class OsmoMobileKind(val title: String) {
     UNKNOWN("?");
 
     companion object {
+        /** BLE 광고 이름 → 기종. OM/Osmo/HG2xx/DJI Mobile. */
         fun detect(name: String): OsmoMobileKind? {
             val t = name.uppercase()
-            if (t.contains("OM6") || t.contains("MOBILE 6")) return OM6
-            if (t.contains("OM5") || t.contains("MOBILE 5")) return OM5
-            if (t.contains("OM4") || t.contains("MOBILE 4")) return OM4
-            if (t.contains("OSMO")) return OSMO_OTHER
+            if (t.isEmpty()) return null
+            if (t.contains("OM6") || t.contains("MOBILE 6") || t.contains("MOBILE6")) return OM6
+            if (t.contains("OM5") || t.contains("MOBILE 5") || t.contains("MOBILE5")) return OM5
+            if (t.contains("OM4") || t.contains("MOBILE 4") || t.contains("MOBILE4")) return OM4
+            if (t.contains("OSMO") || t.contains("HG210") || t.contains("HG211") || t.contains("HG212")) {
+                return OSMO_OTHER
+            }
+            if (t.contains("DJI") && (t.contains("MOBILE") || t.contains("GIMBAL"))) {
+                return OSMO_OTHER
+            }
             return null
         }
 
-        fun isCandidate(name: String): Boolean = detect(name) != null
+        /** 이름 · FFF0 · DJI 제조사바이트면 후보. */
+        fun isCandidate(name: String, hasFff0: Boolean, looksLikeDji: Boolean = false): Boolean {
+            if (hasFff0 || looksLikeDji) return true
+            return detect(name) != null
+        }
+
+        fun isCandidate(name: String): Boolean = isCandidate(name, hasFff0 = false, looksLikeDji = false)
+
+        fun detect(name: String, hasFff0: Boolean, looksLikeDji: Boolean = false): OsmoMobileKind? {
+            detect(name)?.let { return it }
+            if (hasFff0 || looksLikeDji) return OSMO_OTHER
+            return null
+        }
+
+        /** RoninControl OsmoRadio와 동일 DJI 패턴(0xAA 0x08 … 0xFA). 광고 어디든 검색. */
+        fun looksLikeDjiManufacturer(data: ByteArray?): Boolean {
+            if (data == null || data.size < 5) return false
+            var i = 0
+            while (i <= data.size - 5) {
+                if (data[i] == 0xAA.toByte() && data[i + 1] == 0x08.toByte() && data[i + 4] == 0xFA.toByte()) {
+                    return true
+                }
+                i++
+            }
+            return false
+        }
     }
 }
 

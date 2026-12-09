@@ -112,10 +112,11 @@ class BleGimbal(private val context: Context) {
         }
         stopScan()
         phase = Phase.SCANNING
-        note = "OM4/OM5/OM6/Osmo 이름만 찾습니다."
+        note = "OM 이름·FFF0·DJI바이트 스캔 · DJI 앱 끊기"
         scanning = true
         notifyUi()
         try {
+            // 광고에 FFF0 없는 OM이 많아 서비스 필터 없이 전체 스캔.
             a.bluetoothLeScanner?.startScan(scanCallback)
         } catch (e: Exception) {
             note = "스캔 실패 ${e.message}"
@@ -302,13 +303,26 @@ class BleGimbal(private val context: Context) {
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val record = result.scanRecord
             val name = result.device?.name
-                ?: result.scanRecord?.deviceName
+                ?: record?.deviceName
+                ?: ""
+            val hasFff0 = record?.serviceUuids?.any {
+                it.uuid == svcUuid
+            } == true
+            val looksDji = OsmoMobileKind.looksLikeDjiManufacturer(record?.bytes)
+            val kind = OsmoMobileKind.detect(name, hasFff0 = hasFff0, looksLikeDji = looksDji)
                 ?: return
-            val kind = OsmoMobileKind.detect(name) ?: return
             val addr = result.device.address ?: return
             devices[addr] = result.device
-            val item = Seen(addr, name, kind, result.rssi)
+            val label = name.ifEmpty {
+                when {
+                    hasFff0 -> "FFF0-${addr.takeLast(4)}"
+                    looksDji -> "DJI-${addr.takeLast(4)}"
+                    else -> addr.takeLast(6)
+                }
+            }
+            val item = Seen(addr, label, kind, result.rssi)
             val list = seen.toMutableList()
             val idx = list.indexOfFirst { it.address == addr }
             if (idx >= 0) list[idx] = item else list.add(item)

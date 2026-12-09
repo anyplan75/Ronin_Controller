@@ -52,7 +52,8 @@ class NdiSourceBrowser(
             if (!running.get()) return@scheduleWithFixedDelay
             val sdk = if (NdiNative.loaded && NdiNative.nativeAvailable()) {
                 try {
-                    NdiNative.nativeFindSources(900).toList()
+                    // 지속 Find + 1.8s 대기 — iPhone NDI가 짧게 잡히다 놓치는 것 완화.
+                    NdiNative.nativeFindSources(1800).toList()
                 } catch (_: Exception) {
                     emptyList()
                 }
@@ -166,7 +167,7 @@ class NdiSourceBrowser(
         fun shortName(raw: String): String {
             val t = raw.trim()
             if (isLoopback(t)) return ""
-            return t.take(18)
+            return SlotSession.displayCamName(t)
         }
     }
 }

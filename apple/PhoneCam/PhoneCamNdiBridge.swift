@@ -22,7 +22,7 @@ final class PhoneCamNdiBridge: ObservableObject {
     @Published private(set) var zoomFactor: CGFloat = 1
     @Published private(set) var zoomMax: CGFloat = 1
     @Published private(set) var lastStillNote = ""
-    /// NDI 송출 방향. false=가로(기본 1280×720), true=세로(720×1280). UI 화면 방향과 별개.
+    /// NDI 송출 방향. false=가로(기본 1920×1080), true=세로(1080×1920). UI 화면 방향과 별개.
     @Published private(set) var sendPortrait = false
 
     static let isolationNote = "NDI≠control/Heartbeat/BLE Write · queue/socket 분리"
@@ -102,7 +102,7 @@ final class PhoneCamNdiBridge: ObservableObject {
     func setSendPortrait(_ portrait: Bool) {
         sendPortrait = portrait
         engine.setSendPortrait(portrait)
-        note = portrait ? "NDI 송출 세로 · 720×1280 자리" : "NDI 송출 가로 · 1280×720 자리"
+        note = portrait ? "NDI 송출 세로 · 1080×1920 자리" : "NDI 송출 가로 · 1920×1080 자리"
     }
 
     func toggleSendOrientation() {
@@ -218,6 +218,33 @@ final class PhoneCamNdiBridge: ObservableObject {
                 .trimmingCharacters(in: CharacterSet(charactersIn: "- _"))
         }
         return t.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /**
+     * UI 표시용 이름. 내부 광고명 `RoninPhoneCam-…` 접두는 절대 보이지 않게 한다.
+     * 검색·매칭·수신 연결은 전체 NDI 이름을 그대로 쓴다.
+     * NDI 형식 `Source (host)` / `host (Source)` 모두 저장 이름(접두 제거 후)을 고른다.
+     */
+    static func displayLabel(fromNdiName raw: String, limit: Int = 24) -> String {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return "카메라" }
+        var candidates: [String] = [t]
+        if let open = t.firstIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
+            let before = String(t[..<open]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let inner = String(t[t.index(after: open)..<close]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !before.isEmpty { candidates.insert(before, at: 0) }
+            if !inner.isEmpty { candidates.append(inner) }
+        }
+        for c in candidates {
+            let lower = c.lowercased()
+            if lower.contains("roninphonecam") || lower.hasPrefix("phonecam") {
+                let s = stripSourcePrefix(c)
+                if !s.isEmpty { return String(s.prefix(limit)) }
+            }
+        }
+        let s = stripSourcePrefix(candidates[0])
+        if !s.isEmpty { return String(s.prefix(limit)) }
+        return String(candidates[0].prefix(limit))
     }
 
     /// NDI/Bonjour에 안전한 짧은 이름.
@@ -388,7 +415,10 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     private func startCaptureLocked() -> Bool {
         let session = AVCaptureSession()
         session.beginConfiguration()
-        if session.canSetSessionPreset(.hd1280x720) {
+        // 기본 1080p. 기종이 못 하면 720p → VGA 순으로 내린다.
+        if session.canSetSessionPreset(.hd1920x1080) {
+            session.sessionPreset = .hd1920x1080
+        } else if session.canSetSessionPreset(.hd1280x720) {
             session.sessionPreset = .hd1280x720
         } else {
             session.sessionPreset = .vga640x480
@@ -425,7 +455,7 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         return session.isRunning
     }
 
-    /// 기본 가로(landscapeRight→1280×720). 세로면 portrait→720×1280.
+    /// 기본 가로(landscapeRight→1920×1080). 세로면 portrait→1080×1920.
     private func applyVideoOrientationLocked() {
         guard let conn = videoConnection else { return }
         let orient: AVCaptureVideoOrientation = sendPortrait ? .portrait : .landscapeRight

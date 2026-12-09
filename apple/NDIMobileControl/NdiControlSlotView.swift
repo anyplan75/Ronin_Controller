@@ -224,16 +224,26 @@ struct NdiControlSlotView: View {
         ndiSources.items.filter { !isLoopbackHost($0.name) }
     }
 
-    /// 가로 16:9 틀 고정. 세로는 letterbox.
+    /// 가로 16:9 틀 고정. 영상 비율에 맞춰 잘림·레터박스 없이 채움(틀=16:9).
     private var ndiPreview: some View {
         GeometryReader { geo in
             ZStack {
                 Color.black
                 if let img = slot.session.ndi.previewImage {
                     let aspect = CGFloat(img.width) / max(CGFloat(img.height), 1)
-                    let fitByW = geo.size.width / max(aspect, 0.01)
-                    let drawH = fitByW <= geo.size.height ? fitByW : geo.size.height
-                    let drawW = drawH * aspect
+                    let boxAspect = geo.size.width / max(geo.size.height, 1)
+                    let drawW: CGFloat
+                    let drawH: CGFloat
+                    if abs(aspect - boxAspect) < 0.02 {
+                        drawW = geo.size.width
+                        drawH = geo.size.height
+                    } else if aspect > boxAspect {
+                        drawW = geo.size.width
+                        drawH = geo.size.width / aspect
+                    } else {
+                        drawH = geo.size.height
+                        drawW = geo.size.height * aspect
+                    }
                     Image(decorative: img, scale: 1.0)
                         .resizable()
                         .interpolation(.low)
@@ -519,13 +529,8 @@ struct NdiControlSlotView: View {
     private func displayCamName(_ raw: String) -> String {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if isLoopbackHost(t) { return "카메라" }
-        // NDI "HOST (source)" → source 쪽만
-        if let open = t.lastIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
-            let inner = t[t.index(after: open)..<close]
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !inner.isEmpty { return String(inner.prefix(18)) }
-        }
-        return String(t.prefix(18))
+        // 접두 숨김 · 저장 이름만(검색용 전체 이름은 session.ndiName 유지).
+        return PhoneCamNdiBridge.displayLabel(fromNdiName: t, limit: 24)
     }
 
     private func isLoopbackHost(_ host: String) -> Bool {
