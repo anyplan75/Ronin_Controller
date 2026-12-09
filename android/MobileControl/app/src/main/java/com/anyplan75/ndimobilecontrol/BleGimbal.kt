@@ -135,9 +135,10 @@ class BleGimbal(
         if (adoptAlreadyConnectedOsmo()) return
         autoConnectLast = hasSavedDevice
         if (autoConnectLast) {
-            val label = prefs.getString(keyLastName(), null)?.ifBlank { null }
-                ?: if (slotIndex == 0) prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } else null
-                ?: "Osmo"
+            val slotName = prefs.getString(keyLastName(), null)?.takeIf { it.isNotBlank() }
+            val legacyName =
+                if (slotIndex == 0) prefs.getString(KEY_LAST_NAME, null)?.takeIf { it.isNotBlank() } else null
+            val label = slotName ?: legacyName ?: "Osmo"
             note = "이전 기기 $label 찾는 중…"
             val addr = lastSavedAddress
             if (!addr.isNullOrBlank()) {
@@ -145,7 +146,7 @@ class BleGimbal(
                     val device = a.getRemoteDevice(addr)
                     devices[addr] = device
                     val kind = OsmoMobileKind.detect(
-                        device.name ?: label,
+                        device.name?.takeIf { it.isNotBlank() } ?: label,
                         hasFff0 = true,
                         looksLikeDji = true,
                     ) ?: OsmoMobileKind.OSMO_OTHER
