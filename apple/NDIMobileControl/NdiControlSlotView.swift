@@ -56,13 +56,16 @@ struct NdiControlSlotView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
             Divider().overlay(Color.white.opacity(0.12))
+            // 프리셋은 내용 높이만 · 패드를 밀어내지 않음(가로 3칸 비율 유지).
             presetsBlock
                 .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 2)
+                .layoutPriority(-1)
             Divider().overlay(Color.white.opacity(0.12))
+            // 남는 사각 = 패드(미리보기 위·조종 아래 구조 유지).
             NdiControlPad(slot: slot)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
             if showTcpAdvanced {
                 tcpAdvancedBar
                     .padding(.horizontal, 8)
@@ -459,11 +462,11 @@ struct NdiControlSlotView: View {
         .font(.caption)
     }
 
-    /// 3열×4줄=12칸. 높이 약 1.2배(공간 여유 없으면 1.5배보다 우선). 탭=실행·길게=저장.
+    /// 3열×4줄=12. 칸은 컴팩트(가로 3칸에서 미리보기·패드를 안 먹음). 탭=실행·길게=저장.
     private var presetsBlock: some View {
         LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(minimum: 56), spacing: 6), count: 3),
-            spacing: 6
+            columns: Array(repeating: GridItem(.flexible(minimum: 40), spacing: 4), count: 3),
+            spacing: 4
         ) {
             ForEach(slot.presets) { preset in
                 NdiPresetCell(
@@ -574,15 +577,15 @@ private struct NdiPresetCell: View {
 
     var body: some View {
         Text(title)
-            .font(.subheadline.weight(.semibold))
+            .font(.caption.weight(.semibold))
             .multilineTextAlignment(.center)
             .foregroundStyle(ink)
             .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 14) // 기존 12의 약 1.2배
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(RoundedRectangle(cornerRadius: 8).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(stroke, lineWidth: 1))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 7) // TF 시절 12보다 낮게 — 3×4가 패드를 안 먹게
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 6).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(stroke, lineWidth: 1))
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
             .onLongPressGesture(minimumDuration: 0.45, perform: onLong)

@@ -272,16 +272,16 @@ class MainActivity : Activity() {
             minWidth = 0
         }
 
-    /** Osmo Lock/Follow/FPV — 일반 버튼보다 키움. */
+    /** Osmo Lock/Follow/FPV — TF 한 줄 유지, 살짝만 키움. */
     private fun modeBtn(title: String, click: () -> Unit): Button =
         Button(this).apply {
             text = title
-            textSize = 14f
+            textSize = 12f
             setOnClickListener { click() }
             minimumWidth = 0
             minWidth = 0
-            minHeight = dp(44)
-            setPadding(dp(8), dp(10), dp(8), dp(10))
+            minHeight = dp(36)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -617,10 +617,9 @@ class MainActivity : Activity() {
                     text = preset.title
                     gravity = Gravity.CENTER
                     setTextColor(ink)
-                    textSize = 13f
-                    // 세로 패딩 12→14(~1.2배), 최소 높이로 탭 영역 확보.
-                    setPadding(dp(6), dp(14), dp(6), dp(14))
-                    minHeight = dp(44)
+                    textSize = 12f
+                    // 컴팩트 3×4 — 가로 3칸에서 미리보기·패드를 안 먹음.
+                    setPadding(dp(4), dp(7), dp(4), dp(7))
                     setBackgroundColor(
                         when {
                             selected -> 0x38FFFFFF

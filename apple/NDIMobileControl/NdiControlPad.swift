@@ -115,8 +115,9 @@ struct NdiControlPad: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+            // Osmo 모드: TF 구조(패드 아래 한 줄) 유지 · 살짝만 키움(가로 비율 안 깨짐).
             if slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     modeButton(0, "Lock")
                     modeButton(1, "Follow")
                     modeButton(2, "FPV")
@@ -263,10 +264,10 @@ struct NdiControlPad: View {
 
     private func modeButton(_ mode: Int, _ title: String) -> some View {
         Button(title) { slot.setMode(mode) }
-            .font(.subheadline.weight(.bold))
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .font(.caption.weight(.bold))
             .buttonStyle(.bordered)
             .tint(slot.session.selectedMode == mode ? .accentColor : .gray)
-            .controlSize(.regular)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
     }
 }
