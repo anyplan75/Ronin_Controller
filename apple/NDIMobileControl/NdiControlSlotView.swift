@@ -230,28 +230,29 @@ struct NdiControlSlotView: View {
             ZStack {
                 Color.black
                 if let img = slot.session.ndi.previewImage {
-                    let aspect = CGFloat(img.width) / max(CGFloat(img.height), 1)
-                    let boxAspect = geo.size.width / max(geo.size.height, 1)
-                    let drawW: CGFloat
-                    let drawH: CGFloat
-                    if abs(aspect - boxAspect) < 0.02 {
-                        drawW = geo.size.width
-                        drawH = geo.size.height
-                    } else if aspect > boxAspect {
-                        drawW = geo.size.width
-                        drawH = geo.size.width / aspect
-                    } else {
-                        drawH = geo.size.height
-                        drawW = geo.size.height * aspect
-                    }
                     Image(decorative: img, scale: 1.0)
                         .resizable()
                         .interpolation(.low)
-                        .frame(width: drawW, height: drawH)
+                        .frame(
+                            width: previewDrawSize(img: img, box: geo.size).width,
+                            height: previewDrawSize(img: img, box: geo.size).height
+                        )
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
+    }
+
+    private func previewDrawSize(img: CGImage, box: CGSize) -> CGSize {
+        let aspect = CGFloat(img.width) / max(CGFloat(img.height), 1)
+        let boxAspect = box.width / max(box.height, 1)
+        if abs(aspect - boxAspect) < 0.02 {
+            return box
+        }
+        if aspect > boxAspect {
+            return CGSize(width: box.width, height: box.width / aspect)
+        }
+        return CGSize(width: box.height * aspect, height: box.height)
     }
 
     /// 기본: Osmo · PTZ. TCP는 고급만. Osmo는 상태 한 줄.
@@ -458,13 +459,10 @@ struct NdiControlSlotView: View {
         .font(.caption)
     }
 
-    /// 한 줄 2칸·줄↑. 탭=실행. 길게→이름 입력 후 저장(빈칸) / 저장·삭제(이미 저장).
+    /// 3열×4줄=12칸. 높이 약 1.2배(공간 여유 없으면 1.5배보다 우선). 탭=실행·길게=저장.
     private var presetsBlock: some View {
         LazyVGrid(
-            columns: [
-                GridItem(.flexible(minimum: 72), spacing: 6),
-                GridItem(.flexible(minimum: 72), spacing: 6)
-            ],
+            columns: Array(repeating: GridItem(.flexible(minimum: 56), spacing: 6), count: 3),
             spacing: 6
         ) {
             ForEach(slot.presets) { preset in
@@ -580,9 +578,9 @@ private struct NdiPresetCell: View {
             .multilineTextAlignment(.center)
             .foregroundStyle(ink)
             .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 14) // 기존 12의 약 1.2배
+            .frame(maxWidth: .infinity, minHeight: 44)
             .background(RoundedRectangle(cornerRadius: 8).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(stroke, lineWidth: 1))
             .contentShape(Rectangle())

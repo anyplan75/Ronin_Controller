@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 상위 레이아웃이 남긴 사각에 원 맞춤(임의 확대 없음). 그 사각에서 원 밖 네 모서리=줌/요.
+/// 상위 레이아웃이 남긴 사각에 원 맞춤.
+/// 원 안=팬/틸트 · 네 모서리=줌±/요 L/R · 원 밖 위쪽 남는 띠=요 · 아래 남는 띠=팬.
 struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
     @ObservedObject private var ble: PhoneCamBleGimbal
@@ -9,6 +10,7 @@ struct NdiControlPad: View {
     @State private var yaw: Double = 0
     @State private var zoom: Double = 0
     @State private var cornerHold: CornerAxis?
+    @State private var stripHold: StripAxis?
 
     init(slot: NdiControlSlotModel) {
         self.slot = slot
@@ -17,6 +19,10 @@ struct NdiControlPad: View {
 
     private enum CornerAxis {
         case zoomIn, zoomOut, yawLeft, yawRight
+    }
+
+    private enum StripAxis {
+        case yaw, pan
     }
 
     private var speed: Float {
@@ -64,6 +70,18 @@ struct NdiControlPad: View {
                 ZStack {
                     Color.black.opacity(0.45)
 
+                    // 원 밖 위·아래 띠 안내(모서리 줌/요와 겹치지 않는 가운데).
+                    stripMark("요", active: stripHold == .yaw)
+                        .position(x: geo.size.width * 0.5, y: max(14, (geo.size.height * 0.5 - circleR) * 0.55))
+                    stripMark("팬", active: stripHold == .pan)
+                        .position(
+                            x: geo.size.width * 0.5,
+                            y: min(
+                                geo.size.height - 14,
+                                geo.size.height * 0.5 + circleR + max(0, (geo.size.height * 0.5 - circleR) * 0.45)
+                            )
+                        )
+
                     cornerMark("＋", active: cornerHold == .zoomIn)
                         .position(x: geo.size.width * 0.07, y: geo.size.height * 0.09)
                     cornerMark("−", active: cornerHold == .zoomOut)
@@ -98,7 +116,7 @@ struct NdiControlPad: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     modeButton(0, "Lock")
                     modeButton(1, "Follow")
                     modeButton(2, "FPV")
@@ -114,6 +132,15 @@ struct NdiControlPad: View {
             .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.4))
     }
 
+    private func stripMark(_ title: String, active: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.35))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(Color.white.opacity(active ? 0.14 : 0.06), in: Capsule())
+    }
+
     private func padGesture(size: CGSize, circleR: CGFloat, stickReach: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
@@ -125,6 +152,7 @@ struct NdiControlPad: View {
 
                 if inCircleAtStart {
                     cornerHold = nil
+                    stripHold = nil
                     yaw = 0
                     zoom = 0
                     let nx = max(-1, min(1, value.translation.width / max(stickReach, 1)))
@@ -133,11 +161,7 @@ struct NdiControlPad: View {
                     tilt = ny
                     emitAxes()
                 } else {
-                    pan = 0
-                    tilt = 0
-                    let hit = corner(at: value.location, size: size, circleR: circleR)
-                        ?? corner(at: start, size: size, circleR: circleR)
-                    applyCorner(hit)
+                    applyOutside(at: value.location, size: size, circleR: circleR, fallback: start)
                 }
             }
             .onEnded { _ in
@@ -146,22 +170,56 @@ struct NdiControlPad: View {
                 yaw = 0
                 zoom = 0
                 cornerHold = nil
+                stripHold = nil
                 slot.deadman()
             }
     }
 
-    /// 남은 사각 안·원 밖만 모서리(줌/요).
+    /// 모서리 존 우선, 그다음 위=요·아래=팬 띠. 모서리 규칙과 충돌하지 않음.
+    private func applyOutside(at point: CGPoint, size: CGSize, circleR: CGFloat, fallback: CGPoint) {
+        let hit = corner(at: point, size: size, circleR: circleR)
+            ?? corner(at: fallback, size: size, circleR: circleR)
+        if let hit {
+            stripHold = nil
+            pan = 0
+            tilt = 0
+            applyCorner(hit)
+            return
+        }
+        cornerHold = nil
+        zoom = 0
+        tilt = 0
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let nx = max(-1, min(1, Double((point.x - center.x) / max(size.width * 0.5, 1))))
+        if point.y < center.y {
+            stripHold = .yaw
+            yaw = nx
+            pan = 0
+        } else {
+            stripHold = .pan
+            pan = nx
+            yaw = 0
+        }
+        emitAxes()
+    }
+
+    /// 원 밖·모서리 inset 안만 줌/요 버튼. 가운데 띠는 남김.
     private func corner(at point: CGPoint, size: CGSize, circleR: CGFloat) -> CornerAxis? {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let dx = point.x - center.x
         let dy = point.y - center.y
         if (dx * dx + dy * dy) <= (circleR * circleR) { return nil }
-        let left = point.x < center.x
-        let top = point.y < center.y
+        let insetX = size.width * 0.22
+        let insetY = size.height * 0.22
+        let left = point.x <= insetX
+        let right = point.x >= size.width - insetX
+        let top = point.y <= insetY
+        let bottom = point.y >= size.height - insetY
         if top && left { return .zoomIn }
-        if top && !left { return .zoomOut }
-        if !top && left { return .yawLeft }
-        return .yawRight
+        if top && right { return .zoomOut }
+        if bottom && left { return .yawLeft }
+        if bottom && right { return .yawRight }
+        return nil
     }
 
     private func applyCorner(_ hit: CornerAxis?) {
@@ -205,9 +263,10 @@ struct NdiControlPad: View {
 
     private func modeButton(_ mode: Int, _ title: String) -> some View {
         Button(title) { slot.setMode(mode) }
-            .font(.caption2.weight(.bold))
+            .font(.subheadline.weight(.bold))
+            .frame(maxWidth: .infinity, minHeight: 40)
             .buttonStyle(.bordered)
             .tint(slot.session.selectedMode == mode ? .accentColor : .gray)
-            .controlSize(.small)
+            .controlSize(.regular)
     }
 }

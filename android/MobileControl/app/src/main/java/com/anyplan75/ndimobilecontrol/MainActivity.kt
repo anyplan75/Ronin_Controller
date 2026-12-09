@@ -272,6 +272,18 @@ class MainActivity : Activity() {
             minWidth = 0
         }
 
+    /** Osmo Lock/Follow/FPV — 일반 버튼보다 키움. */
+    private fun modeBtn(title: String, click: () -> Unit): Button =
+        Button(this).apply {
+            text = title
+            textSize = 14f
+            setOnClickListener { click() }
+            minimumWidth = 0
+            minWidth = 0
+            minHeight = dp(44)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+        }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     /** 한 칸 UI — TF17. */
@@ -393,7 +405,8 @@ class MainActivity : Activity() {
             }
 
             presetsGrid.apply {
-                columnCount = 2
+                // 3열×4줄=12. 높이 ~1.2배(공간 타이트하면 1.5배보다 우선).
+                columnCount = 3
                 useDefaultMargins = true
             }
             rebuildPresets()
@@ -436,11 +449,13 @@ class MainActivity : Activity() {
 
             val modeRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), 0, dp(6), dp(4))
+                setPadding(dp(6), dp(4), dp(6), dp(6))
                 listOf("Lock" to 0, "Follow" to 1, "FPV" to 2).forEach { (t, m) ->
                     addView(
-                        smallBtn(t) { session.setMode(m); bind() },
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                        modeBtn(t) { session.setMode(m); bind() },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
+                            it.setMargins(dp(3), 0, dp(3), 0)
+                        },
                     )
                 }
             }
@@ -603,7 +618,9 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER
                     setTextColor(ink)
                     textSize = 13f
-                    setPadding(dp(8), dp(12), dp(8), dp(12))
+                    // 세로 패딩 12→14(~1.2배), 최소 높이로 탭 영역 확보.
+                    setPadding(dp(6), dp(14), dp(6), dp(14))
+                    minHeight = dp(44)
                     setBackgroundColor(
                         when {
                             selected -> 0x38FFFFFF

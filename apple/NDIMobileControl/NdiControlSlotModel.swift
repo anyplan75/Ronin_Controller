@@ -59,7 +59,7 @@ final class NdiControlSlotModel: ObservableObject {
            !decoded.isEmpty {
             presets = decoded
         } else {
-            presets = Self.makePresets(count: 8)
+            presets = Self.makePresets(count: 12)
         }
         if let raw = UserDefaults.standard.string(forKey: driveKey),
            let kind = DriveKind(rawValue: raw) {
@@ -110,7 +110,7 @@ final class NdiControlSlotModel: ObservableObject {
 
     /// 장소에서 불러오기. NDI 수신만 다시 붙임. Visca memory/Osmo 기기 프리셋 안 씀.
     func applySnapshot(_ snap: NdiSlotSnapshot) {
-        presets = snap.presets.isEmpty ? Self.makePresets(count: 8) : snap.presets
+        presets = snap.presets.isEmpty ? Self.makePresets(count: 12) : snap.presets
         selectedPresetId = snap.selectedPresetId
         driveKind = DriveKind(rawValue: snap.driveKind) ?? .previewOnly
         ptzHostDraft = snap.ptzHost

@@ -61,7 +61,7 @@ struct NdiSlotSnapshot: Equatable {
             speedTier: 1,
             selectedMode: 1,
             gimbalNameHint: "",
-            presets: (1...8).map {
+            presets: (1...12).map {
                 NdiControlSlotModel.PosePreset(id: "p\($0)", title: "P\($0)", note: "빈 자리")
             },
             selectedPresetId: nil

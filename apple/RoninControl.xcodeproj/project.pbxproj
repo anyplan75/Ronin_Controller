@@ -628,7 +628,7 @@
 				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "1dcbc323-b2b7-41a7-be8f-0e7371b9fb95";
 				"PROVISIONING_PROFILE[sdk=macosx*]" = "5c4921ff-0b15-4e81-b941-1931c4fdaccb";
 
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 18;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -647,7 +647,6 @@
 				);
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
 				);
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = (
 					"$(inherited)",
@@ -666,7 +665,6 @@
 				);
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
-					"-lndi_ios",
 					"-lc++",
 					"-framework",
 					Accelerate,
@@ -674,6 +672,10 @@
 					VideoToolbox,
 					"-framework",
 					AudioToolbox,
+				);
+				"GCC_PREPROCESSOR_DEFINITIONS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=0",
 				);
 				"OTHER_LDFLAGS[sdk=macosx*]" = (
 					"$(inherited)",
@@ -735,7 +737,7 @@
 				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "1dcbc323-b2b7-41a7-be8f-0e7371b9fb95";
 				"PROVISIONING_PROFILE[sdk=macosx*]" = "5c4921ff-0b15-4e81-b941-1931c4fdaccb";
 
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 18;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -754,7 +756,6 @@
 				);
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
 				);
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = (
 					"$(inherited)",
@@ -773,7 +774,6 @@
 				);
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
-					"-lndi_ios",
 					"-lc++",
 					"-framework",
 					Accelerate,
@@ -781,6 +781,10 @@
 					VideoToolbox,
 					"-framework",
 					AudioToolbox,
+				);
+				"GCC_PREPROCESSOR_DEFINITIONS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=0",
 				);
 				"OTHER_LDFLAGS[sdk=macosx*]" = (
 					"$(inherited)",

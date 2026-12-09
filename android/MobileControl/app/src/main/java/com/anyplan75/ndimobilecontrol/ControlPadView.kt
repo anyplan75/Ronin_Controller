@@ -12,13 +12,15 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 상위가 남긴 사각에 원 맞춤. 원 안=팬/틸트, 원 밖 네 모서리=줌/요.
+ * 상위가 남긴 사각에 원 맞춤.
+ * 원 안=팬/틸트 · 네 모서리=줌±/요 L/R · 원 밖 위 띠=요 · 아래 띠=팬.
  */
 class ControlPadView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
     enum class Corner { ZOOM_IN, ZOOM_OUT, YAW_LEFT, YAW_RIGHT }
+    enum class Strip { YAW, PAN }
 
     var onAxes: ((pan: Float, tilt: Float, yaw: Float, zoom: Float) -> Unit)? = null
     var onDeadman: (() -> Unit)? = null
@@ -28,6 +30,7 @@ class ControlPadView @JvmOverloads constructor(
     private var yaw = 0f
     private var zoom = 0f
     private var cornerHold: Corner? = null
+    private var stripHold: Strip? = null
     private var inCircleGesture = false
 
     private val bg = Paint().apply { color = 0x73000000 }
@@ -45,6 +48,11 @@ class ControlPadView @JvmOverloads constructor(
     private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         textSize = 28f
+        isFakeBoldText = true
+    }
+    private val stripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        textSize = 26f
         isFakeBoldText = true
     }
 
@@ -69,6 +77,13 @@ class ControlPadView @JvmOverloads constructor(
         markAt("◀", w * 0.07f, h * 0.94f, cornerHold == Corner.YAW_LEFT)
         markAt("▶", w * 0.93f, h * 0.94f, cornerHold == Corner.YAW_RIGHT)
 
+        val topLeftover = max(0f, cy - r)
+        val botLeftover = max(0f, h - (cy + r))
+        stripPaint.color = if (stripHold == Strip.YAW) Color.CYAN else 0x59FFFFFF
+        canvas.drawText("요", cx, max(28f, topLeftover * 0.65f), stripPaint)
+        stripPaint.color = if (stripHold == Strip.PAN) Color.CYAN else 0x59FFFFFF
+        canvas.drawText("팬", cx, min(h - 12f, cy + r + max(24f, botLeftover * 0.55f)), stripPaint)
+
         canvas.drawCircle(cx + pan * reach, cy - tilt * reach, 22f, knob)
     }
 
@@ -86,14 +101,13 @@ class ControlPadView @JvmOverloads constructor(
                 inCircleGesture = hypot(dx.toDouble(), dy.toDouble()) <= r
                 if (inCircleGesture) {
                     cornerHold = null
+                    stripHold = null
                     yaw = 0f
                     zoom = 0f
                     pan = (dx / reach).coerceIn(-1f, 1f)
                     tilt = (-dy / reach).coerceIn(-1f, 1f)
                 } else {
-                    pan = 0f
-                    tilt = 0f
-                    applyCorner(cornerAt(event.x, event.y, cx, cy, r))
+                    applyOutside(event.x, event.y, w, h, cx, cy, r)
                 }
                 emit()
                 invalidate()
@@ -108,10 +122,9 @@ class ControlPadView @JvmOverloads constructor(
                     yaw = 0f
                     zoom = 0f
                     cornerHold = null
+                    stripHold = null
                 } else {
-                    pan = 0f
-                    tilt = 0f
-                    applyCorner(cornerAt(event.x, event.y, cx, cy, r) ?: cornerHold)
+                    applyOutside(event.x, event.y, w, h, cx, cy, r)
                 }
                 emit()
                 invalidate()
@@ -123,6 +136,7 @@ class ControlPadView @JvmOverloads constructor(
                 yaw = 0f
                 zoom = 0f
                 cornerHold = null
+                stripHold = null
                 inCircleGesture = false
                 onDeadman?.invoke()
                 invalidate()
@@ -132,17 +146,47 @@ class ControlPadView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
-    private fun cornerAt(x: Float, y: Float, cx: Float, cy: Float, r: Float): Corner? {
+    private fun applyOutside(x: Float, y: Float, w: Float, h: Float, cx: Float, cy: Float, r: Float) {
+        val hit = cornerAt(x, y, w, h, cx, cy, r)
+        if (hit != null) {
+            stripHold = null
+            pan = 0f
+            tilt = 0f
+            applyCorner(hit)
+            return
+        }
+        cornerHold = null
+        zoom = 0f
+        tilt = 0f
+        val nx = ((x - cx) / max(w * 0.5f, 1f)).coerceIn(-1f, 1f)
+        if (y < cy) {
+            stripHold = Strip.YAW
+            yaw = nx
+            pan = 0f
+        } else {
+            stripHold = Strip.PAN
+            pan = nx
+            yaw = 0f
+        }
+    }
+
+    /** 원 밖·모서리 inset만 줌/요. 가운데 위·아래 띠는 leftover. */
+    private fun cornerAt(x: Float, y: Float, w: Float, h: Float, cx: Float, cy: Float, r: Float): Corner? {
         val dx = x - cx
         val dy = y - cy
         if (hypot(dx.toDouble(), dy.toDouble()) <= r) return null
-        val left = x < cx
-        val top = y < cy
+        val insetX = w * 0.22f
+        val insetY = h * 0.22f
+        val left = x <= insetX
+        val right = x >= w - insetX
+        val top = y <= insetY
+        val bottom = y >= h - insetY
         return when {
             top && left -> Corner.ZOOM_IN
-            top && !left -> Corner.ZOOM_OUT
-            !top && left -> Corner.YAW_LEFT
-            else -> Corner.YAW_RIGHT
+            top && right -> Corner.ZOOM_OUT
+            bottom && left -> Corner.YAW_LEFT
+            bottom && right -> Corner.YAW_RIGHT
+            else -> null
         }
     }
 

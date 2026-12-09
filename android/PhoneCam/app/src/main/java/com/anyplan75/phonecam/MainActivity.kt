@@ -285,7 +285,7 @@ class MainActivity : Activity() {
         gearBtn.text = "⚙"
         gearBtn.background = roundRect(cardBg, 10)
 
-        overlay.addView(gridView, matchParentFrame())
+        // 격자는 overlay가 아니라 videoLayer에만(미리보기 바운드).
         overlay.addView(
             meterView,
             FrameLayout.LayoutParams(dp(16), dp(120), Gravity.END or Gravity.CENTER_VERTICAL).also {
@@ -333,12 +333,17 @@ class MainActivity : Activity() {
 
         val previewStack = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            // 격자·오버레이가 뷰파인더(영상) 밖으로 나가지 않게 클립.
             clipChildren = true
             clipToPadding = true
         }
-        previewStack.addView(preview, matchParentFrame())
-        // 격자는 영상 TextureView와 같은 스택·같은 크기만(HUD/미터는 overlay).
+        // 영상+격자만 같은 레이어 — 격자 stroke가 헤더/하단으로 새지 않게.
+        val videoLayer = FrameLayout(this).apply {
+            clipChildren = true
+            clipToPadding = true
+        }
+        videoLayer.addView(preview, matchParentFrame())
+        videoLayer.addView(gridView, matchParentFrame())
+        previewStack.addView(videoLayer, matchParentFrame())
         overlay.clipChildren = true
         overlay.clipToPadding = true
         previewStack.addView(overlay, matchParentFrame())
