@@ -24,15 +24,23 @@ struct NdiControlRootView: View {
             panel.ignoresSafeArea()
             VStack(spacing: 0) {
                 header
-                #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    phoneLayout
-                } else {
-                    threeColumnLayout
+                // Control: 가로만. iPad·가로 폭 = 항상 HStack 3열(칸마다 미리보기 위·패드 아래).
+                // 폰 세로만 탭 1칸. VStack로 칸을 쌓지 않음.
+                GeometryReader { geo in
+                    let landscape = geo.size.width >= geo.size.height
+                    Group {
+                        #if os(iOS)
+                        if UIDevice.current.userInterfaceIdiom == .phone && !landscape {
+                            phoneLayout
+                        } else {
+                            threeColumnLayout
+                        }
+                        #else
+                        threeColumnLayout
+                        #endif
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
-                #else
-                threeColumnLayout
-                #endif
             }
         }
         .preferredColorScheme(.dark)
