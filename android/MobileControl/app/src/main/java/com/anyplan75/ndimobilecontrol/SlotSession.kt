@@ -739,12 +739,20 @@ class SlotSession(
             for (c in candidates) {
                 val lower = c.lowercase()
                 if (lower.contains("roninphonecam") || lower.startsWith("phonecam")) {
-                    usable(c)?.let { name = it; break }
+                    val u = usable(c)
+                    if (u != null) {
+                        name = u
+                        break
+                    }
                 }
             }
             if (name.isEmpty()) {
                 for (c in candidates) {
-                    usable(c)?.let { name = it; break }
+                    val u = usable(c)
+                    if (u != null) {
+                        name = u
+                        break
+                    }
                 }
             }
             if (name.isEmpty()) return "카메라"
