@@ -29,8 +29,8 @@ struct NdiControlPad: View {
         case yaw
     }
 
-    /// 팬 화살표·요 회전 아이콘 동일 크기(팬이 작아 보이지 않게).
-    private let cornerIconSize: CGFloat = 28
+    /// 팬 화살표·요 회전 아이콘(28의 ⅔ ≈ 19).
+    private let cornerIconSize: CGFloat = 19
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let accent = Color(red: 0.22, green: 0.48, blue: 0.95)

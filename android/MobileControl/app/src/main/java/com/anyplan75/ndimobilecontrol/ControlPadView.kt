@@ -68,7 +68,7 @@ class ControlPadView @JvmOverloads constructor(
     private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
-        textSize = 28f * dens // 팬·요 아이콘 동일 큰 크기
+        textSize = 19f * dens // 28의 ⅔ ≈ 19
     }
     private val stripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
