@@ -222,12 +222,18 @@ class ControlHost(
         }
     }
 
+    /**
+     * mDNS 이름은 NDI sourceName과 맞춤.
+     * Control이 NDI 목록 힌트(`RoninPhoneCam-…`)로 TCP를 찾을 때
+     * `NDI Mobile Camera-$id`만 광고하면 커스텀 이름에서 영원히 미스매치됨.
+     */
     private fun registerNsd() {
         try {
             val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
             nsdManager = nsd
+            val advertised = (ndi?.sourceName?.takeIf { it.isNotBlank() } ?: displayName).take(63)
             val info = NsdServiceInfo().apply {
-                serviceName = displayName
+                serviceName = advertised
                 serviceType = PhoneCamProto.BONJOUR_TYPE
                 port = PhoneCamProto.CONTROL_PORT
             }
@@ -246,6 +252,12 @@ class ControlHost(
         } catch (e: Exception) {
             log("mDNS 예외 ${e.message}")
         }
+    }
+
+    /** NDI 이름 바뀐 뒤 Control이 다시 찾을 수 있게 mDNS 재등록. */
+    fun refreshNsd() {
+        unregisterNsd()
+        if (running) registerNsd()
     }
 
     private fun unregisterNsd() {

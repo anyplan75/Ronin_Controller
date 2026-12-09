@@ -462,8 +462,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Support/NDIMobileCamera.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 23;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 24;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -524,6 +525,8 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.NDIMobileCamera;
 				PRODUCT_NAME = NDIMobileCamera;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "AppStore-com.anyplan75.NDIMobileCamera-v3";
+				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "571de33e-2172-4ff2-9fb6-abf73de1d39d";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -540,8 +543,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Support/NDIMobileCamera.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 23;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 24;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -602,6 +606,8 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.NDIMobileCamera;
 				PRODUCT_NAME = NDIMobileCamera;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "AppStore-com.anyplan75.NDIMobileCamera-v3";
+				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "571de33e-2172-4ff2-9fb6-abf73de1d39d";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -628,7 +634,7 @@
 				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "1dcbc323-b2b7-41a7-be8f-0e7371b9fb95";
 				"PROVISIONING_PROFILE[sdk=macosx*]" = "5c4921ff-0b15-4e81-b941-1931c4fdaccb";
 
-				CURRENT_PROJECT_VERSION = 39;
+				CURRENT_PROJECT_VERSION = 40;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -737,7 +743,7 @@
 				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "1dcbc323-b2b7-41a7-be8f-0e7371b9fb95";
 				"PROVISIONING_PROFILE[sdk=macosx*]" = "5c4921ff-0b15-4e81-b941-1931c4fdaccb";
 
-				CURRENT_PROJECT_VERSION = 39;
+				CURRENT_PROJECT_VERSION = 40;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (

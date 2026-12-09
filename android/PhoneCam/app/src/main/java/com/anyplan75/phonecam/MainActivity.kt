@@ -49,6 +49,8 @@ class MainActivity : Activity() {
     private lateinit var ndi: NdiBridge
 
     private lateinit var root: FrameLayout
+    /** 미리보기+격자 고정 호스트. 회전 때 detach 금지(Camera2 Surface 까맴 원인). */
+    private lateinit var viewfinderHost: FrameLayout
     private lateinit var preview: TextureView
     private lateinit var overlay: FrameLayout
     private lateinit var liveLabel: TextView
@@ -234,9 +236,20 @@ class MainActivity : Activity() {
             }
         }
 
+        // TextureView는 창에서 절대 떼지 않음 — 회전 rebuild 때 Surface 유지.
+        viewfinderHost = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            clipChildren = false
+            clipToPadding = false
+        }
+        viewfinderHost.addView(preview, matchParentFrame())
+        viewfinderHost.addView(gridView, matchParentFrame())
+
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         applySafeInsets(root)
         setContentView(root)
+        root.addView(viewfinderHost, matchParentFrame())
+        bindViewfinderTransform(viewfinderHost)
         rebuildChrome()
 
         ble.onChange = {
@@ -267,32 +280,35 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Camera2/NDI는 유지. TextureView만 재배치(매 회전 stop→open 하면 프로세스 죽음).
-        ndi.beginLayoutRebuild()
+        // viewfinderHost·TextureView는 창에 고정. 크롬만 갈아끼움(Surface 유지 → 가로 까맴 방지).
         try {
             rebuildChrome()
         } catch (e: Exception) {
             Toast.makeText(this, "레이아웃 ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
             android.util.Log.e("PhoneCam", "rebuildChrome on rotate", e)
-        } finally {
-            // 레이아웃 직후 변환·필요 시만 재연결.
-            preview.post {
-                try {
-                    ndi.endLayoutRebuild(preview)
-                    refreshUi()
-                } catch (e: Exception) {
-                    Toast.makeText(this, "미리보기 ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
-                    android.util.Log.e("PhoneCam", "endLayoutRebuild on rotate", e)
-                }
+        }
+        preview.post {
+            try {
+                ndi.refreshPreviewTransform()
+                refreshUi()
+            } catch (e: Exception) {
+                android.util.Log.e("PhoneCam", "transform on rotate", e)
             }
         }
     }
 
     private fun rebuildChrome() {
-        root.removeAllViews()
+        // viewfinderHost는 root에 상시 유지. 크롬·절전만 교체.
+        val keep = linkedSetOf<View>(viewfinderHost)
+        val doomed = ArrayList<View>()
+        for (i in 0 until root.childCount) {
+            val c = root.getChildAt(i)
+            if (c !in keep) doomed.add(c)
+        }
+        doomed.forEach { root.removeView(it) }
+
         overlay.removeAllViews()
         controlHost.removeAllViews()
-        detach(preview)
         detach(overlay)
         detach(controlHost)
         detach(blackoutLayer)
@@ -305,21 +321,18 @@ class MainActivity : Activity() {
         detach(sleepTile.root)
         detach(settingsTile.root)
         detach(stopBtn)
-        detach(gridView)
         detach(meterView)
-        // statusCard가 매 회전마다 재사용 — parent 잔재 제거(없으면 already has a parent).
+        // statusCard 재사용 뷰 — parent 잔재 제거.
         detach(ipValue)
         detach(osmoValue)
         detach(ipDot)
         detach(osmoDot)
 
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        // 가로: 뷰파인더 HUD. 세로: 헤더 분리(미리보기 바로 아래).
-        gearBtn.visibility = if (landscape) View.GONE else View.VISIBLE
+        gearBtn.visibility = View.VISIBLE
         gearBtn.text = "⚙"
         gearBtn.background = roundRect(cardBg, 10)
 
-        // 격자는 overlay가 아니라 videoLayer에만(미리보기 바운드).
         overlay.addView(
             meterView,
             FrameLayout.LayoutParams(dp(16), dp(120), Gravity.END or Gravity.CENTER_VERTICAL).also {
@@ -336,110 +349,63 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(8))
-            if (landscape) background = roundRect(0x6B000000, 12)
+            background = roundRect(0x6B000000, 12)
             addView(liveChip)
             addView(hudText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
                 it.leftMargin = dp(8)
             })
-        }
-        val hudRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-            // decorFitsSystemWindows(true)라 시스템바 높이 재가산하지 않음(이중 패딩·잘림 방지).
-            // safe inset은 root가 담당. 여기선 내부 여백만.
-            setPadding(dp(12), dp(12), dp(12), if (landscape) 0 else dp(10))
-            addView(hudInner, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (!landscape) {
                 addView(gearBtn, LinearLayout.LayoutParams(dp(36), dp(36)).also { it.leftMargin = dp(8) })
             }
         }
-        if (landscape) {
-            overlay.addView(
-                hudRow,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP,
-                ),
-            )
+        val hudRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            addView(hudInner, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
+        overlay.addView(
+            hudRow,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ),
+        )
 
         val controls = if (landscape) buildLandscapePanel() else buildPortraitPanel()
         controlHost.addView(controls, matchParentFrame())
 
-        val previewStack = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-            clipChildren = true
-            clipToPadding = true
-        }
-        // 영상+격자만 같은 레이어 — 격자 stroke가 헤더/하단으로 새지 않게.
-        val videoLayer = FrameLayout(this).apply {
-            clipChildren = true
-            clipToPadding = true
-        }
-        videoLayer.addView(preview, matchParentFrame())
-        videoLayer.addView(gridView, matchParentFrame())
-        previewStack.addView(videoLayer, matchParentFrame())
-        overlay.clipChildren = true
-        overlay.clipToPadding = true
-        previewStack.addView(overlay, matchParentFrame())
+        // 미리보기 전체화면 유지 + HUD/조작은 투명 오버레이(세로·가로 동일).
+        // 세로에서 controlHost WRAP으로 컬럼이 화면을 넘기던 잘림을 없앰.
+        overlay.clipChildren = false
+        overlay.clipToPadding = false
+        root.addView(overlay, matchParentFrame())
 
         if (landscape) {
-            // 미리보기 전체화면 + 우측 투명 오버레이(정보·버튼). 사이드바 분할 금지.
-            val stack = FrameLayout(this).apply {
-                setBackgroundColor(Color.BLACK)
-            }
-            val vfHost = FrameLayout(this).apply {
-                setBackgroundColor(Color.BLACK)
-                clipChildren = false
-                clipToPadding = false
-            }
-            vfHost.addView(previewStack, matchParentFrame())
-            bindViewfinderTransform(vfHost)
-            stack.addView(vfHost, matchParentFrame())
             val side = (resources.displayMetrics.widthPixels * 0.34f).toInt().coerceIn(dp(160), dp(300))
             controlHost.setBackgroundColor(0x48000000)
-            stack.addView(
+            root.addView(
                 controlHost,
                 FrameLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END),
             )
-            root.addView(stack, matchParentFrame())
         } else {
-            val col = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setBackgroundColor(bg)
-            }
-            col.addView(
-                hudRow,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-            val vfHost = FrameLayout(this).apply {
-                setBackgroundColor(Color.BLACK)
-                clipChildren = true
-                clipToPadding = true
-            }
-            vfHost.addView(previewStack, matchParentFrame())
-            bindViewfinderTransform(vfHost)
-            col.addView(
-                vfHost,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-            )
-            // 하단 패널 스크롤 — 짧은 세로에서도 설정·중지가 내비에 깔리지 않음.
-            col.addView(
+            // 하단 최대 ~42% · ScrollView로 버튼이 내비에 안 깔리게.
+            val maxH = (resources.displayMetrics.heightPixels * 0.42f).toInt().coerceIn(dp(200), dp(360))
+            controlHost.setBackgroundColor(0xCC0D0F12.toInt())
+            root.addView(
                 controlHost,
-                LinearLayout.LayoutParams(
+                FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    maxH,
+                    Gravity.BOTTOM,
                 ),
             )
-            root.addView(col, matchParentFrame())
         }
         root.addView(blackoutLayer, matchParentFrame())
-        root.setBackgroundColor(bg)
+        root.setBackgroundColor(Color.BLACK)
         root.requestApplyInsets()
+        viewfinderHost.post { ndi.refreshPreviewTransform() }
     }
 
     private fun matchParentFrame(): FrameLayout.LayoutParams =
@@ -970,6 +936,7 @@ class MainActivity : Activity() {
                 ndi.customNameDraft = nameInput.text?.toString().orEmpty()
                 ndi.applyCustomNameFromDraft()
                 nameInput.setText(ndi.customNameDraft)
+                host.refreshNsd()
                 if (ndi.sending) {
                     ndi.stop()
                     ndi.start(preview)

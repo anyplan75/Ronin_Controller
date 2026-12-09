@@ -233,13 +233,16 @@ class SlotSession(
             if (!isPhoneCamNdi()) {
                 return if (driveKind == DriveKind.PREVIEW) "미리보기" else "폰캠 필요"
             }
+            val name = client.remoteGimbal.ifBlank { gimbalName }.trim()
             // 기종 표시 최우선 — linkNote「연결 중」잔여로 덮지 않음.
             if (client.remoteBleOnline) {
-                return client.remoteGimbal.ifBlank { gimbalName }.ifBlank { "Osmo" }
+                return name.ifBlank { "Osmo" }
             }
             if (client.online) {
                 val ble = client.remoteBle.lowercase()
                 if (ble == "linking") return "Camera 검색 중"
+                // ble 필드 누락·지연이어도 gimbal 이름 있으면 표시.
+                if (name.isNotBlank()) return name
                 return "미연결"
             }
             if (linkNote.contains("찾는 중") || linkNote.startsWith("연결 중")) return "TCP 연결 중…"

@@ -18,9 +18,12 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.graphics.Matrix
+import android.graphics.RectF
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
+import android.view.WindowManager
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -56,6 +59,8 @@ class NdiBridge(
         private set
     @Volatile var captureHeight: Int = 1080
         private set
+    /** 후면 센서 고정 각도(보통 90). 미리보기 Matrix에 사용. */
+    @Volatile private var sensorOrientation: Int = 90
 
     private val ndiExec = Executors.newSingleThreadExecutor { r ->
         Thread(r, PhoneCamProto.NDI_QUEUE).apply { isDaemon = true }
@@ -359,6 +364,7 @@ class NdiBridge(
             return
         }
         val chars = mgr.getCameraCharacteristics(id)
+        sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
         if (Build.VERSION.SDK_INT >= 30) {
             zoomRatioRange = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
         }
@@ -455,9 +461,8 @@ class NdiBridge(
     }
 
     /**
-     * TextureView 기본은 버퍼를 뷰에 늘려 채움.
-     * contain(fitCenter): 비율 유지·영상 전체 보이게(여백 OK, 잘림 없음).
-     * 이전 centerCrop은 위·아래·옆을 잘라 실기에서 계속 잘림으로 보였음.
+     * 센서·디스플레이 회전 반영 contain(fitCenter).
+     * 비율 유지·잘림 없음. centerCrop/FILL 금지.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -465,22 +470,39 @@ class NdiBridge(
             val vw = tv.width.toFloat()
             val vh = tv.height.toFloat()
             if (vw <= 0f || vh <= 0f) return@post
-            val viewAspect = vw / vh
-            val bufAspect = bufW.toFloat() / bufH.toFloat()
-            val matrix = android.graphics.Matrix()
-            if (kotlin.math.abs(viewAspect - bufAspect) < 0.02f) {
-                matrix.reset()
-            } else if (bufAspect > viewAspect) {
-                // 버퍼가 더 가로로 김 → 가로 맞춤, 위아래 레터박스
-                val scaleY = viewAspect / bufAspect
-                matrix.setScale(1f, scaleY, vw / 2f, vh / 2f)
-            } else {
-                // 버퍼가 더 세로로 김 → 세로 맞춤, 좌우 필러박스
-                val scaleX = bufAspect / viewAspect
-                matrix.setScale(scaleX, 1f, vw / 2f, vh / 2f)
-            }
+            val rel = (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
+            val bw = bufW.toFloat()
+            val bh = bufH.toFloat()
+            val matrix = Matrix()
+            matrix.postRotate(rel.toFloat(), bw / 2f, bh / 2f)
+            val bounds = RectF(0f, 0f, bw, bh)
+            matrix.mapRect(bounds)
+            val scale = minOf(vw / bounds.width(), vh / bounds.height())
+            matrix.postScale(scale, scale, bw / 2f, bh / 2f)
+            matrix.postTranslate(vw / 2f - bw / 2f, vh / 2f - bh / 2f)
             tv.setTransform(matrix)
         }
+    }
+
+    private fun displayRotation(): Int {
+        return try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                context.display?.rotation ?: Surface.ROTATION_0
+            } else {
+                @Suppress("DEPRECATION")
+                (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+                    .defaultDisplay.rotation
+            }
+        } catch (_: Exception) {
+            Surface.ROTATION_0
+        }
+    }
+
+    private fun rotationToDegrees(rotation: Int): Int = when (rotation) {
+        Surface.ROTATION_90 -> 90
+        Surface.ROTATION_180 -> 180
+        Surface.ROTATION_270 -> 270
+        else -> 0
     }
 
     /** 레이아웃 후 호출 — 캡처 비율에 맞춰 변환 갱신. */

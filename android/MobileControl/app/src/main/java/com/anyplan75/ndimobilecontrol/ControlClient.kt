@@ -54,6 +54,8 @@ class ControlClient(
             if (s.contains("ready")) return true
             // Camera가 한국어 상태를 실어도 점유로 인정.
             if (s.contains("연결") && !s.contains("중") && !s.contains("끊")) return true
+            // ble 필드가 비어도 gimbal 기종명이 오면 점유로 본다(실기 pong 누락 대비).
+            if (remoteGimbal.isNotBlank() && s != "idle" && s != "fail" && s != "linking") return true
             return false
         }
 

@@ -620,12 +620,11 @@ class MainActivity : Activity() {
                 if (session.driveStatusReady) 0xFF59D173.toInt() else 0xFF888888.toInt(),
             )
             osmoLine.text = session.osmoPairLine
-            val line = session.osmoPairLine
             osmoDot.setBackgroundColor(
                 when {
-                    line.startsWith("연결됨") -> 0xFF59D173.toInt()
-                    line.startsWith("실패") || line == "끊김" -> 0x8C888888.toInt()
-                    line == "스캔 중" || line == "목록 탭" || line == "연결 중" -> 0xFFF2C747.toInt()
+                    session.isRelayDriveReady -> 0xFF59D173.toInt()
+                    session.client.online && session.client.remoteBle.lowercase() == "linking" ->
+                        0xFFF2C747.toInt()
                     else -> 0x8C888888.toInt()
                 },
             )

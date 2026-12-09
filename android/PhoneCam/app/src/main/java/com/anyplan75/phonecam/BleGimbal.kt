@@ -253,22 +253,39 @@ class BleGimbal(private val context: Context) {
         linkedKind = item.kind
         linkedRssi = item.rssi
         adapter = GimbalProtocolAdapters.make(item.kind)
+        // 이미 이 주소로 앱이 점유 중이면 재연결 생략(실기에서 close→즉시 connectGatt 실패 많음).
+        val currentAddr = gatt?.device?.address
+        if (isDriveReady && currentAddr != null &&
+            currentAddr.equals(item.address, ignoreCase = true)
+        ) {
+            note = "이미 점유 · ${linkedName.ifBlank { item.kind.title }}"
+            notifyUi()
+            return
+        }
         phase = Phase.CONNECTING
         note = "GATT FFF0 연결 중 · ${item.kind.title}"
         notifyUi()
         try {
-            // 이전 GATT 잔여 정리.
             try {
                 gatt?.disconnect()
                 gatt?.close()
             } catch (_: Exception) {
             }
-            gatt = if (Build.VERSION.SDK_INT >= 23) {
-                device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-            } else {
-                @Suppress("DEPRECATION")
-                device.connectGatt(context, false, gattCallback)
-            }
+            gatt = null
+            // close 직후 즉시 connectGatt 하면 Android가 실패·흑대기 하는 기기 있음.
+            mainHandler.postDelayed({
+                if (phase != Phase.CONNECTING) return@postDelayed
+                try {
+                    gatt = if (Build.VERSION.SDK_INT >= 23) {
+                        device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        device.connectGatt(context, false, gattCallback)
+                    }
+                } catch (e: Exception) {
+                    registerConnectFail(e.message ?: "연결 실패")
+                }
+            }, 350)
         } catch (e: Exception) {
             registerConnectFail(e.message ?: "연결 실패")
         }

@@ -81,11 +81,22 @@ class PhoneCamBinder(
             running.set(false)
             return
         }
-        // 힌트가 있을 때는 이름 맞는 폰캠만. 불일치 첫 후보 폴백 금지(칸 혼선 → 줌·Osmo 몰림).
-        // 힌트 비었을 때만 2.5초 후 첫 후보.
+        // 힌트 일치 우선. 2.5초 후에도 없으면 deviceId 꼬리·단일 후보만 폴백
+        // (커스텀 NDI ↔ 옛 mDNS 표기 미스매치로 TCP가 영원히 안 붙던 실기 증상).
         val soft = Runnable {
             if (!running.get() || delivered) return@Runnable
-            if (hint.isNotEmpty()) return@Runnable
+            if (hint.isNotEmpty()) {
+                val byId = pending.firstOrNull { namesMatch(it.third, hint) }
+                if (byId != null) {
+                    deliver(byId.first, byId.second, byId.third)
+                    return@Runnable
+                }
+                if (pending.size == 1) {
+                    val only = pending.first()
+                    deliver(only.first, only.second, only.third)
+                }
+                return@Runnable
+            }
             val first = pending.firstOrNull() ?: return@Runnable
             deliver(first.first, first.second, first.third)
         }
@@ -124,12 +135,21 @@ class PhoneCamBinder(
     companion object {
         fun normalize(raw: String): String {
             var s = raw.trim().lowercase()
-            for (p in listOf("roninphonecam-", "roninphonecam", "phonecam-", "ndi mobile camera")) {
+            // NDI 전체 이름 `호스트 (스트림)` → 스트림 쪽 우선.
+            val open = s.indexOf('(')
+            val close = s.lastIndexOf(')')
+            if (open >= 0 && close > open) {
+                val inner = s.substring(open + 1, close).trim()
+                if (inner.isNotEmpty()) s = inner
+            }
+            for (p in listOf(
+                "roninphonecam-", "roninphonecam",
+                "ndi mobile camera-", "ndi mobile camera",
+                "phonecam-", "phonecam",
+            )) {
                 if (s.startsWith(p)) s = s.removePrefix(p)
             }
-            val open = s.indexOf('(')
-            if (open >= 0) s = s.substring(0, open)
-            return s.trim()
+            return s.trim().trimStart('-', '_', ' ')
         }
 
         fun namesMatch(a: String, b: String): Boolean {
@@ -137,7 +157,12 @@ class PhoneCamBinder(
             val y = normalize(b)
             if (x.isEmpty() || y.isEmpty()) return false
             if (x == y) return true
-            return x.contains(y) || y.contains(x)
+            if (x.contains(y) || y.contains(x)) return true
+            // 꼬리 deviceId(4~8자) 공통이면 동일 폰으로 본다.
+            val tailX = x.takeLast(6)
+            val tailY = y.takeLast(6)
+            if (tailX.length >= 4 && tailX == tailY) return true
+            return false
         }
 
         fun isLoopback(host: String): Boolean {
