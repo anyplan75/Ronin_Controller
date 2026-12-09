@@ -22,6 +22,7 @@ import android.view.Gravity
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
@@ -91,13 +92,16 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 상태바·내비 위로 그리지 않음(헤더·하단 조작이 시스템 UI에 가리지 않게).
+        // targetSdk 35는 edge-to-edge 기본. decorFits(true)만 믿으면 OEM에서
+        // 상태바·내비·cutout에 UI가 깔린다 → 직접 인셋 패딩.
         if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(true)
+            window.setDecorFitsSystemWindows(false)
         } else {
             @Suppress("DEPRECATION")
             window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         }
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
 
         val androidId = android.provider.Settings.Secure.getString(
             contentResolver,
@@ -231,6 +235,7 @@ class MainActivity : Activity() {
         }
 
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        applySafeInsets(root)
         setContentView(root)
         rebuildChrome()
 
@@ -337,6 +342,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
             // decorFitsSystemWindows(true)라 시스템바 높이 재가산하지 않음(이중 패딩·잘림 방지).
+            // safe inset은 root가 담당. 여기선 내부 여백만.
             setPadding(dp(12), dp(12), dp(12), if (landscape) 0 else dp(10))
             addView(hudInner, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (!landscape) {
@@ -380,14 +386,14 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(bg)
             }
-            // 좌측: 가용 영역에 16:9 맞춤(비율 유지·잘림 최소화).
+            // 좌측 전면. 영상 잘림은 TextureView contain 변환이 담당.
             val vfHost = FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
                 clipChildren = true
                 clipToPadding = true
             }
             vfHost.addView(previewStack, matchParentFrame())
-            bindViewfinderFill(vfHost, previewStack)
+            bindViewfinderTransform(vfHost)
             row.addView(vfHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
             row.addView(controlHost, LinearLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT))
             root.addView(row, matchParentFrame())
@@ -396,7 +402,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(bg)
             }
-            // 세로: 헤더 → 16:9 뷰파인더 → 하단 패널. decorFits로 시스템바 침범 없음.
+            // 세로: 헤더 → 남는 공간 미리보기 → 하단 패널. root 인셋으로 시스템바 회피.
             col.addView(
                 hudRow,
                 LinearLayout.LayoutParams(
@@ -410,7 +416,7 @@ class MainActivity : Activity() {
                 clipToPadding = true
             }
             vfHost.addView(previewStack, matchParentFrame())
-            bindViewfinderFill(vfHost, previewStack)
+            bindViewfinderTransform(vfHost)
             col.addView(
                 vfHost,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
@@ -431,28 +437,36 @@ class MainActivity : Activity() {
     private fun matchParentFrame(): FrameLayout.LayoutParams =
         FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
-    /** 호스트 안에 캡처 비율(기본 16:9)로 뷰파인더를 맞춰 비율 왜곡·과한 centerCrop 잘림을 줄인다. */
-    private fun bindViewfinderFill(host: FrameLayout, stack: View) {
-        val apply = {
-            sizeViewfinderToCapture(host, stack)
-            ndi.refreshPreviewTransform()
-        }
+    /** 레이아웃 크기 확정 후 TextureView contain 변환 갱신. */
+    private fun bindViewfinderTransform(host: FrameLayout) {
+        val apply = { ndi.refreshPreviewTransform() }
         host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> apply() }
         host.post { apply() }
     }
 
-    private fun sizeViewfinderToCapture(host: FrameLayout, stack: View) {
-        val availW = host.width
-        val availH = host.height
-        if (availW <= 0 || availH <= 0) return
-        val capW = ndi.captureWidth.coerceAtLeast(16)
-        val capH = ndi.captureHeight.coerceAtLeast(9)
-        // contain: 가용 영역에 비율 유지로 최대 맞춤(검은 여백 가능, 영상 잘림 없음).
-        val scale = min(availW.toFloat() / capW, availH.toFloat() / capH)
-        val w = (capW * scale).toInt().coerceAtLeast(1)
-        val h = (capH * scale).toInt().coerceAtLeast(1)
-        stack.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
-        stack.requestLayout()
+    /** 상태바·내비·cutout만큼 root 패딩 — UI·미리보기가 시스템 영역에 깔리지 않게. */
+    private fun applySafeInsets(target: View) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            target.setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+                )
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                WindowInsets.CONSUMED
+            }
+            target.requestApplyInsets()
+        } else {
+            @Suppress("DEPRECATION")
+            target.setOnApplyWindowInsetsListener { v, insets ->
+                v.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom,
+                )
+                insets.consumeSystemWindowInsets()
+            }
+        }
     }
 
     private fun detach(v: View) {
@@ -491,7 +505,7 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
-            // decorFits로 내비 영역은 이미 비움 — 여백만 유지.
+            // 내비/홈 인셋은 root가 담당. 패널 내부 여백만.
             setPadding(dp(14), dp(14), dp(14), dp(14))
         }
         box.addView(statusCard())

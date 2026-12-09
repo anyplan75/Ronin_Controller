@@ -455,9 +455,9 @@ class NdiBridge(
     }
 
     /**
-     * 뷰파인더가 이미 버퍼와 같은 비율(16:9)이면 변환 없음.
-     * 비율이 다르면 centerCrop으로 채움(레터박스 대신 잘림).
-     * 회전 후 호스트가 16:9로 맞춰지면 잘림이 사라진다.
+     * TextureView 기본은 버퍼를 뷰에 늘려 채움.
+     * contain(fitCenter): 비율 유지·영상 전체 보이게(여백 OK, 잘림 없음).
+     * 이전 centerCrop은 위·아래·옆을 잘라 실기에서 계속 잘림으로 보였음.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -471,11 +471,13 @@ class NdiBridge(
             if (kotlin.math.abs(viewAspect - bufAspect) < 0.02f) {
                 matrix.reset()
             } else if (bufAspect > viewAspect) {
-                val scaleX = bufAspect / viewAspect
-                matrix.setScale(scaleX, 1f, vw / 2f, vh / 2f)
-            } else {
+                // 버퍼가 더 가로로 김 → 가로 맞춤, 위아래 레터박스
                 val scaleY = viewAspect / bufAspect
                 matrix.setScale(1f, scaleY, vw / 2f, vh / 2f)
+            } else {
+                // 버퍼가 더 세로로 김 → 세로 맞춤, 좌우 필러박스
+                val scaleX = bufAspect / viewAspect
+                matrix.setScale(scaleX, 1f, vw / 2f, vh / 2f)
             }
             tv.setTransform(matrix)
         }
