@@ -64,11 +64,15 @@ class SlotSession(
     @Volatile var ptzViscaPort: Int = 1259
     @Volatile var speedTier: Int = 1
     @Volatile var selectedMode: Int = 1
+    /** 피사체 추적(가운데 기준 → Follow). */
+    @Volatile var subjectTracking: Boolean = false
     @Volatile var selectedPresetId: String? = null
     @Volatile var gimbalName: String = ""
 
-    var presets: MutableList<PosePreset> = defaultPresets(12)
+    var presets: MutableList<PosePreset> = defaultPresets(9)
         private set
+    /** Control25 세로 줌 페이더 배율. */
+    @Volatile var zoomFactor: Float = 1f
 
     private var recvHandle: Long = 0
     private val recvRunning = AtomicBoolean(false)
@@ -82,7 +86,7 @@ class SlotSession(
     init {
         load()
         scrubJunk()
-        ensurePresetCount(12)
+        ensurePresetCount(9)
         syncDriveToConnectedCam()
     }
 
@@ -307,12 +311,63 @@ class SlotSession(
     }
 
     fun ensurePresetCount(count: Int) {
-        if (presets.size >= count) return
-        val start = presets.size + 1
-        for (i in start..count) {
-            presets.add(PosePreset("p$i", "P$i", "빈 자리"))
+        if (presets.size < count) {
+            val start = presets.size + 1
+            for (i in start..count) {
+                presets.add(PosePreset("p$i", "P$i", "빈 자리"))
+            }
+        } else if (presets.size > count) {
+            while (presets.size > count) {
+                val last = presets.last()
+                if (isPresetSaved(last.id)) break
+                presets.removeAt(presets.lastIndex)
+            }
+            if (presets.size > count) {
+                presets = presets.take(count).toMutableList()
+            }
+        } else {
+            return
         }
         savePresets()
+    }
+
+    /** Control25 세로 줌 페이더. */
+    fun toggleSubjectTracking() {
+        when (driveKind) {
+            DriveKind.OSMO, DriveKind.TCP -> {
+                if (subjectTracking) {
+                    subjectTracking = false
+                    selectedMode = 0
+                    if (driveKind == DriveKind.OSMO) ble.setMode(0)
+                    linkNote = "피사체추적 끔 · Lock"
+                } else {
+                    subjectTracking = true
+                    selectedMode = 1
+                    if (driveKind == DriveKind.OSMO) ble.setMode(1)
+                    linkNote = "피사체추적 ON · Follow"
+                }
+            }
+            else -> linkNote = "추적은 Osmo·폰경유만"
+        }
+        onUi()
+    }
+
+    fun nudgeZoom(delta: Float) {
+        when (driveKind) {
+            DriveKind.PREVIEW -> return
+            DriveKind.OSMO, DriveKind.TCP -> {
+                zoomFactor = (zoomFactor + delta).coerceIn(1f, 6f)
+            }
+            DriveKind.PTZ -> {
+                val z = if (delta >= 0) {
+                    when (speedTier) { 0 -> 0.25f; 2 -> 0.9f; else -> 0.5f }
+                } else {
+                    -when (speedTier) { 0 -> 0.25f; 2 -> 0.9f; else -> 0.5f }
+                }
+                setAxes(0f, 0f, 0f, z)
+            }
+        }
+        onUi()
     }
 
     fun snapshotJson(): JSONObject {
@@ -358,7 +413,7 @@ class SlotSession(
                 )
             }
         }
-        ensurePresetCount(12)
+        ensurePresetCount(9)
         // 장소 저장 driveKind보다 연결된 카메라 종류가 우선.
         syncDriveToConnectedCam()
         // 폰캠이면 장소의 BLE/TCP 선택을 다시 살림.
@@ -551,16 +606,41 @@ class SlotSession(
             return raw
         }
 
+        /**
+         * UI·탭·목록 표시용. 내부 식별 `RoninPhoneCam-` 접두는 숨기고
+         * 사용자가 저장한 이름(또는 접두 뒤 본문)만 보여 준다.
+         */
         fun displayCamName(raw: String): String {
             val t = raw.trim()
             if (isLoopback(t)) return "카메라"
-            val open = t.lastIndexOf('(')
+            val candidates = mutableListOf(t)
+            val open = t.indexOf('(')
             val close = t.lastIndexOf(')')
             if (open >= 0 && close > open) {
+                val before = t.substring(0, open).trim()
                 val inner = t.substring(open + 1, close).trim()
-                if (inner.isNotEmpty()) return inner.take(18)
+                if (before.isNotEmpty()) candidates.add(0, before)
+                if (inner.isNotEmpty()) candidates.add(inner)
             }
-            return t.take(18)
+            for (c in candidates) {
+                val lower = c.lowercase()
+                if (lower.contains("roninphonecam") || lower.startsWith("phonecam")) {
+                    val s = stripPhoneCamPrefix(c)
+                    if (s.isNotEmpty()) return s.take(24)
+                }
+            }
+            val s = stripPhoneCamPrefix(candidates[0])
+            if (s.isNotEmpty()) return s.take(24)
+            return candidates[0].take(24)
+        }
+
+        fun stripPhoneCamPrefix(raw: String): String {
+            var t = raw.trim()
+            val p = "roninphonecam"
+            while (t.lowercase().startsWith(p)) {
+                t = t.drop(p.length).trimStart('-', ' ', '_')
+            }
+            return t.trim()
         }
 
         /** RoninPhoneCam / PhoneCam / NDI Mobile Camera 표식. */

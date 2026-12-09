@@ -272,6 +272,18 @@ class MainActivity : Activity() {
             minWidth = 0
         }
 
+    /** Osmo Lock/Follow/FPV — TF 한 줄 유지, 살짝만 키움. */
+    private fun modeBtn(title: String, click: () -> Unit): Button =
+        Button(this).apply {
+            text = title
+            textSize = 12f
+            setOnClickListener { click() }
+            minimumWidth = 0
+            minWidth = 0
+            minHeight = dp(36)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     /** 한 칸 UI — TF17. */
@@ -307,6 +319,7 @@ class MainActivity : Activity() {
         private val osmoLine = TextView(this@MainActivity)
         private val osmoDot = View(this@MainActivity)
         private val pad = ControlPadView(this@MainActivity)
+        private val zoomFader = ZoomFaderView(this@MainActivity)
         private val presetsGrid = GridLayout(this@MainActivity)
         private val tcpBox = LinearLayout(this@MainActivity)
         private val ptzBox = LinearLayout(this@MainActivity)
@@ -363,27 +376,21 @@ class MainActivity : Activity() {
                 textSize = 11f
                 setSingleLine()
             }
-            val driveRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), dp(4), dp(6), dp(4))
-                gravity = Gravity.CENTER_VERTICAL
-                addView(osmoChip)
-                addView(ptzChip)
-                addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-                addView(moreBtn)
-            }
             osmoDot.setBackgroundColor(0xFF888888.toInt())
             osmoLine.apply {
                 setTextColor(ink)
-                textSize = 12f
+                textSize = 11f
                 setSingleLine()
             }
+            // Osmo|PTZ|…|끊김/페어 — 한 줄. 상태 칸 고정 폭(플레이스홀더) → 아래 안 밀림.
             osmoRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), dp(2), dp(6), dp(4))
                 gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                setBackgroundColor(0x14FFFFFF)
+                minimumWidth = dp(120)
                 setOnClickListener { showOsmoSheet() }
-                addView(osmoDot, LinearLayout.LayoutParams(dp(8), dp(8)).also { it.rightMargin = dp(6) })
+                addView(osmoDot, LinearLayout.LayoutParams(dp(8), dp(8)).also { it.rightMargin = dp(5) })
                 addView(osmoLine, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(TextView(this@MainActivity).apply {
                     text = "페어"
@@ -391,23 +398,55 @@ class MainActivity : Activity() {
                     textSize = 11f
                 })
             }
+            val driveRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+                gravity = Gravity.CENTER_VERTICAL
+                addView(osmoChip)
+                addView(ptzChip)
+                addView(moreBtn)
+                addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+                addView(
+                    osmoRow,
+                    LinearLayout.LayoutParams(dp(132), ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
+            }
 
             presetsGrid.apply {
-                columnCount = 2
+                // Control25 비율 · 공간 좁아 3×3=9.
+                columnCount = 3
                 useDefaultMargins = true
             }
             rebuildPresets()
 
-            // pad toolbar
-            val homeBtn = smallBtn("홈") { session.recenter() }
-            val stopBtn = smallBtn("정지") { session.panicStop() }
+            // Control25: 모드 위 · 레이더+줌 · 하단 속도/홈/정지
+            // Osmo 상태 줄이 옆 고정으로 빠진 높이만큼 하단 버튼 키움.
+            val homeBtn = Button(this@MainActivity).apply {
+                text = "홈"
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = dp(44)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener { session.recenter() }
+            }
+            val stopBtn = Button(this@MainActivity).apply {
+                text = "정지"
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = dp(44)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                setOnClickListener { session.panicStop() }
+            }
             val speedBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(0x14FFFFFF)
                 listOf("느림" to 0, "보통" to 1, "빠름" to 2).forEach { (t, tier) ->
                     val b = Button(this@MainActivity).apply {
                         text = t
-                        textSize = 10f
+                        textSize = 13f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        minHeight = dp(44)
+                        setPadding(dp(8), dp(10), dp(8), dp(10))
                         setOnClickListener { session.applySpeedTier(tier); bind() }
                     }
                     speedLabel[tier] = b
@@ -415,9 +454,9 @@ class MainActivity : Activity() {
                 }
             }
             driveStatus.setPadding(dp(6), 0, 0, 0)
-            val padTop = LinearLayout(this@MainActivity).apply {
+            val bottomBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), dp(4), dp(6), dp(2))
+                setPadding(dp(6), dp(6), dp(6), dp(8))
                 gravity = Gravity.CENTER_VERTICAL
                 addView(driveStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(speedBar)
@@ -433,14 +472,23 @@ class MainActivity : Activity() {
                 session.setAxes(p * sp, t * sp, y * sp, z * sp)
             }
             pad.onDeadman = { session.deadman() }
+            pad.onTrackTap = {
+                session.toggleSubjectTracking()
+                pad.trackingOn = session.subjectTracking
+                bind()
+            }
+            zoomFader.onNudge = { d -> session.nudgeZoom(d); zoomFader.factor = session.zoomFactor }
+            zoomFader.factor = session.zoomFactor
 
             val modeRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), 0, dp(6), dp(4))
+                setPadding(dp(6), dp(6), dp(6), dp(4))
                 listOf("Lock" to 0, "Follow" to 1, "FPV" to 2).forEach { (t, m) ->
                     addView(
-                        smallBtn(t) { session.setMode(m); bind() },
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                        modeBtn(t) { session.setMode(m); bind() },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
+                            it.setMargins(dp(3), 0, dp(3), 0)
+                        },
                     )
                 }
             }
@@ -530,17 +578,23 @@ class MainActivity : Activity() {
             val padBlock = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(board)
-                addView(padTop)
-                // 패드 높이: 화면의 ~32%·최소 180dp · 폭을 넘지 않음(원 맞춤)
-                val padH = padHeightPx()
-                addView(pad, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, padH))
                 addView(modeRow)
+                val padH = padHeightPx()
+                val padRow = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(6), 0, dp(6), 0)
+                    addView(pad, LinearLayout.LayoutParams(0, padH, 1f))
+                    addView(zoomFader, LinearLayout.LayoutParams(dp(44), padH).also {
+                        it.leftMargin = dp(6)
+                    })
+                }
+                addView(padRow)
+                addView(bottomBar)
             }
 
             root.addView(camBar)
             root.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             root.addView(driveRow)
-            root.addView(osmoRow)
             root.addView(midScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             root.addView(padBlock, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             bind()
@@ -572,38 +626,53 @@ class MainActivity : Activity() {
             )
             osmoChip.alpha = if (session.driveKind == SlotSession.DriveKind.OSMO) 1f else 0.7f
             ptzChip.alpha = if (session.driveKind == SlotSession.DriveKind.PTZ) 1f else 0.7f
-            // iOS와 같이 Osmo일 때만 페어 줄 — 패드를 밀어 올리지 않음
-            osmoRow.visibility =
-                if (session.driveKind == SlotSession.DriveKind.OSMO) View.VISIBLE else View.GONE
+            // 상태 칸은 항상 자리 유지(투명). GONE 금지 → 아래 레이아웃 안 흔들림.
+            val osmoOn = session.driveKind == SlotSession.DriveKind.OSMO
+            osmoRow.alpha = if (osmoOn) 1f else 0f
+            osmoRow.isEnabled = osmoOn
+            osmoRow.isClickable = osmoOn
             ptzBox.visibility = if (session.driveKind == SlotSession.DriveKind.PTZ) View.VISIBLE else View.GONE
             tcpBox.visibility = if (showTcpAdvanced) View.VISIBLE else View.GONE
             for (i in 0..2) {
                 speedLabel[i]?.alpha = if (session.speedTier == i) 1f else 0.55f
             }
             rebuildPresets()
+            val h = padHeightPx()
             (pad.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                val h = padHeightPx()
                 if (lp.height != h) {
                     lp.height = h
                     pad.layoutParams = lp
                 }
             }
+            (zoomFader.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.height != h) {
+                    lp.height = h
+                    zoomFader.layoutParams = lp
+                }
+            }
+            zoomFader.factor = session.zoomFactor
+            zoomFader.enabledUi = session.driveKind != SlotSession.DriveKind.PREVIEW
+            pad.trackingOn = session.subjectTracking
+            pad.trackEnabled =
+                session.driveKind == SlotSession.DriveKind.OSMO || session.driveKind == SlotSession.DriveKind.TCP
             preview.invalidate()
             pad.invalidate()
+            zoomFader.invalidate()
         }
 
         private fun rebuildPresets() {
             presetsGrid.removeAllViews()
-            session.ensurePresetCount(12)
-            for (preset in session.presets) {
+            session.ensurePresetCount(9)
+            for (preset in session.presets.take(9)) {
                 val saved = session.isPresetSaved(preset.id)
                 val selected = session.selectedPresetId == preset.id
                 val cell = TextView(this@MainActivity).apply {
                     text = preset.title
                     gravity = Gravity.CENTER
                     setTextColor(ink)
-                    textSize = 13f
-                    setPadding(dp(8), dp(12), dp(8), dp(12))
+                    textSize = 12f
+                    // 컴팩트 3×4 — 가로 3칸에서 미리보기·패드를 안 먹음.
+                    setPadding(dp(4), dp(7), dp(4), dp(7))
                     setBackgroundColor(
                         when {
                             selected -> 0x38FFFFFF

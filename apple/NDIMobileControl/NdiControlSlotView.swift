@@ -56,13 +56,16 @@ struct NdiControlSlotView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
             Divider().overlay(Color.white.opacity(0.12))
+            // 프리셋은 내용 높이만 · 패드를 밀어내지 않음(가로 3칸 비율 유지).
             presetsBlock
                 .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 2)
+                .layoutPriority(-1)
             Divider().overlay(Color.white.opacity(0.12))
+            // 남는 사각 = 패드(미리보기 위·조종 아래 구조 유지).
             NdiControlPad(slot: slot)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
             if showTcpAdvanced {
                 tcpAdvancedBar
                     .padding(.horizontal, 8)
@@ -117,7 +120,7 @@ struct NdiControlSlotView: View {
         }
         .onAppear {
             scrubJunkHostFields()
-            slot.ensurePresetCount(12)
+            slot.ensurePresetCount(9)
         }
     }
 
@@ -224,69 +227,90 @@ struct NdiControlSlotView: View {
         ndiSources.items.filter { !isLoopbackHost($0.name) }
     }
 
-    /// 가로 16:9 틀 고정. 세로는 letterbox.
+    /// 가로 16:9 틀 고정. 영상 비율에 맞춰 잘림·레터박스 없이 채움(틀=16:9).
     private var ndiPreview: some View {
         GeometryReader { geo in
             ZStack {
                 Color.black
                 if let img = slot.session.ndi.previewImage {
-                    let aspect = CGFloat(img.width) / max(CGFloat(img.height), 1)
-                    let fitByW = geo.size.width / max(aspect, 0.01)
-                    let drawH = fitByW <= geo.size.height ? fitByW : geo.size.height
-                    let drawW = drawH * aspect
                     Image(decorative: img, scale: 1.0)
                         .resizable()
                         .interpolation(.low)
-                        .frame(width: drawW, height: drawH)
+                        .frame(
+                            width: previewDrawSize(img: img, box: geo.size).width,
+                            height: previewDrawSize(img: img, box: geo.size).height
+                        )
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 
-    /// 기본: Osmo · PTZ. TCP는 고급만. Osmo는 상태 한 줄.
-    private var driveBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                driveChip(.osmoBle, "Osmo")
-                driveChip(.viscaPtz, "PTZ")
-                Spacer(minLength: 0)
-                Menu {
-                    Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
-                        slot.setDriveKind(.previewOnly)
-                    }
-                    Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
-                        showTcpAdvanced.toggle()
-                        if showTcpAdvanced {
-                            slot.setDriveKind(.cameraTcp)
-                            slot.session.startDiscover()
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if slot.driveKind == .osmoBle {
-                Button { showDriveMenu = true } label: {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(osmoDotColor)
-                            .frame(width: 8, height: 8)
-                        Text(slot.osmoPairLine)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        Text("페어")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .buttonStyle(.plain)
-            }
+    private func previewDrawSize(img: CGImage, box: CGSize) -> CGSize {
+        let aspect = CGFloat(img.width) / max(CGFloat(img.height), 1)
+        let boxAspect = box.width / max(box.height, 1)
+        if abs(aspect - boxAspect) < 0.02 {
+            return box
         }
+        if aspect > boxAspect {
+            return CGSize(width: box.width, height: box.width / aspect)
+        }
+        return CGSize(width: box.height * aspect, height: box.height)
+    }
+
+    /// Osmo · PTZ · … · 끊김/페어 — 한 줄 고정. 상태 칸 폭 고정 → 아래 줄 안 밀림.
+    private var driveBar: some View {
+        HStack(spacing: 6) {
+            driveChip(.osmoBle, "Osmo")
+            driveChip(.viscaPtz, "PTZ")
+            Menu {
+                Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
+                    slot.setDriveKind(.previewOnly)
+                }
+                Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
+                    showTcpAdvanced.toggle()
+                    if showTcpAdvanced {
+                        slot.setDriveKind(.cameraTcp)
+                        slot.session.startDiscover()
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            // 항상 같은 폭 자리. Osmo 아닐 때도 투명 플레이스홀더.
+            osmoStatusChip
+                .opacity(slot.driveKind == .osmoBle ? 1 : 0)
+                .allowsHitTesting(slot.driveKind == .osmoBle)
+        }
+    }
+
+    /// 끊김/페어 상태. 고정 최소 폭으로 칩 줄 높이·옆 배치 유지.
+    private var osmoStatusChip: some View {
+        Button { showDriveMenu = true } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(osmoDotColor)
+                    .frame(width: 8, height: 8)
+                Text(slot.osmoPairLine)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                Text("페어")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(minWidth: 108, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.white.opacity(0.08))
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private var osmoDotColor: Color {
@@ -448,16 +472,13 @@ struct NdiControlSlotView: View {
         .font(.caption)
     }
 
-    /// 한 줄 2칸·줄↑. 탭=실행. 길게→이름 입력 후 저장(빈칸) / 저장·삭제(이미 저장).
+    /// Control25 비율 유지 · 공간 좁아 **3×3=9**. 탭=실행·길게=저장.
     private var presetsBlock: some View {
         LazyVGrid(
-            columns: [
-                GridItem(.flexible(minimum: 72), spacing: 6),
-                GridItem(.flexible(minimum: 72), spacing: 6)
-            ],
-            spacing: 6
+            columns: Array(repeating: GridItem(.flexible(minimum: 40), spacing: 4), count: 3),
+            spacing: 4
         ) {
-            ForEach(slot.presets) { preset in
+            ForEach(slot.presets.prefix(9)) { preset in
                 NdiPresetCell(
                     title: preset.title,
                     selected: slot.selectedPresetId == preset.id,
@@ -519,13 +540,8 @@ struct NdiControlSlotView: View {
     private func displayCamName(_ raw: String) -> String {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if isLoopbackHost(t) { return "카메라" }
-        // NDI "HOST (source)" → source 쪽만
-        if let open = t.lastIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
-            let inner = t[t.index(after: open)..<close]
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !inner.isEmpty { return String(inner.prefix(18)) }
-        }
-        return String(t.prefix(18))
+        // 접두 숨김 · 저장 이름만(검색용 전체 이름은 session.ndiName 유지).
+        return PhoneCamNdiBridge.displayLabel(fromNdiName: t, limit: 24)
     }
 
     private func isLoopbackHost(_ host: String) -> Bool {
@@ -571,15 +587,15 @@ private struct NdiPresetCell: View {
 
     var body: some View {
         Text(title)
-            .font(.subheadline.weight(.semibold))
+            .font(.caption.weight(.semibold))
             .multilineTextAlignment(.center)
             .foregroundStyle(ink)
             .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 8) // Control25 비율 · 3×3=9
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 8).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(stroke, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 6).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(stroke, lineWidth: 1))
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
             .onLongPressGesture(minimumDuration: 0.45, perform: onLong)

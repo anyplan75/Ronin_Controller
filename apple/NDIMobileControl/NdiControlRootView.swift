@@ -24,15 +24,23 @@ struct NdiControlRootView: View {
             panel.ignoresSafeArea()
             VStack(spacing: 0) {
                 header
-                #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    phoneLayout
-                } else {
-                    threeColumnLayout
+                // Control: 가로만. iPad·가로 폭 = 항상 HStack 3열(칸마다 미리보기 위·패드 아래).
+                // 폰 세로만 탭 1칸. VStack로 칸을 쌓지 않음.
+                GeometryReader { geo in
+                    let landscape = geo.size.width >= geo.size.height
+                    Group {
+                        #if os(iOS)
+                        if UIDevice.current.userInterfaceIdiom == .phone && !landscape {
+                            phoneLayout
+                        } else {
+                            threeColumnLayout
+                        }
+                        #else
+                        threeColumnLayout
+                        #endif
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
-                #else
-                threeColumnLayout
-                #endif
             }
         }
         .preferredColorScheme(.dark)
@@ -230,13 +238,7 @@ struct NdiControlRootView: View {
     }
 
     private func shortCam(_ raw: String) -> String {
-        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let open = t.lastIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
-            let inner = t[t.index(after: open)..<close]
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !inner.isEmpty { return String(inner.prefix(12)) }
-        }
-        return String(t.prefix(12))
+        PhoneCamNdiBridge.displayLabel(fromNdiName: raw, limit: 12)
     }
 
     private func requestNdi(slotIndex: Int, name: String) {

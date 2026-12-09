@@ -11,16 +11,20 @@ final class PhoneCamAudioMeter: ObservableObject {
     private var engine: AVAudioEngine?
     private var decayTimer: Timer?
 
-    func start() {
+    /// - Parameter requestIfNeeded: true면 미결정 시 시스템 권한 시트.  
+    ///   화면 진입 직후 요청하면 격자가 다이얼로그 뒤로 가려져 오판되므로,  
+    ///   미리보기는 false · 송출 시작 때만 true.
+    func start(requestIfNeeded: Bool = false) {
         stop()
         #if canImport(UIKit)
         switch AVAudioSession.sharedInstance().recordPermission {
         case .denied:
             return
         case .undetermined:
+            guard requestIfNeeded else { return }
             AVAudioSession.sharedInstance().requestRecordPermission { [weak self] ok in
                 Task { @MainActor in
-                    if ok { self?.start() }
+                    if ok { self?.start(requestIfNeeded: false) }
                 }
             }
             return

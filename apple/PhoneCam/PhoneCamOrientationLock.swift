@@ -3,40 +3,55 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// iPhone: 기본 가로. 세로로 바꿀 때만 버튼으로 전환.
-/// iPad는 타깃 Info 방향 그대로(여기서 잠그지 않음).
+/// Camera(iPhone): 기본 가로, 버튼으로 세로 전환.
+/// Control: iPhone·iPad 모두 가로만(세로 금지).
 final class PhoneCamOrientationLock: ObservableObject {
     static let shared = PhoneCamOrientationLock()
 
-    /// true면 세로, false면 가로(기본).
+    /// true면 세로, false면 가로(기본). Control에서는 무시.
     @Published private(set) var prefersPortrait = false
+
+    private var isControlApp: Bool {
+        Bundle.main.bundleIdentifier == "com.anyplan75.NDIMobileControl"
+    }
 
     var buttonTitle: String {
         prefersPortrait ? "가로로" : "세로로"
     }
 
     var maskForPhone: UIInterfaceOrientationMask {
-        prefersPortrait ? .portrait : .landscape
+        if isControlApp { return .landscape }
+        return prefersPortrait ? .portrait : .landscape
     }
 
     func togglePhoneOrientation() {
+        guard !isControlApp else { return }
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         prefersPortrait.toggle()
         applyNow()
     }
 
-    /// 앱 시작 시 기본 가로로 맞춤.
+    /// 앱 시작 시 기본 가로로 맞춤. Control은 iPad 포함 강제 가로.
     func applyDefaultLandscapeIfPhone() {
+        if isControlApp {
+            prefersPortrait = false
+            applyNow(force: true)
+            return
+        }
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         prefersPortrait = false
         applyNow()
     }
 
-    func applyNow() {
-        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+    func applyNow(force: Bool = false) {
+        if !isControlApp && !force {
+            guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for scene in scenes {
-            let orient: UIInterfaceOrientationMask = prefersPortrait ? .portrait : .landscape
+            let orient: UIInterfaceOrientationMask = isControlApp
+                ? .landscape
+                : (prefersPortrait ? .portrait : .landscape)
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: orient)) { _ in }
             scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
         }
@@ -49,10 +64,13 @@ final class PhoneCamOrientationAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
+        if Bundle.main.bundleIdentifier == "com.anyplan75.NDIMobileControl" {
+            return .landscape
+        }
         if UIDevice.current.userInterfaceIdiom == .phone {
             return PhoneCamOrientationLock.shared.maskForPhone
         }
-        // iPad: 타깃에 선언된 방향 허용(세로·가로).
+        // Camera iPad: 타깃에 선언된 방향 허용(세로·가로).
         return .all
     }
 
@@ -70,7 +88,9 @@ struct PhoneCamOrientationToggleButton: View {
     @ObservedObject private var lock = PhoneCamOrientationLock.shared
 
     var body: some View {
-        if UIDevice.current.userInterfaceIdiom == .phone {
+        // Control은 가로 전용 — 전환 버튼 숨김.
+        if Bundle.main.bundleIdentifier != "com.anyplan75.NDIMobileControl",
+           UIDevice.current.userInterfaceIdiom == .phone {
             Button(lock.buttonTitle) {
                 lock.togglePhoneOrientation()
             }

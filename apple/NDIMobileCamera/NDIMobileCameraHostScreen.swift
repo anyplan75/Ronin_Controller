@@ -50,11 +50,18 @@ struct NDIMobileCameraHostScreen: View {
             refreshIp(advance: false)
             lanProbe.probe()
             session.ndi.setSendPortrait(false)
-            audioMeter.start()
+            // 오디오미터·마이크 권한은 사용자가 「송출 시작」할 때만.
+            // 진입 시 AVAudioEngine/권한 시트가 격자·미리보기를 가리지 않게 함.
             if !session.hostMode {
                 session.startHostMode(scanBle: false)
             } else if !session.ndi.sending {
                 session.ndi.startSending()
+            }
+        }
+        .onChange(of: session.ndi.sending) { sending in
+            // 자동 송출(재진입)은 권한 시트 안 띄움. 미터는 수동 송출 버튼에서만 start(request:true).
+            if !sending {
+                audioMeter.stop()
             }
         }
         .onDisappear {
@@ -72,10 +79,9 @@ struct NDIMobileCameraHostScreen: View {
                 .padding(.top, max(safeTop, 8))
                 .padding(.bottom, 10)
 
-            viewfinder(showHud: false, showSettingsGear: false, safeTop: 0)
-                .aspectRatio(16 / 9, contentMode: .fit)
+            // 16:9 박스 = 미리보기 바운드. 격자·영상은 이 안에만.
+            previewPane(showHud: false, showSettingsGear: false, safeTop: 0)
                 .frame(maxWidth: .infinity)
-                .background(Color.black)
 
             VStack(spacing: 12) {
                 statusCards
@@ -147,10 +153,25 @@ struct NDIMobileCameraHostScreen: View {
 
     private func landscapeBody(width: CGFloat, height: CGFloat, safeTop: CGFloat) -> some View {
         let sideW = width * 0.32
+        let leftW = width - sideW
+        // 좌측 영역 안에 정확히 16:9 뷰파인더(잘림·레터박스 금지).
+        let vfW: CGFloat
+        let vfH: CGFloat
+        if leftW / 16 * 9 <= height {
+            vfW = leftW
+            vfH = leftW / 16 * 9
+        } else {
+            vfH = height
+            vfW = height / 9 * 16
+        }
         return HStack(spacing: 0) {
-            viewfinder(showHud: true, showSettingsGear: false, safeTop: max(safeTop, 8))
-                .frame(width: width - sideW, height: height)
-                .background(Color.black)
+            ZStack {
+                Color.black
+                previewPane(showHud: true, showSettingsGear: false, safeTop: max(safeTop, 8))
+                    .frame(width: vfW, height: vfH)
+                    .clipped()
+            }
+            .frame(width: leftW, height: height)
 
             VStack(spacing: 12) {
                 statusCards
@@ -188,21 +209,24 @@ struct NDIMobileCameraHostScreen: View {
 
     // MARK: Viewfinder + HUD (목업)
 
-    private func viewfinder(showHud: Bool, showSettingsGear: Bool, safeTop: CGFloat) -> some View {
+    /// 미리보기 패널. ZStack에 16:9를 걸고 clipped — 격자는 이 바운드 안에서만.
+    private func previewPane(showHud: Bool, showSettingsGear: Bool, safeTop: CGFloat) -> some View {
         ZStack {
+            Color.black
             if let img = session.ndi.previewImage {
                 Image(decorative: img, scale: 1.0)
                     .resizable()
-                    .scaledToFill()
+                    .interpolation(.high)
+                    // 16:9 박스 안 aspect fit — scaledToFill(잘림) 금지.
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Color.black
                 Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
                     .font(.subheadline)
                     .foregroundStyle(muted)
             }
             if showGrid {
-                RuleOfThirdsGrid()
-                    .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
+                PreviewRuleGrid()
                     .allowsHitTesting(false)
             }
             HStack {
@@ -233,8 +257,10 @@ struct NDIMobileCameraHostScreen: View {
                 }
             }
         }
+        .aspectRatio(16 / 9, contentMode: .fit)
         .clipped()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(Rectangle())
+        .contentShape(Rectangle())
     }
 
     private var hudBadge: some View {
@@ -353,8 +379,12 @@ struct NDIMobileCameraHostScreen: View {
 
     private var stopButton: some View {
         Button {
-            if session.ndi.sending { session.ndi.stop() }
-            else { session.ndi.startSending() }
+            if session.ndi.sending {
+                session.ndi.stop()
+            } else {
+                session.ndi.startSending()
+                audioMeter.start(requestIfNeeded: true)
+            }
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: session.ndi.sending ? "stop.fill" : "play.fill")
@@ -388,7 +418,7 @@ struct NDIMobileCameraHostScreen: View {
                             session.ndi.startSending()
                         }
                     }
-                    Text("지금 \(session.ndi.sourceName)")
+                    Text("표시 \(displayCamName) · 광고 \(session.ndi.sourceName)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -420,7 +450,7 @@ struct NDIMobileCameraHostScreen: View {
                     Text(session.ble.note).font(.caption2)
                 }
                 Section("상태") {
-                    Text("NDI \(session.ndi.sending ? "ON" : "OFF") · \(session.ndi.sourceName)")
+                    Text("NDI \(session.ndi.sending ? "ON" : "OFF") · \(displayCamName)")
                         .font(.body.monospacedDigit())
                     Text("해상도 \(session.ndi.resolutionText ?? "—") · \(session.ndi.fpsText ?? "—") fps")
                         .font(.body.monospacedDigit())
@@ -443,14 +473,10 @@ struct NDIMobileCameraHostScreen: View {
 
     private var displayCamName: String {
         let draft = session.ndi.customNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !draft.isEmpty { return PhoneCamNdiBridge.stripSourcePrefix(draft) }
-        let stripped = PhoneCamNdiBridge.stripSourcePrefix(session.ndi.sourceName)
-        if !stripped.isEmpty { return stripped }
-        #if canImport(UIKit)
-        return UIDevice.current.name
-        #else
-        return session.ndi.sourceName
-        #endif
+        if !draft.isEmpty {
+            return PhoneCamNdiBridge.stripSourcePrefix(draft)
+        }
+        return PhoneCamNdiBridge.displayLabel(fromNdiName: session.ndi.sourceName, limit: 24)
     }
 
     private var techLine: String {
@@ -507,18 +533,30 @@ private extension Color {
     }
 }
 
-private struct RuleOfThirdsGrid: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        for x in [rect.minX + rect.width / 3, rect.minX + 2 * rect.width / 3] {
-            p.move(to: CGPoint(x: x, y: rect.minY))
-            p.addLine(to: CGPoint(x: x, y: rect.maxY))
+/// Canvas로 자기 프레임 안에만 3×3 점선 격자(Shape+stroke 바운드 유출 방지).
+private struct PreviewRuleGrid: View {
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 1, size.height > 1 else { return }
+            var path = Path()
+            let xs: [CGFloat] = [size.width / 3, 2 * size.width / 3]
+            let ys: [CGFloat] = [size.height / 3, 2 * size.height / 3]
+            for x in xs {
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+            }
+            for y in ys {
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: size.width, y: y))
+            }
+            context.stroke(
+                path,
+                with: .color(Color.white.opacity(0.45)),
+                style: StrokeStyle(lineWidth: 1, dash: [5, 5])
+            )
         }
-        for y in [rect.minY + rect.height / 3, rect.minY + 2 * rect.height / 3] {
-            p.move(to: CGPoint(x: rect.minX, y: y))
-            p.addLine(to: CGPoint(x: rect.maxX, y: y))
-        }
-        return p
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 }
 
