@@ -50,6 +50,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     static let lastIdKey = "[로닌컨트롤]_osmo_last_id"
     static let lastNameKey = "[로닌컨트롤]_osmo_last_name"
 
+    /// Control 칸 — 저장 Osmo를 칸마다 분리(전역 한 대 몰아보내기 방지).
+    let slotIndex: Int
+    private var slotLastIdKey: String { "\(Self.lastIdKey)_\(slotIndex)" }
+    private var slotLastNameKey: String { "\(Self.lastNameKey)_\(slotIndex)" }
+
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var writeChar: CBCharacteristic?
@@ -59,7 +64,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var stickPan: Float = 0
     private var stickTilt: Float = 0
     private var stickRoll: Float = 0
-    private let bleWriteQueue = DispatchQueue(label: PhoneCamProto.bleWriteQueueLabel)
+    private let bleWriteQueue: DispatchQueue
     private var writeTimer: DispatchSourceTimer?
     private var pendingOneShots: [[UInt8]] = []
     /// withoutResponse 버퍼가 비었을 때만 다음 프레임(폭주 드롭 방지).
@@ -69,12 +74,21 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var stickLock = NSLock()
     /// 저장 기기 보이면 바로 붙임(스마트 연결).
     private var autoConnectLast = false
-    private var lastSavedId: UUID? = {
-        guard let s = UserDefaults.standard.string(forKey: PhoneCamBleGimbal.lastIdKey) else { return nil }
-        return UUID(uuidString: s)
-    }()
+    private var lastSavedId: UUID?
 
-    override init() {
+    init(slotIndex: Int = 0) {
+        self.slotIndex = slotIndex
+        bleWriteQueue = DispatchQueue(label: "\(PhoneCamProto.bleWriteQueueLabel).slot\(slotIndex)")
+        if let s = UserDefaults.standard.string(forKey: "\(Self.lastIdKey)_\(slotIndex)"),
+           let u = UUID(uuidString: s) {
+            lastSavedId = u
+        } else if slotIndex == 0,
+                  let s = UserDefaults.standard.string(forKey: Self.lastIdKey),
+                  let u = UUID(uuidString: s) {
+            lastSavedId = u
+        } else {
+            lastSavedId = nil
+        }
         super.init()
         central = CBCentralManager(delegate: self, queue: .main)
     }
@@ -99,7 +113,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     var hasSavedDevice: Bool { lastSavedId != nil }
 
     var savedDeviceName: String {
-        UserDefaults.standard.string(forKey: Self.lastNameKey) ?? ""
+        if let n = UserDefaults.standard.string(forKey: slotLastNameKey), !n.isEmpty { return n }
+        if slotIndex == 0 {
+            return UserDefaults.standard.string(forKey: Self.lastNameKey) ?? ""
+        }
+        return ""
     }
 
     func enableLoopback(kind: OsmoMobileKind = .om5) {
@@ -262,8 +280,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     private func persistLastDevice(id: UUID, name: String) {
         lastSavedId = id
-        UserDefaults.standard.set(id.uuidString, forKey: Self.lastIdKey)
-        UserDefaults.standard.set(name, forKey: Self.lastNameKey)
+        UserDefaults.standard.set(id.uuidString, forKey: slotLastIdKey)
+        UserDefaults.standard.set(name, forKey: slotLastNameKey)
     }
 
     /// Latest만 보관. 논제로면 write 루프를 바로 깨워 홈과 같이 FFF5로 나가게 함.

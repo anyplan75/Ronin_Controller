@@ -53,7 +53,10 @@ final class NdiControlSlotModel: ObservableObject {
 
     init(index: Int) {
         self.index = index
-        self.session = PhoneCamSession()
+        self.session = PhoneCamSession(slotIndex: index)
+        self.session.relayOnly = true
+        // Control은 직접 BLE 안 씀 — 혹시 붙어 있으면 끊음.
+        self.session.ble.disconnect()
         self.presetsKey = "[로닌컨트롤]_ndi_ctrl_presets_\(index)"
         self.driveKey = "[로닌컨트롤]_ndi_ctrl_drive_\(index)"
         if let data = UserDefaults.standard.data(forKey: presetsKey),
@@ -378,49 +381,33 @@ final class NdiControlSlotModel: ObservableObject {
         isPhoneCamConnected && session.linkState == .online && session.remoteBleOnline
     }
 
-    /// Osmo 페어 상태. 로컬 BLE 우선 · 없으면 폰캠 TCP 경유 상태.
+    /// Osmo 페어 상태 — 폰 WiFi 경유만(직접 BLE 표시 없음).
     var osmoPairLine: String {
-        let ble = session.ble
-        if ble.isDriveReady {
-            let n = ble.linkedName.trimmingCharacters(in: .whitespacesAndNewlines)
-            return "연결됨 · \(n.isEmpty ? "Osmo" : n)"
+        guard isPhoneCamConnected else {
+            return driveKind == .previewOnly ? "미리보기" : "폰캠 NDI 필요"
         }
-        if isPhoneCamConnected {
-            switch session.linkState {
-            case .online:
-                if session.remoteBleOnline {
-                    let g = session.gimbalName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return "경유 · \(g.isEmpty ? "Osmo" : g)"
-                }
-                let st = session.bleStatus.lowercased()
-                if st == "linking" { return "경유 · 연결 중" }
-                if st == "fail" { return "경유 · 끊김" }
-                return "경유 · Camera Osmo 대기"
-            case .connecting, .discovering, .reconnecting:
-                return "경유 · TCP…"
-            case .offline:
-                return "경유 · TCP 끊김"
+        switch session.linkState {
+        case .online:
+            if session.remoteBleOnline {
+                let g = session.gimbalName.trimmingCharacters(in: .whitespacesAndNewlines)
+                return "경유 · \(g.isEmpty ? "Osmo" : g)"
             }
-        }
-        switch ble.phase {
-        case .scanning:
-            return ble.seen.isEmpty ? "스캔 중" : "목록 탭"
-        case .connecting:
-            return "연결 중"
-        case .failed:
-            return "실패 · 다시 스캔"
-        case .idle, .ready, .writing:
-            return "끊김"
+            let st = session.bleStatus.lowercased()
+            if st == "linking" { return "경유 · 연결 중" }
+            if st == "fail" { return "경유 · 끊김" }
+            return "경유 · Camera Osmo 대기"
+        case .connecting, .discovering, .reconnecting:
+            return "경유 · TCP…"
+        case .offline:
+            return "경유 · TCP 끊김"
         }
     }
 
     var driveStatusReady: Bool {
         switch driveKind {
         case .previewOnly: return false
-        case .osmoBle:
-            // 「연결됨」은 실제 쓰기 가능(로컬 GATT 또는 Camera 경유 online)일 때만.
-            return session.ble.isDriveReady || isRelayDriveReady
-        case .cameraTcp: return session.linkState == .online
+        case .osmoBle, .cameraTcp:
+            return isRelayDriveReady
         case .viscaPtz:
             return !ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }

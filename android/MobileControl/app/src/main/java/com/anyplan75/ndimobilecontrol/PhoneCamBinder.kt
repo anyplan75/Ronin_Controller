@@ -81,9 +81,11 @@ class PhoneCamBinder(
             running.set(false)
             return
         }
-        // 2.5초 뒤 힌트 불일치라도 첫 후보 허용(경유 TCP 고착 방지).
+        // 힌트가 있을 때는 이름 맞는 폰캠만. 불일치 첫 후보 폴백 금지(칸 혼선 → 줌·Osmo 몰림).
+        // 힌트 비었을 때만 2.5초 후 첫 후보.
         val soft = Runnable {
             if (!running.get() || delivered) return@Runnable
+            if (hint.isNotEmpty()) return@Runnable
             val first = pending.firstOrNull() ?: return@Runnable
             deliver(first.first, first.second, first.third)
         }

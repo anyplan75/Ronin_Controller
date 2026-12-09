@@ -817,12 +817,13 @@ class MainActivity : Activity() {
                 .show()
         }
 
+        /** Control→WiFi→폰→BLE→Osmo. Control 직접 BLE UI 없음. */
         private fun showOsmoSheet() {
+            session.ble.disconnect()
             session.applyDriveKind(SlotSession.DriveKind.OSMO)
             bind()
-            // 이미 경유·로컬 연결이면 시트 없이 즉시 조종.
-            if (session.ble.isDriveReady || session.isRelayDriveReady) {
-                if (session.isPhoneCamNdi()) session.bindPhoneCamControl()
+            if (session.isRelayDriveReady) {
+                session.bindPhoneCamControl()
                 return
             }
             val dlg = Dialog(this@MainActivity)
@@ -845,154 +846,74 @@ class MainActivity : Activity() {
                 textSize = 16f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             }
-            val listBox = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+            val phoneCam = session.isPhoneCamNdi()
+            val primaryBtn = smallBtn(
+                when {
+                    !phoneCam -> "폰캠 NDI 먼저 고르기"
+                    session.client.online -> "경유 TCP 유지 · Osmo 확인"
+                    else -> "경유 TCP 다시 연결"
+                },
+            ) {}
+            val closeBtn = smallBtn("닫기") { dlg.dismiss() }
             val actions = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            val phoneCam = session.isPhoneCamNdi()
-            val primaryBtn = smallBtn(
-                when {
-                    phoneCam && session.client.online -> "경유 TCP 유지 · Osmo 확인"
-                    phoneCam -> "경유 TCP 다시 연결"
-                    session.ble.isDriveReady -> "이미 연결됨"
-                    session.ble.phase == BleGimbal.Phase.SCANNING -> "스캔 중…"
-                    else -> "Osmo만 스캔"
-                },
-            ) {}
-            val closeBtn = smallBtn("닫기") { dlg.dismiss() }
-            fun refreshList() {
+            fun refreshSheet() {
                 status.text = session.osmoPairLine
                 primaryBtn.text = when {
-                    phoneCam && session.client.online -> "경유 TCP 유지 · Osmo 확인"
-                    phoneCam -> "경유 TCP 다시 연결"
-                    session.ble.isDriveReady -> "이미 연결됨"
-                    session.ble.phase == BleGimbal.Phase.SCANNING -> "스캔 중…"
-                    session.ble.hasSavedDevice -> "이전 기기 연결"
-                    else -> "Osmo만 스캔"
-                }
-                listBox.removeAllViews()
-                if (session.ble.seen.isEmpty()) {
-                    listBox.addView(TextView(this@MainActivity).apply {
-                        text = when {
-                            phoneCam -> "폰캠은 Camera BLE 경유 · 이 기기 스캔은 선택"
-                            session.ble.phase == BleGimbal.Phase.SCANNING -> "찾는 중…"
-                            else -> "스캔을 누르세요"
-                        }
-                        setTextColor(0xFF888888.toInt())
-                        setPadding(0, dp(8), 0, dp(8))
-                    })
-                } else {
-                    for (item in session.ble.seen) {
-                        listBox.addView(Button(this@MainActivity).apply {
-                            text = item.name.ifEmpty { item.kind.title }
-                            setOnClickListener {
-                                session.ble.connect(item)
-                                session.gimbalName = item.name
-                                bind()
-                            }
-                        })
-                    }
+                    !phoneCam -> "폰캠 NDI 먼저 고르기"
+                    session.client.online -> "경유 TCP 유지 · Osmo 확인"
+                    else -> "경유 TCP 다시 연결"
                 }
                 actions.removeAllViews()
                 actions.addView(primaryBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                if (session.ble.isDriveReady || session.ble.phase == BleGimbal.Phase.CONNECTING) {
-                    actions.addView(
-                        smallBtn("끊기") {
-                            session.ble.disconnect()
-                            session.gimbalName = ""
-                            refreshList()
-                        },
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                    )
-                }
                 actions.addView(closeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 bind()
-                if (session.ble.isDriveReady || session.isRelayDriveReady) {
-                    dlg.dismiss()
-                }
+                if (session.isRelayDriveReady) dlg.dismiss()
             }
             primaryBtn.setOnClickListener {
                 if (phoneCam) {
                     session.bindPhoneCamControl(force = true)
+                    refreshSheet()
                 } else {
-                    session.ble.startSmartConnect()
+                    dlg.dismiss()
                 }
-                refreshList()
             }
             box.addView(title)
             box.addView(status)
             box.addView(TextView(this@MainActivity).apply {
-                text = if (phoneCam) {
-                    "폰캠 · Camera Osmo 경유(이미 연결이면 즉시 사용)"
-                } else {
-                    "스캔 → 목록 탭 → 연결됨"
-                }
+                text = "Control↔폰 WiFi(TCP 9091). Osmo↔폰은 Camera BLE. Control은 Osmo에 직접 BLE 하지 않음. 칸마다 다른 폰·Osmo."
                 setTextColor(0xFF888888.toInt())
                 textSize = 11f
                 setPadding(0, dp(6), 0, dp(6))
             })
-            box.addView(actions)
-            if (!phoneCam || session.ble.seen.isNotEmpty()) {
-                box.addView(
-                    ScrollView(this@MainActivity).apply {
-                        addView(listBox)
-                    },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-                )
-            } else {
-                // 폰캠: 이 기기 직접 스캔 버튼(선택)
-                box.addView(smallBtn("이 기기에서 Osmo만 스캔") {
-                    session.ble.startSmartConnect()
-                    refreshList()
+            if (phoneCam && session.isRelayDriveReady) {
+                box.addView(TextView(this@MainActivity).apply {
+                    text = "폰 Camera→Osmo BLE 연결 · 이 칸만 조종"
+                    setTextColor(0xFF4CAF50.toInt())
+                    textSize = 12f
+                    setPadding(0, 0, 0, dp(6))
                 })
-                box.addView(
-                    ScrollView(this@MainActivity).apply {
-                        addView(listBox)
-                    },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-                )
             }
+            box.addView(actions)
             dlg.setContentView(
                 box,
-                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             dlg.window?.apply {
                 setBackgroundDrawable(ColorDrawable(0xE6101214.toInt()))
-                val sheetH = min(
-                    (resources.displayMetrics.heightPixels * 0.62f).toInt(),
-                    resources.displayMetrics.heightPixels - systemNavBottom() - dp(48),
-                )
-                setLayout(ViewGroup.LayoutParams.MATCH_PARENT, max(dp(280), sheetH))
+                setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 setGravity(Gravity.BOTTOM)
                 clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
                 decorView.setPadding(0, 0, 0, systemNavBottom())
             }
             dlg.setOnDismissListener {
-                session.ble.onChange = {
-                    if (session.ble.isDriveReady && session.driveKind != SlotSession.DriveKind.OSMO) {
-                        session.applyDriveKind(SlotSession.DriveKind.OSMO)
-                    }
-                    runOnUiThread { bind() }
-                }
-            }
-            session.ble.onChange = {
-                runOnUiThread {
-                    refreshList()
-                    bind()
-                    if (session.ble.isDriveReady) dlg.dismiss()
-                }
+                session.ble.onChange = { runOnUiThread { bind() } }
             }
             dlg.show()
-            if (phoneCam) {
-                session.bindPhoneCamControl()
-            } else if (!session.ble.isDriveReady &&
-                session.ble.phase != BleGimbal.Phase.SCANNING &&
-                session.ble.phase != BleGimbal.Phase.CONNECTING
-            ) {
-                session.ble.startSmartConnect()
-            }
-            refreshList()
+            if (phoneCam) session.bindPhoneCamControl()
+            refreshSheet()
         }
 
         private fun systemNavBottom(): Int {

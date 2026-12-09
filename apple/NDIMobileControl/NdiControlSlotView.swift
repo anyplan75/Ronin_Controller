@@ -356,10 +356,9 @@ struct NdiControlSlotView: View {
         .buttonStyle(.plain)
     }
 
-    /// 스캔 → 목록 탭 → 연결됨. 상태 문구 고정. 애매한 단계·진단 문구 없음.
+    /// Osmo 페어: Control→WiFi→폰→BLE→Osmo. Control 직접 BLE UI 없음.
     private var drivePickSheet: some View {
-        let list = ble.seen
-        return NavigationStack {
+        NavigationStack {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Circle()
@@ -376,9 +375,10 @@ struct NdiControlSlotView: View {
                 .background(Color.black.opacity(0.35))
 
                 List {
-                    if slot.isPhoneCamConnected {
-                        Section {
+                    Section {
+                        if slot.isPhoneCamConnected {
                             Button {
+                                slot.setDriveKind(.osmoBle)
                                 slot.session.bindPhoneCamControl(force: true)
                             } label: {
                                 Text(slot.session.linkState == .online
@@ -387,63 +387,17 @@ struct NdiControlSlotView: View {
                                     .font(.body.weight(.semibold))
                             }
                             if slot.isRelayDriveReady {
-                                Text("Camera Osmo 이미 연결 · 패드로 즉시 조종")
+                                Text("폰 Camera→Osmo BLE 연결 · 이 칸만 조종")
                                     .font(.caption)
                                     .foregroundStyle(.green)
                             }
-                        } footer: {
-                            Text("폰캠은 Camera BLE를 경유합니다. 이 기기 스캔은 선택.")
-                                .font(.caption2)
-                        }
-                    }
-
-                    Section {
-                        Button {
-                            slot.setDriveKind(.osmoBle)
-                            ble.startSmartConnect()
-                        } label: {
-                            Text(ble.isDriveReady
-                                 ? "이미 연결됨"
-                                 : (ble.phase == .scanning || ble.phase == .connecting
-                                    ? "연결 중…"
-                                    : (ble.hasSavedDevice ? "이전 기기 연결" : "Osmo만 스캔")))
-                                .font(.body.weight(.semibold))
-                        }
-                        if ble.isDriveReady || ble.phase == .connecting {
-                            Button("끊기", role: .destructive) {
-                                ble.disconnect()
-                                slot.session.gimbalName = ""
-                            }
-                        }
-                    } footer: {
-                        Text(slot.isPhoneCamConnected
-                             ? "이 기기에서 Osmo 직접(선택)"
-                             : "스캔 → 목록 탭 → 연결됨")
-                            .font(.caption2)
-                    }
-
-                    Section("목록") {
-                        if list.isEmpty {
-                            Text(ble.phase == .scanning ? "찾는 중…" : "스캔을 누르세요")
+                        } else {
+                            Text("이 칸에 폰캠 NDI를 먼저 고르세요.")
                                 .foregroundStyle(.secondary)
                         }
-                        ForEach(list) { item in
-                            Button {
-                                slot.setDriveKind(.osmoBle)
-                                ble.connect(item)
-                                slot.session.gimbalName = item.name
-                            } label: {
-                                HStack {
-                                    Text(item.name.isEmpty ? item.kind.title : item.name)
-                                    Spacer()
-                                    if ble.linkedName == item.name, ble.isDriveReady {
-                                        Text("연결됨")
-                                            .font(.caption.weight(.bold))
-                                            .foregroundStyle(.green)
-                                    }
-                                }
-                            }
-                        }
+                    } footer: {
+                        Text("Control↔폰은 WiFi(TCP 9091). Osmo↔폰은 Camera BLE. Control은 Osmo에 직접 BLE 하지 않음. 칸마다 다른 폰·Osmo.")
+                            .font(.caption2)
                     }
                 }
                 .listStyle(.insetGrouped)
@@ -458,25 +412,11 @@ struct NdiControlSlotView: View {
                 }
             }
             .onAppear {
+                slot.session.ble.disconnect()
                 slot.setDriveKind(.osmoBle)
-                // 폰캠: 경유 TCP만. 이미 연결이면 재스캔 금지 · 즉시 사용.
-                if slot.isPhoneCamConnected {
-                    slot.session.bindPhoneCamControl()
-                    if slot.isRelayDriveReady {
-                        showDriveMenu = false
-                    }
-                    return
-                }
-                if ble.isDriveReady {
-                    showDriveMenu = false
-                    return
-                }
-                if ble.phase != .scanning, ble.phase != .connecting {
-                    ble.startSmartConnect()
-                }
-            }
-            .onChange(of: ble.phase) { phase in
-                if phase == .ready || phase == .writing {
+                guard slot.isPhoneCamConnected else { return }
+                slot.session.bindPhoneCamControl()
+                if slot.isRelayDriveReady {
                     showDriveMenu = false
                 }
             }

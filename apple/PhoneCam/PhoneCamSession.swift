@@ -33,27 +33,37 @@ final class PhoneCamSession: ObservableObject {
     @Published var smokeNote = ""
     @Published private(set) var smokeRunning = false
 
-    /// 저장된 마지막 IP 표시 문자열.
+    /// 저장된 마지막 IP 표시 문자열(이 칸 전용).
     var lastHostLabel: String {
-        guard let h = PhoneCamControlSocket.lastHost else { return "없음" }
-        return "\(h):\(PhoneCamControlSocket.lastPort)"
+        guard let h = socket.storedLastHost else { return "없음" }
+        return "\(h):\(socket.storedLastPort)"
     }
 
     let discovery = PhoneCamDiscovery()
-    let ble = PhoneCamBleGimbal()
+    let ble: PhoneCamBleGimbal
     let wake = PhoneCamWakeLock()
     let ndi: PhoneCamNdiBridge
+    /// Control 칸 번호. TCP·Osmo 저장 키를 칸마다 분리.
+    let slotIndex: Int
+    /// Control: 직접 BLE 끔 · 폰 WiFi(TCP 9091) 경유만(원거리).
+    var relayOnly: Bool = false
 
-    private let socket = PhoneCamControlSocket()
+    private let socket: PhoneCamControlSocket
     private var host: PhoneCamHost?
     private let shortId: String
     private var smokeTask: Task<Void, Never>?
     private var bleForward: AnyCancellable?
+    /// hello로 받은 원격 Camera NDI 이름 — 칸 바인딩 검증용.
+    @Published private(set) var remoteNdiName = ""
+    private var bindTask: Task<Void, Never>?
 
-    init() {
+    init(slotIndex: Int = 0) {
+        self.slotIndex = slotIndex
         let id = String(UUID().uuidString.prefix(4)).uppercased()
         shortId = id
         ndi = PhoneCamNdiBridge(deviceId: id)
+        ble = PhoneCamBleGimbal(slotIndex: slotIndex)
+        socket = PhoneCamControlSocket(slotIndex: slotIndex)
         // Osmo BLE 연결·phase가 바뀌면 Session이 즉시 다시 알림(재진입/새로고침 없이).
         bleForward = Publishers.CombineLatest3(ble.$phase, ble.$linkedName, ble.$handshakeDone)
             .receive(on: RunLoop.main)
@@ -83,6 +93,7 @@ final class PhoneCamSession: ObservableObject {
             Task { @MainActor in
                 if !name.isEmpty { self?.deviceName = name }
                 if !ndiName.isEmpty {
+                    self?.remoteNdiName = ndiName
                     // 수신 중 NDI 이름은 유지. hello의 광고명만 기기표시로.
                     if self?.ndiName.isEmpty == true { self?.ndiName = ndiName }
                 }
@@ -93,8 +104,8 @@ final class PhoneCamSession: ObservableObject {
         socket.onLog = { [weak self] line in
             Task { @MainActor in self?.logLine = line }
         }
-        if let last = PhoneCamControlSocket.lastHost {
-            let port = PhoneCamControlSocket.lastPort
+        if let last = socket.storedLastHost {
+            let port = socket.storedLastPort
             ipDraft = port == PhoneCamProto.controlPort ? last : "\(last):\(port)"
         }
     }
@@ -155,12 +166,12 @@ final class PhoneCamSession: ObservableObject {
     }
 
     func reconnectLast() {
-        guard let host = PhoneCamControlSocket.lastHost else {
+        guard let host = socket.storedLastHost else {
             detail = "저장된 IP 없음"
             lastCommandNote = detail
             return
         }
-        let port = PhoneCamControlSocket.lastPort
+        let port = socket.storedLastPort
         ipDraft = port == PhoneCamProto.controlPort ? host : "\(host):\(port)"
         connect(host: host, port: port)
         lastCommandNote = "마지막IP \(host):\(port)"
@@ -169,7 +180,7 @@ final class PhoneCamSession: ObservableObject {
     /// 시트 등장 시 마지막 IP로 한 번 자동재접속(저장된 값 있을 때만).
     func tryAutoReconnectLast() {
         guard autoReconnectEnabled else { return }
-        guard PhoneCamControlSocket.lastHost != nil else { return }
+        guard socket.storedLastHost != nil else { return }
         guard linkState == .offline else { return }
         lastCommandNote = "자동재접속 · \(lastHostLabel)"
         reconnectLast()
@@ -205,8 +216,10 @@ final class PhoneCamSession: ObservableObject {
     }
 
     /// 로컬 Osmo BLE가 붙었거나 Camera 호스트 모드면 이 기기에서 DUML 직접.
+    /// Control(relayOnly)은 절대 로컬 BLE로 안 보냄 — 칸별 폰 경유만.
     private var drivesLocalBle: Bool {
-        ble.isDriveReady || hostMode
+        if relayOnly { return false }
+        return ble.isDriveReady || hostMode
     }
 
     /// Camera hello `ble` 필드가 쓰기 가능 상태인지.
@@ -215,48 +228,64 @@ final class PhoneCamSession: ObservableObject {
         return s == "online" || s == "loopback" || s == "writing" || s.contains("ready")
     }
 
+    /// 이 칸 TCP가 hint(칸 NDI)와 맞는지.
+    private func tcpMatchesHint(_ hint: String) -> Bool {
+        let h = hint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if h.isEmpty { return true }
+        if !remoteNdiName.isEmpty, Self.namesLikelyMatch(remoteNdiName, h) { return true }
+        if !deviceName.isEmpty, Self.namesLikelyMatch(deviceName, h) { return true }
+        if !ndiName.isEmpty, Self.namesLikelyMatch(ndiName, h) { return true }
+        return false
+    }
+
     /// 폰캠 NDI 선택 시 TCP 9091 자동 바인딩(Osmo는 Camera BLE → 경유).
-    /// 이미 온라인이면 재탐색 없이 그 세션으로 즉시 조종.
+    /// 칸마다 소켓·lastHost 분리. 힌트 불일치 폰캠에 붙지 않음(전역 몰아보내기 방지).
     func bindPhoneCamControl(hintName: String? = nil, force: Bool = false) {
-        if !force, linkState == .online {
-            detail = "온라인 · 경유 유지"
+        let hint = (hintName ?? ndiName).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !force, linkState == .online, tcpMatchesHint(hint) {
+            detail = "온라인 · 경유 유지 · 칸\(slotIndex + 1)"
             socket.sendBleEnsure()
             return
         }
-        let hint = (hintName ?? ndiName).trimmingCharacters(in: .whitespacesAndNewlines)
-        // 1) 마지막 호스트 즉시 시도
-        if let last = PhoneCamControlSocket.lastHost, !last.isEmpty {
-            let port = PhoneCamControlSocket.lastPort
+        if linkState == .online, !tcpMatchesHint(hint) {
+            disconnect()
+            remoteNdiName = ""
+        }
+        bindTask?.cancel()
+        // 1) 이 칸에 저장한 호스트만 즉시 시도(전역 lastHost 금지).
+        if let last = socket.storedLastHost, !last.isEmpty {
+            let port = socket.storedLastPort
             ipDraft = port == PhoneCamProto.controlPort ? last : "\(last):\(port)"
             connect(host: last, port: port)
         }
-        // 2) Bonjour로 같은 이름 폰캠 찾아 붙임 · 2.5초 후 힌트 무시하고 첫 후보.
+        // 2) Bonjour — 힌트와 이름 맞는 폰캠만. 힌트 있으면 ‘첫 후보’ 폴백 없음.
         discovery.start()
-        Task { @MainActor [weak self] in
+        bindTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let soft = Date().addingTimeInterval(2.5)
             let deadline = Date().addingTimeInterval(10)
-            var softFired = false
             while Date() < deadline {
                 if Task.isCancelled { return }
                 if self.linkState == .online {
-                    self.socket.sendBleEnsure()
-                    return
+                    // hello 전일 수 있음 — 잠깐 대기 후 불일치면 끊고 계속 탐색.
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    if Task.isCancelled { return }
+                    if self.tcpMatchesHint(hint) || hint.isEmpty {
+                        self.socket.sendBleEnsure()
+                        return
+                    }
+                    self.disconnect()
+                    self.remoteNdiName = ""
                 }
-                if let hit = self.discovery.found.first(where: { Self.namesLikelyMatch($0.name, hint) }) {
+                if !hint.isEmpty,
+                   let hit = self.discovery.found.first(where: { Self.namesLikelyMatch($0.name, hint) }) {
                     self.ipDraft = hit.port == PhoneCamProto.controlPort ? hit.host : "\(hit.host):\(hit.port)"
                     self.connect(host: hit.host, port: hit.port)
-                    return
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    continue
                 }
-                if !softFired, Date() >= soft, let any = self.discovery.found.first(where: {
+                if hint.isEmpty, let only = self.discovery.found.first(where: {
                     !$0.host.hasPrefix("127.") && $0.host.lowercased() != "localhost"
                 }) {
-                    softFired = true
-                    self.ipDraft = any.port == PhoneCamProto.controlPort ? any.host : "\(any.host):\(any.port)"
-                    self.connect(host: any.host, port: any.port)
-                    return
-                }
-                if hint.isEmpty, let only = self.discovery.found.first {
                     self.ipDraft = only.port == PhoneCamProto.controlPort ? only.host : "\(only.host):\(only.port)"
                     self.connect(host: only.host, port: only.port)
                     return
@@ -264,7 +293,7 @@ final class PhoneCamSession: ObservableObject {
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
             if self.linkState != .online {
-                self.logLine = "폰캠 TCP 미발견 · IP를 TCP 고급에서 연결"
+                self.logLine = "칸\(self.slotIndex + 1) 폰캠 TCP 미발견 · 힌트=\(hint)"
             }
         }
     }
@@ -299,14 +328,19 @@ final class PhoneCamSession: ObservableObject {
         }
     }
 
-    /// 폰 카메라 디지털 줌(1…). 짐벌 BLE 줌 명령 없음.
+    /// 폰 카메라 디지털 줌(1…). Osmo BLE 줌 아님 — 이 칸 TCP Camera만.
     func setZoom(_ factor: Float) {
         let z = max(1, factor)
+        if !ndiName.isEmpty, linkState == .online, !tcpMatchesHint(ndiName) {
+            lastCommandNote = "줌 차단 · 다른 Camera에 붙음 → 재바인딩"
+            bindPhoneCamControl(hintName: ndiName, force: true)
+            return
+        }
         socket.setControl(["zoom": z])
         if hostMode || ble.loopbackEnabled {
             ndi.setZoom(CGFloat(z))
         }
-        lastCommandNote = String(format: "줌 ×%.1f", z)
+        lastCommandNote = String(format: "줌 ×%.1f · 칸%d", z, slotIndex + 1)
     }
 
     /// 미리보기 스틸 → 앨범. BLE 셔터 아님.

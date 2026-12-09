@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class ControlClient(
     private val onStatus: (String) -> Unit,
-    private val onHello: ((gimbal: String, ble: String) -> Unit)? = null,
+    private val onHello: ((gimbal: String, ble: String, ndi: String) -> Unit)? = null,
 ) {
     companion object {
         const val PORT = 9091
@@ -43,6 +43,8 @@ class ControlClient(
     @Volatile var remoteBle: String = ""
         private set
     @Volatile var remoteGimbal: String = ""
+        private set
+    @Volatile var remoteNdi: String = ""
         private set
 
     val remoteBleOnline: Boolean
@@ -123,10 +125,12 @@ class ControlClient(
                 "helloOk", "pong", "status" -> {
                     val g = obj.optString("gimbal")
                     val b = obj.optString("ble")
+                    val n = obj.optString("ndiName").ifBlank { obj.optString("ndi") }
                     if (g.isNotEmpty()) remoteGimbal = g
                     if (b.isNotEmpty()) remoteBle = b
-                    if (g.isNotEmpty() || b.isNotEmpty()) {
-                        onHello?.invoke(remoteGimbal, remoteBle)
+                    if (n.isNotEmpty()) remoteNdi = n
+                    if (g.isNotEmpty() || b.isNotEmpty() || n.isNotEmpty()) {
+                        onHello?.invoke(remoteGimbal, remoteBle, remoteNdi)
                     }
                 }
             }

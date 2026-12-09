@@ -11,8 +11,18 @@ final class PhoneCamControlSocket {
     /// 재연결 시도 횟수(워치독·실패). 수동 connect 시 0으로 리셋.
     var onReconnectCount: ((Int) -> Void)?
 
+    /// Control 칸 번호 — lastHost를 칸마다 분리(전역 몰아보내기 방지).
+    let slotIndex: Int
+    private var hostKey: String { "\(PhoneCamProto.lastHostKey)_\(slotIndex)" }
+    private var portKey: String { "\(PhoneCamProto.lastPortKey)_\(slotIndex)" }
+
     /// 제어 전용 큐. NDI 브릿지·영상 스레드는 절대 이 큐/소켓을 쓰지 않음.
-    private let queue = DispatchQueue(label: PhoneCamProto.controlQueueLabel)
+    private let queue: DispatchQueue
+
+    init(slotIndex: Int = 0) {
+        self.slotIndex = slotIndex
+        queue = DispatchQueue(label: "\(PhoneCamProto.controlQueueLabel).slot\(slotIndex)")
+    }
     private var connection: NWConnection?
     private var host = ""
     private var port: UInt16 = UInt16(PhoneCamProto.controlPort)
@@ -345,17 +355,33 @@ final class PhoneCamControlSocket {
     }
 
     private func saveLast() {
-        UserDefaults.standard.set(host, forKey: PhoneCamProto.lastHostKey)
-        UserDefaults.standard.set(Int(port), forKey: PhoneCamProto.lastPortKey)
+        UserDefaults.standard.set(host, forKey: hostKey)
+        UserDefaults.standard.set(Int(port), forKey: portKey)
+        // 레거시 전역 키는 더 이상 쓰지 않음(칸 혼선).
     }
 
-    static var lastHost: String? {
-        let h = UserDefaults.standard.string(forKey: PhoneCamProto.lastHostKey) ?? ""
-        return h.isEmpty ? nil : h
+    var storedLastHost: String? {
+        let h = UserDefaults.standard.string(forKey: hostKey) ?? ""
+        if !h.isEmpty { return h }
+        // 칸0만 예전 전역 키 한 번 이전.
+        if slotIndex == 0 {
+            let legacy = UserDefaults.standard.string(forKey: PhoneCamProto.lastHostKey) ?? ""
+            return legacy.isEmpty ? nil : legacy
+        }
+        return nil
     }
 
-    static var lastPort: Int {
-        let p = UserDefaults.standard.integer(forKey: PhoneCamProto.lastPortKey)
-        return p > 0 ? p : PhoneCamProto.controlPort
+    var storedLastPort: Int {
+        let p = UserDefaults.standard.integer(forKey: portKey)
+        if p > 0 { return p }
+        if slotIndex == 0 {
+            let legacy = UserDefaults.standard.integer(forKey: PhoneCamProto.lastPortKey)
+            if legacy > 0 { return legacy }
+        }
+        return PhoneCamProto.controlPort
     }
+
+    /// 호환용 — 전역 키 읽기 금지. 빈 값.
+    static var lastHost: String? { nil }
+    static var lastPort: Int { PhoneCamProto.controlPort }
 }

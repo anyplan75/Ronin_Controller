@@ -45,21 +45,19 @@ class SlotSession(
             linkNote = scrubText(msg)
             main.post { onUi() }
         },
-        onHello = { gimbal, bleSt ->
+        onHello = { gimbal, bleSt, ndi ->
             if (gimbal.isNotBlank()) gimbalName = gimbal
             remoteBleStatus = bleSt
+            if (!ndi.isNullOrBlank()) remoteNdiName = ndi
             main.post { onUi() }
         },
     )
-    val ble = BleGimbal(context).also { b ->
-        b.onChange = {
-            if (b.isDriveReady && driveKind != DriveKind.OSMO) {
-                driveKind = DriveKind.OSMO
-                saveDrive()
-            }
-            main.post { onUi() }
-        }
+    val ble = BleGimbal(context, slotIndex = index).also { b ->
+        // Control은 Osmo에 직접 BLE 하지 않음 — 로컬 연결이 붙어도 경로로 쓰지 않음.
+        b.onChange = { main.post { onUi() } }
     }
+    /** hello로 받은 원격 Camera NDI — 칸 TCP 검증용. */
+    @Volatile private var remoteNdiName: String = ""
     private var phoneCamBinder: PhoneCamBinder? = null
     @Volatile var remoteBleStatus: String = ""
 
@@ -129,29 +127,47 @@ class SlotSession(
         onUi()
     }
 
+    private fun tcpMatchesHint(hint: String): Boolean {
+        val h = hint.trim()
+        if (h.isEmpty()) return true
+        if (remoteNdiName.isNotBlank() && PhoneCamBinder.namesMatch(remoteNdiName, h)) return true
+        if (client.remoteNdi.isNotBlank() && PhoneCamBinder.namesMatch(client.remoteNdi, h)) return true
+        return false
+    }
+
     /**
      * 폰캠 NDI → TCP 9091 자동 바인딩(Camera Osmo 경유).
-     * 이미 온라인이면 재탐색 없이 그 세션으로 즉시 조종.
+     * 칸마다 client·host 키 분리. 힌트 불일치 Camera에 붙지 않음.
      */
     fun bindPhoneCamControl(hint: String = ndiName, force: Boolean = false) {
-        if (!force && client.online) {
-            linkNote = "온라인 · 경유 유지"
-            // Camera에 Osmo가 이미 있으면 pong이 따라옴. 없으면 연결 유도.
+        val h = hint.trim()
+        if (!force && client.online && tcpMatchesHint(h)) {
+            linkNote = "온라인 · 경유 유지 · 칸${index + 1}"
             client.requestBleEnsure()
             bump()
             onUi()
             return
         }
+        if (client.online && !tcpMatchesHint(h)) {
+            client.disconnect()
+            remoteNdiName = ""
+        }
         val saved = scrubHost(ipDraft)
-        if (saved.isNotEmpty()) {
+        if (saved.isNotEmpty() && h.isEmpty()) {
             connectFromDraft()
         } else {
-            linkNote = "경유 · TCP 찾는 중…"
+            linkNote = "경유 · TCP 찾는 중… · 칸${index + 1}"
             onUi()
         }
         phoneCamBinder?.stop()
-        val binder = PhoneCamBinder(context) { host, port, _ ->
+        val binder = PhoneCamBinder(context) { host, port, name ->
             if (PhoneCamBinder.isLoopback(host)) return@PhoneCamBinder
+            // 힌트 있는데 이름 안 맞으면 거절(다른 칸 Camera 방지).
+            if (h.isNotEmpty() && !PhoneCamBinder.namesMatch(name, h) &&
+                !PhoneCamBinder.namesMatch(h, name)
+            ) {
+                return@PhoneCamBinder
+            }
             ipDraft = if (port == ControlClient.PORT) host else "$host:$port"
             prefs.edit().putString(ipKey(), ipDraft).apply()
             client.connect(host, port)
@@ -159,7 +175,7 @@ class SlotSession(
             onUi()
         }
         phoneCamBinder = binder
-        binder.start(hint)
+        binder.start(h)
     }
 
     fun applyDriveKind(kind: DriveKind) {
@@ -211,31 +227,23 @@ class SlotSession(
         onUi()
     }
 
+    /** Control→WiFi→폰→BLE→Osmo. 직접 BLE 상태 표시 없음. */
     val osmoPairLine: String
         get() {
-            if (ble.isDriveReady) {
-                val n = ble.linkedName.trim().ifEmpty { gimbalName.trim() }
-                return "연결됨 · ${if (n.isEmpty()) "Osmo" else n}"
+            if (!isPhoneCamNdi()) {
+                return if (driveKind == DriveKind.PREVIEW) "미리보기" else "폰캠 NDI 필요"
             }
-            if (isPhoneCamNdi()) {
-                return when {
-                    client.online && client.remoteBleOnline -> {
-                        val g = client.remoteGimbal.ifBlank { gimbalName }.ifBlank { "Osmo" }
-                        "경유 · $g"
-                    }
-                    client.online &&
-                        (remoteBleStatus == "linking" ||
-                            client.remoteBle.equals("linking", true)) -> "경유 · 연결 중"
-                    client.online -> "경유 · Camera Osmo 대기"
-                    linkNote.contains("찾는 중") || linkNote.contains("연결 중") -> "경유 · TCP…"
-                    else -> "경유 · TCP 끊김"
+            return when {
+                client.online && client.remoteBleOnline -> {
+                    val g = client.remoteGimbal.ifBlank { gimbalName }.ifBlank { "Osmo" }
+                    "경유 · $g"
                 }
-            }
-            return when (ble.phase) {
-                BleGimbal.Phase.SCANNING -> if (ble.seen.isNotEmpty()) "목록 탭" else "스캔 중"
-                BleGimbal.Phase.CONNECTING -> "연결 중"
-                BleGimbal.Phase.FAILED -> "실패 · 다시 스캔"
-                else -> "끊김"
+                client.online &&
+                    (remoteBleStatus == "linking" ||
+                        client.remoteBle.equals("linking", true)) -> "경유 · 연결 중"
+                client.online -> "경유 · Camera Osmo 대기"
+                linkNote.contains("찾는 중") || linkNote.contains("연결 중") -> "경유 · TCP…"
+                else -> "경유 · TCP 끊김"
             }
         }
 
@@ -257,9 +265,7 @@ class SlotSession(
     val driveStatusReady: Boolean
         get() = when (driveKind) {
             DriveKind.PREVIEW -> false
-            // 「연결됨」은 실제 쓰기 가능(로컬 GATT 또는 Camera 경유 online)일 때만.
-            DriveKind.OSMO -> ble.isDriveReady || isRelayDriveReady
-            DriveKind.TCP -> client.online || linkNote.contains("온라인")
+            DriveKind.OSMO, DriveKind.TCP -> isRelayDriveReady
             DriveKind.PTZ -> {
                 val h = ptzHostDraft.trim()
                 h.isNotEmpty() && !isLoopback(h)
@@ -293,12 +299,10 @@ class SlotSession(
     fun setAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
-            DriveKind.OSMO -> {
-                // 홈(recenter)과 같이: 로컬 준비면 GATT, 폰캠 TCP면 경유 — 둘 다 가능하면 병행.
-                if (ble.isDriveReady) ble.setStick(pan, tilt, yaw)
+            // Control→WiFi→폰→BLE→Osmo. 로컬 GATT 금지.
+            DriveKind.OSMO, DriveKind.TCP -> {
                 if (client.online && isPhoneCamNdi()) client.setStick(pan, tilt, yaw)
             }
-            DriveKind.TCP -> client.setStick(pan, tilt, yaw)
             DriveKind.PTZ -> {
                 val host = ptzHostDraft.trim()
                 if (host.isEmpty() || isLoopback(host)) return
@@ -313,11 +317,9 @@ class SlotSession(
     fun deadman() {
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
-            DriveKind.OSMO -> {
-                if (ble.isDriveReady) ble.deadman()
+            DriveKind.OSMO, DriveKind.TCP -> {
                 if (client.online && isPhoneCamNdi()) client.deadman()
             }
-            DriveKind.TCP -> client.deadman()
             DriveKind.PTZ -> ViscaClient.stop(ptzHostDraft.trim(), ptzViscaPort)
         }
     }
@@ -325,11 +327,9 @@ class SlotSession(
     fun panicStop() {
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
-            DriveKind.OSMO -> {
-                if (ble.isDriveReady) ble.panicStop()
+            DriveKind.OSMO, DriveKind.TCP -> {
                 if (client.online && isPhoneCamNdi()) client.panic()
             }
-            DriveKind.TCP -> client.panic()
             DriveKind.PTZ -> ViscaClient.stop(ptzHostDraft.trim(), ptzViscaPort)
         }
     }
@@ -337,11 +337,9 @@ class SlotSession(
     fun recenter() {
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
-            DriveKind.OSMO -> {
-                if (ble.isDriveReady) ble.recenter()
+            DriveKind.OSMO, DriveKind.TCP -> {
                 if (client.online && isPhoneCamNdi()) client.recenter()
             }
-            DriveKind.TCP -> client.recenter()
             DriveKind.PTZ -> ViscaClient.home(ptzHostDraft.trim(), ptzViscaPort)
         }
     }
@@ -349,11 +347,9 @@ class SlotSession(
     fun setMode(mode: Int) {
         selectedMode = mode.coerceIn(0, 2)
         when (driveKind) {
-            DriveKind.OSMO -> {
-                if (ble.isDriveReady) ble.setMode(selectedMode)
+            DriveKind.OSMO, DriveKind.TCP -> {
                 if (client.online && isPhoneCamNdi()) client.setMode(selectedMode)
             }
-            DriveKind.TCP -> client.setMode(selectedMode)
             else -> Unit
         }
         bump()
@@ -462,11 +458,17 @@ class SlotSession(
         onUi()
     }
 
-    /** 세로 슬라이더 절대 배율. 폰캠 TCP로 전달. */
+    /** 세로 슬라이더 = 이 칸 Camera 디지털 줌(Osmo BLE 줌 아님). */
     fun applyZoom(factor: Float) {
         zoomFactor = factor.coerceIn(1f, 6f)
         when (driveKind) {
             DriveKind.OSMO, DriveKind.TCP -> {
+                if (ndiName.isNotBlank() && client.online && !tcpMatchesHint(ndiName)) {
+                    linkNote = "줌 차단 · 다른 Camera → 재바인딩"
+                    bindPhoneCamControl(ndiName, force = true)
+                    onUi()
+                    return
+                }
                 if (client.online) client.setZoom(zoomFactor)
             }
             else -> Unit

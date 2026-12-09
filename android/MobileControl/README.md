@@ -11,7 +11,7 @@
 
 - 탭=카메라 이름(미선택 「카메라」) · NDI는 선택 시트만
 - 16:9 미리보기 letterbox · Osmo 칩·페어는 패드 **위** 고정 · 프리셋만 스크롤
-- 하단 패드 고정 높이 · 시스템 inset · Osmo 페어 하단 시트(내비와 겹침 없음)
+- 하단 패드 고정 높이 · 시스템 inset · Osmo 페어 하단 시트=경유 TCP만(Control 직접 BLE 스캔 없음 · Control→WiFi→폰→BLE→Osmo)
 - 프리셋 2열 · 탭=실행 · 길게=이름 입력 후 저장
 - Osmo 연결됨 즉시 표시 · 장소 저장/선택 · TCP 고급 숨김 · LOCALHOST 없음
 

@@ -27,7 +27,11 @@ import java.util.concurrent.atomic.AtomicReference
  * Write 40ms 스로틀 · 핸드셰이크 · 실패3 refresh+재스캔. NDI 큐와 분리.
  */
 @SuppressLint("MissingPermission")
-class BleGimbal(private val context: Context) {
+class BleGimbal(
+    private val context: Context,
+    /** Control 칸 번호 — 저장 Osmo를 칸마다 분리. */
+    private val slotIndex: Int = 0,
+) {
     enum class Phase { IDLE, SCANNING, CONNECTING, READY, WRITING, FAILED }
 
     data class Seen(val address: String, val name: String, val kind: OsmoMobileKind, val rssi: Int)
@@ -67,7 +71,9 @@ class BleGimbal(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var autoConnectLast = false
-    private var lastSavedAddress: String? = prefs.getString(KEY_LAST_ADDR, null)
+    private var lastSavedAddress: String? =
+        prefs.getString(keyLastAddr(), null)
+            ?: if (slotIndex == 0) prefs.getString(KEY_LAST_ADDR, null) else null
 
     private val btAdapter: BluetoothAdapter? =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -129,7 +135,9 @@ class BleGimbal(private val context: Context) {
         if (adoptAlreadyConnectedOsmo()) return
         autoConnectLast = hasSavedDevice
         if (autoConnectLast) {
-            val label = prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
+            val label = prefs.getString(keyLastName(), null)?.ifBlank { null }
+                ?: if (slotIndex == 0) prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } else null
+                ?: "Osmo"
             note = "이전 기기 $label 찾는 중…"
             val addr = lastSavedAddress
             if (!addr.isNullOrBlank()) {
@@ -155,16 +163,17 @@ class BleGimbal(private val context: Context) {
             val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
                 ?: return false
             val connected = mgr.getConnectedDevices(BluetoothProfile.GATT)
-            val hit = connected.firstOrNull { d ->
-                val n = d.name ?: ""
-                OsmoMobileKind.isCandidate(n, hasFff0 = true, looksLikeDji = true) ||
-                    (!lastSavedAddress.isNullOrBlank() &&
-                        d.address.equals(lastSavedAddress, ignoreCase = true))
+            // 이 칸에 저장한 주소만 채택 — 다른 칸 Osmo를 가로채지 않음.
+            val saved = lastSavedAddress
+            val hit = if (!saved.isNullOrBlank()) {
+                connected.firstOrNull { d -> d.address.equals(saved, ignoreCase = true) }
+            } else {
+                null
             } ?: return false
             val addr = hit.address ?: return false
             devices[addr] = hit
             val label = hit.name?.ifBlank { null }
-                ?: prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null }
+                ?: prefs.getString(keyLastName(), null)?.ifBlank { null }
                 ?: "Osmo"
             val kind = OsmoMobileKind.detect(label, hasFff0 = true, looksLikeDji = true)
                 ?: OsmoMobileKind.OSMO_OTHER
@@ -189,7 +198,7 @@ class BleGimbal(private val context: Context) {
         stopScan()
         phase = Phase.SCANNING
         note = if (autoConnectLast) {
-            val label = prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
+            val label = prefs.getString(keyLastName(), null)?.ifBlank { null } ?: "Osmo"
             "이전 기기 $label 재연결…"
         } else {
             "Osmo만 검색 · DJI 앱 끊기"
@@ -248,8 +257,8 @@ class BleGimbal(private val context: Context) {
     private fun persistLast(address: String, name: String) {
         lastSavedAddress = address
         prefs.edit()
-            .putString(KEY_LAST_ADDR, address)
-            .putString(KEY_LAST_NAME, name)
+            .putString(keyLastAddr(), address)
+            .putString(keyLastName(), name)
             .apply()
     }
 
@@ -448,7 +457,7 @@ class BleGimbal(private val context: Context) {
             devices[addr] = result.device
             val label = name.ifEmpty {
                 when {
-                    savedHit -> prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
+                    savedHit -> prefs.getString(keyLastName(), null)?.ifBlank { null } ?: "Osmo"
                     hasFff0 -> "FFF0-${addr.takeLast(4)}"
                     looksDji -> "DJI-${addr.takeLast(4)}"
                     else -> addr.takeLast(6)
@@ -557,6 +566,9 @@ class BleGimbal(private val context: Context) {
         val s = short.lowercase()
         return UUID.fromString("0000$s-0000-1000-8000-00805f9b34fb")
     }
+
+    private fun keyLastAddr(): String = "${KEY_LAST_ADDR}_$slotIndex"
+    private fun keyLastName(): String = "${KEY_LAST_NAME}_$slotIndex"
 
     companion object {
         private const val PREFS = "[로닌컨트롤]_control_osmo"
