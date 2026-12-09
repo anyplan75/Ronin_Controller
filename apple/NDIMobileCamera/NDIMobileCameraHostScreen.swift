@@ -217,7 +217,9 @@ struct NDIMobileCameraHostScreen: View {
                 Image(decorative: img, scale: 1.0)
                     .resizable()
                     .interpolation(.high)
-                    .scaledToFill()
+                    // 16:9 박스 안 aspect fit — scaledToFill(잘림) 금지.
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
                     .font(.subheadline)

@@ -376,33 +376,40 @@ class MainActivity : Activity() {
                 textSize = 11f
                 setSingleLine()
             }
-            val driveRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), dp(4), dp(6), dp(4))
-                gravity = Gravity.CENTER_VERTICAL
-                addView(osmoChip)
-                addView(ptzChip)
-                addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-                addView(moreBtn)
-            }
             osmoDot.setBackgroundColor(0xFF888888.toInt())
             osmoLine.apply {
                 setTextColor(ink)
-                textSize = 12f
+                textSize = 11f
                 setSingleLine()
             }
+            // Osmo|PTZ|…|끊김/페어 — 한 줄. 상태 칸 고정 폭(플레이스홀더) → 아래 안 밀림.
             osmoRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), dp(2), dp(6), dp(4))
                 gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                setBackgroundColor(0x14FFFFFF)
+                minimumWidth = dp(120)
                 setOnClickListener { showOsmoSheet() }
-                addView(osmoDot, LinearLayout.LayoutParams(dp(8), dp(8)).also { it.rightMargin = dp(6) })
+                addView(osmoDot, LinearLayout.LayoutParams(dp(8), dp(8)).also { it.rightMargin = dp(5) })
                 addView(osmoLine, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(TextView(this@MainActivity).apply {
                     text = "페어"
                     setTextColor(0xFF888888.toInt())
                     textSize = 11f
                 })
+            }
+            val driveRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+                gravity = Gravity.CENTER_VERTICAL
+                addView(osmoChip)
+                addView(ptzChip)
+                addView(moreBtn)
+                addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+                addView(
+                    osmoRow,
+                    LinearLayout.LayoutParams(dp(132), ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
             }
 
             presetsGrid.apply {
@@ -413,15 +420,33 @@ class MainActivity : Activity() {
             rebuildPresets()
 
             // Control25: 모드 위 · 레이더+줌 · 하단 속도/홈/정지
-            val homeBtn = smallBtn("홈") { session.recenter() }
-            val stopBtn = smallBtn("정지") { session.panicStop() }
+            // Osmo 상태 줄이 옆 고정으로 빠진 높이만큼 하단 버튼 키움.
+            val homeBtn = Button(this@MainActivity).apply {
+                text = "홈"
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = dp(44)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener { session.recenter() }
+            }
+            val stopBtn = Button(this@MainActivity).apply {
+                text = "정지"
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = dp(44)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                setOnClickListener { session.panicStop() }
+            }
             val speedBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(0x14FFFFFF)
                 listOf("느림" to 0, "보통" to 1, "빠름" to 2).forEach { (t, tier) ->
                     val b = Button(this@MainActivity).apply {
                         text = t
-                        textSize = 10f
+                        textSize = 13f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        minHeight = dp(44)
+                        setPadding(dp(8), dp(10), dp(8), dp(10))
                         setOnClickListener { session.applySpeedTier(tier); bind() }
                     }
                     speedLabel[tier] = b
@@ -431,7 +456,7 @@ class MainActivity : Activity() {
             driveStatus.setPadding(dp(6), 0, 0, 0)
             val bottomBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), dp(4), dp(6), dp(6))
+                setPadding(dp(6), dp(6), dp(6), dp(8))
                 gravity = Gravity.CENTER_VERTICAL
                 addView(driveStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(speedBar)
@@ -570,7 +595,6 @@ class MainActivity : Activity() {
             root.addView(camBar)
             root.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             root.addView(driveRow)
-            root.addView(osmoRow)
             root.addView(midScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             root.addView(padBlock, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             bind()
@@ -602,9 +626,11 @@ class MainActivity : Activity() {
             )
             osmoChip.alpha = if (session.driveKind == SlotSession.DriveKind.OSMO) 1f else 0.7f
             ptzChip.alpha = if (session.driveKind == SlotSession.DriveKind.PTZ) 1f else 0.7f
-            // iOS와 같이 Osmo일 때만 페어 줄 — 패드를 밀어 올리지 않음
-            osmoRow.visibility =
-                if (session.driveKind == SlotSession.DriveKind.OSMO) View.VISIBLE else View.GONE
+            // 상태 칸은 항상 자리 유지(투명). GONE 금지 → 아래 레이아웃 안 흔들림.
+            val osmoOn = session.driveKind == SlotSession.DriveKind.OSMO
+            osmoRow.alpha = if (osmoOn) 1f else 0f
+            osmoRow.isEnabled = osmoOn
+            osmoRow.isClickable = osmoOn
             ptzBox.visibility = if (session.driveKind == SlotSession.DriveKind.PTZ) View.VISIBLE else View.GONE
             tcpBox.visibility = if (showTcpAdvanced) View.VISIBLE else View.GONE
             for (i in 0..2) {

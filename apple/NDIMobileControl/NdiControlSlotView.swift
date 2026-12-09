@@ -258,49 +258,59 @@ struct NdiControlSlotView: View {
         return CGSize(width: box.height * aspect, height: box.height)
     }
 
-    /// 기본: Osmo · PTZ. TCP는 고급만. Osmo는 상태 한 줄.
+    /// Osmo · PTZ · … · 끊김/페어 — 한 줄 고정. 상태 칸 폭 고정 → 아래 줄 안 밀림.
     private var driveBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                driveChip(.osmoBle, "Osmo")
-                driveChip(.viscaPtz, "PTZ")
-                Spacer(minLength: 0)
-                Menu {
-                    Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
-                        slot.setDriveKind(.previewOnly)
-                    }
-                    Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
-                        showTcpAdvanced.toggle()
-                        if showTcpAdvanced {
-                            slot.setDriveKind(.cameraTcp)
-                            slot.session.startDiscover()
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
+        HStack(spacing: 6) {
+            driveChip(.osmoBle, "Osmo")
+            driveChip(.viscaPtz, "PTZ")
+            Menu {
+                Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
+                    slot.setDriveKind(.previewOnly)
                 }
-            }
-            if slot.driveKind == .osmoBle {
-                Button { showDriveMenu = true } label: {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(osmoDotColor)
-                            .frame(width: 8, height: 8)
-                        Text(slot.osmoPairLine)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        Text("페어")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
+                Button(showTcpAdvanced ? "TCP 숨기기" : "TCP 고급…") {
+                    showTcpAdvanced.toggle()
+                    if showTcpAdvanced {
+                        slot.setDriveKind(.cameraTcp)
+                        slot.session.startDiscover()
                     }
                 }
-                .buttonStyle(.plain)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 4)
+            // 항상 같은 폭 자리. Osmo 아닐 때도 투명 플레이스홀더.
+            osmoStatusChip
+                .opacity(slot.driveKind == .osmoBle ? 1 : 0)
+                .allowsHitTesting(slot.driveKind == .osmoBle)
         }
+    }
+
+    /// 끊김/페어 상태. 고정 최소 폭으로 칩 줄 높이·옆 배치 유지.
+    private var osmoStatusChip: some View {
+        Button { showDriveMenu = true } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(osmoDotColor)
+                    .frame(width: 8, height: 8)
+                Text(slot.osmoPairLine)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                Text("페어")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(minWidth: 108, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.white.opacity(0.08))
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private var osmoDotColor: Color {

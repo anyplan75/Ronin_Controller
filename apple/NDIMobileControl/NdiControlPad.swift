@@ -252,17 +252,17 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 하단 (Control25 비율)
+    // MARK: - 하단 (Osmo 상태 줄 흡수분만큼 키움)
 
     private var bottomBar: some View {
         HStack(spacing: 6) {
             HStack(spacing: 0) {
                 ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
                     Button(title) { slot.setSpeedTier(tier) }
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(slot.speedTier == tier ? Color.white : ink.opacity(0.85))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 12)
                         .background(slot.speedTier == tier ? accent : Color.clear)
                 }
             }
@@ -272,10 +272,10 @@ struct NdiControlPad: View {
             Spacer(minLength: 2)
 
             Button("홈") { slot.recenter() }
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(ink)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 7)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
                 .buttonStyle(.plain)
                 .disabled(slot.driveKind == .previewOnly)
@@ -284,10 +284,10 @@ struct NdiControlPad: View {
                 slot.panicStop()
             } label: {
                 Text("정지")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
                     .background(RoundedRectangle(cornerRadius: 6).fill(stopRed))
             }
             .buttonStyle(.plain)
