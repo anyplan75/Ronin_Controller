@@ -447,6 +447,11 @@ class MainActivity : Activity() {
                 session.setAxes(p * sp, t * sp, y * sp, z * sp)
             }
             pad.onDeadman = { session.deadman() }
+            pad.onTrackTap = {
+                session.toggleSubjectTracking()
+                pad.trackingOn = session.subjectTracking
+                bind()
+            }
             zoomFader.onNudge = { d -> session.nudgeZoom(d); zoomFader.factor = session.zoomFactor }
             zoomFader.factor = session.zoomFactor
 
@@ -621,6 +626,9 @@ class MainActivity : Activity() {
             }
             zoomFader.factor = session.zoomFactor
             zoomFader.enabledUi = session.driveKind != SlotSession.DriveKind.PREVIEW
+            pad.trackingOn = session.subjectTracking
+            pad.trackEnabled =
+                session.driveKind == SlotSession.DriveKind.OSMO || session.driveKind == SlotSession.DriveKind.TCP
             preview.invalidate()
             pad.invalidate()
             zoomFader.invalidate()

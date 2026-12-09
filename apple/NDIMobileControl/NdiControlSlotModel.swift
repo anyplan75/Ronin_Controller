@@ -487,4 +487,16 @@ final class NdiControlSlotModel: ObservableObject {
             driveNote = "모드(Lock/Follow/FPV)는 Osmo·Camera TCP만"
         }
     }
+
+    /// Control25 피사체 추적(Osmo·폰 TCP).
+    func toggleSubjectTracking() {
+        switch driveKind {
+        case .osmoBle, .cameraTcp:
+            session.toggleSubjectTracking()
+            driveNote = session.lastCommandNote
+        case .viscaPtz, .previewOnly:
+            driveNote = "추적은 Osmo·폰경유만"
+        }
+        bumpPlace()
+    }
 }

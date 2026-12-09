@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Control25 기준: 모드 · 원형 레이더 패드 + 세로 줌 · 하단 속도/홈/정지.
-/// 최소 추가: 원 밖 남는 띠=요(위)·팬(아래) · 모서리 줌± 유지.
+/// leftover: 위=요 · 아래=피사체 추적. 모서리 위=요 회전 · 아래=팬 화살표(큼).
 struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
     @ObservedObject private var ble: PhoneCamBleGimbal
@@ -22,12 +22,15 @@ struct NdiControlPad: View {
     }
 
     private enum CornerAxis {
-        case zoomIn, zoomOut, yawLeft, yawRight
+        case yawLeft, yawRight, panLeft, panRight
     }
 
     private enum StripAxis {
-        case yaw, pan
+        case yaw
     }
+
+    /// 팬 화살표·요 회전 아이콘 동일 크기(팬이 작아 보이지 않게).
+    private let cornerIconSize: CGFloat = 28
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let accent = Color(red: 0.22, green: 0.48, blue: 0.95)
@@ -88,7 +91,7 @@ struct NdiControlPad: View {
     }
 
     private func modeButton(_ mode: Int, _ title: String) -> some View {
-        let on = session.selectedMode == mode
+        let on = session.selectedMode == mode && !session.subjectTracking
         return Button(title) { slot.setMode(mode) }
             .font(.system(size: 12, weight: .bold)) // Control25 11 → 살짝만
             .foregroundStyle(on ? Color.white : ink.opacity(0.85))
@@ -111,23 +114,18 @@ struct NdiControlPad: View {
                 Color.black.opacity(0.35)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                // 원 밖 leftover 안내(가운데 띠만).
+                // 위 leftover: 요 안내. 아래 leftover: 피사체 추적.
                 stripMark("요", active: stripHold == .yaw)
                     .position(x: cx, y: max(14, (cy - circleR) * 0.55))
-                stripMark("팬", active: stripHold == .pan)
-                    .position(
-                        x: cx,
-                        y: min(geo.size.height - 14, cy + circleR + max(0, (geo.size.height - cy - circleR) * 0.45))
-                    )
 
-                // 모서리 줌± · 하단 요 L/R (줌 페이더와 병행).
-                cornerMark("＋", active: cornerHold == .zoomIn)
+                // 모서리 위=요 회전 아이콘 · 아래=팬 화살표(같은 큰 크기). 줌은 세로 페이더만.
+                yawRotateMark(system: "arrow.counterclockwise", active: cornerHold == .yawLeft)
                     .position(x: geo.size.width * 0.08, y: geo.size.height * 0.10)
-                cornerMark("−", active: cornerHold == .zoomOut)
+                yawRotateMark(system: "arrow.clockwise", active: cornerHold == .yawRight)
                     .position(x: geo.size.width * 0.92, y: geo.size.height * 0.10)
-                cornerMark("◀", active: cornerHold == .yawLeft)
+                panArrowMark(system: "arrowtriangle.left.fill", active: cornerHold == .panLeft)
                     .position(x: geo.size.width * 0.08, y: geo.size.height * 0.90)
-                cornerMark("▶", active: cornerHold == .yawRight)
+                panArrowMark(system: "arrowtriangle.right.fill", active: cornerHold == .panRight)
                     .position(x: geo.size.width * 0.92, y: geo.size.height * 0.90)
 
                 ForEach([0.33, 0.66, 1.0], id: \.self) { t in
@@ -158,6 +156,38 @@ struct NdiControlPad: View {
                     .contentShape(Rectangle())
                     .gesture(padGesture(size: geo.size, circleR: circleR, stickReach: stickReach))
                     .disabled(slot.driveKind == .previewOnly)
+
+                // 아래 남는 공간: 피사체 추적(제스처 위에 올려 탭 선점).
+                Button {
+                    slot.toggleSubjectTracking()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "viewfinder")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("피사체 추적")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundStyle(session.subjectTracking ? Color.white : ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(session.subjectTracking
+                                  ? Color(red: 0.18, green: 0.62, blue: 0.38)
+                                  : Color.white.opacity(0.10))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(session.subjectTracking ? Color.clear : Color.white.opacity(0.18), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .opacity(osmoActionsEnabled ? 1 : 0.4)
+                .disabled(!osmoActionsEnabled)
+                .position(
+                    x: cx,
+                    y: min(geo.size.height - 18, cy + circleR + max(16, (geo.size.height - cy - circleR) * 0.55))
+                )
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -267,10 +297,16 @@ struct NdiControlPad: View {
 
     // MARK: - 제스처
 
-    private func cornerMark(_ title: String, active: Bool) -> some View {
-        Text(title)
-            .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.4))
+    private func yawRotateMark(system: String, active: Bool) -> some View {
+        Image(systemName: system)
+            .font(.system(size: cornerIconSize, weight: .bold))
+            .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.55))
+    }
+
+    private func panArrowMark(system: String, active: Bool) -> some View {
+        Image(systemName: system)
+            .font(.system(size: cornerIconSize, weight: .bold))
+            .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.55))
     }
 
     private func stripMark(_ title: String, active: Bool) -> some View {
@@ -323,25 +359,24 @@ struct NdiControlPad: View {
             ?? corner(at: fallback, size: size, circleR: circleR)
         if let hit {
             stripHold = nil
-            pan = 0
             tilt = 0
             applyCorner(hit)
+            return
+        }
+        // 아래 leftover는 피사체 추적 버튼 영역 — 팬 드래그 안 함.
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        if point.y >= center.y {
+            cornerHold = nil
+            stripHold = nil
             return
         }
         cornerHold = nil
         zoom = 0
         tilt = 0
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let nx = max(-1, min(1, Double((point.x - center.x) / max(size.width * 0.5, 1))))
-        if point.y < center.y {
-            stripHold = .yaw
-            yaw = nx
-            pan = 0
-        } else {
-            stripHold = .pan
-            pan = nx
-            yaw = 0
-        }
+        stripHold = .yaw
+        yaw = nx
+        pan = 0
         emitAxes()
     }
 
@@ -356,26 +391,26 @@ struct NdiControlPad: View {
         let right = point.x >= size.width - insetX
         let top = point.y <= insetY
         let bottom = point.y >= size.height - insetY
-        if top && left { return .zoomIn }
-        if top && right { return .zoomOut }
-        if bottom && left { return .yawLeft }
-        if bottom && right { return .yawRight }
+        if top && left { return .yawLeft }
+        if top && right { return .yawRight }
+        if bottom && left { return .panLeft }
+        if bottom && right { return .panRight }
         return nil
     }
 
     private func applyCorner(_ hit: CornerAxis?) {
         cornerHold = hit
         switch hit {
-        case .zoomIn:
-            zoom = 1; yaw = 0
-        case .zoomOut:
-            zoom = -1; yaw = 0
         case .yawLeft:
-            yaw = -1; zoom = 0
+            yaw = -1; pan = 0; zoom = 0
         case .yawRight:
-            yaw = 1; zoom = 0
+            yaw = 1; pan = 0; zoom = 0
+        case .panLeft:
+            pan = -1; yaw = 0; zoom = 0
+        case .panRight:
+            pan = 1; yaw = 0; zoom = 0
         case nil:
-            yaw = 0; zoom = 0
+            yaw = 0; pan = 0; zoom = 0
         }
         emitAxes()
     }

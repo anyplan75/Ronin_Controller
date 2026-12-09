@@ -64,6 +64,8 @@ class SlotSession(
     @Volatile var ptzViscaPort: Int = 1259
     @Volatile var speedTier: Int = 1
     @Volatile var selectedMode: Int = 1
+    /** 피사체 추적(가운데 기준 → Follow). */
+    @Volatile var subjectTracking: Boolean = false
     @Volatile var selectedPresetId: String? = null
     @Volatile var gimbalName: String = ""
 
@@ -330,6 +332,26 @@ class SlotSession(
     }
 
     /** Control25 세로 줌 페이더. */
+    fun toggleSubjectTracking() {
+        when (driveKind) {
+            DriveKind.OSMO, DriveKind.TCP -> {
+                if (subjectTracking) {
+                    subjectTracking = false
+                    selectedMode = 0
+                    if (driveKind == DriveKind.OSMO) ble.setMode(0)
+                    linkNote = "피사체추적 끔 · Lock"
+                } else {
+                    subjectTracking = true
+                    selectedMode = 1
+                    if (driveKind == DriveKind.OSMO) ble.setMode(1)
+                    linkNote = "피사체추적 ON · Follow"
+                }
+            }
+            else -> linkNote = "추적은 Osmo·폰경유만"
+        }
+        onUi()
+    }
+
     fun nudgeZoom(delta: Float) {
         when (driveKind) {
             DriveKind.PREVIEW -> return
