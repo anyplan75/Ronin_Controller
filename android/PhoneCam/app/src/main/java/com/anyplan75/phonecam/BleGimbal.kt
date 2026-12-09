@@ -15,6 +15,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import java.util.LinkedHashMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -32,26 +33,27 @@ class BleGimbal(private val context: Context) {
 
     data class Seen(val address: String, val name: String, val kind: OsmoMobileKind, val rssi: Int)
 
-    var phase: Phase = Phase.IDLE
+    // ControlHost가 다른 스레드에서 읽음 → @Volatile 필수(점유 후 pong에 idle 고착 방지).
+    @Volatile var phase: Phase = Phase.IDLE
         private set
-    var linkedKind: OsmoMobileKind = OsmoMobileKind.UNKNOWN
+    @Volatile var linkedKind: OsmoMobileKind = OsmoMobileKind.UNKNOWN
         private set
-    var linkedName: String = ""
+    @Volatile var linkedName: String = ""
         private set
     /** 현재 GATT 기기 MAC. UI 목록에서 연결됨 표시. */
     val linkedAddress: String?
         get() = gatt?.device?.address
-    var linkedRssi: Int? = null
+    @Volatile var linkedRssi: Int? = null
         private set
     @Volatile var note: String = "블루투스 대기"
         private set
-    var handshakeDone: Boolean = false
+    @Volatile var handshakeDone: Boolean = false
         private set
     var connectFailCount: Int = 0
         private set
     var lastPanicAtMs: Long? = null
         private set
-    var loopbackEnabled: Boolean = false
+    @Volatile var loopbackEnabled: Boolean = false
         private set
     @Volatile var onChange: (() -> Unit)? = null
     @Volatile var seen: List<Seen> = emptyList()
@@ -161,12 +163,21 @@ class BleGimbal(private val context: Context) {
         return try {
             val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
                 ?: return emptyList()
-            mgr.getConnectedDevices(BluetoothProfile.GATT).filter { d ->
+            val out = LinkedHashMap<String, BluetoothDevice>()
+            fun consider(d: BluetoothDevice) {
+                val addr = d.address ?: return
                 val n = d.name ?: ""
-                OsmoMobileKind.isCandidate(n, hasFff0 = true, looksLikeDji = true) ||
-                    (!lastSavedAddress.isNullOrBlank() &&
-                        d.address.equals(lastSavedAddress, ignoreCase = true))
+                val saved = !lastSavedAddress.isNullOrBlank() &&
+                    addr.equals(lastSavedAddress, ignoreCase = true)
+                // 이름 실매칭(OM 4·HG210 등). hasFff0=true 가짜로 전체 GATT 넣지 않음.
+                if (saved || OsmoMobileKind.isCandidate(n)) {
+                    out[addr.uppercase()] = d
+                }
             }
+            mgr.getConnectedDevices(BluetoothProfile.GATT).forEach { consider(it) }
+            // 페어링만 된 OM4도 목록에(광고 안 나와도).
+            btAdapter?.bondedDevices?.forEach { consider(it) }
+            out.values.toList()
         } catch (_: Exception) {
             emptyList()
         }
@@ -221,21 +232,37 @@ class BleGimbal(private val context: Context) {
     fun connect(item: Seen) {
         autoConnectLast = false
         stopScan()
+        // 맵에 없어도 MAC으로 재해석(스캔 갱신 레이스로 devices 비는 경우).
         val device = devices[item.address]
+            ?: devices.entries.firstOrNull { it.key.equals(item.address, ignoreCase = true) }?.value
+            ?: run {
+                try {
+                    btAdapter?.getRemoteDevice(item.address)
+                } catch (_: Exception) {
+                    null
+                }
+            }
         if (device == null) {
-            note = "스캔 목록에 없음"
+            note = "기기 없음 · 다시 검색"
             phase = Phase.FAILED
             notifyUi()
             return
         }
+        devices[item.address] = device
         linkedName = item.name
         linkedKind = item.kind
         linkedRssi = item.rssi
         adapter = GimbalProtocolAdapters.make(item.kind)
         phase = Phase.CONNECTING
-        note = "GATT FFF0 연결 중"
+        note = "GATT FFF0 연결 중 · ${item.kind.title}"
         notifyUi()
         try {
+            // 이전 GATT 잔여 정리.
+            try {
+                gatt?.disconnect()
+                gatt?.close()
+            } catch (_: Exception) {
+            }
             gatt = if (Build.VERSION.SDK_INT >= 23) {
                 device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
             } else {

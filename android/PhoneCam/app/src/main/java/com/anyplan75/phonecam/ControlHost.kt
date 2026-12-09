@@ -181,6 +181,18 @@ class ControlHost(
         }
     }
 
+    /** 앱 GATT 점유 직후 Control이 다음 ping을 기다리지 않게 즉시 status push. */
+    fun broadcastBleStatus() {
+        val ready = ble?.isDriveReady == true
+        val gimbal = if (ready) {
+            ble?.linkedName?.ifBlank { null } ?: ble?.linkedKind?.title ?: "Osmo"
+        } else ""
+        val bleSt = if (ready) (ble?.bleStatusText ?: "online") else "idle"
+        val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
+        val line = statusJson(gimbal, bleSt, ndiName)
+        clients.values.forEach { it.send(line) }
+    }
+
     fun helloOkJson(gimbal: String, ble: String, ndiName: String): String {
         val ts = System.currentTimeMillis()
         return """{"v":${PhoneCamProto.VERSION},"op":"helloOk","deviceId":"$deviceId","name":"$displayName","ndiName":"$ndiName","gimbal":"$gimbal","ble":"$ble","ts":$ts}"""
@@ -189,9 +201,15 @@ class ControlHost(
     fun pongJson(echoTs: Long, batt: Int?, gimbal: String = "", ble: String = ""): String {
         val ts = System.currentTimeMillis()
         val b = if (batt != null) ""","batt":$batt""" else ""
-        val g = if (gimbal.isNotEmpty()) ""","gimbal":${JSONObject.quote(gimbal)}""" else ""
-        val bl = if (ble.isNotEmpty()) ""","ble":${JSONObject.quote(ble)}""" else ""
+        // gimbal/ble는 점유 여부와 무관하게 항상 실어 Control이 idle↔online을 갱신.
+        val g = ""","gimbal":${JSONObject.quote(gimbal)}"""
+        val bl = ""","ble":${JSONObject.quote(ble)}"""
         return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl}"""
+    }
+
+    fun statusJson(gimbal: String, ble: String, ndiName: String): String {
+        val ts = System.currentTimeMillis()
+        return """{"v":${PhoneCamProto.VERSION},"op":"status","deviceId":"$deviceId","ndiName":${JSONObject.quote(ndiName)},"gimbal":${JSONObject.quote(gimbal)},"ble":${JSONObject.quote(ble)},"ts":$ts}"""
     }
 
     private fun batteryPercent(): Int? {

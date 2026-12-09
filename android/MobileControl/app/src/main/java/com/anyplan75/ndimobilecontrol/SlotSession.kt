@@ -227,22 +227,23 @@ class SlotSession(
         onUi()
     }
 
-    /** 연결되면 기종명만. Control은 WiFi→폰→BLE 경유. */
+    /** 점유(ready)면 기종명. TCP만 붙은 idle은 미연결. 「연결중」고착 금지. */
     val osmoPairLine: String
         get() {
             if (!isPhoneCamNdi()) {
                 return if (driveKind == DriveKind.PREVIEW) "미리보기" else "폰캠 필요"
             }
-            return when {
-                client.online && client.remoteBleOnline ->
-                    client.remoteGimbal.ifBlank { gimbalName }.ifBlank { "Osmo" }
-                client.online &&
-                    (remoteBleStatus == "linking" ||
-                        client.remoteBle.equals("linking", true)) -> "연결 중…"
-                client.online -> "미연결"
-                linkNote.contains("찾는 중") || linkNote.contains("연결 중") -> "연결 중…"
-                else -> "미연결"
+            // 기종 표시 최우선 — linkNote「연결 중」잔여로 덮지 않음.
+            if (client.remoteBleOnline) {
+                return client.remoteGimbal.ifBlank { gimbalName }.ifBlank { "Osmo" }
             }
+            if (client.online) {
+                val ble = client.remoteBle.lowercase()
+                if (ble == "linking") return "Camera 검색 중"
+                return "미연결"
+            }
+            if (linkNote.contains("찾는 중") || linkNote.startsWith("연결 중")) return "TCP 연결 중…"
+            return "미연결"
         }
 
     /** 폰캠 경유: TCP 온라인이고 Camera Osmo가 쓰기 가능. */

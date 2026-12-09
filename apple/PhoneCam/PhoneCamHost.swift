@@ -35,6 +35,30 @@ final class PhoneCamHost {
         self.ndi = ndi
     }
 
+    /// 앱 GATT 점유·끊김 직후 Control에 즉시 status push(다음 ping 대기 금지).
+    @MainActor
+    func broadcastBleStatus() {
+        let ready = ble?.isDriveReady == true
+        let gimbal: String = {
+            guard ready, let g = ble else { return "" }
+            return g.linkedName.isEmpty ? g.linkedKind.title : g.linkedName
+        }()
+        let bleSt = ready ? (ble?.bleStatusText ?? "online") : "idle"
+        let ndiName = ndi?.sourceName ?? "RoninPhoneCam-\(deviceId)"
+        let msg = PhoneCamMessage.status(
+            batt: Self.batteryPercent(),
+            tempC: nil,
+            awake: true,
+            blackout: wake?.blackout == true,
+            ndiName: ndiName,
+            gimbal: gimbal,
+            ble: bleSt
+        )
+        workQueue.async {
+            for c in self.connections.values { c.send(msg) }
+        }
+    }
+
     func start() {
         workQueue.async {
             self.stopLocked()

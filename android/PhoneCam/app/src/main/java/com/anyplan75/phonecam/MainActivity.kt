@@ -239,7 +239,11 @@ class MainActivity : Activity() {
         setContentView(root)
         rebuildChrome()
 
-        ble.onChange = { refreshUi() }
+        ble.onChange = {
+            refreshUi()
+            // Osmo 점유·끊김 즉시 Control TCP에 push(다음 ping 대기 금지).
+            host.broadcastBleStatus()
+        }
         ndi.onChange = { refreshUi() }
         host.onLog = { refreshUi() }
 
@@ -381,21 +385,25 @@ class MainActivity : Activity() {
         previewStack.addView(overlay, matchParentFrame())
 
         if (landscape) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setBackgroundColor(bg)
+            // 미리보기 전체화면 + 우측 투명 오버레이(정보·버튼). 사이드바 분할 금지.
+            val stack = FrameLayout(this).apply {
+                setBackgroundColor(Color.BLACK)
             }
             val vfHost = FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
-                clipChildren = true
-                clipToPadding = true
+                clipChildren = false
+                clipToPadding = false
             }
             vfHost.addView(previewStack, matchParentFrame())
             bindViewfinderTransform(vfHost)
-            // 고정 px(전체 widthPixels) 금지 — 인셋 후 영역에서 68/32 비율.
-            row.addView(vfHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.68f))
-            row.addView(controlHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.32f))
-            root.addView(row, matchParentFrame())
+            stack.addView(vfHost, matchParentFrame())
+            val side = (resources.displayMetrics.widthPixels * 0.34f).toInt().coerceIn(dp(160), dp(300))
+            controlHost.setBackgroundColor(0x48000000)
+            stack.addView(
+                controlHost,
+                FrameLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END),
+            )
+            root.addView(stack, matchParentFrame())
         } else {
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -484,10 +492,11 @@ class MainActivity : Activity() {
     }
 
     private fun buildLandscapePanel(): View {
+        // 투명 오버레이용 — 불투명 사이드바 배경 금지(미리보기 보이게).
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(panelBg)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         box.addView(statusCard())
         val grid = LinearLayout(this).apply {
@@ -496,21 +505,21 @@ class MainActivity : Activity() {
         }
         grid.addView(
             rowOf(orientTile.root, stillTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(88)),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(80)),
         )
         grid.addView(
             rowOf(sleepTile.root, settingsTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(88)).also { it.topMargin = dp(8) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(80)).also { it.topMargin = dp(8) },
         )
         box.addView(grid)
         box.addView(
             stopBtn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).also { it.topMargin = dp(10) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).also { it.topMargin = dp(10) },
         )
-        // 가로 짧은 높이에서도 설정·중지가 잘리지 않게 스크롤.
         return ScrollView(this).apply {
             isFillViewport = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setBackgroundColor(Color.TRANSPARENT)
             addView(
                 box,
                 FrameLayout.LayoutParams(
@@ -706,10 +715,12 @@ class MainActivity : Activity() {
         return raw ?: "—"
     }
 
-    /** 연결되면 기종명만. 그 전은 검색/연결 중/미연결. */
+    /** 연결되면 기종·이름 명확. 그 전은 검색/연결 중/미연결. */
     private fun osmoStatusLine(): String {
         if (ble.isDriveReady) {
-            return ble.linkedName.ifBlank { "Osmo" }
+            val kind = ble.linkedKind.title
+            val name = ble.linkedName.ifBlank { "" }
+            return if (name.isEmpty()) "연결됨 · $kind" else "연결됨 · $kind · $name"
         }
         return when (ble.phase) {
             BleGimbal.Phase.SCANNING -> "검색 중…"
@@ -718,87 +729,184 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 검색 → 목록 탭 → 연결. 이미 연결이면 기종명만. */
+    /** 검색 → 목록 탭 → 연결. 선택 행 강조·기종명·연결됨 명확. */
     private fun showOsmoSheet() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(8))
         }
         val status = TextView(this).apply {
-            text = if (ble.isDriveReady) ble.linkedName.ifBlank { "Osmo" } else "미연결"
             setTextColor(ink)
-            textSize = 16f
+            textSize = 17f
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, 0, 0, dp(4))
         }
-        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun refreshList() {
-            status.text = if (ble.isDriveReady) ble.linkedName.ifBlank { "Osmo" } else when (ble.phase) {
-                BleGimbal.Phase.SCANNING -> "검색 중…"
-                BleGimbal.Phase.CONNECTING -> "연결 중…"
+        val statusSub = TextView(this).apply {
+            setTextColor(0xFF888888.toInt())
+            textSize = 12f
+            setPadding(0, 0, 0, dp(10))
+        }
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            // 자식이 탭을 가로채지 않게 — 행 전체가 클릭.
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+        // 스캔 RSSI마다 목록을 다시 그리면 탭이 씹힘 → 서명 바뀔 때만 rebuild.
+        var lastListSig = ""
+        var picking = false
+        lateinit var refreshList: (Boolean) -> Unit
+        fun isLinked(item: BleGimbal.Seen): Boolean {
+            if (!ble.isDriveReady) return false
+            val addr = ble.linkedAddress
+            if (!addr.isNullOrBlank() && item.address.equals(addr, ignoreCase = true)) return true
+            return item.name.isNotBlank() && item.name.equals(ble.linkedName, ignoreCase = true)
+        }
+        fun listSignature(): String {
+            val ready = ble.isDriveReady
+            val link = ble.linkedAddress ?: ble.linkedName
+            val addrs = ble.seen.joinToString("|") { "${it.address}:${it.kind.title}:${it.name}" }
+            return "${ble.phase}|$ready|$link|$addrs"
+        }
+        fun refreshHeaderOnly() {
+            val ready = ble.isDriveReady
+            val kindTitle = ble.linkedKind.title
+            val name = ble.linkedName.ifBlank { "Osmo" }
+            status.text = when {
+                ready -> "연결됨 · $kindTitle"
+                ble.phase == BleGimbal.Phase.CONNECTING -> "연결 중…"
+                ble.phase == BleGimbal.Phase.SCANNING -> "검색 중…"
                 else -> "미연결"
             }
-            listBox.removeAllViews()
-            ble.seedConnectedOsmoIntoSeen()
-            if (ble.seen.isEmpty()) {
-                listBox.addView(TextView(this).apply {
-                    text = if (ble.phase == BleGimbal.Phase.SCANNING) "찾는 중…" else "검색을 누르세요"
-                    setTextColor(0xFF888888.toInt())
-                    setPadding(0, dp(8), 0, dp(8))
-                })
-            } else {
-                for (item in ble.seen) {
-                    val linked = ble.isDriveReady &&
-                        item.address.equals(ble.linkedAddress, ignoreCase = true)
-                    listBox.addView(Button(this).apply {
-                        text = buildString {
-                            if (linked) append("✓ ")
-                            append(item.kind.title)
-                            append(" · ")
-                            append(item.name.ifBlank { "Osmo" })
-                        }
-                        isEnabled = !ble.isDriveReady
-                        setOnClickListener {
-                            ble.connect(item)
-                            refreshUi()
-                        }
-                    })
+            statusSub.text = when {
+                ready -> name
+                picking || ble.phase == BleGimbal.Phase.CONNECTING -> "선택함 · 점유 중…"
+                ble.seen.isEmpty() -> "목록에서 기기를 선택하세요"
+                else -> "아래 목록에서 하나를 탭"
+            }
+        }
+        fun pickOsmo(item: BleGimbal.Seen) {
+            if (ble.isDriveReady || picking) return
+            picking = true
+            ensureBlePerms()
+            ble.stopScan()
+            ble.connect(item)
+            refreshHeaderOnly()
+            refreshUi()
+            host.broadcastBleStatus()
+            lastListSig = ""
+            refreshList(true)
+        }
+        fun osmoRow(item: BleGimbal.Seen): View {
+            val linked = isLinked(item)
+            val connecting = ble.phase == BleGimbal.Phase.CONNECTING &&
+                (item.address.equals(ble.linkedAddress, true) ||
+                    item.name.equals(ble.linkedName, ignoreCase = true))
+            val kind = item.kind.title
+            val name = item.name.ifBlank { "Osmo" }
+            return Button(this).apply {
+                isAllCaps = false
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(14), dp(12), dp(14))
+                background = roundRect(
+                    when {
+                        linked -> 0xFF1B4332.toInt()
+                        connecting -> 0xFF1E3A5F.toInt()
+                        else -> cardBg
+                    },
+                    12,
+                )
+                setTextColor(if (linked) 0xFF22C55E.toInt() else ink)
+                textSize = 15f
+                text = buildString {
+                    append(kind)
+                    append("\n")
+                    append(name)
+                    append("   ")
+                    append(
+                        when {
+                            linked -> "연결됨"
+                            connecting -> "연결 중"
+                            else -> "선택"
+                        },
+                    )
+                }
+                isEnabled = !ble.isDriveReady || linked
+                alpha = if (ble.isDriveReady && !linked) 0.45f else 1f
+                setOnClickListener {
+                    if (!ble.isDriveReady) pickOsmo(item)
                 }
             }
-            if (ble.isDriveReady) {
-                listBox.addView(TextView(this).apply {
-                    text = "연결됨 · 움직임은 Control에서 확인"
-                    setTextColor(0xFF22C55E.toInt())
-                    textSize = 12f
-                    setPadding(0, dp(4), 0, dp(8))
-                }, 0)
+        }
+        refreshList = { force ->
+            ble.seedConnectedOsmoIntoSeen()
+            refreshHeaderOnly()
+            val sig = listSignature()
+            if (force || sig != lastListSig) {
+                lastListSig = sig
+                listBox.removeAllViews()
+                if (ble.seen.isEmpty()) {
+                    listBox.addView(TextView(this).apply {
+                        text = if (ble.phase == BleGimbal.Phase.SCANNING) "찾는 중…" else "검색을 누르세요"
+                        setTextColor(0xFF888888.toInt())
+                        setPadding(0, dp(8), 0, dp(8))
+                    })
+                } else {
+                    val ordered = ble.seen.sortedByDescending { isLinked(it) }
+                    for (item in ordered) {
+                        listBox.addView(
+                            osmoRow(item),
+                            LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ).also { it.bottomMargin = dp(8) },
+                        )
+                    }
+                }
             }
+            if (ble.isDriveReady) picking = false
         }
         val searchBtn = Button(this).apply {
             text = "검색"
             setOnClickListener {
+                picking = false
                 ensureBlePerms()
                 ble.startScan()
+                lastListSig = ""
                 refreshUi()
-                refreshList()
+                refreshList(true)
             }
         }
         val disconnectBtn = Button(this).apply {
             text = "끊기"
             setOnClickListener {
+                picking = false
                 ble.disconnect()
+                lastListSig = ""
                 refreshUi()
-                refreshList()
+                refreshList(true)
             }
         }
         box.addView(status)
-        box.addView(searchBtn)
-        box.addView(disconnectBtn)
+        box.addView(statusSub)
+        box.addView(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(searchBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(disconnectBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            },
+        )
+        box.addView(TextView(this).apply {
+            text = "목록"
+            setTextColor(ink)
+            setTypeface(typeface, Typeface.BOLD)
+            textSize = 13f
+            setPadding(0, dp(12), 0, dp(6))
+        })
         box.addView(ScrollView(this).apply {
             addView(listBox)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(220),
+                dp(280),
             )
         })
         val dlg = AlertDialog.Builder(this)
@@ -809,18 +917,26 @@ class MainActivity : Activity() {
         val prev = ble.onChange
         ble.onChange = {
             runOnUiThread {
-                refreshList()
+                // 점유 중·스캔 중: 헤더는 매번, 목록은 서명 변경 시에만.
+                refreshList(false)
                 refreshUi()
+                host.broadcastBleStatus()
             }
         }
-        dlg.setOnDismissListener { ble.onChange = prev }
+        dlg.setOnDismissListener {
+            picking = false
+            ble.onChange = prev ?: {
+                refreshUi()
+                host.broadcastBleStatus()
+            }
+        }
         dlg.show()
         ensureBlePerms()
         ble.seedConnectedOsmoIntoSeen()
-        if (ble.phase != BleGimbal.Phase.SCANNING) {
+        if (ble.phase != BleGimbal.Phase.SCANNING && !ble.isDriveReady) {
             ble.startScan()
         }
-        refreshList()
+        refreshList(true)
     }
 
     private fun refreshIp(advance: Boolean) {

@@ -49,8 +49,12 @@ class ControlClient(
 
     val remoteBleOnline: Boolean
         get() {
-            val s = remoteBle.lowercase()
-            return s == "online" || s == "loopback" || s == "writing" || s.contains("ready")
+            val s = remoteBle.lowercase().trim()
+            if (s == "online" || s == "loopback" || s == "writing" || s == "ready") return true
+            if (s.contains("ready")) return true
+            // Camera가 한국어 상태를 실어도 점유로 인정.
+            if (s.contains("연결") && !s.contains("중") && !s.contains("끊")) return true
+            return false
         }
 
     fun connect(host: String, port: Int = PORT) {
@@ -126,10 +130,11 @@ class ControlClient(
                     val g = obj.optString("gimbal")
                     val b = obj.optString("ble")
                     val n = obj.optString("ndiName").ifBlank { obj.optString("ndi") }
-                    if (g.isNotEmpty()) remoteGimbal = g
-                    if (b.isNotEmpty()) remoteBle = b
+                    // ble/gimbal은 빈 문자열도 반영(idle로 내릴 때 · 점유 직후 online).
+                    if (obj.has("gimbal")) remoteGimbal = g
+                    if (obj.has("ble")) remoteBle = b
                     if (n.isNotEmpty()) remoteNdi = n
-                    if (g.isNotEmpty() || b.isNotEmpty() || n.isNotEmpty()) {
+                    if (obj.has("gimbal") || obj.has("ble") || n.isNotEmpty()) {
                         onHello?.invoke(remoteGimbal, remoteBle, remoteNdi)
                     }
                 }

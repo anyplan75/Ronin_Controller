@@ -381,22 +381,23 @@ final class NdiControlSlotModel: ObservableObject {
         isPhoneCamConnected && session.linkState == .online && session.remoteBleOnline
     }
 
-    /// 연결되면 기종명만. Control→WiFi→폰→BLE.
+    /// 점유(ready)면 기종명. TCP connecting 잔여로 「연결중」고착 금지.
     var osmoPairLine: String {
         guard isPhoneCamConnected else {
             return driveKind == .previewOnly ? "미리보기" : "폰캠 필요"
         }
+        // 기종 표시 최우선 — linkState가 connecting이어도 ready면 기종.
+        if session.remoteBleOnline {
+            let g = session.gimbalName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return g.isEmpty ? "Osmo" : g
+        }
         switch session.linkState {
         case .online:
-            if session.remoteBleOnline {
-                let g = session.gimbalName.trimmingCharacters(in: .whitespacesAndNewlines)
-                return g.isEmpty ? "Osmo" : g
-            }
             let st = session.bleStatus.lowercased()
-            if st == "linking" { return "연결 중…" }
+            if st == "linking" { return "Camera 검색 중" }
             return "미연결"
         case .connecting, .discovering, .reconnecting:
-            return "연결 중…"
+            return "TCP 연결 중…"
         case .offline:
             return "미연결"
         }

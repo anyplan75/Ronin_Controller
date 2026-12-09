@@ -103,8 +103,9 @@ struct PhoneCamMessage {
         ]
         if let batt { f["batt"] = batt }
         if let tempC { f["tempC"] = tempC }
-        if let gimbal, !gimbal.isEmpty { f["gimbal"] = gimbal }
-        if let ble, !ble.isEmpty { f["ble"] = ble }
+        // 빈 gimbal/ble도 실어 Control이 idle↔online을 갱신.
+        if let gimbal { f["gimbal"] = gimbal }
+        if let ble { f["ble"] = ble }
         return PhoneCamMessage(op: "pong", fields: f)
     }
 

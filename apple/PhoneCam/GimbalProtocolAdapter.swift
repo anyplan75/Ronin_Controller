@@ -18,18 +18,29 @@ enum OsmoMobileKind: String, Equatable {
         }
     }
 
-    /// BLE 광고 이름 → 기종. 필터 후보: OM4/OM5/OM6/Osmo/HG2xx.
+    /// 공백·하이픈 제거(「OM 4」「OM-4」→ OM4).
+    private static func compact(_ name: String) -> String {
+        name.uppercased().replacingOccurrences(of: "[\\s\\-_]+", with: "", options: .regularExpression)
+    }
+
+    /// BLE 광고 이름 → 기종. OM4/5/6 · Osmo Mobile · HG2xx.
     static func detect(name: String) -> OsmoMobileKind? {
-        let t = name.uppercased()
+        let t = name.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty { return nil }
-        if t.contains("OM6") || t.contains("MOBILE 6") || t.contains("MOBILE6") { return .om6 }
-        if t.contains("OM5") || t.contains("MOBILE 5") || t.contains("MOBILE5") { return .om5 }
-        if t.contains("OM4") || t.contains("MOBILE 4") || t.contains("MOBILE4") { return .om4 }
-        if t.contains("OSMO") || t.contains("HG210") || t.contains("HG211") || t.contains("HG212") {
+        let n = compact(t)
+        if n.contains("OM6") || n.contains("MOBILE6") || t.contains("MOBILE 6") { return .om6 }
+        if n.contains("OM5") || n.contains("MOBILE5") || t.contains("MOBILE 5") { return .om5 }
+        if n.contains("OM4") || n.contains("MOBILE4") || t.contains("MOBILE 4") { return .om4 }
+        // HG210=OM4, HG211=OM5, HG212/214=OM6
+        if n.contains("HG210") || n.contains("HG203") { return .om4 }
+        if n.contains("HG211") { return .om5 }
+        if n.contains("HG212") || n.contains("HG214") { return .om6 }
+        if n.contains("OSMO") || n.contains("HG2") { return .osmoOther }
+        if n.contains("DJI") && (n.contains("MOBILE") || n.contains("GIMBAL") || n.contains("OM")) {
             return .osmoOther
         }
-        // DJI 광고에 "DJI"만 있고 Osmo 문자열이 빠진 경우(가까운 이름).
-        if t.contains("DJI") && (t.contains("MOBILE") || t.contains("GIMBAL")) {
+        // 「DJI-XXXX」짧은 광고명(OM4가 이름만 DJI로 나오는 경우).
+        if t.range(of: #"^DJI[-_]?[A-Z0-9]{2,8}$"#, options: .regularExpression) != nil {
             return .osmoOther
         }
         return nil
@@ -52,10 +63,15 @@ enum OsmoMobileKind: String, Equatable {
         return nil
     }
 
-    /// RoninControl OsmoRadio와 동일 DJI 제조사 패턴(0xAA 0x08 … 0xFA). 광고 어디든 검색.
+    /// DJI Company ID 0x08A6 + RoninControl 패턴 0xAA 0x08 … 0xFA.
     static func looksLikeDjiManufacturer(_ data: Data?) -> Bool {
-        guard let data, data.count >= 5 else { return false }
+        guard let data, !data.isEmpty else { return false }
         let raw = [UInt8](data)
+        if raw.count >= 2 {
+            let companyId = Int(raw[0]) | (Int(raw[1]) << 8)
+            if companyId == 0x08A6 { return true }
+        }
+        guard raw.count >= 5 else { return false }
         var i = 0
         while i <= raw.count - 5 {
             if raw[i] == 0xAA && raw[i + 1] == 0x08 && raw[i + 4] == 0xFA {

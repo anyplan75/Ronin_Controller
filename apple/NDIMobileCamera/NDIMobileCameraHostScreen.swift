@@ -3,9 +3,9 @@ import SwiftUI
 import UIKit
 #endif
 
-/// NDI Mobile Camera — media 목업(가로·세로) + 플랫 다크 팔레트.
-/// 가로: 좌~68% 뷰파인더(HUD·격자·미터) + 우~32% 사이드바(IP·OM·2×2·중지)
-/// 세로: 헤더(LIVE·이름·해상도·설정) 바로 아래 16:9 미리보기 · 카드·3버튼·중지+설정
+/// NDI Mobile Camera — 플랫 다크 팔레트.
+/// 가로: 미리보기 전체화면(자르지 않음) + 위·옆 투명 오버레이(정보·버튼)
+/// 세로: 헤더 → 미리보기 → 하단 카드·버튼
 struct NDIMobileCameraHostScreen: View {
     @StateObject private var session = PhoneCamSession()
     @StateObject private var lanProbe = PhoneCamLocalNetworkProbe()
@@ -157,52 +157,59 @@ struct NDIMobileCameraHostScreen: View {
         }
     }
 
-    // MARK: Landscape — 목업: 뷰파인더+HUD / 사이드바 IP·OM·2×2·중지
+    // MARK: Landscape — 미리보기 전체화면 + 투명 오버레이(정보·버튼)
 
     private func landscapeBody(width: CGFloat, height: CGFloat, safe: EdgeInsets) -> some View {
-        let sideW = max(120, width * 0.32 - safe.trailing)
-        let leftW = width - sideW
-        // 좌측 패널을 미리보기가 꽉 채움(레터박스 검정띠 없음). 노치·홈바는 패딩.
-        return HStack(spacing: 0) {
+        let sideW = min(300, max(160, width * 0.34))
+        return ZStack {
+            // 전체화면 미리보기 — scaledToFit(자르지 않음).
             previewPane(fill: true, showHud: true, showSettingsGear: false, safeTop: max(safe.top, 8))
-                .frame(width: leftW, height: height)
-                .padding(.leading, safe.leading)
-                .clipped()
+                .frame(width: width, height: height)
 
-            VStack(spacing: 12) {
-                statusCards
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    iconTile(
-                        title: session.ndi.sendPortrait ? "세로 송출" : "가로 송출",
-                        systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
-                        active: true
-                    ) { session.ndi.toggleSendOrientation() }
-                    iconTile(title: "스틸", systemImage: "camera.aperture", active: false) {
-                        session.ndi.captureStillToPhotos()
-                    }
-                    iconTile(
-                        title: "화면 절전",
-                        systemImage: "moon.stars.fill",
-                        active: session.wake.blackout
-                    ) {
-                        let on = !session.wake.blackout
-                        session.setBlackout(on)
-                        session.wake.setBlackout(on)
-                    }
-                    iconTile(title: "설정", systemImage: "gearshape.fill", active: false) {
-                        showMore = true
-                    }
-                }
-                stopButton
+            HStack(spacing: 0) {
                 Spacer(minLength: 0)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 12) {
+                        statusCards
+                            .background(Color.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                            iconTile(
+                                title: session.ndi.sendPortrait ? "세로 송출" : "가로 송출",
+                                systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
+                                active: true
+                            ) { session.ndi.toggleSendOrientation() }
+                            iconTile(title: "스틸", systemImage: "camera.aperture", active: false) {
+                                session.ndi.captureStillToPhotos()
+                            }
+                            iconTile(
+                                title: "화면 절전",
+                                systemImage: "moon.stars.fill",
+                                active: session.wake.blackout
+                            ) {
+                                let on = !session.wake.blackout
+                                session.setBlackout(on)
+                                session.wake.setBlackout(on)
+                            }
+                            iconTile(title: "설정", systemImage: "gearshape.fill", active: false) {
+                                showMore = true
+                            }
+                        }
+                        .frame(minHeight: 180)
+                        stopButton
+                            .frame(height: 52)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 12)
+                }
+                .frame(width: sideW)
+                .background(Color.black.opacity(0.28))
+                .padding(.top, max(safe.top, 8))
+                .padding(.bottom, max(safe.bottom, 8))
+                .padding(.trailing, max(safe.trailing, 8))
             }
-            .padding(.top, max(safe.top, 14))
-            .padding(.leading, 14)
-            .padding(.trailing, max(safe.trailing, 14))
-            .padding(.bottom, max(safe.bottom, 14))
-            .frame(width: sideW, height: height, alignment: .top)
-            .background(panel)
         }
+        .frame(width: width, height: height)
+        .background(Color.black)
     }
 
     // MARK: Viewfinder + HUD (목업)
@@ -213,13 +220,12 @@ struct NDIMobileCameraHostScreen: View {
             ZStack {
                 Color.black
                 if let img = session.ndi.previewImage {
-                    // 실제 바운드에 scaledToFill — maxInfinity만 쓰면 비율이 어긋나 잘림이 커짐.
+                    // scaledToFit — 비율 유지·자르지 않음(여백 OK).
                     Image(decorative: img, scale: 1.0)
                         .resizable()
                         .interpolation(.high)
-                        .scaledToFill()
+                        .scaledToFit()
                         .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
                 } else {
                     Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
                         .font(.subheadline)
@@ -495,8 +501,9 @@ struct NDIMobileCameraHostScreen: View {
 
     private var osmoStatusLine: String {
         if session.ble.isDriveReady {
+            let kind = session.ble.linkedKind.title
             let name = session.ble.linkedName
-            return name.isEmpty ? "Osmo" : name
+            return name.isEmpty ? "연결됨 · \(kind)" : "연결됨 · \(kind) · \(name)"
         }
         switch session.ble.phase {
         case .scanning: return "검색 중…"
@@ -505,17 +512,22 @@ struct NDIMobileCameraHostScreen: View {
         }
     }
 
-    /// 검색 → 목록 탭 → 연결. connected GATT도 목록·기종 표시.
+    /// 검색 → 목록 탭 → 연결. 선택 행 강조·기종명·연결됨 명확.
     private var osmoSheet: some View {
         NavigationStack {
             List {
                 Section {
-                    Text(osmoStatusLine)
-                        .font(.headline.weight(.bold))
-                    Button("검색") {
-                        session.ble.startScan()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(osmoHeaderTitle)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(session.ble.isDriveReady ? green : ink)
+                        Text(osmoHeaderSub)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
-                    .font(.body.weight(.semibold))
+                    .padding(.vertical, 4)
+                    Button("검색") { session.ble.startScan() }
+                        .font(.body.weight(.semibold))
                     if session.ble.isDriveReady || session.ble.phase == .connecting {
                         Button("끊기", role: .destructive) { session.ble.disconnect() }
                     }
@@ -525,23 +537,36 @@ struct NDIMobileCameraHostScreen: View {
                         Text(session.ble.phase == .scanning ? "찾는 중…" : "검색을 누르세요")
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(session.ble.seen) { item in
-                        let linked = session.ble.isDriveReady &&
-                            item.id == session.ble.linkedPeripheralId
+                    ForEach(osmoListOrdered) { item in
+                        let linked = isOsmoLinked(item)
                         Button {
                             if !session.ble.isDriveReady {
                                 session.ble.connect(item)
                             }
                         } label: {
-                            HStack {
-                                Text("\(item.kind.title) · \(item.name.isEmpty ? "Osmo" : item.name)")
-                                if linked {
-                                    Spacer(minLength: 8)
-                                    Text("✓").foregroundStyle(.green)
+                            HStack(alignment: .center, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.kind.title)
+                                        .font(.headline.weight(.bold))
+                                        .foregroundStyle(linked ? green : ink)
+                                    Text(item.name.isEmpty ? "Osmo" : item.name)
+                                        .font(.subheadline)
+                                        .foregroundStyle(linked ? green.opacity(0.85) : muted)
                                 }
+                                Spacer(minLength: 8)
+                                Text(linked ? "연결됨" : (session.ble.phase == .connecting && item.name == session.ble.linkedName ? "연결 중" : "선택"))
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(linked ? green : blue)
                             }
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(linked ? green.opacity(0.18) : Color.clear)
+                            )
                         }
-                        .disabled(session.ble.isDriveReady)
+                        .disabled(session.ble.isDriveReady && !linked)
+                        .opacity(session.ble.isDriveReady && !linked ? 0.45 : 1)
                     }
                 }
             }
@@ -561,6 +586,40 @@ struct NDIMobileCameraHostScreen: View {
                     session.ble.startScan()
                 }
             }
+        }
+    }
+
+    private var osmoHeaderTitle: String {
+        if session.ble.isDriveReady {
+            return "연결됨 · \(session.ble.linkedKind.title)"
+        }
+        switch session.ble.phase {
+        case .scanning: return "검색 중…"
+        case .connecting: return "연결 중…"
+        default: return "미연결"
+        }
+    }
+
+    private var osmoHeaderSub: String {
+        if session.ble.isDriveReady {
+            let n = session.ble.linkedName
+            return n.isEmpty ? "Osmo" : n
+        }
+        return session.ble.seen.isEmpty ? "목록에서 기기를 선택하세요" : "아래 목록에서 하나를 탭"
+    }
+
+    private func isOsmoLinked(_ item: PhoneCamBleGimbal.Seen) -> Bool {
+        guard session.ble.isDriveReady else { return false }
+        if let id = session.ble.linkedPeripheralId, item.id == id { return true }
+        return !item.name.isEmpty && item.name == session.ble.linkedName
+    }
+
+    private var osmoListOrdered: [PhoneCamBleGimbal.Seen] {
+        session.ble.seen.sorted { a, b in
+            let la = isOsmoLinked(a)
+            let lb = isOsmoLinked(b)
+            if la != lb { return la && !lb }
+            return a.name < b.name
         }
     }
 

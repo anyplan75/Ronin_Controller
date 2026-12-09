@@ -217,9 +217,11 @@ final class PhoneCamControlSocket {
             let rtt = max(0, now - echo)
             let batt = msg.fields["batt"] as? Int
             let temp = (msg.fields["tempC"] as? Double) ?? (msg.fields["tempC"] as? NSNumber)?.doubleValue
+            let hasGimbal = msg.fields["gimbal"] != nil
+            let hasBle = msg.fields["ble"] != nil
             let gimbal = msg.fields["gimbal"] as? String ?? ""
             let ble = msg.fields["ble"] as? String ?? ""
-            if !gimbal.isEmpty || !ble.isEmpty {
+            if hasGimbal || hasBle {
                 DispatchQueue.main.async {
                     self.onHello?("", "", "", gimbal, ble)
                 }
@@ -229,10 +231,12 @@ final class PhoneCamControlSocket {
             let batt = msg.fields["batt"] as? Int
             let temp = (msg.fields["tempC"] as? Double) ?? (msg.fields["tempC"] as? NSNumber)?.doubleValue
             if let b = msg.fields["blackout"] as? Bool { blackout = b }
+            let hasGimbal = msg.fields["gimbal"] != nil
+            let hasBle = msg.fields["ble"] != nil
             let gimbal = msg.fields["gimbal"] as? String ?? ""
             let ble = msg.fields["ble"] as? String ?? ""
             let ndi = msg.fields["ndiName"] as? String ?? ""
-            if !gimbal.isEmpty || !ble.isEmpty || !ndi.isEmpty {
+            if hasGimbal || hasBle || !ndi.isEmpty {
                 DispatchQueue.main.async {
                     self.onHello?("", "", ndi, gimbal, ble)
                 }

@@ -68,7 +68,15 @@ final class PhoneCamSession: ObservableObject {
         bleForward = Publishers.CombineLatest3(ble.$phase, ble.$linkedName, ble.$handshakeDone)
             .receive(on: RunLoop.main)
             .sink { [weak self] phase, name, _ in
-                self?.applyBleMirror(phase: phase, name: name)
+                guard let self else { return }
+                // Control(relayOnly): 로컬 BLE 미러가 TCP 원격 bleStatus(online)를
+                // 「끊김」으로 덮어 Osmo 기종 표시가 사라지는 버그 방지.
+                if !self.relayOnly {
+                    self.applyBleMirror(phase: phase, name: name)
+                }
+                if self.hostMode {
+                    self.host?.broadcastBleStatus()
+                }
             }
         socket.onState = { [weak self] st in
             Task { @MainActor in
@@ -91,14 +99,16 @@ final class PhoneCamSession: ObservableObject {
         }
         socket.onHello = { [weak self] _, name, ndiName, gimbal, ble in
             Task { @MainActor in
-                if !name.isEmpty { self?.deviceName = name }
+                guard let self else { return }
+                if !name.isEmpty { self.deviceName = name }
                 if !ndiName.isEmpty {
-                    self?.remoteNdiName = ndiName
+                    self.remoteNdiName = ndiName
                     // 수신 중 NDI 이름은 유지. hello의 광고명만 기기표시로.
-                    if self?.ndiName.isEmpty == true { self?.ndiName = ndiName }
+                    if self.ndiName.isEmpty { self.ndiName = ndiName }
                 }
-                if !gimbal.isEmpty { self?.gimbalName = gimbal }
-                if !ble.isEmpty { self?.bleStatus = ble }
+                // 빈 gimbal/ble도 반영(idle로 내리기 · online으로 올리기).
+                self.gimbalName = gimbal
+                self.bleStatus = ble
             }
         }
         socket.onLog = { [weak self] line in
@@ -222,10 +232,14 @@ final class PhoneCamSession: ObservableObject {
         return ble.isDriveReady || hostMode
     }
 
-    /// Camera hello `ble` 필드가 쓰기 가능 상태인지.
+    /// Camera hello/pong/status `ble` 필드가 쓰기 가능(앱 점유)인지.
     var remoteBleOnline: Bool {
-        let s = bleStatus.lowercased()
-        return s == "online" || s == "loopback" || s == "writing" || s.contains("ready")
+        let s = bleStatus.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if s == "online" || s == "loopback" || s == "writing" || s == "ready" { return true }
+        if s.contains("ready") { return true }
+        // 「연결됨」만 인정. 「연결 중」「끊김」제외.
+        if s.contains("연결"), !s.contains("중"), !s.contains("끊") { return true }
+        return false
     }
 
     /// 이 칸 TCP가 hint(칸 NDI)와 맞는지.

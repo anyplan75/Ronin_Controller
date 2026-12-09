@@ -156,7 +156,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     /// 이미 GATT 붙은 Osmo(+저장 UUID·현재 링크)를 seen에 넣음. 스캔 광고에 없어도 목록에 보임.
     func seedConnectedOsmoIntoSeen() {
-        func upsert(_ p: CBPeripheral, nameHint: String?, rssi: Int) {
+        func upsert(_ p: CBPeripheral, nameHint: String?, rssi: Int, force: Bool = false) {
+            let rawName = nameHint ?? p.name ?? ""
+            let saved = lastSavedId == p.identifier
+            // OM 4·HG210 등 이름 실매칭. FFF0 connected는 force.
+            guard force || saved || OsmoMobileKind.isCandidate(name: rawName) else { return }
             peripherals[p.identifier] = p
             let name: String = {
                 if let h = nameHint, !h.isEmpty { return h }
@@ -164,7 +168,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 if !savedDeviceName.isEmpty { return savedDeviceName }
                 return "Osmo"
             }()
-            let kind = OsmoMobileKind.detect(name: name, hasFFF0: true, looksLikeDji: true) ?? .osmoOther
+            let kind = OsmoMobileKind.detect(name: name)
+                ?? OsmoMobileKind.detect(name: name, hasFFF0: force, looksLikeDji: false)
+                ?? .osmoOther
             let item = Seen(id: p.identifier, name: name, kind: kind, rssi: rssi)
             if let i = seen.firstIndex(where: { $0.id == item.id }) {
                 seen[i] = item
@@ -172,16 +178,17 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 seen.insert(item, at: 0)
             }
         }
+        // FFF0로 붙은 기기(OM4 포함) — 이름 없어도 목록에.
         for p in central.retrieveConnectedPeripherals(withServices: [Self.omServiceUUID]) {
-            upsert(p, nameHint: p.name, rssi: 0)
+            upsert(p, nameHint: p.name, rssi: 0, force: true)
         }
         if let id = lastSavedId {
             for p in central.retrievePeripherals(withIdentifiers: [id]) {
-                upsert(p, nameHint: savedDeviceName, rssi: linkedRssi ?? 0)
+                upsert(p, nameHint: savedDeviceName, rssi: linkedRssi ?? 0, force: true)
             }
         }
         if let p = peripheral, isDriveReady || phase == .connecting || phase == .ready || phase == .writing {
-            upsert(p, nameHint: linkedName, rssi: linkedRssi ?? 0)
+            upsert(p, nameHint: linkedName, rssi: linkedRssi ?? 0, force: true)
         }
     }
 
