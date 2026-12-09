@@ -363,7 +363,10 @@ struct NdiControlSlotView: View {
                             .font(.caption)
                             .foregroundStyle(.green)
                     } else if slot.isPhoneCamConnected {
-                        Button("연결 확인") {
+                        Text("Camera에서 Osmo 목록 선택·점유 후 여기에 기종 표시")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("다시 확인") {
                             slot.setDriveKind(.osmoBle)
                             slot.session.bindPhoneCamControl(force: true)
                         }

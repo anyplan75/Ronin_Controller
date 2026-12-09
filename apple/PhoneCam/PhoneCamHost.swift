@@ -143,8 +143,13 @@ final class PhoneCamHost {
         switch msg.op {
         case "hello":
             Task { @MainActor in
-                let gimbal = self.ble?.linkedKind.title ?? "?"
-                let bleSt = self.ble?.bleStatusText ?? "idle"
+                // 앱 GATT 점유 후에만 기종·online. 시스템 BLE만이면 idle.
+                let ready = self.ble?.isDriveReady == true
+                let gimbal: String = {
+                    guard ready, let g = self.ble else { return "" }
+                    return g.linkedName.isEmpty ? g.linkedKind.title : g.linkedName
+                }()
+                let bleSt = ready ? (self.ble?.bleStatusText ?? "online") : "idle"
                 let ndiName = self.ndi?.sourceName ?? "RoninPhoneCam-\(self.deviceId)"
                 client.send(PhoneCamMessage.helloOk(
                     deviceId: self.deviceId,
@@ -153,21 +158,17 @@ final class PhoneCamHost {
                     gimbal: gimbal,
                     ble: bleSt
                 ))
-                // 이미 준비·연결 중이면 건드리지 않음(재스캔이 홈/패드를 끊음).
-                if let g = self.ble, !g.isDriveReady,
-                   g.phase != .connecting, g.phase != .scanning {
-                    g.startSmartConnect()
-                    self.onLog?("hello · Osmo smartConnect")
-                }
+                // 자동 smartConnect 금지 — Camera 목록 선택·점유 후 Control에 표시.
             }
         case "ping":
             let echo = msg.fields["ts"] as? Int ?? 0
             Task { @MainActor in
-                // pong에 최신 Osmo BLE 상태를 실어 Control 패드 바인딩이 따라가게.
-                let gimbal = self.ble?.linkedName.isEmpty == false
-                    ? (self.ble?.linkedName ?? "")
-                    : (self.ble?.linkedKind.title ?? "")
-                let bleSt = self.ble?.bleStatusText ?? "idle"
+                let ready = self.ble?.isDriveReady == true
+                let gimbal: String = {
+                    guard ready, let g = self.ble else { return "" }
+                    return g.linkedName.isEmpty ? g.linkedKind.title : g.linkedName
+                }()
+                let bleSt = ready ? (self.ble?.bleStatusText ?? "online") : "idle"
                 client.send(PhoneCamMessage.pong(
                     echoTs: echo,
                     batt: Self.batteryPercent(),
@@ -210,12 +211,10 @@ final class PhoneCamHost {
                 }
                 if g.isDriveReady {
                     let n = g.linkedName.isEmpty ? "Osmo" : g.linkedName
-                    self.onLog?("bleEnsure · 이미 연결 · \(n)")
-                } else if g.phase == .connecting || g.phase == .scanning {
-                    self.onLog?("bleEnsure · 진행 중 · 유지")
+                    self.onLog?("bleEnsure · 앱 점유 · \(n)")
                 } else {
-                    self.onLog?("bleEnsure · smartConnect")
-                    g.startSmartConnect()
+                    g.seedConnectedOsmoIntoSeen()
+                    self.onLog?("bleEnsure · Camera에서 Osmo 선택 필요")
                 }
             }
         case "blackout":

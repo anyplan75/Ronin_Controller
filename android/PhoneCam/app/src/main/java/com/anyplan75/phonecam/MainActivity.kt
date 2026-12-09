@@ -739,15 +739,7 @@ class MainActivity : Activity() {
                 else -> "미연결"
             }
             listBox.removeAllViews()
-            if (ble.isDriveReady) {
-                listBox.addView(TextView(this).apply {
-                    text = "연결됨 · 움직임은 Control에서 확인"
-                    setTextColor(0xFF22C55E.toInt())
-                    textSize = 12f
-                    setPadding(0, dp(4), 0, dp(8))
-                })
-                return
-            }
+            ble.seedConnectedOsmoIntoSeen()
             if (ble.seen.isEmpty()) {
                 listBox.addView(TextView(this).apply {
                     text = if (ble.phase == BleGimbal.Phase.SCANNING) "찾는 중…" else "검색을 누르세요"
@@ -756,8 +748,16 @@ class MainActivity : Activity() {
                 })
             } else {
                 for (item in ble.seen) {
+                    val linked = ble.isDriveReady &&
+                        item.address.equals(ble.linkedAddress, ignoreCase = true)
                     listBox.addView(Button(this).apply {
-                        text = item.name.ifBlank { item.kind.title }
+                        text = buildString {
+                            if (linked) append("✓ ")
+                            append(item.kind.title)
+                            append(" · ")
+                            append(item.name.ifBlank { "Osmo" })
+                        }
+                        isEnabled = !ble.isDriveReady
                         setOnClickListener {
                             ble.connect(item)
                             refreshUi()
@@ -765,11 +765,18 @@ class MainActivity : Activity() {
                     })
                 }
             }
+            if (ble.isDriveReady) {
+                listBox.addView(TextView(this).apply {
+                    text = "연결됨 · 움직임은 Control에서 확인"
+                    setTextColor(0xFF22C55E.toInt())
+                    textSize = 12f
+                    setPadding(0, dp(4), 0, dp(8))
+                }, 0)
+            }
         }
         val searchBtn = Button(this).apply {
-            text = if (ble.isDriveReady) "이미 연결됨" else "검색"
+            text = "검색"
             setOnClickListener {
-                if (ble.isDriveReady) return@setOnClickListener
                 ensureBlePerms()
                 ble.startScan()
                 refreshUi()
@@ -786,9 +793,7 @@ class MainActivity : Activity() {
         }
         box.addView(status)
         box.addView(searchBtn)
-        if (ble.isDriveReady || ble.phase == BleGimbal.Phase.CONNECTING) {
-            box.addView(disconnectBtn)
-        }
+        box.addView(disconnectBtn)
         box.addView(ScrollView(this).apply {
             addView(listBox)
             layoutParams = LinearLayout.LayoutParams(
@@ -806,18 +811,16 @@ class MainActivity : Activity() {
             runOnUiThread {
                 refreshList()
                 refreshUi()
-                searchBtn.text = if (ble.isDriveReady) "이미 연결됨" else "검색"
-                if (ble.isDriveReady) dlg.dismiss()
             }
         }
         dlg.setOnDismissListener { ble.onChange = prev }
         dlg.show()
-        refreshList()
-        if (!ble.isDriveReady && ble.phase != BleGimbal.Phase.SCANNING) {
-            ensureBlePerms()
+        ensureBlePerms()
+        ble.seedConnectedOsmoIntoSeen()
+        if (ble.phase != BleGimbal.Phase.SCANNING) {
             ble.startScan()
-            refreshList()
         }
+        refreshList()
     }
 
     private fun refreshIp(advance: Boolean) {

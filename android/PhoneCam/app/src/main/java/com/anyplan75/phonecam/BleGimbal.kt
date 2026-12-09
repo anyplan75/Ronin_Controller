@@ -38,6 +38,9 @@ class BleGimbal(private val context: Context) {
         private set
     var linkedName: String = ""
         private set
+    /** 현재 GATT 기기 MAC. UI 목록에서 연결됨 표시. */
+    val linkedAddress: String?
+        get() = gatt?.device?.address
     var linkedRssi: Int? = null
         private set
     @Volatile var note: String = "블루투스 대기"
@@ -110,77 +113,66 @@ class BleGimbal(private val context: Context) {
     }
 
     /**
-     * 이미 연결돼 있으면 그대로 씀.
-     * 저장 기기면 재인식 · 없으면 Osmo만 목록(근처 전부 금지).
+     * 목록용 검색만. 시스템 GATT 붙은 Osmo도 seen에 넣음.
+     * 자동 점유 금지 — 사용자가 목록에서 탭해야 앱이 GATT를 잡음 → 그 뒤 Control에 표시.
      */
     fun startSmartConnect() {
         if (isDriveReady) {
             note = if (linkedName.isBlank()) "이미 연결됨 · Osmo" else "이미 연결됨 · $linkedName"
+            seedConnectedOsmoIntoSeen()
             notifyUi()
             return
         }
-        val a = btAdapter
-        if (a == null || !a.isEnabled) {
-            note = "블루투스를 켜 주세요."
-            phase = Phase.FAILED
-            notifyUi()
-            return
-        }
-        if (adoptAlreadyConnectedOsmo()) {
-            return
-        }
-        autoConnectLast = hasSavedDevice
-        if (autoConnectLast) {
-            val label = prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
-            note = "이전 기기 $label 찾는 중…"
-            val addr = lastSavedAddress
-            if (!addr.isNullOrBlank()) {
-                try {
-                    val device = a.getRemoteDevice(addr)
-                    devices[addr] = device
-                    val kind = OsmoMobileKind.detect(
-                        device.name ?: label,
-                        hasFff0 = true,
-                        looksLikeDji = true,
-                    ) ?: OsmoMobileKind.OSMO_OTHER
-                    connect(Seen(addr, label, kind, linkedRssi ?: 0))
-                    return
-                } catch (_: Exception) {
-                }
-            }
-        }
+        autoConnectLast = false
         startScan()
     }
 
-    /** 시스템이 이미 GATT로 붙인 Osmo가 있으면 스캔 없이 사용. */
-    private fun adoptAlreadyConnectedOsmo(): Boolean {
-        return try {
-            val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-                ?: return false
-            val connected = mgr.getConnectedDevices(BluetoothProfile.GATT)
-            val hit = connected.firstOrNull { d ->
-                val n = d.name ?: ""
-                OsmoMobileKind.isCandidate(n, hasFff0 = true, looksLikeDji = true) ||
-                    (!lastSavedAddress.isNullOrBlank() &&
-                        d.address.equals(lastSavedAddress, ignoreCase = true))
-            } ?: return false
-            val addr = hit.address ?: return false
-            devices[addr] = hit
-            val label = hit.name?.ifBlank { null }
+    /** 이미 GATT 붙은 Osmo(+현재 링크)를 seen에 넣음. 스캔 광고에 안 나와도 목록에 보임. */
+    fun seedConnectedOsmoIntoSeen() {
+        val list = seen.toMutableList()
+        fun upsert(addr: String, device: BluetoothDevice, nameHint: String?, rssi: Int) {
+            devices[addr] = device
+            val label = nameHint?.ifBlank { null }
+                ?: device.name?.ifBlank { null }
                 ?: prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null }
                 ?: "Osmo"
             val kind = OsmoMobileKind.detect(label, hasFff0 = true, looksLikeDji = true)
                 ?: OsmoMobileKind.OSMO_OTHER
-            note = "이미 연결됨 · $label"
-            notifyUi()
-            connect(Seen(addr, label, kind, 0))
-            true
+            val item = Seen(addr, label, kind, rssi)
+            val i = list.indexOfFirst { it.address.equals(addr, ignoreCase = true) }
+            if (i >= 0) list[i] = item else list.add(0, item)
+        }
+        for (d in connectedOsmoDevices()) {
+            val addr = d.address ?: continue
+            upsert(addr, d, d.name, 0)
+        }
+        // 이 앱이 이미 붙인 GATT(getConnectedDevices가 빠뜨리는 OEM 대비).
+        gatt?.device?.let { d ->
+            val addr = d.address ?: return@let
+            if (phase == Phase.READY || phase == Phase.WRITING || phase == Phase.CONNECTING || isDriveReady) {
+                upsert(addr, d, linkedName.ifBlank { null }, linkedRssi ?: 0)
+            }
+        }
+        seen = list
+        notifyUi()
+    }
+
+    private fun connectedOsmoDevices(): List<BluetoothDevice> {
+        return try {
+            val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+                ?: return emptyList()
+            mgr.getConnectedDevices(BluetoothProfile.GATT).filter { d ->
+                val n = d.name ?: ""
+                OsmoMobileKind.isCandidate(n, hasFff0 = true, looksLikeDji = true) ||
+                    (!lastSavedAddress.isNullOrBlank() &&
+                        d.address.equals(lastSavedAddress, ignoreCase = true))
+            }
         } catch (_: Exception) {
-            false
+            emptyList()
         }
     }
 
-    /** Osmo 후보만 스캔·목록. 근처 전부 나열 금지. */
+    /** Osmo 후보: connected GATT 먼저 + 스캔. 근처 전부 나열 금지. */
     fun startScan() {
         seen = emptyList()
         val a = btAdapter
@@ -191,12 +183,14 @@ class BleGimbal(private val context: Context) {
             return
         }
         stopScan()
+        seedConnectedOsmoIntoSeen()
         phase = Phase.SCANNING
         note = when {
             autoConnectLast -> {
                 val label = prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
                 "이전 기기 $label 재연결…"
             }
+            seen.isNotEmpty() -> "연결됨 ${seen.size} · 검색 중…"
             else -> "검색 중…"
         }
         scanning = true
@@ -206,7 +200,9 @@ class BleGimbal(private val context: Context) {
             a.bluetoothLeScanner?.startScan(scanCallback)
         } catch (e: Exception) {
             note = "스캔 실패 ${e.message}"
-            phase = Phase.FAILED
+            // 스캔 실패해도 connected 목록은 남김.
+            if (seen.isEmpty()) phase = Phase.FAILED
+            else phase = Phase.IDLE
             notifyUi()
         }
     }

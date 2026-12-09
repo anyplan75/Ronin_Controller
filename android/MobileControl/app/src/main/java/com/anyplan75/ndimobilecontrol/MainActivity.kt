@@ -825,11 +825,17 @@ class MainActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             }
             val phoneCam = session.isPhoneCamNdi()
+            val hint = TextView(this@MainActivity).apply {
+                text = "Camera에서 Osmo 목록 선택·점유 후 여기에 기종 표시"
+                setTextColor(0xFF888888.toInt())
+                textSize = 12f
+                setPadding(0, 0, 0, dp(8))
+            }
             val primaryBtn = smallBtn(
                 when {
                     !phoneCam -> "폰캠 고르기"
                     session.isRelayDriveReady -> session.osmoPairLine
-                    else -> "연결 확인"
+                    else -> "다시 확인"
                 },
             ) {}
             val closeBtn = smallBtn("닫기") { dlg.dismiss() }
@@ -838,8 +844,9 @@ class MainActivity : Activity() {
                 primaryBtn.text = when {
                     !phoneCam -> "폰캠 고르기"
                     session.isRelayDriveReady -> session.osmoPairLine
-                    else -> "연결 확인"
+                    else -> "다시 확인"
                 }
+                hint.visibility = if (session.isRelayDriveReady) View.GONE else View.VISIBLE
                 bind()
                 if (session.isRelayDriveReady) dlg.dismiss()
             }
@@ -852,6 +859,7 @@ class MainActivity : Activity() {
                 refreshSheet()
             }
             box.addView(status)
+            box.addView(hint)
             box.addView(
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL

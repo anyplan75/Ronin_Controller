@@ -505,34 +505,43 @@ struct NDIMobileCameraHostScreen: View {
         }
     }
 
-    /// 검색 → 목록 탭 → 연결. 이미 연결이면 기종명만.
+    /// 검색 → 목록 탭 → 연결. connected GATT도 목록·기종 표시.
     private var osmoSheet: some View {
         NavigationStack {
             List {
                 Section {
                     Text(osmoStatusLine)
                         .font(.headline.weight(.bold))
-                    if session.ble.isDriveReady {
-                        Text("연결됨")
-                            .font(.caption)
-                            .foregroundStyle(.green)
+                    Button("검색") {
+                        session.ble.startScan()
+                    }
+                    .font(.body.weight(.semibold))
+                    if session.ble.isDriveReady || session.ble.phase == .connecting {
                         Button("끊기", role: .destructive) { session.ble.disconnect() }
-                    } else {
-                        Button("검색") { session.ble.startScan() }
-                            .font(.body.weight(.semibold))
                     }
                 }
-                if !session.ble.isDriveReady {
-                    Section("목록") {
-                        if session.ble.seen.isEmpty {
-                            Text(session.ble.phase == .scanning ? "찾는 중…" : "검색을 누르세요")
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(session.ble.seen) { item in
-                            Button(item.name.isEmpty ? item.kind.title : item.name) {
+                Section("목록") {
+                    if session.ble.seen.isEmpty {
+                        Text(session.ble.phase == .scanning ? "찾는 중…" : "검색을 누르세요")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(session.ble.seen) { item in
+                        let linked = session.ble.isDriveReady &&
+                            item.id == session.ble.linkedPeripheralId
+                        Button {
+                            if !session.ble.isDriveReady {
                                 session.ble.connect(item)
                             }
+                        } label: {
+                            HStack {
+                                Text("\(item.kind.title) · \(item.name.isEmpty ? "Osmo" : item.name)")
+                                if linked {
+                                    Spacer(minLength: 8)
+                                    Text("✓").foregroundStyle(.green)
+                                }
+                            }
                         }
+                        .disabled(session.ble.isDriveReady)
                     }
                 }
             }
@@ -547,15 +556,9 @@ struct NDIMobileCameraHostScreen: View {
                 }
             }
             .onAppear {
-                if session.ble.isDriveReady {
-                    showOsmo = false
-                } else if session.ble.phase != .scanning, session.ble.phase != .connecting {
+                session.ble.seedConnectedOsmoIntoSeen()
+                if session.ble.phase != .scanning, session.ble.phase != .connecting {
                     session.ble.startScan()
-                }
-            }
-            .onChange(of: session.ble.phase) { phase in
-                if phase == .ready || phase == .writing {
-                    showOsmo = false
                 }
             }
         }

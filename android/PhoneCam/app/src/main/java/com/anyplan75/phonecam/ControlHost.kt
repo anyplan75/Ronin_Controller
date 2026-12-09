@@ -128,26 +128,23 @@ class ControlHost(
     private fun handle(msg: JSONObject, client: Client) {
         when (msg.optString("op")) {
             "hello" -> {
-                val gimbal = ble?.linkedKind?.title ?: "?"
-                val bleSt = ble?.bleStatusText ?: "idle"
+                // 앱이 GATT 점유한 뒤에만 기종·online. 시스템 BLE만 붙은 상태는 idle.
+                val ready = ble?.isDriveReady == true
+                val gimbal = if (ready) {
+                    ble?.linkedName?.ifBlank { null } ?: ble?.linkedKind?.title ?: "Osmo"
+                } else ""
+                val bleSt = if (ready) (ble?.bleStatusText ?: "online") else "idle"
                 val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
                 client.send(helloOkJson(gimbal, bleSt, ndiName))
-                // 이미 준비·연결 중이면 재스캔 금지(홈/패드 끊김 방지).
-                val g = ble
-                if (g != null && !g.isDriveReady &&
-                    g.phase != BleGimbal.Phase.CONNECTING &&
-                    g.phase != BleGimbal.Phase.SCANNING
-                ) {
-                    g.startSmartConnect()
-                    log("hello · Osmo smartConnect")
-                }
+                // 자동 smartConnect 금지 — Camera 목록에서 선택·점유해야 Control에 뜸.
             }
             "ping" -> {
                 val echo = msg.optLong("ts", 0L)
-                val gimbal = ble?.linkedName?.ifBlank { null }
-                    ?: ble?.linkedKind?.title
-                    ?: ""
-                val bleSt = ble?.bleStatusText ?: "idle"
+                val ready = ble?.isDriveReady == true
+                val gimbal = if (ready) {
+                    ble?.linkedName?.ifBlank { null } ?: ble?.linkedKind?.title ?: ""
+                } else ""
+                val bleSt = if (ready) (ble?.bleStatusText ?: "online") else "idle"
                 client.send(pongJson(echo, batteryPercent(), gimbal, bleSt))
             }
             "ctrl" -> {
@@ -171,13 +168,11 @@ class ControlHost(
                 when {
                     g == null -> log("bleEnsure · BLE 없음")
                     g.isDriveReady ->
-                        log("bleEnsure · 이미 연결 · ${g.linkedName.ifBlank { "Osmo" }}")
-                    g.phase == BleGimbal.Phase.CONNECTING ||
-                        g.phase == BleGimbal.Phase.SCANNING ->
-                        log("bleEnsure · 진행 중 · 유지")
+                        log("bleEnsure · 앱 점유 · ${g.linkedName.ifBlank { "Osmo" }}")
                     else -> {
-                        log("bleEnsure · smartConnect")
-                        g.startSmartConnect()
+                        // 목록에 connected 심기만. 자동 점유 없음(Camera에서 탭).
+                        g.seedConnectedOsmoIntoSeen()
+                        log("bleEnsure · Camera에서 Osmo 선택 필요")
                     }
                 }
             }

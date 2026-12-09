@@ -26,6 +26,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @Published private(set) var seen: [Seen] = []
     @Published private(set) var linkedName = ""
     @Published private(set) var linkedKind: OsmoMobileKind = .unknown
+    /// 현재 링크 peripheral id. UI 목록에서 연결됨 표시.
+    var linkedPeripheralId: UUID? { peripheral?.identifier }
     @Published private(set) var linkedRssi: Int?
     @Published private(set) var note = "블루투스 대기"
     @Published private(set) var lastNotifyHex = ""
@@ -140,65 +142,50 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
     }
 
-    /// 기본 연결: 이미 연결돼 있으면 그대로 씀 · 저장 기기면 재인식 · 없으면 Osmo만(근처 전부 금지).
+    /// 목록용 검색만. connected GATT도 seen에 넣음. 자동 점유 금지(목록 탭 후 Control 표시).
     func startSmartConnect() {
         showAllNearby = false
         if isDriveReady {
             note = linkedName.isEmpty ? "이미 연결됨 · Osmo" : "이미 연결됨 · \(linkedName)"
+            seedConnectedOsmoIntoSeen()
             return
         }
-        switch central.state {
-        case .poweredOn:
-            break
-        case .unauthorized:
-            note = "설정 → NDI Mobile Camera → 블루투스 허용"
-            phase = .failed
-            return
-        case .poweredOff:
-            note = "블루투스를 켜 주세요."
-            phase = .failed
-            return
-        default:
-            note = "블루투스 준비 중(\(central.state.rawValue))"
-            return
-        }
-        // 시스템이 이미 FFF0에 붙인 기기가 있으면 스캔 없이 바로 사용.
-        if adoptAlreadyConnectedOsmo() {
-            return
-        }
-        autoConnectLast = lastSavedId != nil
-        if autoConnectLast {
-            let label = savedDeviceName.isEmpty ? "Osmo" : savedDeviceName
-            note = "이전 기기 \(label) 찾는 중…"
-            // 저장 UUID로 캐시된 주변기기 즉시 시도.
-            if let id = lastSavedId {
-                let known = central.retrievePeripherals(withIdentifiers: [id])
-                if let p = known.first {
-                    let name = savedDeviceName.isEmpty ? (p.name ?? "Osmo") : savedDeviceName
-                    let kind = OsmoMobileKind.detect(name: name, hasFFF0: true, looksLikeDji: true) ?? .osmoOther
-                    peripherals[p.identifier] = p
-                    connect(Seen(id: p.identifier, name: name, kind: kind, rssi: linkedRssi ?? 0))
-                    return
-                }
-            }
-        }
+        autoConnectLast = false
         startScan()
     }
 
-    /// 이미 GATT(FFF0)로 연결된 Osmo가 있으면 목록 없이 붙인다.
-    @discardableResult
-    private func adoptAlreadyConnectedOsmo() -> Bool {
-        let connected = central.retrieveConnectedPeripherals(withServices: [Self.omServiceUUID])
-        guard let p = connected.first else { return false }
-        let name = p.name?.isEmpty == false ? (p.name ?? "Osmo") : (savedDeviceName.isEmpty ? "Osmo" : savedDeviceName)
-        let kind = OsmoMobileKind.detect(name: name, hasFFF0: true, looksLikeDji: true) ?? .osmoOther
-        peripherals[p.identifier] = p
-        note = "이미 연결됨 · \(name)"
-        connect(Seen(id: p.identifier, name: name, kind: kind, rssi: linkedRssi ?? 0))
-        return true
+    /// 이미 GATT 붙은 Osmo(+저장 UUID·현재 링크)를 seen에 넣음. 스캔 광고에 없어도 목록에 보임.
+    func seedConnectedOsmoIntoSeen() {
+        func upsert(_ p: CBPeripheral, nameHint: String?, rssi: Int) {
+            peripherals[p.identifier] = p
+            let name: String = {
+                if let h = nameHint, !h.isEmpty { return h }
+                if let n = p.name, !n.isEmpty { return n }
+                if !savedDeviceName.isEmpty { return savedDeviceName }
+                return "Osmo"
+            }()
+            let kind = OsmoMobileKind.detect(name: name, hasFFF0: true, looksLikeDji: true) ?? .osmoOther
+            let item = Seen(id: p.identifier, name: name, kind: kind, rssi: rssi)
+            if let i = seen.firstIndex(where: { $0.id == item.id }) {
+                seen[i] = item
+            } else {
+                seen.insert(item, at: 0)
+            }
+        }
+        for p in central.retrieveConnectedPeripherals(withServices: [Self.omServiceUUID]) {
+            upsert(p, nameHint: p.name, rssi: 0)
+        }
+        if let id = lastSavedId {
+            for p in central.retrievePeripherals(withIdentifiers: [id]) {
+                upsert(p, nameHint: savedDeviceName, rssi: linkedRssi ?? 0)
+            }
+        }
+        if let p = peripheral, isDriveReady || phase == .connecting || phase == .ready || phase == .writing {
+            upsert(p, nameHint: linkedName, rssi: linkedRssi ?? 0)
+        }
     }
 
-    /// Osmo 후보만 스캔·목록. 근처 전부 나열 금지.
+    /// Osmo 후보: connected GATT 먼저 + 스캔. 근처 전부 나열 금지.
     func startScan() {
         showAllNearby = false
         seen.removeAll()
@@ -219,12 +206,15 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             note = "블루투스 준비 중(\(central.state.rawValue))"
             return
         }
+        seedConnectedOsmoIntoSeen()
         phase = .scanning
         if autoConnectLast {
             let label = savedDeviceName.isEmpty ? "Osmo" : savedDeviceName
             note = "이전 기기 \(label) 재연결…"
+        } else if !seen.isEmpty {
+            note = "연결됨 \(seen.count) · 검색 중…"
         } else {
-            note = "Osmo만 검색 · DJI 앱 끊기"
+            note = "검색 중…"
         }
         // 광고에 FFF0 없는 OM이 많아 서비스 필터 없이 스캔 후 이름·FFF0·DJI로만 목록.
         central.stopScan()
