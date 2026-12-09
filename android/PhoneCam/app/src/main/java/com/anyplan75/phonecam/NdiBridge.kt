@@ -146,7 +146,8 @@ class NdiBridge(
             override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
         }
         if (textureView.isAvailable) {
-            openCamera(textureView.surfaceTexture!!)
+            val st = textureView.surfaceTexture
+            if (st != null) openCamera(st)
         }
     }
 

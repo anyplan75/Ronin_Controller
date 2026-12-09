@@ -27,12 +27,17 @@ struct NDIMobileCameraHostScreen: View {
     var body: some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
+            let safe = geo.safeAreaInsets
             ZStack {
                 bg.ignoresSafeArea()
                 if landscape {
-                    landscapeBody(width: geo.size.width, height: geo.size.height, safeTop: geo.safeAreaInsets.top)
+                    landscapeBody(
+                        width: geo.size.width,
+                        height: geo.size.height,
+                        safe: safe
+                    )
                 } else {
-                    portraitBody(safeTop: geo.safeAreaInsets.top)
+                    portraitBody(safe: safe)
                 }
                 if session.wake.blackout {
                     Color.black.ignoresSafeArea()
@@ -72,11 +77,11 @@ struct NDIMobileCameraHostScreen: View {
 
     // MARK: Portrait — 목업: 헤더 바로 아래 미리보기 · 카드·3버튼·중지+설정
 
-    private func portraitBody(safeTop: CGFloat) -> some View {
+    private func portraitBody(safe: EdgeInsets) -> some View {
         VStack(spacing: 0) {
             portraitHeader
                 .padding(.horizontal, 14)
-                .padding(.top, max(safeTop, 8))
+                .padding(.top, max(safe.top, 8))
                 .padding(.bottom, 10)
 
             // 남는 세로 공간을 미리보기가 꽉 채움(16:9 레터박스 금지). 격자·영상은 이 안.
@@ -117,11 +122,10 @@ struct NDIMobileCameraHostScreen: View {
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)
-            .padding(.bottom, 12)
+            // 홈 인디케이터·내비 버튼 밖으로
+            .padding(.bottom, max(safe.bottom, 12))
         }
         .background(bg)
-        // 헤더가 safeTop을 쓰므로 시스템 상단 인셋은 한 번만 적용
-        .ignoresSafeArea(edges: .top)
     }
 
     /// 세로 목업 헤더 — LIVE · 이름 · 해상도 · 우상단 설정. 미리보기와 분리.
@@ -153,13 +157,14 @@ struct NDIMobileCameraHostScreen: View {
 
     // MARK: Landscape — 목업: 뷰파인더+HUD / 사이드바 IP·OM·2×2·중지
 
-    private func landscapeBody(width: CGFloat, height: CGFloat, safeTop: CGFloat) -> some View {
-        let sideW = width * 0.32
+    private func landscapeBody(width: CGFloat, height: CGFloat, safe: EdgeInsets) -> some View {
+        let sideW = max(120, width * 0.32 - safe.trailing)
         let leftW = width - sideW
-        // 좌측 패널을 미리보기가 꽉 채움(레터박스 검정띠 없음).
+        // 좌측 패널을 미리보기가 꽉 채움(레터박스 검정띠 없음). 노치·홈바는 패딩.
         return HStack(spacing: 0) {
-            previewPane(fill: true, showHud: true, showSettingsGear: false, safeTop: max(safeTop, 8))
+            previewPane(fill: true, showHud: true, showSettingsGear: false, safeTop: max(safe.top, 8))
                 .frame(width: leftW, height: height)
+                .padding(.leading, safe.leading)
                 .clipped()
 
             VStack(spacing: 12) {
@@ -189,11 +194,13 @@ struct NDIMobileCameraHostScreen: View {
                 stopButton
                 Spacer(minLength: 0)
             }
-            .padding(14)
+            .padding(.top, max(safe.top, 14))
+            .padding(.leading, 14)
+            .padding(.trailing, max(safe.trailing, 14))
+            .padding(.bottom, max(safe.bottom, 14))
             .frame(width: sideW, height: height, alignment: .top)
             .background(panel)
         }
-        .ignoresSafeArea(edges: .bottom)
     }
 
     // MARK: Viewfinder + HUD (목업)

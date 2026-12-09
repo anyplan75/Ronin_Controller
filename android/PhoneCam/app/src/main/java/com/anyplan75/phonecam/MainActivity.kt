@@ -22,6 +22,7 @@ import android.view.Gravity
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -90,6 +91,13 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 상태바·내비 위로 그리지 않음(헤더·하단 조작이 시스템 UI에 가리지 않게).
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
 
         val androidId = android.provider.Settings.Secure.getString(
             contentResolver,
@@ -251,11 +259,19 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // TextureView detach 전에 카메라 세션을 멈춰 Surface 파괴 크래시를 막는다.
-        ndi.pausePreviewForLayout()
-        rebuildChrome()
-        preview.post {
-            ndi.resumePreviewAfterLayout(preview)
-            refreshUi()
+        try {
+            ndi.pausePreviewForLayout()
+            rebuildChrome()
+            preview.post {
+                try {
+                    ndi.resumePreviewAfterLayout(preview)
+                    refreshUi()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "미리보기 재연결 실패", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "방향 전환 실패 · 앱 유지", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -459,7 +475,8 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
-            setPadding(dp(14), dp(14), dp(14), dp(18))
+            // 하단 홈/내비 밖으로
+            setPadding(dp(14), dp(14), dp(14), navPad())
         }
         box.addView(statusCard())
         box.addView(
@@ -865,6 +882,13 @@ class MainActivity : Activity() {
         val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
         val status = if (resId > 0) resources.getDimensionPixelSize(resId) else dp(24)
         return status + dp(4)
+    }
+
+    /** 홈/내비 제스처 바 높이 — 세로 하단 조작이 가리지 않게. */
+    private fun navPad(): Int {
+        val resId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        val nav = if (resId > 0) resources.getDimensionPixelSize(resId) else dp(24)
+        return nav + dp(4)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

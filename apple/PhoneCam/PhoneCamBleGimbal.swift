@@ -62,6 +62,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private let bleWriteQueue = DispatchQueue(label: PhoneCamProto.bleWriteQueueLabel)
     private var writeTimer: DispatchSourceTimer?
     private var pendingOneShots: [[UInt8]] = []
+    /// withoutResponse 버퍼가 비었을 때만 다음 프레임(폭주 드롭 방지).
+    private var bleWriteCredit = true
+    private var lastKeepaliveAt: Date = .distantPast
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var stickLock = NSLock()
     /// 저장 기기 보이면 바로 붙임(스마트 연결).
@@ -263,13 +266,17 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         UserDefaults.standard.set(name, forKey: Self.lastNameKey)
     }
 
-    /// Latest만 보관. 즉시 write 안 함 — 40ms 스로틀만 송신.
+    /// Latest만 보관. 논제로면 write 루프를 바로 깨워 홈과 같이 FFF5로 나가게 함.
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         stickLock.lock()
         stickPan = pan
         stickTilt = tilt
         stickRoll = roll
+        let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
         stickLock.unlock()
+        if kick {
+            bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+        }
     }
 
     func deadman() {
@@ -290,10 +297,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     func recenter() {
         enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
 
     func setMode(_ mode: UInt8) {
         enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: mode))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
 
     @discardableResult
@@ -304,7 +313,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let dps = adapter.clampStick(pan: pan, tilt: tilt, roll: roll)
         let frame = DumlFrame.stick(seq: nextSeq(), panDps: dps.panDps, pitchDps: dps.pitchDps, rollDps: dps.rollDps)
         remember(frame)
-        writeFrame(frame)
+        writeFrame(frame, requeueOnFail: false)
         return frame
     }
 
@@ -334,6 +343,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         remember(frame)
         bleWriteQueue.async { [weak self] in
             self?.pendingOneShots.append(frame)
+            self?.tickWriteLocked()
         }
     }
 
@@ -358,10 +368,21 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
     }
 
-    private func writeFrame(_ frame: [UInt8]) {
+    /// - Parameter requeueOnFail: one-shot(홈·모드·핸드셰이크)은 실패 시 앞에 다시 넣음. stick은 값 유지로 재시도.
+    private func writeFrame(_ frame: [UInt8], requeueOnFail: Bool) {
         if let ch = writeChar, let p = peripheral {
             DispatchQueue.main.async {
-                p.writeValue(Data(frame), for: ch, type: .withoutResponse)
+                let type: CBCharacteristicWriteType =
+                    ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+                if type == .withoutResponse, !p.canSendWriteWithoutResponse {
+                    self.bleWriteQueue.async {
+                        self.bleWriteCredit = false
+                        if requeueOnFail { self.pendingOneShots.insert(frame, at: 0) }
+                    }
+                    return
+                }
+                self.bleWriteQueue.async { self.bleWriteCredit = false }
+                p.writeValue(Data(frame), for: ch, type: type)
                 self.phase = .writing
             }
         } else if loopbackEnabled {
@@ -371,6 +392,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     private func startWriteLoop() {
         stopWriteLoop()
+        bleWriteCredit = true
+        lastKeepaliveAt = .distantPast
         let t = DispatchSource.makeTimerSource(queue: bleWriteQueue)
         t.schedule(deadline: .now() + PhoneCamProto.bleWriteInterval,
                    repeating: PhoneCamProto.bleWriteInterval)
@@ -382,16 +405,36 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private func stopWriteLoop() {
         writeTimer?.cancel()
         writeTimer = nil
+        bleWriteCredit = true
     }
 
-    /// bleWriteQueue 전용. stick은 40ms당 최대 1회.
+    /// bleWriteQueue 전용. one-shot(홈·모드) 우선 → keepalive → stick. 크레딧 없으면 대기.
     private func tickWriteLocked() {
+        guard writeChar != nil || loopbackEnabled else { return }
+        if writeChar != nil, !bleWriteCredit { return }
         if !pendingOneShots.isEmpty {
             let one = pendingOneShots.removeFirst()
-            writeFrame(one)
+            writeFrame(one, requeueOnFail: true)
             return
         }
-        guard writeChar != nil || loopbackEnabled else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval {
+            let frame = DumlFrame.keepalive(seq: nextSeq())
+            remember(frame)
+            lastKeepaliveAt = now
+            writeFrame(frame, requeueOnFail: true)
+            return
+        }
+        stickLock.lock()
+        let pan = stickPan, tilt = stickTilt, roll = stickRoll
+        stickLock.unlock()
+        // 유휴(0,0,0)는 keepalive만. 논제로 stick만 연속 송신(홈과 같은 FFF5 경로).
+        if abs(pan) < 0.001, abs(tilt) < 0.001, abs(roll) < 0.001 {
+            if writeChar != nil {
+                Task { @MainActor in self.phase = .ready }
+            }
+            return
+        }
         _ = emitStickFrame()
         if writeChar != nil {
             Task { @MainActor in self.phase = .ready }
@@ -405,15 +448,15 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         seq = s
         bleWriteQueue.async { [weak self] in
             guard let self else { return }
-            for f in frames {
-                self.remember(f)
-                self.writeFrame(f)
-            }
+            self.pendingOneShots.append(contentsOf: frames)
+            for f in frames { self.remember(f) }
+            self.bleWriteCredit = true
+            self.tickWriteLocked()
             DispatchQueue.main.async {
                 self.handshakeDone = true
                 self.connectFailCount = 0
                 self.phase = .ready
-                self.note = "\(self.linkedKind.title) 준비 · 핸드셰이크 \(frames.count)프레임 · FFF5 40ms"
+                self.note = "\(self.linkedKind.title) 준비 · 핸드셰이크 \(frames.count)프레임 · FFF5 게이트"
                 if let id = self.peripheral?.identifier {
                     self.persistLastDevice(id: id, name: self.linkedName)
                 }
@@ -572,6 +615,26 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
         let hex = data.map { String(format: "%02x", $0) }.joined()
         Task { @MainActor in
             lastNotifyHex = String(hex.prefix(48))
+        }
+    }
+
+    nonisolated func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        bleWriteQueue.async { [weak self] in
+            guard let self else { return }
+            self.bleWriteCredit = true
+            self.tickWriteLocked()
+        }
+    }
+
+    nonisolated func peripheral(
+        _ peripheral: CBPeripheral,
+        didWriteValueFor characteristic: CBCharacteristic,
+        error: Error?
+    ) {
+        bleWriteQueue.async { [weak self] in
+            guard let self else { return }
+            self.bleWriteCredit = true
+            self.tickWriteLocked()
         }
     }
 }

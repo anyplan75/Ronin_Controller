@@ -257,13 +257,8 @@ class SlotSession(
     val driveStatusReady: Boolean
         get() = when (driveKind) {
             DriveKind.PREVIEW -> false
-            DriveKind.OSMO -> {
-                if (ble.isDriveReady) true
-                else isRelayDriveReady ||
-                    (isPhoneCamNdi() && client.online &&
-                        (remoteBleStatus.equals("linking", true) ||
-                            client.remoteBle.equals("linking", true)))
-            }
+            // 「연결됨」은 실제 쓰기 가능(로컬 GATT 또는 Camera 경유 online)일 때만.
+            DriveKind.OSMO -> ble.isDriveReady || isRelayDriveReady
             DriveKind.TCP -> client.online || linkNote.contains("온라인")
             DriveKind.PTZ -> {
                 val h = ptzHostDraft.trim()
@@ -299,8 +294,9 @@ class SlotSession(
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO -> {
+                // 홈(recenter)과 같이: 로컬 준비면 GATT, 폰캠 TCP면 경유 — 둘 다 가능하면 병행.
                 if (ble.isDriveReady) ble.setStick(pan, tilt, yaw)
-                else if (client.online && isPhoneCamNdi()) client.setStick(pan, tilt, yaw)
+                if (client.online && isPhoneCamNdi()) client.setStick(pan, tilt, yaw)
             }
             DriveKind.TCP -> client.setStick(pan, tilt, yaw)
             DriveKind.PTZ -> {

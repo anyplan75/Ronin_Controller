@@ -488,18 +488,23 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     }
 
     /// 기본 가로(landscapeRight→1920×1080). 세로면 portrait→1080×1920.
+    /// 송출 방향 전환 시 세션을 잠깐 멈추고 각도만 바꿔 크래시를 막는다.
     private func applyVideoOrientationLocked() {
         guard let conn = videoConnection else { return }
-        let orient: AVCaptureVideoOrientation = sendPortrait ? .portrait : .landscapeRight
-        if conn.isVideoOrientationSupported {
-            conn.videoOrientation = orient
-        }
+        let session = captureSession
+        let wasRunning = session?.isRunning == true
+        if wasRunning { session?.stopRunning() }
         if #available(iOS 17.0, *) {
             let angle: CGFloat = sendPortrait ? 90 : 0
             if conn.isVideoRotationAngleSupported(angle) {
                 conn.videoRotationAngle = angle
+            } else if conn.isVideoOrientationSupported {
+                conn.videoOrientation = sendPortrait ? .portrait : .landscapeRight
             }
+        } else if conn.isVideoOrientationSupported {
+            conn.videoOrientation = sendPortrait ? .portrait : .landscapeRight
         }
+        if wasRunning { session?.startRunning() }
     }
 
     private func teardownCaptureLocked() {

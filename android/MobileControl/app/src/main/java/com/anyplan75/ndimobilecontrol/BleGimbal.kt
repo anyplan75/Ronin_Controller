@@ -62,6 +62,8 @@ class BleGimbal(private val context: Context) {
     }
     private var writeFuture: ScheduledFuture<*>? = null
     private val pendingOneShots = ArrayDeque<ByteArray>()
+    @Volatile private var writeCredit = true
+    @Volatile private var lastKeepaliveMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var autoConnectLast = false
@@ -272,6 +274,9 @@ class BleGimbal(private val context: Context) {
 
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
         stick.set(floatArrayOf(pan, tilt, roll))
+        if (kotlin.math.abs(pan) > 0.001f || kotlin.math.abs(tilt) > 0.001f || kotlin.math.abs(roll) > 0.001f) {
+            writeExec.execute { tickWrite() }
+        }
     }
 
     fun deadman() = setStick(0f, 0f, 0f)
@@ -319,11 +324,14 @@ class BleGimbal(private val context: Context) {
     private fun enqueueOneShot(frame: ByteArray) {
         writeExec.execute {
             synchronized(pendingOneShots) { pendingOneShots.addLast(frame) }
+            tickWrite()
         }
     }
 
     private fun startWriteLoop() {
         stopWriteLoop()
+        writeCredit = true
+        lastKeepaliveMs = 0L
         writeFuture = writeExec.scheduleAtFixedRate({
             tickWrite()
         }, ControlProto.BLE_WRITE_INTERVAL_MS, ControlProto.BLE_WRITE_INTERVAL_MS, TimeUnit.MILLISECONDS)
@@ -332,43 +340,73 @@ class BleGimbal(private val context: Context) {
     private fun stopWriteLoop() {
         writeFuture?.cancel(false)
         writeFuture = null
+        writeCredit = true
     }
 
     private fun tickWrite() {
+        if (writeChar == null && !loopbackEnabled) return
+        if (writeChar != null && !writeCredit) return
         val one = synchronized(pendingOneShots) {
             if (pendingOneShots.isNotEmpty()) pendingOneShots.removeFirst() else null
         }
         if (one != null) {
-            writeFrame(one)
+            writeFrame(one, requeueOnFail = true)
             return
         }
-        if (writeChar == null && !loopbackEnabled) return
+        val now = System.currentTimeMillis()
+        if (now - lastKeepaliveMs >= ControlProto.BLE_KEEPALIVE_INTERVAL_MS) {
+            lastKeepaliveMs = now
+            writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = true)
+            return
+        }
         val s = stick.get()
+        if (kotlin.math.abs(s[0]) < 0.001f && kotlin.math.abs(s[1]) < 0.001f && kotlin.math.abs(s[2]) < 0.001f) {
+            if (writeChar != null) phase = Phase.READY
+            return
+        }
         val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
         phase = Phase.WRITING
-        writeFrame(DumlFrame.stick(seq++, p, t, r))
-        if (writeChar != null || loopbackEnabled) {
-            phase = Phase.READY
-        }
+        writeFrame(DumlFrame.stick(seq++, p, t, r), requeueOnFail = false)
+        if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 
-    private fun writeFrame(frame: ByteArray) {
+    private fun writeFrame(frame: ByteArray, requeueOnFail: Boolean): Boolean {
         val ch = writeChar
         val g = gatt
-        if (ch != null && g != null) {
-            try {
-                if (Build.VERSION.SDK_INT >= 33) {
-                    g.writeCharacteristic(ch, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                    @Suppress("DEPRECATION")
-                    ch.value = frame
-                    @Suppress("DEPRECATION")
-                    g.writeCharacteristic(ch)
-                }
-            } catch (_: Exception) {
+        if (ch == null || g == null) return loopbackEnabled
+        if (!writeCredit) {
+            if (requeueOnFail) synchronized(pendingOneShots) { pendingOneShots.addFirst(frame) }
+            return false
+        }
+        writeCredit = false
+        return try {
+            val ok = if (Build.VERSION.SDK_INT >= 33) {
+                g.writeCharacteristic(ch, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) ==
+                    BluetoothGatt.GATT_SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                @Suppress("DEPRECATION")
+                ch.value = frame
+                @Suppress("DEPRECATION")
+                g.writeCharacteristic(ch)
             }
+            if (!ok) {
+                writeCredit = true
+                if (requeueOnFail) synchronized(pendingOneShots) { pendingOneShots.addFirst(frame) }
+            } else {
+                writeExec.schedule({
+                    if (!writeCredit) {
+                        writeCredit = true
+                        tickWrite()
+                    }
+                }, 35, TimeUnit.MILLISECONDS)
+            }
+            ok
+        } catch (_: Exception) {
+            writeCredit = true
+            if (requeueOnFail) synchronized(pendingOneShots) { pendingOneShots.addFirst(frame) }
+            false
         }
     }
 
@@ -376,12 +414,14 @@ class BleGimbal(private val context: Context) {
         val (frames, next) = adapter.handshakeFrames(seq)
         seq = next
         writeExec.execute {
-            for (f in frames) writeFrame(f)
+            synchronized(pendingOneShots) { frames.forEach { pendingOneShots.addLast(it) } }
+            writeCredit = true
+            tickWrite()
             mainHandler.post {
                 handshakeDone = true
                 connectFailCount = 0
                 phase = Phase.READY
-                note = "${linkedKind.title} 준비 · 핸드셰이크 ${frames.size} · FFF5 40ms"
+                note = "${linkedKind.title} 준비 · 핸드셰이크 ${frames.size} · FFF5 게이트"
                 val addr = gatt?.device?.address
                 if (!addr.isNullOrBlank()) persistLast(addr, linkedName)
                 startWriteLoop()
@@ -495,6 +535,17 @@ class BleGimbal(private val context: Context) {
                 }
             }
             finishReady()
+        }
+
+        override fun onCharacteristicWrite(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int,
+        ) {
+            writeExec.execute {
+                writeCredit = true
+                tickWrite()
+            }
         }
     }
 

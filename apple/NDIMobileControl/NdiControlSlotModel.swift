@@ -418,14 +418,8 @@ final class NdiControlSlotModel: ObservableObject {
         switch driveKind {
         case .previewOnly: return false
         case .osmoBle:
-            if session.ble.isDriveReady { return true }
-            if isRelayDriveReady { return true }
-            // 폰캠 NDI + TCP 온라인 + Camera Osmo 연결 중이면 패드 활성 준비.
-            if isPhoneCamConnected, session.linkState == .online,
-               session.bleStatus.lowercased() == "linking" {
-                return true
-            }
-            return false
+            // 「연결됨」은 실제 쓰기 가능(로컬 GATT 또는 Camera 경유 online)일 때만.
+            return session.ble.isDriveReady || isRelayDriveReady
         case .cameraTcp: return session.linkState == .online
         case .viscaPtz:
             return !ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

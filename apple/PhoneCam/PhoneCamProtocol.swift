@@ -12,6 +12,8 @@ enum PhoneCamProto {
     static let missLimit = 3
     /// BLE write 주기(초). C3 보드 40ms 큐와 같은 원칙.
     static let bleWriteInterval: TimeInterval = 0.04
+    /// 제어권한 keepalive(0x04/0x10) 주기. 핸드셰이크 한 번만내면 stick이 무시되는 OM이 있음.
+    static let bleKeepaliveInterval: TimeInterval = 1.0
     /// 지연 경고(ms). Soft/hard·NDI와 무관. Heartbeat RTT만.
     static let rttWarnMs = 200
     static let rttBadMs = 500
