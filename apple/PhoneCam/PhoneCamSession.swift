@@ -82,7 +82,10 @@ final class PhoneCamSession: ObservableObject {
         socket.onHello = { [weak self] _, name, ndiName, gimbal, ble in
             Task { @MainActor in
                 if !name.isEmpty { self?.deviceName = name }
-                if !ndiName.isEmpty { self?.ndiName = ndiName }
+                if !ndiName.isEmpty {
+                    // 수신 중 NDI 이름은 유지. hello의 광고명만 기기표시로.
+                    if self?.ndiName.isEmpty == true { self?.ndiName = ndiName }
+                }
                 if !gimbal.isEmpty { self?.gimbalName = gimbal }
                 if !ble.isEmpty { self?.bleStatus = ble }
             }
@@ -204,6 +207,68 @@ final class PhoneCamSession: ObservableObject {
     /// 로컬 Osmo BLE가 붙었거나 Camera 호스트 모드면 이 기기에서 DUML 직접.
     private var drivesLocalBle: Bool {
         ble.isDriveReady || hostMode
+    }
+
+    /// Camera hello `ble` 필드가 쓰기 가능 상태인지.
+    var remoteBleOnline: Bool {
+        let s = bleStatus.lowercased()
+        return s == "online" || s == "loopback" || s == "writing" || s.contains("ready")
+    }
+
+    /// 폰캠 NDI 선택 시 TCP 9091 자동 바인딩(Osmo는 Camera BLE → 경유).
+    func bindPhoneCamControl(hintName: String? = nil) {
+        let hint = (hintName ?? ndiName).trimmingCharacters(in: .whitespacesAndNewlines)
+        // 1) 마지막 호스트 즉시 시도
+        if let last = PhoneCamControlSocket.lastHost, !last.isEmpty {
+            let port = PhoneCamControlSocket.lastPort
+            ipDraft = port == PhoneCamProto.controlPort ? last : "\(last):\(port)"
+            connect(host: last, port: port)
+        }
+        // 2) Bonjour로 같은 이름 폰캠 찾아 붙임
+        discovery.start()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let deadline = Date().addingTimeInterval(8)
+            while Date() < deadline {
+                if Task.isCancelled { return }
+                if self.linkState == .online { return }
+                if let hit = self.discovery.found.first(where: { Self.namesLikelyMatch($0.name, hint) }) {
+                    self.ipDraft = hit.port == PhoneCamProto.controlPort ? hit.host : "\(hit.host):\(hit.port)"
+                    self.connect(host: hit.host, port: hit.port)
+                    return
+                }
+                if hint.isEmpty, let only = self.discovery.found.first {
+                    self.ipDraft = only.port == PhoneCamProto.controlPort ? only.host : "\(only.host):\(only.port)"
+                    self.connect(host: only.host, port: only.port)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            if self.linkState != .online {
+                self.logLine = "폰캠 TCP 미발견 · IP를 TCP 고급에서 연결"
+            }
+        }
+    }
+
+    /// NDI 광고명 · mDNS 표시명 느슨한 일치(접두·괄호 무시).
+    static func namesLikelyMatch(_ a: String, _ b: String) -> Bool {
+        let x = normalizeCamName(a)
+        let y = normalizeCamName(b)
+        if x.isEmpty || y.isEmpty { return false }
+        if x == y { return true }
+        if x.contains(y) || y.contains(x) { return true }
+        return false
+    }
+
+    private static func normalizeCamName(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for p in ["roninphonecam-", "roninphonecam", "phonecam-", "ndi mobile camera"] {
+            if s.hasPrefix(p) { s = String(s.dropFirst(p.count)) }
+        }
+        if let open = s.firstIndex(of: "(") {
+            s = String(s[..<open])
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// 조이스틱 정규화. 손 떼면 0,0,0 deadman.

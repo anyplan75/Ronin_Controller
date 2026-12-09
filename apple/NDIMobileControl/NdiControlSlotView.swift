@@ -280,10 +280,10 @@ struct NdiControlSlotView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
-            // 항상 같은 폭 자리. Osmo 아닐 때도 투명 플레이스홀더.
+            // 항상 같은 폭 자리. Osmo/폰경유 상태 표시.
             osmoStatusChip
-                .opacity(slot.driveKind == .osmoBle ? 1 : 0)
-                .allowsHitTesting(slot.driveKind == .osmoBle)
+                .opacity(slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp ? 1 : 0)
+                .allowsHitTesting(slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp)
         }
     }
 
@@ -314,16 +314,19 @@ struct NdiControlSlotView: View {
     }
 
     private var osmoDotColor: Color {
-        switch slot.osmoPairLine {
-        case let s where s.hasPrefix("연결됨"):
+        let s = slot.osmoPairLine
+        if s.hasPrefix("연결됨") { return Color(red: 0.35, green: 0.82, blue: 0.45) }
+        if s.hasPrefix("경유 ·"), !s.contains("끊김"), !s.contains("대기"), !s.contains("TCP") {
             return Color(red: 0.35, green: 0.82, blue: 0.45)
-        case let s where s.hasPrefix("실패") || s == "끊김":
-            return Color.gray.opacity(0.55)
-        case "스캔 중", "목록 탭", "연결 중":
-            return Color(red: 0.95, green: 0.78, blue: 0.28)
-        default:
+        }
+        if s.hasPrefix("실패") || s == "끊김" || s.contains("끊김") {
             return Color.gray.opacity(0.55)
         }
+        if s == "스캔 중" || s == "목록 탭" || s == "연결 중"
+            || s.contains("TCP…") || s.contains("연결 중") || s.contains("대기") {
+            return Color(red: 0.95, green: 0.78, blue: 0.28)
+        }
+        return Color.gray.opacity(0.55)
     }
 
     private func driveChip(_ kind: NdiControlSlotModel.DriveKind, _ title: String) -> some View {
@@ -372,10 +375,11 @@ struct NdiControlSlotView: View {
                     Section {
                         Button {
                             slot.setDriveKind(.osmoBle)
-                            ble.showAllNearby = false
-                            ble.startScan()
+                            ble.startSmartConnect()
                         } label: {
-                            Text(ble.phase == .scanning ? "스캔 중…" : "스캔")
+                            Text(ble.phase == .scanning || ble.phase == .connecting
+                                 ? "연결 중…"
+                                 : (ble.hasSavedDevice ? "이전 기기 연결" : "Osmo만 스캔"))
                                 .font(.body.weight(.semibold))
                         }
                         if ble.isDriveReady || ble.phase == .connecting {
@@ -426,9 +430,12 @@ struct NdiControlSlotView: View {
             }
             .onAppear {
                 slot.setDriveKind(.osmoBle)
+                // 폰캠이면 Camera 경유 TCP 먼저. 로컬 BLE는 저장 기기/Osmo만.
+                if slot.isPhoneCamConnected {
+                    slot.session.bindPhoneCamControl()
+                }
                 if !ble.isDriveReady, ble.phase != .scanning, ble.phase != .connecting {
-                    ble.showAllNearby = false
-                    ble.startScan()
+                    ble.startSmartConnect()
                 }
             }
             .onChange(of: ble.phase) { phase in

@@ -131,7 +131,11 @@ class ControlHost(
             }
             "ping" -> {
                 val echo = msg.optLong("ts", 0L)
-                client.send(pongJson(echo, batteryPercent()))
+                val gimbal = ble?.linkedName?.ifBlank { null }
+                    ?: ble?.linkedKind?.title
+                    ?: ""
+                val bleSt = ble?.bleStatusText ?: "idle"
+                client.send(pongJson(echo, batteryPercent(), gimbal, bleSt))
             }
             "ctrl" -> {
                 val keys = msg.optJSONObject("keys") ?: return
@@ -159,10 +163,12 @@ class ControlHost(
         return """{"v":${PhoneCamProto.VERSION},"op":"helloOk","deviceId":"$deviceId","name":"$displayName","ndiName":"$ndiName","gimbal":"$gimbal","ble":"$ble","ts":$ts}"""
     }
 
-    fun pongJson(echoTs: Long, batt: Int?): String {
+    fun pongJson(echoTs: Long, batt: Int?, gimbal: String = "", ble: String = ""): String {
         val ts = System.currentTimeMillis()
         val b = if (batt != null) ""","batt":$batt""" else ""
-        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b}"""
+        val g = if (gimbal.isNotEmpty()) ""","gimbal":${JSONObject.quote(gimbal)}""" else ""
+        val bl = if (ble.isNotEmpty()) ""","ble":${JSONObject.quote(ble)}""" else ""
+        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl}"""
     }
 
     private fun batteryPercent(): Int? {

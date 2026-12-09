@@ -157,7 +157,18 @@ final class PhoneCamHost {
         case "ping":
             let echo = msg.fields["ts"] as? Int ?? 0
             Task { @MainActor in
-                client.send(PhoneCamMessage.pong(echoTs: echo, batt: Self.batteryPercent(), tempC: nil))
+                // pong에 최신 Osmo BLE 상태를 실어 Control 패드 바인딩이 따라가게.
+                let gimbal = self.ble?.linkedName.isEmpty == false
+                    ? (self.ble?.linkedName ?? "")
+                    : (self.ble?.linkedKind.title ?? "")
+                let bleSt = self.ble?.bleStatusText ?? "idle"
+                client.send(PhoneCamMessage.pong(
+                    echoTs: echo,
+                    batt: Self.batteryPercent(),
+                    tempC: nil,
+                    gimbal: gimbal,
+                    ble: bleSt
+                ))
             }
         case "ctrl":
             if let keys = msg.fields["keys"] as? [String: Any] {

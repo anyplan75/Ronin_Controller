@@ -45,8 +45,8 @@ struct NdiControlPad: View {
     }
 
     private var padReady: Bool {
-        if slot.driveKind == .osmoBle { return ble.isDriveReady }
-        return slot.driveStatusReady
+        // Osmo=로컬 BLE 또는 폰캠 TCP 경유(Camera에 Osmo 붙은 경우).
+        slot.driveStatusReady
     }
 
     private var osmoActionsEnabled: Bool {

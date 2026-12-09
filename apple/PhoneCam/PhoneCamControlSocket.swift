@@ -198,6 +198,13 @@ final class PhoneCamControlSocket {
             let rtt = max(0, now - echo)
             let batt = msg.fields["batt"] as? Int
             let temp = (msg.fields["tempC"] as? Double) ?? (msg.fields["tempC"] as? NSNumber)?.doubleValue
+            let gimbal = msg.fields["gimbal"] as? String ?? ""
+            let ble = msg.fields["ble"] as? String ?? ""
+            if !gimbal.isEmpty || !ble.isEmpty {
+                DispatchQueue.main.async {
+                    self.onHello?("", "", "", gimbal, ble)
+                }
+            }
             publishStatus(batt: batt, tempC: temp, rttMs: rtt)
         case "status":
             let batt = msg.fields["batt"] as? Int

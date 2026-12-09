@@ -94,13 +94,15 @@ struct PhoneCamMessage {
         ])
     }
 
-    static func pong(echoTs: Int, batt: Int?, tempC: Double?) -> PhoneCamMessage {
+    static func pong(echoTs: Int, batt: Int?, tempC: Double?, gimbal: String? = nil, ble: String? = nil) -> PhoneCamMessage {
         var f: [String: Any] = [
             "ts": echoTs,
             "serverTs": Int(Date().timeIntervalSince1970 * 1000)
         ]
         if let batt { f["batt"] = batt }
         if let tempC { f["tempC"] = tempC }
+        if let gimbal, !gimbal.isEmpty { f["gimbal"] = gimbal }
+        if let ble, !ble.isEmpty { f["ble"] = ble }
         return PhoneCamMessage(op: "pong", fields: f)
     }
 

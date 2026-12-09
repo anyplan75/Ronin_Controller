@@ -174,7 +174,7 @@ final class NdiControlSlotModel: ObservableObject {
         Self.isPhoneCamNdi(session.ndiName)
     }
 
-    /// 연결된 NDI 종류로 조종 경로 맞춤. 폰→Osmo · 확실 PTZ만 Visca · 그 외→미리보기.
+    /// 연결된 NDI 종류로 조종 경로 맞춤. 폰→Osmo(경유 TCP) · 확실 PTZ만 Visca · 그 외→미리보기.
     func syncDriveToConnectedCam() {
         let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty {
@@ -190,9 +190,11 @@ final class NdiControlSlotModel: ObservableObject {
             if driveKind != .osmoBle && driveKind != .cameraTcp {
                 driveKind = .osmoBle
                 saveDrive()
-                driveNote = osmoPairLine
-                bumpPlace()
             }
+            // Camera에 붙은 Osmo를 Control이 쓰려면 TCP 9091 바인딩 필수.
+            session.bindPhoneCamControl(hintName: name)
+            driveNote = osmoPairLine
+            bumpPlace()
             return
         }
         if Self.isCertainPtzNdi(name) {
@@ -365,12 +367,29 @@ final class NdiControlSlotModel: ObservableObject {
         }
     }
 
-    /// Osmo 페어 상태 한 줄 고정. 스캔 → 목록 탭 → 연결됨. 애매한 중간 문구 없음.
+    /// Osmo 페어 상태. 로컬 BLE 우선 · 없으면 폰캠 TCP 경유 상태.
     var osmoPairLine: String {
         let ble = session.ble
         if ble.isDriveReady {
             let n = ble.linkedName.trimmingCharacters(in: .whitespacesAndNewlines)
             return "연결됨 · \(n.isEmpty ? "Osmo" : n)"
+        }
+        if isPhoneCamConnected {
+            switch session.linkState {
+            case .online:
+                if session.remoteBleOnline {
+                    let g = session.gimbalName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return "경유 · \(g.isEmpty ? "Osmo" : g)"
+                }
+                let st = session.bleStatus
+                if st == "linking" { return "경유 · 연결 중" }
+                if st == "fail" { return "경유 · 끊김" }
+                return "경유 · Camera Osmo 대기"
+            case .connecting, .discovering, .reconnecting:
+                return "경유 · TCP…"
+            case .offline:
+                return "경유 · TCP 끊김"
+            }
         }
         switch ble.phase {
         case .scanning:
@@ -388,7 +407,13 @@ final class NdiControlSlotModel: ObservableObject {
     var driveStatusReady: Bool {
         switch driveKind {
         case .previewOnly: return false
-        case .osmoBle: return session.ble.isDriveReady
+        case .osmoBle:
+            if session.ble.isDriveReady { return true }
+            // 폰캠 NDI + TCP 온라인 + Camera Osmo 준비(또는 연결 중).
+            if isPhoneCamConnected, session.linkState == .online {
+                return session.remoteBleOnline || session.bleStatus == "linking"
+            }
+            return false
         case .cameraTcp: return session.linkState == .online
         case .viscaPtz:
             return !ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

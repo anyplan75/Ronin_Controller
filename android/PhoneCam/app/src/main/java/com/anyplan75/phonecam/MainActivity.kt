@@ -354,19 +354,22 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(bg)
             }
-            // 좌측은 16:9 뷰파인더만(잘림·레터박스 금지). 남는 공간은 검정.
-            val vfHost = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+            // 좌측 패널을 미리보기·격자가 꽉 채움(레터박스 없음).
+            val vfHost = FrameLayout(this).apply {
+                setBackgroundColor(Color.BLACK)
+                clipChildren = true
+                clipToPadding = true
+            }
             vfHost.addView(previewStack, matchParentFrame())
             row.addView(vfHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
             row.addView(controlHost, LinearLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT))
             root.addView(row, matchParentFrame())
-            vfHost.post { sizeViewfinderExact169(vfHost, previewStack) }
         } else {
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(bg)
             }
-            // 세로 목업: 헤더 → 바로 16:9 미리보기 → 패널
+            // 세로: 헤더 → 남는 공간 전부 미리보기 → 하단 패널(잘림 없이 최대 채움).
             col.addView(
                 hudRow,
                 LinearLayout.LayoutParams(
@@ -374,11 +377,15 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
-            val vfHost = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+            val vfHost = FrameLayout(this).apply {
+                setBackgroundColor(Color.BLACK)
+                clipChildren = true
+                clipToPadding = true
+            }
             vfHost.addView(previewStack, matchParentFrame())
             col.addView(
                 vfHost,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
             )
             col.addView(
                 controlHost,
@@ -388,13 +395,6 @@ class MainActivity : Activity() {
                 ),
             )
             root.addView(col, matchParentFrame())
-            vfHost.post {
-                val w = vfHost.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-                val h = w * 9 / 16
-                vfHost.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
-                vfHost.requestLayout()
-                previewStack.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
-            }
         }
         root.addView(blackoutLayer, matchParentFrame())
         root.setBackgroundColor(bg)
@@ -485,9 +485,14 @@ class MainActivity : Activity() {
             setBackgroundColor(0x14FFFFFF)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
         })
-        card.addView(statusRow("오즈모 짐벌", osmoValue, osmoDot, "⌁ OM 스캔") {
+        card.addView(statusRow(
+            "오즈모 짐벌",
+            osmoValue,
+            osmoDot,
+            if (ble.hasSavedDevice) "⌁ OM 연결" else "⌁ OM 스캔",
+        ) {
             ensureBlePerms()
-            ble.startScan()
+            ble.startSmartConnect()
             refreshUi()
         })
         return card

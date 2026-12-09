@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class ControlClient(
     private val onStatus: (String) -> Unit,
+    private val onHello: ((gimbal: String, ble: String) -> Unit)? = null,
 ) {
     companion object {
         const val PORT = 9091
@@ -37,15 +38,28 @@ class ControlClient(
     @Volatile private var latestRoll = 0f
     @Volatile private var stickDirty = false
     @Volatile private var stickPump: ScheduledExecutorService? = null
+    @Volatile var online: Boolean = false
+        private set
+    @Volatile var remoteBle: String = ""
+        private set
+    @Volatile var remoteGimbal: String = ""
+        private set
 
-    fun connect(host: String) {
+    val remoteBleOnline: Boolean
+        get() {
+            val s = remoteBle.lowercase()
+            return s == "online" || s == "loopback" || s == "writing" || s.contains("ready")
+        }
+
+    fun connect(host: String, port: Int = PORT) {
         disconnect()
         running.set(true)
-        onStatus("연결 중 $host:$PORT")
+        online = false
+        onStatus("연결 중 $host:$port")
         exec.execute {
             try {
                 val sock = Socket()
-                sock.connect(InetSocketAddress(host, PORT), 4000)
+                sock.connect(InetSocketAddress(host, port), 4000)
                 sock.tcpNoDelay = true
                 socket = sock
                 writer = BufferedWriter(OutputStreamWriter(sock.getOutputStream(), Charsets.UTF_8))
@@ -57,7 +71,8 @@ class ControlClient(
                         .put("role", "controller")
                         .put("ts", System.currentTimeMillis()),
                 )
-                onStatus("온라인 $host:$PORT")
+                online = true
+                onStatus("온라인 $host:$port")
                 val pump = Executors.newSingleThreadScheduledExecutor { r ->
                     Thread(r, "ndi.mobile.stick").apply { isDaemon = true }
                 }
@@ -69,21 +84,52 @@ class ControlClient(
                         sendStick(latestPan, latestTilt, latestRoll)
                     }
                 }, 0, 40, TimeUnit.MILLISECONDS)
+                // Heartbeat 1s — Camera pong에 Osmo BLE 상태 실림.
+                pump.scheduleAtFixedRate({
+                    if (!running.get()) return@scheduleAtFixedRate
+                    sendRaw(
+                        JSONObject()
+                            .put("op", "ping")
+                            .put("v", VERSION)
+                            .put("ts", System.currentTimeMillis()),
+                    )
+                }, 500, 1000, TimeUnit.MILLISECONDS)
                 while (running.get()) {
-                    reader.readLine() ?: break
+                    val line = reader.readLine() ?: break
+                    handleLine(line)
                 }
                 pump.shutdownNow()
             } catch (e: Exception) {
                 onStatus("실패 ${e.message}")
             } finally {
+                online = false
                 closeQuiet()
                 if (running.get()) onStatus("오프라인")
             }
         }
     }
 
+    private fun handleLine(line: String) {
+        try {
+            val obj = JSONObject(line.trim())
+            when (obj.optString("op")) {
+                "helloOk", "pong", "status" -> {
+                    val g = obj.optString("gimbal")
+                    val b = obj.optString("ble")
+                    if (g.isNotEmpty()) remoteGimbal = g
+                    if (b.isNotEmpty()) remoteBle = b
+                    if (g.isNotEmpty() || b.isNotEmpty()) {
+                        onHello?.invoke(remoteGimbal, remoteBle)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun disconnect() {
         running.set(false)
+        online = false
         stickPump?.shutdownNow()
         stickPump = null
         closeQuiet()
@@ -111,6 +157,30 @@ class ControlClient(
                 JSONObject()
                     .put("op", "recenter")
                     .put("v", VERSION)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    fun panic() {
+        deadman()
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "panic")
+                    .put("v", VERSION)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    fun setMode(mode: Int) {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "mode")
+                    .put("v", VERSION)
+                    .put("mode", mode)
                     .put("ts", System.currentTimeMillis()),
             )
         }

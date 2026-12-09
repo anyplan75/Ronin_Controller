@@ -63,6 +63,9 @@ class BleGimbal(private val context: Context) {
     private var writeFuture: ScheduledFuture<*>? = null
     private val pendingOneShots = ArrayDeque<ByteArray>()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private var autoConnectLast = false
+    private var lastSavedAddress: String? = prefs.getString(KEY_LAST_ADDR, null)
 
     private val btAdapter: BluetoothAdapter? =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -71,6 +74,9 @@ class BleGimbal(private val context: Context) {
     private var notifyChar: BluetoothGattCharacteristic? = null
     private val devices = ConcurrentHashMap<String, BluetoothDevice>()
     private var scanning = false
+
+    val hasSavedDevice: Boolean
+        get() = !lastSavedAddress.isNullOrBlank()
 
     private val svcUuid = uuid16(PhoneCamProto.SERVICE_UUID)
     private val writeUuid = uuid16(PhoneCamProto.WRITE_UUID)
@@ -101,6 +107,16 @@ class BleGimbal(private val context: Context) {
         notifyUi()
     }
 
+    /** 저장 기기면 바로 재인식, 없으면 Osmo만 목록(근처 전부 금지). */
+    fun startSmartConnect() {
+        autoConnectLast = hasSavedDevice
+        if (autoConnectLast) {
+            val label = prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
+            note = "이전 기기 $label 찾는 중…"
+        }
+        startScan()
+    }
+
     fun startScan() {
         seen = emptyList()
         val a = btAdapter
@@ -112,11 +128,17 @@ class BleGimbal(private val context: Context) {
         }
         stopScan()
         phase = Phase.SCANNING
-        note = "OM 이름·FFF0·DJI바이트 스캔 · DJI 앱 끊기"
+        note = when {
+            autoConnectLast -> {
+                val label = prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
+                "이전 기기 $label 재연결…"
+            }
+            else -> "Osmo만 검색 · DJI 앱 끊기"
+        }
         scanning = true
         notifyUi()
         try {
-            // 광고에 FFF0 없는 OM이 많아 서비스 필터 없이 전체 스캔.
+            // 광고에 FFF0 없는 OM이 많아 서비스 필터 없이 스캔 후 Osmo만 목록.
             a.bluetoothLeScanner?.startScan(scanCallback)
         } catch (e: Exception) {
             note = "스캔 실패 ${e.message}"
@@ -137,6 +159,7 @@ class BleGimbal(private val context: Context) {
     }
 
     fun connect(item: Seen) {
+        autoConnectLast = false
         stopScan()
         val device = devices[item.address]
         if (device == null) {
@@ -162,6 +185,14 @@ class BleGimbal(private val context: Context) {
         } catch (e: Exception) {
             registerConnectFail(e.message ?: "연결 실패")
         }
+    }
+
+    private fun persistLast(address: String, name: String) {
+        lastSavedAddress = address
+        prefs.edit()
+            .putString(KEY_LAST_ADDR, address)
+            .putString(KEY_LAST_NAME, name)
+            .apply()
     }
 
     fun disconnect() {
@@ -295,10 +326,18 @@ class BleGimbal(private val context: Context) {
                 connectFailCount = 0
                 phase = Phase.READY
                 note = "${linkedKind.title} 준비 · 핸드셰이크 ${frames.size} · FFF5 40ms"
+                val addr = gatt?.device?.address
+                if (!addr.isNullOrBlank()) persistLast(addr, linkedName)
                 startWriteLoop()
                 notifyUi()
             }
         }
+    }
+
+    companion object {
+        private const val PREFS = "[로닌컨트롤]_phonecam_osmo"
+        private const val KEY_LAST_ADDR = "last_addr"
+        private const val KEY_LAST_NAME = "last_name"
     }
 
     private val scanCallback = object : ScanCallback() {
@@ -328,6 +367,12 @@ class BleGimbal(private val context: Context) {
             if (idx >= 0) list[idx] = item else list.add(item)
             seen = list
             notifyUi()
+            if (autoConnectLast && phase == Phase.SCANNING &&
+                !lastSavedAddress.isNullOrBlank() &&
+                addr.equals(lastSavedAddress, ignoreCase = true)
+            ) {
+                connect(item)
+            }
         }
 
         override fun onScanFailed(errorCode: Int) {

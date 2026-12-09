@@ -79,11 +79,12 @@ struct NDIMobileCameraHostScreen: View {
                 .padding(.top, max(safeTop, 8))
                 .padding(.bottom, 10)
 
-            // 16:9 박스 = 미리보기 바운드. 격자·영상은 이 안에만.
-            previewPane(showHud: false, showSettingsGear: false, safeTop: 0)
-                .frame(maxWidth: .infinity)
+            // 남는 세로 공간을 미리보기가 꽉 채움(16:9 레터박스 금지). 격자·영상은 이 안.
+            previewPane(fill: true, showHud: false, showSettingsGear: false, safeTop: 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
 
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 statusCards
                 HStack(spacing: 10) {
                     iconTile(
@@ -104,7 +105,7 @@ struct NDIMobileCameraHostScreen: View {
                         session.wake.setBlackout(on)
                     }
                 }
-                .frame(height: 96)
+                .frame(height: 88)
                 HStack(spacing: 10) {
                     stopButton
                     iconTile(title: "설정", systemImage: "gearshape.fill", active: false) {
@@ -112,10 +113,11 @@ struct NDIMobileCameraHostScreen: View {
                     }
                     .frame(width: 88)
                 }
-                .frame(height: 56)
+                .frame(height: 52)
             }
-            .padding(14)
-            Spacer(minLength: 0)
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
         }
         .background(bg)
         // 헤더가 safeTop을 쓰므로 시스템 상단 인셋은 한 번만 적용
@@ -154,24 +156,11 @@ struct NDIMobileCameraHostScreen: View {
     private func landscapeBody(width: CGFloat, height: CGFloat, safeTop: CGFloat) -> some View {
         let sideW = width * 0.32
         let leftW = width - sideW
-        // 좌측 영역 안에 정확히 16:9 뷰파인더(잘림·레터박스 금지).
-        let vfW: CGFloat
-        let vfH: CGFloat
-        if leftW / 16 * 9 <= height {
-            vfW = leftW
-            vfH = leftW / 16 * 9
-        } else {
-            vfH = height
-            vfW = height / 9 * 16
-        }
+        // 좌측 패널을 미리보기가 꽉 채움(레터박스 검정띠 없음).
         return HStack(spacing: 0) {
-            ZStack {
-                Color.black
-                previewPane(showHud: true, showSettingsGear: false, safeTop: max(safeTop, 8))
-                    .frame(width: vfW, height: vfH)
-                    .clipped()
-            }
-            .frame(width: leftW, height: height)
+            previewPane(fill: true, showHud: true, showSettingsGear: false, safeTop: max(safeTop, 8))
+                .frame(width: leftW, height: height)
+                .clipped()
 
             VStack(spacing: 12) {
                 statusCards
@@ -209,17 +198,17 @@ struct NDIMobileCameraHostScreen: View {
 
     // MARK: Viewfinder + HUD (목업)
 
-    /// 미리보기 패널. ZStack에 16:9를 걸고 clipped — 격자는 이 바운드 안에서만.
-    private func previewPane(showHud: Bool, showSettingsGear: Bool, safeTop: CGFloat) -> some View {
+    /// 미리보기 패널. fill=남는 공간을 꽉 채움 · 격자는 이 바운드 안에서만.
+    private func previewPane(fill: Bool, showHud: Bool, showSettingsGear: Bool, safeTop: CGFloat) -> some View {
         ZStack {
             Color.black
             if let img = session.ndi.previewImage {
                 Image(decorative: img, scale: 1.0)
                     .resizable()
                     .interpolation(.high)
-                    // 16:9 박스 안 aspect fit — scaledToFill(잘림) 금지.
-                    .scaledToFit()
+                    .scaledToFill()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
             } else {
                 Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
                     .font(.subheadline)
@@ -257,7 +246,7 @@ struct NDIMobileCameraHostScreen: View {
                 }
             }
         }
-        .aspectRatio(16 / 9, contentMode: .fit)
+        .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil)
         .clipped()
         .clipShape(Rectangle())
         .contentShape(Rectangle())
@@ -310,11 +299,12 @@ struct NDIMobileCameraHostScreen: View {
                 title: "오즈모 짐벌",
                 value: osmoStatusLine,
                 dot: session.ble.isDriveReady ? blue : muted,
-                actionTitle: session.ble.phase == .scanning ? "OM…" : "OM 스캔",
+                actionTitle: session.ble.phase == .scanning || session.ble.phase == .connecting
+                    ? "OM…"
+                    : (session.ble.hasSavedDevice ? "OM 연결" : "OM 스캔"),
                 actionImage: "antenna.radiowaves.left.and.right"
             ) {
-                session.ble.showAllNearby = false
-                session.ble.startScan()
+                session.ble.startSmartConnect()
             }
         }
         .background(tile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))

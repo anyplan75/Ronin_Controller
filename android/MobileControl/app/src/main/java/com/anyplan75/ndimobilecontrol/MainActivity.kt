@@ -857,7 +857,7 @@ class MainActivity : Activity() {
                 bind()
             }
             scanBtn.setOnClickListener {
-                session.ble.startScan()
+                session.ble.startSmartConnect()
                 refreshList()
             }
             box.addView(title)
@@ -908,11 +908,14 @@ class MainActivity : Activity() {
                 }
             }
             dlg.show()
+            if (session.isPhoneCamNdi()) {
+                session.bindPhoneCamControl()
+            }
             if (!session.ble.isDriveReady &&
                 session.ble.phase != BleGimbal.Phase.SCANNING &&
                 session.ble.phase != BleGimbal.Phase.CONNECTING
             ) {
-                session.ble.startScan()
+                session.ble.startSmartConnect()
             }
             refreshList()
         }

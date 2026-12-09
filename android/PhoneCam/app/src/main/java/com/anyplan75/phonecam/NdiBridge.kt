@@ -379,7 +379,7 @@ class NdiBridge(
             ?: Size(1920, 1080)
     }
 
-    /** TextureView를 캡처 비율에 맞춰 레터박스·잘림 없이 맞춤(영역=16:9 가정). */
+    /** TextureView를 미리보기 영역에 꽉 채움(centerCrop). 레터박스 검정띠 제거. */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
         tv.post {
@@ -389,8 +389,7 @@ class NdiBridge(
             val matrix = android.graphics.Matrix()
             val sx = vw.toFloat() / bufW
             val sy = vh.toFloat() / bufH
-            // fitCenter: 잘림·레터박스 금지 → 컨테이너가 버퍼와 같아야 함. 다르면 맞춤 fit.
-            val scale = minOf(sx, sy)
+            val scale = maxOf(sx, sy)
             val dx = (vw - bufW * scale) * 0.5f
             val dy = (vh - bufH * scale) * 0.5f
             matrix.setScale(scale, scale)

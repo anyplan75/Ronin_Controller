@@ -41,12 +41,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @Published private(set) var connectFailCount = 0
     /// 이름/FFF0 필터에 안 걸린 근처 BLE 수(진단용). soft/hard 무관.
     @Published private(set) var ignoredNearbyCount = 0
-    /// true면 필터 없이 근처 BLE를 모두 목록에 넣음(탭 후 FFF0 탐색).
+    /// true면 필터 없이 근처 BLE를 모두 목록에 넣음(탭 후 FFF0 탐색). 기본 경로에서는 끔.
     @Published var showAllNearby = false
     @Published private(set) var rawNearby: [Seen] = []
 
     /// OM GATT 서비스. 광고에 이 UUID가 있으면 이름 없어도 후보.
     static let omServiceUUID = CBUUID(string: "FFF0")
+    static let lastIdKey = "[로닌컨트롤]_osmo_last_id"
+    static let lastNameKey = "[로닌컨트롤]_osmo_last_name"
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -62,6 +64,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var pendingOneShots: [[UInt8]] = []
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var stickLock = NSLock()
+    /// 저장 기기 보이면 바로 붙임(스마트 연결).
+    private var autoConnectLast = false
+    private var lastSavedId: UUID? = {
+        guard let s = UserDefaults.standard.string(forKey: PhoneCamBleGimbal.lastIdKey) else { return nil }
+        return UUID(uuidString: s)
+    }()
 
     override init() {
         super.init()
@@ -84,6 +92,13 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         return phase == .ready || phase == .writing
     }
 
+    /// 이전에 붙였던 Osmo UUID가 저장돼 있으면 true.
+    var hasSavedDevice: Bool { lastSavedId != nil }
+
+    var savedDeviceName: String {
+        UserDefaults.standard.string(forKey: Self.lastNameKey) ?? ""
+    }
+
     func enableLoopback(kind: OsmoMobileKind = .om5) {
         linkedKind = kind
         adapter = GimbalProtocolAdapters.make(kind)
@@ -102,6 +117,17 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             phase = .idle
             note = "루프백 끔"
         }
+    }
+
+    /// 기본 연결: 저장 기기면 바로 재인식, 없으면 Osmo만 목록(근처 전부 금지).
+    func startSmartConnect() {
+        showAllNearby = false
+        autoConnectLast = lastSavedId != nil
+        if autoConnectLast {
+            let label = savedDeviceName.isEmpty ? "Osmo" : savedDeviceName
+            note = "이전 기기 \(label) 찾는 중…"
+        }
+        startScan()
     }
 
     func startScan() {
@@ -124,10 +150,15 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             return
         }
         phase = .scanning
-        note = showAllNearby
-            ? "근처 BLE 전부 표시 · DJI 앱 연결 해제 후 탭"
-            : "OM 이름·FFF0·DJI바이트 스캔 · DJI 앱 끊기"
-        // 광고에 FFF0 없는 OM이 많아 처음부터 전체 스캔.
+        if showAllNearby {
+            note = "근처 BLE 전부 표시 · DJI 앱 연결 해제 후 탭"
+        } else if autoConnectLast {
+            let label = savedDeviceName.isEmpty ? "Osmo" : savedDeviceName
+            note = "이전 기기 \(label) 재연결…"
+        } else {
+            note = "Osmo만 검색 · DJI 앱 끊기"
+        }
+        // 광고에 FFF0 없는 OM이 많아 서비스 필터 없이 스캔 후 이름·FFF0·DJI로만 목록.
         central.stopScan()
         central.scanForPeripherals(
             withServices: nil,
@@ -147,6 +178,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     }
 
     func connect(_ item: Seen) {
+        autoConnectLast = false
         stopScan()
         guard let p = peripherals[item.id] else {
             note = "스캔 목록에 없음"
@@ -165,6 +197,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     }
 
     func disconnect() {
+        autoConnectLast = false
         stopWriteLoop()
         if let p = peripheral { central.cancelPeripheralConnection(p) }
         peripheral = nil
@@ -175,6 +208,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         linkedRssi = nil
         handshakeDone = false
         note = "끊음"
+    }
+
+    private func persistLastDevice(id: UUID, name: String) {
+        lastSavedId = id
+        UserDefaults.standard.set(id.uuidString, forKey: Self.lastIdKey)
+        UserDefaults.standard.set(name, forKey: Self.lastNameKey)
     }
 
     /// Latest만 보관. 즉시 write 안 함 — 40ms 스로틀만 송신.
@@ -328,6 +367,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 self.connectFailCount = 0
                 self.phase = .ready
                 self.note = "\(self.linkedKind.title) 준비 · 핸드셰이크 \(frames.count)프레임 · FFF5 40ms"
+                if let id = self.peripheral?.identifier {
+                    self.persistLastDevice(id: id, name: self.linkedName)
+                }
             }
         }
         startWriteLoop()
@@ -387,6 +429,14 @@ extension PhoneCamBleGimbal: CBCentralManagerDelegate {
                 } else {
                     self.seen.append(item)
                 }
+                // 저장 기기면 목록 없이 바로 연결(Osmo만).
+                if self.autoConnectLast,
+                   self.phase == .scanning,
+                   let want = self.lastSavedId,
+                   peripheral.identifier == want {
+                    self.connect(item)
+                    return
+                }
             } else {
                 self.ignoredNearbyCount += 1
             }
@@ -394,7 +444,11 @@ extension PhoneCamBleGimbal: CBCentralManagerDelegate {
             if self.showAllNearby {
                 self.note = "전체 \(self.rawNearby.count) · 후보 \(self.seen.count) · 탭 후 FFF0 확인"
             } else if self.phase == .scanning {
-                self.note = "후보 \(self.seen.count) · 근처 \(self.rawNearby.count) · 무시 \(self.ignoredNearbyCount)"
+                if self.autoConnectLast {
+                    self.note = "이전 Osmo 찾는 중… · 후보 \(self.seen.count)"
+                } else {
+                    self.note = "Osmo \(self.seen.count)대"
+                }
             }
         }
     }
