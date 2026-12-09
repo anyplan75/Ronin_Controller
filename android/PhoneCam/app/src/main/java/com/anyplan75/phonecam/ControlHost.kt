@@ -128,9 +128,12 @@ class ControlHost(
                 val bleSt = ble?.bleStatusText ?: "idle"
                 val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
                 client.send(helloOkJson(gimbal, bleSt, ndiName))
-                // Control 접속 시 Osmo가 이미 있으면 유지 · 없으면 smartConnect.
+                // 이미 준비·연결 중이면 재스캔 금지(홈/패드 끊김 방지).
                 val g = ble
-                if (g != null && !g.isDriveReady) {
+                if (g != null && !g.isDriveReady &&
+                    g.phase != BleGimbal.Phase.CONNECTING &&
+                    g.phase != BleGimbal.Phase.SCANNING
+                ) {
                     g.startSmartConnect()
                     log("hello · Osmo smartConnect")
                 }
@@ -161,13 +164,17 @@ class ControlHost(
             "mode" -> ble?.setMode(msg.optInt("mode", 1))
             "bleEnsure" -> {
                 val g = ble
-                if (g == null) {
-                    log("bleEnsure · BLE 없음")
-                } else if (g.isDriveReady) {
-                    log("bleEnsure · 이미 연결 · ${g.linkedName.ifBlank { "Osmo" }}")
-                } else {
-                    log("bleEnsure · smartConnect")
-                    g.startSmartConnect()
+                when {
+                    g == null -> log("bleEnsure · BLE 없음")
+                    g.isDriveReady ->
+                        log("bleEnsure · 이미 연결 · ${g.linkedName.ifBlank { "Osmo" }}")
+                    g.phase == BleGimbal.Phase.CONNECTING ||
+                        g.phase == BleGimbal.Phase.SCANNING ->
+                        log("bleEnsure · 진행 중 · 유지")
+                    else -> {
+                        log("bleEnsure · smartConnect")
+                        g.startSmartConnect()
+                    }
                 }
             }
             "blackout" -> wake?.setBlackout(msg.optBoolean("on", false))

@@ -200,56 +200,61 @@ struct NDIMobileCameraHostScreen: View {
 
     /// 미리보기 패널. fill=남는 공간을 꽉 채움 · 격자는 이 바운드 안에서만.
     private func previewPane(fill: Bool, showHud: Bool, showSettingsGear: Bool, safeTop: CGFloat) -> some View {
-        ZStack {
-            Color.black
-            if let img = session.ndi.previewImage {
-                Image(decorative: img, scale: 1.0)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-            } else {
-                Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
-                    .font(.subheadline)
-                    .foregroundStyle(muted)
-            }
-            if showGrid {
-                PreviewRuleGrid()
-                    .allowsHitTesting(false)
-            }
-            HStack {
-                Spacer(minLength: 0)
-                AudioMeterBars(left: audioMeter.left, right: audioMeter.right, green: green, red: red)
-                    .frame(width: 16, height: 120)
-                    .padding(.trailing, 10)
-            }
-            if showHud {
-                VStack {
-                    HStack(alignment: .top, spacing: 10) {
-                        hudBadge
-                        Spacer(minLength: 0)
-                        if showSettingsGear {
-                            Button { showMore = true } label: {
-                                Image(systemName: "gearshape.fill")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(ink)
-                                    .frame(width: 36, height: 36)
-                                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.top, safeTop + 6)
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+                if let img = session.ndi.previewImage {
+                    // 실제 바운드에 scaledToFill — maxInfinity만 쓰면 비율이 어긋나 잘림이 커짐.
+                    Image(decorative: img, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                } else {
+                    Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
+                        .font(.subheadline)
+                        .foregroundStyle(muted)
+                }
+                if showGrid {
+                    PreviewRuleGrid()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .allowsHitTesting(false)
+                }
+                HStack {
                     Spacer(minLength: 0)
+                    AudioMeterBars(left: audioMeter.left, right: audioMeter.right, green: green, red: red)
+                        .frame(width: 16, height: min(120, geo.size.height * 0.35))
+                        .padding(.trailing, 10)
+                }
+                if showHud {
+                    VStack {
+                        HStack(alignment: .top, spacing: 10) {
+                            hudBadge
+                            Spacer(minLength: 0)
+                            if showSettingsGear {
+                                Button { showMore = true } label: {
+                                    Image(systemName: "gearshape.fill")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(ink)
+                                        .frame(width: 36, height: 36)
+                                        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.top, safeTop + 6)
+                        Spacer(minLength: 0)
+                    }
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .contentShape(Rectangle())
         }
         .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil)
         .clipped()
-        .clipShape(Rectangle())
-        .contentShape(Rectangle())
     }
 
     private var hudBadge: some View {

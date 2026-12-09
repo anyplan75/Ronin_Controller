@@ -408,16 +408,20 @@ class BleGimbal(private val context: Context) {
             val name = result.device?.name
                 ?: record?.deviceName
                 ?: ""
+            val addr = result.device.address ?: return
             val hasFff0 = record?.serviceUuids?.any {
                 it.uuid == svcUuid
             } == true
             val looksDji = OsmoMobileKind.looksLikeDjiManufacturer(record?.bytes)
+            val savedHit = !lastSavedAddress.isNullOrBlank() &&
+                addr.equals(lastSavedAddress, ignoreCase = true)
+            // 이름 비어 있어도 FFF0·DJI·이전 MAC이면 후보(안드에서 OM 광고명 빈 경우 많음).
             val kind = OsmoMobileKind.detect(name, hasFff0 = hasFff0, looksLikeDji = looksDji)
-                ?: return
-            val addr = result.device.address ?: return
+                ?: if (savedHit) OsmoMobileKind.OSMO_OTHER else return
             devices[addr] = result.device
             val label = name.ifEmpty {
                 when {
+                    savedHit -> prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
                     hasFff0 -> "FFF0-${addr.takeLast(4)}"
                     looksDji -> "DJI-${addr.takeLast(4)}"
                     else -> addr.takeLast(6)
@@ -429,10 +433,7 @@ class BleGimbal(private val context: Context) {
             if (idx >= 0) list[idx] = item else list.add(item)
             seen = list
             notifyUi()
-            if (autoConnectLast && phase == Phase.SCANNING &&
-                !lastSavedAddress.isNullOrBlank() &&
-                addr.equals(lastSavedAddress, ignoreCase = true)
-            ) {
+            if (autoConnectLast && phase == Phase.SCANNING && savedHit) {
                 connect(item)
             }
         }

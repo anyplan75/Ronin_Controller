@@ -153,8 +153,9 @@ final class PhoneCamHost {
                     gimbal: gimbal,
                     ble: bleSt
                 ))
-                // Control 접속 시 Osmo가 이미 있으면 유지 · 없으면 smartConnect.
-                if let g = self.ble, !g.isDriveReady {
+                // 이미 준비·연결 중이면 건드리지 않음(재스캔이 홈/패드를 끊음).
+                if let g = self.ble, !g.isDriveReady,
+                   g.phase != .connecting, g.phase != .scanning {
                     g.startSmartConnect()
                     self.onLog?("hello · Osmo smartConnect")
                 }
@@ -210,6 +211,8 @@ final class PhoneCamHost {
                 if g.isDriveReady {
                     let n = g.linkedName.isEmpty ? "Osmo" : g.linkedName
                     self.onLog?("bleEnsure · 이미 연결 · \(n)")
+                } else if g.phase == .connecting || g.phase == .scanning {
+                    self.onLog?("bleEnsure · 진행 중 · 유지")
                 } else {
                     self.onLog?("bleEnsure · smartConnect")
                     g.startSmartConnect()

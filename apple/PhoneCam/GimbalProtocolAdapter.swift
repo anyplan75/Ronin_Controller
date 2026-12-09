@@ -52,11 +52,18 @@ enum OsmoMobileKind: String, Equatable {
         return nil
     }
 
-    /// RoninControl OsmoRadio와 동일 DJI 제조사 패턴(0xAA 0x08 … 0xFA).
+    /// RoninControl OsmoRadio와 동일 DJI 제조사 패턴(0xAA 0x08 … 0xFA). 광고 어디든 검색.
     static func looksLikeDjiManufacturer(_ data: Data?) -> Bool {
-        guard let data, data.count > 4 else { return false }
+        guard let data, data.count >= 5 else { return false }
         let raw = [UInt8](data)
-        return raw[0] == 0xAA && raw[1] == 0x08 && raw[4] == 0xFA
+        var i = 0
+        while i <= raw.count - 5 {
+            if raw[i] == 0xAA && raw[i + 1] == 0x08 && raw[i + 4] == 0xFA {
+                return true
+            }
+            i += 1
+        }
+        return false
     }
 }
 

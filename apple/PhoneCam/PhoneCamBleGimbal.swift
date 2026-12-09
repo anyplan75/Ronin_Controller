@@ -468,19 +468,23 @@ extension PhoneCamBleGimbal: CBCentralManagerDelegate {
                 self.rawNearby.append(rawItem)
             }
 
+            let savedHit = self.lastSavedId == peripheral.identifier
             let matched = OsmoMobileKind.isCandidate(name: name, hasFFF0: hasFFF0, looksLikeDji: looksDji)
-            if matched, let kind = OsmoMobileKind.detect(name: name, hasFFF0: hasFFF0, looksLikeDji: looksDji) {
-                let item = Seen(id: peripheral.identifier, name: label, kind: kind, rssi: RSSI.intValue)
+                || savedHit
+            if matched {
+                let kind = OsmoMobileKind.detect(name: name, hasFFF0: hasFFF0, looksLikeDji: looksDji)
+                    ?? .osmoOther
+                let itemLabel = name.isEmpty && savedHit
+                    ? (self.savedDeviceName.isEmpty ? label : self.savedDeviceName)
+                    : label
+                let item = Seen(id: peripheral.identifier, name: itemLabel, kind: kind, rssi: RSSI.intValue)
                 if let i = self.seen.firstIndex(where: { $0.id == item.id }) {
                     self.seen[i] = item
                 } else {
                     self.seen.append(item)
                 }
                 // 저장 기기면 목록 없이 바로 연결(Osmo만).
-                if self.autoConnectLast,
-                   self.phase == .scanning,
-                   let want = self.lastSavedId,
-                   peripheral.identifier == want {
+                if self.autoConnectLast, self.phase == .scanning, savedHit {
                     self.connect(item)
                     return
                 }

@@ -379,21 +379,32 @@ class NdiBridge(
             ?: Size(1920, 1080)
     }
 
-    /** TextureView를 미리보기 영역에 꽉 채움(centerCrop). 레터박스 검정띠 제거. */
+    /**
+     * TextureView 기본(버퍼→뷰 전체 스트레치) 위에 centerCrop.
+     * 버퍼 픽셀 스케일로 직접 그리면 위·옆이 심하게 잘리므로,
+     * 뷰 종횡비 대비 버퍼 종횡비만 맞춰 가운데 기준으로 확대한다.
+     */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
         tv.post {
-            val vw = tv.width
-            val vh = tv.height
-            if (vw <= 0 || vh <= 0) return@post
+            val vw = tv.width.toFloat()
+            val vh = tv.height.toFloat()
+            if (vw <= 0f || vh <= 0f) return@post
+            val viewAspect = vw / vh
+            val bufAspect = bufW.toFloat() / bufH.toFloat()
+            val scaleX: Float
+            val scaleY: Float
+            if (bufAspect > viewAspect) {
+                // 버퍼가 더 가로로 김 → 좌우를 잘라 세로를 맞춤.
+                scaleX = bufAspect / viewAspect
+                scaleY = 1f
+            } else {
+                // 버퍼가 더 세로로 김 → 상하를 잘라 가로를 맞춤.
+                scaleX = 1f
+                scaleY = viewAspect / bufAspect
+            }
             val matrix = android.graphics.Matrix()
-            val sx = vw.toFloat() / bufW
-            val sy = vh.toFloat() / bufH
-            val scale = maxOf(sx, sy)
-            val dx = (vw - bufW * scale) * 0.5f
-            val dy = (vh - bufH * scale) * 0.5f
-            matrix.setScale(scale, scale)
-            matrix.postTranslate(dx, dy)
+            matrix.setScale(scaleX, scaleY, vw / 2f, vh / 2f)
             tv.setTransform(matrix)
         }
     }

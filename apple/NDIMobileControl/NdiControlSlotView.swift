@@ -590,24 +590,18 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// 표시: Ronin 접두 없이 `지정이름 (Local)` 만.
+    /// 표시: Ronin·LOCALHOST 없이 `지정이름 (Local)` 만.
     private func displayCamName(_ raw: String) -> String {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isLoopbackHost(t) { return "카메라" }
+        if t.isEmpty { return "카메라" }
         let name = PhoneCamNdiBridge.displayLabel(fromNdiName: t, limit: 20)
+        if name.isEmpty || name == "카메라" { return "카메라" }
         if name.hasSuffix("(Local)") { return name }
         return "\(name) (Local)"
     }
 
     private func isLoopbackHost(_ host: String) -> Bool {
-        let h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if h.isEmpty { return true }
-        if h == "localhost" || h.hasPrefix("localhost:") { return true }
-        if h.contains("127.0.0.1") { return true }
-        if h.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"#, options: .regularExpression) != nil {
-            return true
-        }
-        return false
+        PhoneCamNdiBridge.isJunkHostLabel(host)
     }
 
     private var linkColor: Color {

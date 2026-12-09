@@ -708,7 +708,7 @@ class SlotSession(
          */
         fun displayCamName(raw: String): String {
             val t = raw.trim()
-            if (isLoopback(t)) return "카메라"
+            if (t.isEmpty() || isLoopback(t)) return "카메라"
             val candidates = mutableListOf(t)
             val open = t.indexOf('(')
             val close = t.lastIndexOf(')')
@@ -718,24 +718,37 @@ class SlotSession(
                 if (before.isNotEmpty()) candidates.add(0, before)
                 if (inner.isNotEmpty()) candidates.add(inner)
             }
+            fun usable(c: String): String? {
+                val s = stripPhoneCamPrefix(c).trim()
+                if (s.isEmpty() || isJunkHostLabel(s)) return null
+                return s.take(20)
+            }
             var name = ""
             for (c in candidates) {
                 val lower = c.lowercase()
                 if (lower.contains("roninphonecam") || lower.startsWith("phonecam")) {
-                    val s = stripPhoneCamPrefix(c)
-                    if (s.isNotEmpty()) {
-                        name = s.take(20)
-                        break
-                    }
+                    usable(c)?.let { name = it; break }
                 }
             }
             if (name.isEmpty()) {
-                val s = stripPhoneCamPrefix(candidates[0])
-                name = (if (s.isNotEmpty()) s else candidates[0]).take(20)
+                for (c in candidates) {
+                    usable(c)?.let { name = it; break }
+                }
             }
-            // Ronin 접두 없이 `지정이름 (Local)`.
+            if (name.isEmpty()) return "카메라"
+            // Ronin·LOCALHOST 없이 `지정이름 (Local)`.
             if (name.endsWith("(Local)")) return name
             return "$name (Local)"
+        }
+
+        /** LOCALHOST · IP 등은 UI 이름 금지. */
+        fun isJunkHostLabel(raw: String): Boolean {
+            val h = raw.trim().lowercase()
+            if (h.isEmpty()) return true
+            if (h == "localhost" || h.startsWith("localhost:")) return true
+            if (h.contains("127.0.0.1") || h == "::1") return true
+            if (h.matches(Regex("""^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"""))) return true
+            return false
         }
 
         fun stripPhoneCamPrefix(raw: String): String {

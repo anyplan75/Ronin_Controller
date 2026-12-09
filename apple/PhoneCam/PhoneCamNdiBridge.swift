@@ -235,16 +235,36 @@ final class PhoneCamNdiBridge: ObservableObject {
             if !before.isEmpty { candidates.insert(before, at: 0) }
             if !inner.isEmpty { candidates.append(inner) }
         }
+        // LOCALHOST · IP · Ronin 접두는 표시 금지. 지정 이름만.
+        func usable(_ s: String) -> String? {
+            let stripped = stripSourcePrefix(s)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if stripped.isEmpty { return nil }
+            if isJunkHostLabel(stripped) { return nil }
+            return String(stripped.prefix(limit))
+        }
         for c in candidates {
             let lower = c.lowercased()
             if lower.contains("roninphonecam") || lower.hasPrefix("phonecam") {
-                let s = stripSourcePrefix(c)
-                if !s.isEmpty { return String(s.prefix(limit)) }
+                if let s = usable(c) { return s }
             }
         }
-        let s = stripSourcePrefix(candidates[0])
-        if !s.isEmpty { return String(s.prefix(limit)) }
-        return String(candidates[0].prefix(limit))
+        for c in candidates {
+            if let s = usable(c) { return s }
+        }
+        return "카메라"
+    }
+
+    /// NDI 호스트/루프백 찌꺼기. UI 이름에 쓰지 않음.
+    static func isJunkHostLabel(_ raw: String) -> Bool {
+        let h = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if h.isEmpty { return true }
+        if h == "localhost" || h.hasPrefix("localhost:") { return true }
+        if h.contains("127.0.0.1") || h == "::1" { return true }
+        if h.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
     }
 
     /// NDI/Bonjour에 안전한 짧은 이름.

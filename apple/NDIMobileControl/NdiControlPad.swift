@@ -161,54 +161,71 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 세로 줌 (Control25 원본)
+    // MARK: - 세로 줌 슬라이더 (올리고 내리기 · 단순 +/- 버튼 아님)
 
     private var zoomColumn: some View {
-        VStack(spacing: 4) {
-            Text("줌")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.secondary)
-            zoomHoldButton("+", dir: 1)
-            Text(String(format: "%.1fx", slot.zoomFactor))
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(ink)
-                .frame(maxHeight: .infinity)
-            zoomHoldButton("−", dir: -1)
-        }
-        .padding(.vertical, 4)
-        .frame(maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.black.opacity(0.35))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1))
-        )
-        .opacity(slot.driveKind == .previewOnly ? 0.4 : 1)
-        .disabled(slot.driveKind == .previewOnly)
-    }
-
-    private func zoomHoldButton(_ title: String, dir: Int) -> some View {
-        Text(title)
-            .font(.system(size: 16, weight: .bold))
-            .foregroundStyle(zoomHold == dir ? accent : ink)
-            .frame(width: 36, height: 28)
+        GeometryReader { geo in
+            let trackTop: CGFloat = 36
+            let trackBottom = max(trackTop + 8, geo.size.height - 36)
+            let trackH = trackBottom - trackTop
+            let t = min(1, max(0, CGFloat((slot.zoomFactor - 1) / 5)))
+            let knobY = trackBottom - trackH * t
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.black.opacity(0.35))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                VStack(spacing: 0) {
+                    Text("줌")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 6)
+                    Text("+")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(ink.opacity(0.7))
+                        .padding(.top, 2)
+                    Spacer(minLength: 0)
+                    Text(String(format: "%.1fx", slot.zoomFactor))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(ink)
+                    Text("−")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(ink.opacity(0.7))
+                        .padding(.bottom, 6)
+                }
+                // 트랙
+                Capsule()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(width: 10, height: trackH)
+                    .position(x: geo.size.width / 2, y: (trackTop + trackBottom) / 2)
+                Capsule()
+                    .fill(accent)
+                    .frame(width: 10, height: max(4, trackH * t))
+                    .position(
+                        x: geo.size.width / 2,
+                        y: trackBottom - (trackH * t) / 2
+                    )
+                Circle()
+                    .fill(Color.white.opacity(0.95))
+                    .frame(width: 18, height: 18)
+                    .position(x: geo.size.width / 2, y: knobY)
+            }
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in startZoomHold(dir) }
-                    .onEnded { _ in stopZoomHold() }
+                    .onChanged { value in
+                        let y = min(trackBottom, max(trackTop, value.location.y))
+                        let ratio = 1 - (y - trackTop) / max(trackH, 1)
+                        let factor = Float(1 + ratio * 5)
+                        slot.zoomFactor = max(1, min(6, factor))
+                        slot.session.setZoom(slot.zoomFactor)
+                    }
             )
-    }
-
-    private func startZoomHold(_ dir: Int) {
-        guard zoomHold != dir else { return }
-        zoomHold = dir
-        slot.nudgeZoom(delta: Float(dir) * 0.08)
-        zoomTimer?.invalidate()
-        zoomTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { _ in
-            Task { @MainActor in
-                slot.nudgeZoom(delta: Float(dir) * 0.08)
-            }
         }
+        .frame(width: 44)
+        .frame(maxHeight: .infinity)
+        .opacity(slot.driveKind == .previewOnly ? 0.4 : 1)
+        .disabled(slot.driveKind == .previewOnly)
+        .onDisappear { stopZoomHold() }
     }
 
     private func stopZoomHold() {
