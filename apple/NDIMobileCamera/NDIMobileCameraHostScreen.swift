@@ -11,6 +11,7 @@ struct NDIMobileCameraHostScreen: View {
     @StateObject private var lanProbe = PhoneCamLocalNetworkProbe()
     @StateObject private var audioMeter = PhoneCamAudioMeter()
     @State private var showMore = false
+    @State private var showOsmo = false
     @State private var ipIndex = 0
     @State private var currentIp = PhoneCamLocalAddress.preferred()
     @State private var showGrid = true
@@ -51,6 +52,7 @@ struct NDIMobileCameraHostScreen: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showMore) { moreSheet }
+        .sheet(isPresented: $showOsmo) { osmoSheet }
         .onAppear {
             refreshIp(advance: false)
             lanProbe.probe()
@@ -308,15 +310,13 @@ struct NDIMobileCameraHostScreen: View {
             ) { refreshIp(advance: true) }
             Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
             statusRow(
-                title: "오즈모 짐벌",
+                title: "오즈모",
                 value: osmoStatusLine,
                 dot: session.ble.isDriveReady ? blue : muted,
-                actionTitle: session.ble.phase == .scanning || session.ble.phase == .connecting
-                    ? "OM…"
-                    : (session.ble.hasSavedDevice ? "OM 연결" : "OM 스캔"),
+                actionTitle: session.ble.isDriveReady ? "기종" : "검색",
                 actionImage: "antenna.radiowaves.left.and.right"
             ) {
-                session.ble.startSmartConnect()
+                showOsmo = true
             }
         }
         .background(tile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -437,20 +437,12 @@ struct NDIMobileCameraHostScreen: View {
                     Button("로컬 네트워크·Bonjour 확인") { lanProbe.probe() }
                     Text(lanProbe.note).font(.caption2)
                 }
-                Section("오즈모 BLE") {
+                Section("오즈모") {
                     Button(session.ble.isDriveReady
-                           ? "이미 연결됨"
-                           : (session.ble.hasSavedDevice ? "이전 Osmo 연결" : "Osmo만 스캔")) {
-                        session.ble.startSmartConnect()
+                           ? (session.ble.linkedName.isEmpty ? "Osmo" : session.ble.linkedName)
+                           : "Osmo 검색·연결") {
+                        showOsmo = true
                     }
-                    Button("BLE 끊기") { session.ble.disconnect() }
-                    // Osmo 후보만. 근처 전부 나열 금지.
-                    ForEach(session.ble.seen) { item in
-                        Button("\(item.kind.title) \(item.name) · \(item.rssi)dBm") {
-                            session.ble.connect(item)
-                        }
-                    }
-                    Text(session.ble.note).font(.caption2)
                 }
                 Section("상태") {
                     Text("NDI \(session.ndi.sending ? "ON" : "OFF") · \(displayCamName)")
@@ -503,16 +495,69 @@ struct NDIMobileCameraHostScreen: View {
 
     private var osmoStatusLine: String {
         if session.ble.isDriveReady {
-            if let batt = session.battery { return "연결됨 · \(batt)%" }
             let name = session.ble.linkedName
-            return name.isEmpty ? "연결됨" : "연결됨 · \(name)"
+            return name.isEmpty ? "Osmo" : name
         }
         switch session.ble.phase {
-        case .scanning: return "스캔 중…"
+        case .scanning: return "검색 중…"
         case .connecting: return "연결 중…"
-        case .failed: return "끊김"
-        default:
-            return session.ble.linkedName.isEmpty ? "끊김" : "끊김 · \(session.ble.linkedName)"
+        default: return "미연결"
+        }
+    }
+
+    /// 검색 → 목록 탭 → 연결. 이미 연결이면 기종명만.
+    private var osmoSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(osmoStatusLine)
+                        .font(.headline.weight(.bold))
+                    if session.ble.isDriveReady {
+                        Text("연결됨")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                        Button("끊기", role: .destructive) { session.ble.disconnect() }
+                    } else {
+                        Button("검색") { session.ble.startScan() }
+                            .font(.body.weight(.semibold))
+                    }
+                }
+                if !session.ble.isDriveReady {
+                    Section("목록") {
+                        if session.ble.seen.isEmpty {
+                            Text(session.ble.phase == .scanning ? "찾는 중…" : "검색을 누르세요")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(session.ble.seen) { item in
+                            Button(item.name.isEmpty ? item.kind.title : item.name) {
+                                session.ble.connect(item)
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Osmo")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { showOsmo = false }
+                }
+            }
+            .onAppear {
+                if session.ble.isDriveReady {
+                    showOsmo = false
+                } else if session.ble.phase != .scanning, session.ble.phase != .connecting {
+                    session.ble.startScan()
+                }
+            }
+            .onChange(of: session.ble.phase) { phase in
+                if phase == .ready || phase == .writing {
+                    showOsmo = false
+                }
+            }
         }
     }
 

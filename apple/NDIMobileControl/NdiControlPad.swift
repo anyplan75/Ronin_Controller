@@ -55,11 +55,7 @@ struct NdiControlPad: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            // Control25: 모드 한 줄(원본 자리). 살짝만 키움.
-            modeRow
-                .padding(.horizontal, 8)
-                .padding(.top, 6)
-
+            // Lock/Follow/FPV 제거 — 연결 후 패드만.
             HStack(spacing: 8) {
                 radarPad
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,6 +63,7 @@ struct NdiControlPad: View {
                     .frame(width: 44)
             }
             .padding(.horizontal, 8)
+            .padding(.top, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             bottomBar
@@ -74,31 +71,6 @@ struct NdiControlPad: View {
                 .padding(.bottom, 6)
         }
         .onDisappear { stopZoomHold() }
-    }
-
-    // MARK: - 모드 (Control25 자리)
-
-    private var modeRow: some View {
-        HStack(spacing: 0) {
-            modeButton(0, "Lock")
-            modeButton(1, "Follow")
-            modeButton(2, "FPV")
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
-        .opacity(osmoActionsEnabled ? 1 : 0.45)
-        .disabled(!osmoActionsEnabled)
-    }
-
-    private func modeButton(_ mode: Int, _ title: String) -> some View {
-        let on = session.selectedMode == mode && !session.subjectTracking
-        return Button(title) { slot.setMode(mode) }
-            .font(.system(size: 12, weight: .bold)) // Control25 11 → 살짝만
-            .foregroundStyle(on ? Color.white : ink.opacity(0.85))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background(on ? accent : Color.white.opacity(0.06))
     }
 
     // MARK: - 레이더 원형 패드 (Control25) + leftover 요/팬 + 모서리 줌

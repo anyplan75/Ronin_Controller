@@ -31,6 +31,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -92,16 +93,15 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // targetSdk 35는 edge-to-edge 기본. decorFits(true)만 믿으면 OEM에서
-        // 상태바·내비·cutout에 UI가 깔린다 → 직접 인셋 패딩.
+        // edge-to-edge + root 인셋 패딩. 가로 사이드 패널은 ScrollView로 설정이 항상 닿게.
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
         } else {
             @Suppress("DEPRECATION")
             window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         }
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
 
         val androidId = android.provider.Settings.Secure.getString(
             contentResolver,
@@ -381,12 +381,10 @@ class MainActivity : Activity() {
         previewStack.addView(overlay, matchParentFrame())
 
         if (landscape) {
-            val side = (resources.displayMetrics.widthPixels * 0.32f).toInt()
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(bg)
             }
-            // 좌측 전면. 영상 잘림은 TextureView contain 변환이 담당.
             val vfHost = FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
                 clipChildren = true
@@ -394,15 +392,15 @@ class MainActivity : Activity() {
             }
             vfHost.addView(previewStack, matchParentFrame())
             bindViewfinderTransform(vfHost)
-            row.addView(vfHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-            row.addView(controlHost, LinearLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT))
+            // 고정 px(전체 widthPixels) 금지 — 인셋 후 영역에서 68/32 비율.
+            row.addView(vfHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.68f))
+            row.addView(controlHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.32f))
             root.addView(row, matchParentFrame())
         } else {
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(bg)
             }
-            // 세로: 헤더 → 남는 공간 미리보기 → 하단 패널. root 인셋으로 시스템바 회피.
             col.addView(
                 hudRow,
                 LinearLayout.LayoutParams(
@@ -421,6 +419,7 @@ class MainActivity : Activity() {
                 vfHost,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
             )
+            // 하단 패널 스크롤 — 짧은 세로에서도 설정·중지가 내비에 깔리지 않음.
             col.addView(
                 controlHost,
                 LinearLayout.LayoutParams(
@@ -432,6 +431,7 @@ class MainActivity : Activity() {
         }
         root.addView(blackoutLayer, matchParentFrame())
         root.setBackgroundColor(bg)
+        root.requestApplyInsets()
     }
 
     private fun matchParentFrame(): FrameLayout.LayoutParams =
@@ -444,29 +444,39 @@ class MainActivity : Activity() {
         host.post { apply() }
     }
 
-    /** 상태바·내비·cutout만큼 root 패딩 — UI·미리보기가 시스템 영역에 깔리지 않게. */
+    /** 상태바·내비·cutout 패딩. inset=0이면 리소스 폴백(제스처바 OEM). */
     private fun applySafeInsets(target: View) {
         if (Build.VERSION.SDK_INT >= 30) {
             target.setOnApplyWindowInsetsListener { v, insets ->
                 val bars = insets.getInsets(
                     WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
                 )
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                v.setPadding(
+                    bars.left,
+                    max(bars.top, fallbackInset("status_bar_height")),
+                    bars.right,
+                    max(bars.bottom, fallbackInset("navigation_bar_height")),
+                )
                 WindowInsets.CONSUMED
             }
-            target.requestApplyInsets()
         } else {
             @Suppress("DEPRECATION")
             target.setOnApplyWindowInsetsListener { v, insets ->
                 v.setPadding(
                     insets.systemWindowInsetLeft,
-                    insets.systemWindowInsetTop,
+                    max(insets.systemWindowInsetTop, fallbackInset("status_bar_height")),
                     insets.systemWindowInsetRight,
-                    insets.systemWindowInsetBottom,
+                    max(insets.systemWindowInsetBottom, fallbackInset("navigation_bar_height")),
                 )
                 insets.consumeSystemWindowInsets()
             }
         }
+        target.requestApplyInsets()
+    }
+
+    private fun fallbackInset(name: String): Int {
+        val id = resources.getIdentifier(name, "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
     }
 
     private fun detach(v: View) {
@@ -484,42 +494,61 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(12), 0, 0)
         }
-        // iOS 가로: 2×2 아이콘타일(송출·스틸·절전·설정) + 중지
         grid.addView(
             rowOf(orientTile.root, stillTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(88)),
         )
         grid.addView(
             rowOf(sleepTile.root, settingsTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)).also { it.topMargin = dp(10) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(88)).also { it.topMargin = dp(8) },
         )
         box.addView(grid)
         box.addView(
             stopBtn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).also { it.topMargin = dp(12) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).also { it.topMargin = dp(10) },
         )
-        return box
+        // 가로 짧은 높이에서도 설정·중지가 잘리지 않게 스크롤.
+        return ScrollView(this).apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(
+                box,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
     }
 
     private fun buildPortraitPanel(): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
-            // 내비/홈 인셋은 root가 담당. 패널 내부 여백만.
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setPadding(dp(14), dp(10), dp(14), dp(14))
         }
         box.addView(statusCard())
         box.addView(
             rowOf(orientTile.root, stillTile.root, sleepTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)).also { it.topMargin = dp(12) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(88)).also { it.topMargin = dp(10) },
         )
         stopBtn.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         settingsTile.root.layoutParams = LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.MATCH_PARENT)
         box.addView(
             rowOf(stopBtn, settingsTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).also { it.topMargin = dp(10) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).also { it.topMargin = dp(8) },
         )
-        return box
+        return ScrollView(this).apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(
+                box,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
     }
 
     private fun statusCard(): View {
@@ -527,20 +556,19 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = roundRect(cardBg, 14)
         }
-        card.addView(statusRow("네트워크 IP", ipValue, ipDot, "⇄ IP 전환") { refreshIp(advance = true) })
+        card.addView(statusRow("네트워크 IP", ipValue, ipDot, "⇄ IP") { refreshIp(advance = true) })
         card.addView(View(this).apply {
             setBackgroundColor(0x14FFFFFF)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
         })
         card.addView(statusRow(
-            "오즈모 짐벌",
+            "오즈모",
             osmoValue,
             osmoDot,
-            if (ble.hasSavedDevice) "⌁ OM 연결" else "⌁ OM 스캔",
+            if (ble.isDriveReady) "기종" else "검색",
         ) {
             ensureBlePerms()
-            ble.startSmartConnect()
-            refreshUi()
+            showOsmoSheet()
         })
         return card
     }
@@ -678,16 +706,117 @@ class MainActivity : Activity() {
         return raw ?: "—"
     }
 
+    /** 연결되면 기종명만. 그 전은 검색/연결 중/미연결. */
     private fun osmoStatusLine(): String {
         if (ble.isDriveReady) {
-            val name = ble.linkedName
-            return if (name.isEmpty()) "연결됨" else "연결됨 · $name"
+            return ble.linkedName.ifBlank { "Osmo" }
         }
         return when (ble.phase) {
-            BleGimbal.Phase.SCANNING -> "스캔 중…"
+            BleGimbal.Phase.SCANNING -> "검색 중…"
             BleGimbal.Phase.CONNECTING -> "연결 중…"
-            BleGimbal.Phase.FAILED -> "끊김"
-            else -> if (ble.linkedName.isEmpty()) "끊김" else "끊김 · ${ble.linkedName}"
+            else -> "미연결"
+        }
+    }
+
+    /** 검색 → 목록 탭 → 연결. 이미 연결이면 기종명만. */
+    private fun showOsmoSheet() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val status = TextView(this).apply {
+            text = if (ble.isDriveReady) ble.linkedName.ifBlank { "Osmo" } else "미연결"
+            setTextColor(ink)
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(8))
+        }
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun refreshList() {
+            status.text = if (ble.isDriveReady) ble.linkedName.ifBlank { "Osmo" } else when (ble.phase) {
+                BleGimbal.Phase.SCANNING -> "검색 중…"
+                BleGimbal.Phase.CONNECTING -> "연결 중…"
+                else -> "미연결"
+            }
+            listBox.removeAllViews()
+            if (ble.isDriveReady) {
+                listBox.addView(TextView(this).apply {
+                    text = "연결됨 · 움직임은 Control에서 확인"
+                    setTextColor(0xFF22C55E.toInt())
+                    textSize = 12f
+                    setPadding(0, dp(4), 0, dp(8))
+                })
+                return
+            }
+            if (ble.seen.isEmpty()) {
+                listBox.addView(TextView(this).apply {
+                    text = if (ble.phase == BleGimbal.Phase.SCANNING) "찾는 중…" else "검색을 누르세요"
+                    setTextColor(0xFF888888.toInt())
+                    setPadding(0, dp(8), 0, dp(8))
+                })
+            } else {
+                for (item in ble.seen) {
+                    listBox.addView(Button(this).apply {
+                        text = item.name.ifBlank { item.kind.title }
+                        setOnClickListener {
+                            ble.connect(item)
+                            refreshUi()
+                        }
+                    })
+                }
+            }
+        }
+        val searchBtn = Button(this).apply {
+            text = if (ble.isDriveReady) "이미 연결됨" else "검색"
+            setOnClickListener {
+                if (ble.isDriveReady) return@setOnClickListener
+                ensureBlePerms()
+                ble.startScan()
+                refreshUi()
+                refreshList()
+            }
+        }
+        val disconnectBtn = Button(this).apply {
+            text = "끊기"
+            setOnClickListener {
+                ble.disconnect()
+                refreshUi()
+                refreshList()
+            }
+        }
+        box.addView(status)
+        box.addView(searchBtn)
+        if (ble.isDriveReady || ble.phase == BleGimbal.Phase.CONNECTING) {
+            box.addView(disconnectBtn)
+        }
+        box.addView(ScrollView(this).apply {
+            addView(listBox)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(220),
+            )
+        })
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Osmo")
+            .setView(box)
+            .setNegativeButton("닫기", null)
+            .create()
+        val prev = ble.onChange
+        ble.onChange = {
+            runOnUiThread {
+                refreshList()
+                refreshUi()
+                searchBtn.text = if (ble.isDriveReady) "이미 연결됨" else "검색"
+                if (ble.isDriveReady) dlg.dismiss()
+            }
+        }
+        dlg.setOnDismissListener { ble.onChange = prev }
+        dlg.show()
+        refreshList()
+        if (!ble.isDriveReady && ble.phase != BleGimbal.Phase.SCANNING) {
+            ensureBlePerms()
+            ble.startScan()
+            refreshList()
         }
     }
 
@@ -748,30 +877,10 @@ class MainActivity : Activity() {
             text = "제어 호스트 TCP :${PhoneCamProto.CONTROL_PORT} · 클라 ${host.clientCount}"
             setTextColor(ink)
         })
-        box.addView(section("오즈모 BLE"))
+        box.addView(section("오즈모"))
         box.addView(Button(this).apply {
-            text = when {
-                ble.isDriveReady -> "이미 연결됨"
-                ble.hasSavedDevice -> "이전 Osmo 연결"
-                else -> "Osmo만 스캔"
-            }
-            setOnClickListener {
-                ensureBlePerms()
-                ble.startSmartConnect()
-                refreshUi()
-            }
-        })
-        box.addView(Button(this).apply {
-            text = "BLE 끊기"
-            setOnClickListener {
-                ble.disconnect()
-                refreshUi()
-            }
-        })
-        box.addView(TextView(this).apply {
-            text = ble.note
-            setTextColor(0xFF888888.toInt())
-            textSize = 11f
+            text = if (ble.isDriveReady) ble.linkedName.ifBlank { "Osmo" } else "Osmo 검색·연결"
+            setOnClickListener { showOsmoSheet() }
         })
         box.addView(section("상태"))
         box.addView(TextView(this).apply {

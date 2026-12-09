@@ -227,23 +227,21 @@ class SlotSession(
         onUi()
     }
 
-    /** Control→WiFi→폰→BLE→Osmo. 직접 BLE 상태 표시 없음. */
+    /** 연결되면 기종명만. Control은 WiFi→폰→BLE 경유. */
     val osmoPairLine: String
         get() {
             if (!isPhoneCamNdi()) {
-                return if (driveKind == DriveKind.PREVIEW) "미리보기" else "폰캠 NDI 필요"
+                return if (driveKind == DriveKind.PREVIEW) "미리보기" else "폰캠 필요"
             }
             return when {
-                client.online && client.remoteBleOnline -> {
-                    val g = client.remoteGimbal.ifBlank { gimbalName }.ifBlank { "Osmo" }
-                    "경유 · $g"
-                }
+                client.online && client.remoteBleOnline ->
+                    client.remoteGimbal.ifBlank { gimbalName }.ifBlank { "Osmo" }
                 client.online &&
                     (remoteBleStatus == "linking" ||
-                        client.remoteBle.equals("linking", true)) -> "경유 · 연결 중"
-                client.online -> "경유 · Camera Osmo 대기"
-                linkNote.contains("찾는 중") || linkNote.contains("연결 중") -> "경유 · TCP…"
-                else -> "경유 · TCP 끊김"
+                        client.remoteBle.equals("linking", true)) -> "연결 중…"
+                client.online -> "미연결"
+                linkNote.contains("찾는 중") || linkNote.contains("연결 중") -> "연결 중…"
+                else -> "미연결"
             }
         }
 

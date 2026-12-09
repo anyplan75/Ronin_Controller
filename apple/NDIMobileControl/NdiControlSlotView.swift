@@ -318,16 +318,11 @@ struct NdiControlSlotView: View {
     }
 
     private var osmoDotColor: Color {
-        let s = slot.osmoPairLine
-        if s.hasPrefix("연결됨") { return Color(red: 0.35, green: 0.82, blue: 0.45) }
-        if s.hasPrefix("경유 ·"), !s.contains("끊김"), !s.contains("대기"), !s.contains("TCP") {
+        if slot.isRelayDriveReady {
             return Color(red: 0.35, green: 0.82, blue: 0.45)
         }
-        if s.hasPrefix("실패") || s == "끊김" || s.contains("끊김") {
-            return Color.gray.opacity(0.55)
-        }
-        if s == "스캔 중" || s == "목록 탭" || s == "연결 중"
-            || s.contains("TCP…") || s.contains("연결 중") || s.contains("대기") {
+        let s = slot.osmoPairLine
+        if s.contains("연결 중") {
             return Color(red: 0.95, green: 0.78, blue: 0.28)
         }
         return Color.gray.opacity(0.55)
@@ -356,53 +351,31 @@ struct NdiControlSlotView: View {
         .buttonStyle(.plain)
     }
 
-    /// Osmo 페어: Control→WiFi→폰→BLE→Osmo. Control 직접 BLE UI 없음.
+    /// 연결되면 기종명만. Control→WiFi→폰→BLE.
     private var drivePickSheet: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(osmoDotColor)
-                        .frame(width: 10, height: 10)
+            List {
+                Section {
                     Text(slot.osmoPairLine)
                         .font(.headline.weight(.bold))
-                        .foregroundStyle(ink)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(Color.black.opacity(0.35))
-
-                List {
-                    Section {
-                        if slot.isPhoneCamConnected {
-                            Button {
-                                slot.setDriveKind(.osmoBle)
-                                slot.session.bindPhoneCamControl(force: true)
-                            } label: {
-                                Text(slot.session.linkState == .online
-                                     ? "경유 TCP 유지 · Osmo 확인"
-                                     : "경유 TCP 다시 연결")
-                                    .font(.body.weight(.semibold))
-                            }
-                            if slot.isRelayDriveReady {
-                                Text("폰 Camera→Osmo BLE 연결 · 이 칸만 조종")
-                                    .font(.caption)
-                                    .foregroundStyle(.green)
-                            }
-                        } else {
-                            Text("이 칸에 폰캠 NDI를 먼저 고르세요.")
-                                .foregroundStyle(.secondary)
+                    if slot.isRelayDriveReady {
+                        Text("연결됨")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    } else if slot.isPhoneCamConnected {
+                        Button("연결 확인") {
+                            slot.setDriveKind(.osmoBle)
+                            slot.session.bindPhoneCamControl(force: true)
                         }
-                    } footer: {
-                        Text("Control↔폰은 WiFi(TCP 9091). Osmo↔폰은 Camera BLE. Control은 Osmo에 직접 BLE 하지 않음. 칸마다 다른 폰·Osmo.")
-                            .font(.caption2)
+                        .font(.body.weight(.semibold))
+                    } else {
+                        Text("폰캠을 먼저 고르세요.")
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .listStyle(.insetGrouped)
             }
-            .navigationTitle("Osmo 페어")
+            .listStyle(.insetGrouped)
+            .navigationTitle("Osmo")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -416,9 +389,7 @@ struct NdiControlSlotView: View {
                 slot.setDriveKind(.osmoBle)
                 guard slot.isPhoneCamConnected else { return }
                 slot.session.bindPhoneCamControl()
-                if slot.isRelayDriveReady {
-                    showDriveMenu = false
-                }
+                if slot.isRelayDriveReady { showDriveMenu = false }
             }
             .onChange(of: slot.session.linkState) { st in
                 if slot.isPhoneCamConnected, st == .online, slot.isRelayDriveReady {

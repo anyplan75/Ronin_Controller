@@ -497,18 +497,7 @@ class MainActivity : Activity() {
             }
             zoomFader.factor = session.zoomFactor
 
-            val modeRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), dp(6), dp(6), dp(4))
-                listOf("Lock" to 0, "Follow" to 1, "FPV" to 2).forEach { (t, m) ->
-                    addView(
-                        modeBtn(t) { session.setMode(m); bind() },
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
-                            it.setMargins(dp(3), 0, dp(3), 0)
-                        },
-                    )
-                }
-            }
+            // Lock/Follow/FPV 모드 줄 제거 — Osmo는 검색→선택→기종명만.
 
             // TCP advanced (hidden by default)
             val ip = EditText(this@MainActivity).apply {
@@ -595,7 +584,6 @@ class MainActivity : Activity() {
             val padBlock = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(board)
-                addView(modeRow)
                 val padH = padHeightPx()
                 val padRow = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -817,28 +805,18 @@ class MainActivity : Activity() {
                 .show()
         }
 
-        /** Control→WiFi→폰→BLE→Osmo. Control 직접 BLE UI 없음. */
+        /** Control→WiFi→폰→BLE→Osmo. 연결되면 기종명만. */
         private fun showOsmoSheet() {
             session.ble.disconnect()
             session.applyDriveKind(SlotSession.DriveKind.OSMO)
             bind()
-            if (session.isRelayDriveReady) {
-                session.bindPhoneCamControl()
-                return
-            }
+            if (session.isRelayDriveReady) return
             val dlg = Dialog(this@MainActivity)
             dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val box = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(board)
-                setPadding(dp(16), dp(12), dp(16), dp(12))
-            }
-            val title = TextView(this@MainActivity).apply {
-                text = "Osmo 페어"
-                setTextColor(ink)
-                textSize = 15f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding(0, 0, 0, dp(8))
+                setPadding(dp(16), dp(12), dp(16), dp(12) + systemNavBottom())
             }
             val status = TextView(this@MainActivity).apply {
                 text = session.osmoPairLine
@@ -849,54 +827,38 @@ class MainActivity : Activity() {
             val phoneCam = session.isPhoneCamNdi()
             val primaryBtn = smallBtn(
                 when {
-                    !phoneCam -> "폰캠 NDI 먼저 고르기"
-                    session.client.online -> "경유 TCP 유지 · Osmo 확인"
-                    else -> "경유 TCP 다시 연결"
+                    !phoneCam -> "폰캠 고르기"
+                    session.isRelayDriveReady -> session.osmoPairLine
+                    else -> "연결 확인"
                 },
             ) {}
             val closeBtn = smallBtn("닫기") { dlg.dismiss() }
-            val actions = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
             fun refreshSheet() {
                 status.text = session.osmoPairLine
                 primaryBtn.text = when {
-                    !phoneCam -> "폰캠 NDI 먼저 고르기"
-                    session.client.online -> "경유 TCP 유지 · Osmo 확인"
-                    else -> "경유 TCP 다시 연결"
+                    !phoneCam -> "폰캠 고르기"
+                    session.isRelayDriveReady -> session.osmoPairLine
+                    else -> "연결 확인"
                 }
-                actions.removeAllViews()
-                actions.addView(primaryBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                actions.addView(closeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 bind()
                 if (session.isRelayDriveReady) dlg.dismiss()
             }
             primaryBtn.setOnClickListener {
-                if (phoneCam) {
-                    session.bindPhoneCamControl(force = true)
-                    refreshSheet()
-                } else {
+                if (!phoneCam) {
                     dlg.dismiss()
+                    return@setOnClickListener
                 }
+                session.bindPhoneCamControl(force = true)
+                refreshSheet()
             }
-            box.addView(title)
             box.addView(status)
-            box.addView(TextView(this@MainActivity).apply {
-                text = "Control↔폰 WiFi(TCP 9091). Osmo↔폰은 Camera BLE. Control은 Osmo에 직접 BLE 하지 않음. 칸마다 다른 폰·Osmo."
-                setTextColor(0xFF888888.toInt())
-                textSize = 11f
-                setPadding(0, dp(6), 0, dp(6))
-            })
-            if (phoneCam && session.isRelayDriveReady) {
-                box.addView(TextView(this@MainActivity).apply {
-                    text = "폰 Camera→Osmo BLE 연결 · 이 칸만 조종"
-                    setTextColor(0xFF4CAF50.toInt())
-                    textSize = 12f
-                    setPadding(0, 0, 0, dp(6))
-                })
-            }
-            box.addView(actions)
+            box.addView(
+                LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(primaryBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(closeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                },
+            )
             dlg.setContentView(
                 box,
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -906,10 +868,6 @@ class MainActivity : Activity() {
                 setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 setGravity(Gravity.BOTTOM)
                 clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-                decorView.setPadding(0, 0, 0, systemNavBottom())
-            }
-            dlg.setOnDismissListener {
-                session.ble.onChange = { runOnUiThread { bind() } }
             }
             dlg.show()
             if (phoneCam) session.bindPhoneCamControl()

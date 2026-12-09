@@ -197,7 +197,7 @@ class BleGimbal(private val context: Context) {
                 val label = prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
                 "이전 기기 $label 재연결…"
             }
-            else -> "Osmo만 검색 · DJI 앱 끊기"
+            else -> "검색 중…"
         }
         scanning = true
         notifyUi()
