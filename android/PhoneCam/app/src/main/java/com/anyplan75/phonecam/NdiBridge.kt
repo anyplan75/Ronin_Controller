@@ -668,31 +668,57 @@ class NdiBridge(
         }
 
         /**
-         * UI 표시용 이름. `RoninPhoneCam-` 접두는 보이지 않게.
+         * UI 표시용 이름 = **저장 이름만**.
+         * `RoninPhoneCam-` · LOCALHOST · IP · 괄호 호스트는 보이지 않게.
          * 검색·매칭·수신은 전체 NDI 이름을 그대로 쓴다.
          */
         fun displayLabel(fromNdiName: String, limit: Int = 24): String {
             val t = fromNdiName.trim()
             if (t.isEmpty()) return "카메라"
-            val candidates = mutableListOf(t)
+            val parts = mutableListOf<String>()
             val open = t.indexOf('(')
             val close = t.lastIndexOf(')')
             if (open >= 0 && close > open) {
                 val before = t.substring(0, open).trim()
                 val inner = t.substring(open + 1, close).trim()
-                if (before.isNotEmpty()) candidates.add(0, before)
-                if (inner.isNotEmpty()) candidates.add(inner)
+                if (before.isNotEmpty()) parts.add(before)
+                if (inner.isNotEmpty()) parts.add(inner)
             }
-            for (c in candidates) {
+            parts.add(t)
+            fun usable(s: String): String? {
+                var body = stripSourcePrefix(s).trim()
+                val o = body.indexOf('(')
+                val c = body.lastIndexOf(')')
+                if (o >= 0 && c > o) {
+                    val head = body.substring(0, o).trim()
+                    if (head.isNotEmpty()) body = head
+                }
+                if (body.isEmpty() || isJunkHostLabel(body)) return null
+                val lower = body.lowercase()
+                if (lower.contains("roninphonecam") || lower.contains("localhost")) return null
+                if (lower.startsWith("ronin")) return null
+                return body.take(limit)
+            }
+            for (c in parts) {
                 val lower = c.lowercase()
                 if (lower.contains("roninphonecam") || lower.startsWith("phonecam")) {
-                    val s = stripSourcePrefix(c)
-                    if (s.isNotEmpty()) return s.take(limit)
+                    usable(c)?.let { return it }
                 }
             }
-            val s = stripSourcePrefix(candidates[0])
-            if (s.isNotEmpty()) return s.take(limit)
-            return candidates[0].take(limit)
+            for (c in parts.sortedBy { it.length }) {
+                usable(c)?.let { return it }
+            }
+            return "카메라"
+        }
+
+        /** LOCALHOST · IP 등 UI 이름 금지. */
+        fun isJunkHostLabel(raw: String): Boolean {
+            val h = raw.trim().lowercase()
+            if (h.isEmpty()) return true
+            if (h.contains("localhost")) return true
+            if (h.contains("127.0.0.1") || h == "::1") return true
+            if (h.matches(Regex("""^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"""))) return true
+            return false
         }
 
         fun sanitize(raw: String): String {

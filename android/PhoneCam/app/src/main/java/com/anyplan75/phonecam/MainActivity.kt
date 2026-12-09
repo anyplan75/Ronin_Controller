@@ -613,10 +613,11 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 화면에는 저장 이름만. Ronin·Localhost 광고명은 숨김. */
     private fun displayCamName(): String {
         val draft = ndi.customNameDraft.trim()
         if (draft.isNotEmpty()) return NdiBridge.stripSourcePrefix(draft)
-        return NdiBridge.displayLabel(ndi.sourceName)
+        return NdiBridge.displayLabel(ndi.sourceName, limit = 16)
     }
 
     private fun techLine(): String {
@@ -685,7 +686,7 @@ class MainActivity : Activity() {
             }
         })
         box.addView(TextView(this).apply {
-            text = "지금 ${displayCamName()} · 광고 ${ndi.sourceName}"
+            text = "이름 ${displayCamName()}"
             setTextColor(0xFF888888.toInt())
             textSize = 12f
         })

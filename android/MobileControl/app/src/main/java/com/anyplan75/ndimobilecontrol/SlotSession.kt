@@ -721,22 +721,32 @@ class SlotSession(
         fun displayCamName(raw: String): String {
             val t = raw.trim()
             if (t.isEmpty() || isLoopback(t)) return "카메라"
-            val candidates = mutableListOf(t)
+            val parts = mutableListOf<String>()
             val open = t.indexOf('(')
             val close = t.lastIndexOf(')')
             if (open >= 0 && close > open) {
                 val before = t.substring(0, open).trim()
                 val inner = t.substring(open + 1, close).trim()
-                if (before.isNotEmpty()) candidates.add(0, before)
-                if (inner.isNotEmpty()) candidates.add(inner)
+                if (before.isNotEmpty()) parts.add(before)
+                if (inner.isNotEmpty()) parts.add(inner)
             }
+            parts.add(t)
             fun usable(c: String): String? {
-                val s = stripPhoneCamPrefix(c).trim()
+                var s = stripPhoneCamPrefix(c).trim()
+                val o = s.indexOf('(')
+                val cl = s.lastIndexOf(')')
+                if (o >= 0 && cl > o) {
+                    val head = s.substring(0, o).trim()
+                    if (head.isNotEmpty()) s = head
+                }
                 if (s.isEmpty() || isJunkHostLabel(s)) return null
+                val lower = s.lowercase()
+                if (lower.contains("roninphonecam") || lower.contains("localhost")) return null
+                if (lower.startsWith("ronin")) return null
                 return s.take(20)
             }
             var name = ""
-            for (c in candidates) {
+            for (c in parts) {
                 val lower = c.lowercase()
                 if (lower.contains("roninphonecam") || lower.startsWith("phonecam")) {
                     val u = usable(c)
@@ -747,7 +757,7 @@ class SlotSession(
                 }
             }
             if (name.isEmpty()) {
-                for (c in candidates) {
+                for (c in parts.sortedBy { it.length }) {
                     val u = usable(c)
                     if (u != null) {
                         name = u
@@ -756,7 +766,7 @@ class SlotSession(
                 }
             }
             if (name.isEmpty()) return "카메라"
-            // Ronin·LOCALHOST 없이 `지정이름 (Local)`.
+            // 저장 이름만. 짧게 `이름 (Local)`.
             if (name.endsWith("(Local)")) return name
             return "$name (Local)"
         }
@@ -765,7 +775,7 @@ class SlotSession(
         fun isJunkHostLabel(raw: String): Boolean {
             val h = raw.trim().lowercase()
             if (h.isEmpty()) return true
-            if (h == "localhost" || h.startsWith("localhost:")) return true
+            if (h.contains("localhost")) return true
             if (h.contains("127.0.0.1") || h == "::1") return true
             if (h.matches(Regex("""^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"""))) return true
             return false

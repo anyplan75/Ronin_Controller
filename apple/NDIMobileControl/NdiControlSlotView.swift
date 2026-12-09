@@ -577,7 +577,7 @@ struct NdiControlSlotView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(found) { item in
-                            Button("\(displayCamName(item.name)) \(item.host)") {
+                            Button(displayCamName(item.name)) {
                                 slot.session.connectFound(item)
                                 slot.onAppSettingsChanged?()
                             }
@@ -590,11 +590,11 @@ struct NdiControlSlotView: View {
         }
     }
 
-    /// 표시: Ronin·LOCALHOST 없이 `지정이름 (Local)` 만.
+    /// 표시: 저장 이름만. 짧게 `이름 (Local)`.
     private func displayCamName(_ raw: String) -> String {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty { return "카메라" }
-        let name = PhoneCamNdiBridge.displayLabel(fromNdiName: t, limit: 20)
+        let name = PhoneCamNdiBridge.displayLabel(fromNdiName: t, limit: 16)
         if name.isEmpty || name == "카메라" { return "카메라" }
         if name.hasSuffix("(Local)") { return name }
         return "\(name) (Local)"

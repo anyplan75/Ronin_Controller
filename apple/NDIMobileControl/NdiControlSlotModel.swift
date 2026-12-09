@@ -318,10 +318,16 @@ final class NdiControlSlotModel: ObservableObject {
             case .viscaPtz: return ptzHostDraft
             case .cameraTcp: return session.deviceName.isEmpty ? session.detail : session.deviceName
             case .osmoBle: return session.ble.linkedName.isEmpty ? "Osmo" : session.ble.linkedName
-            case .previewOnly: return session.ndiName.isEmpty ? "미리보기" : session.ndiName
+            case .previewOnly:
+                return session.ndiName.isEmpty
+                    ? "미리보기"
+                    : PhoneCamNdiBridge.displayLabel(fromNdiName: session.ndiName, limit: 16)
             }
         }()
-        presets[i].note = "앱저장 \(host) · \(session.ndiName.isEmpty ? "NDI—" : session.ndiName)"
+        let cam = session.ndiName.isEmpty
+            ? "NDI—"
+            : PhoneCamNdiBridge.displayLabel(fromNdiName: session.ndiName, limit: 16)
+        presets[i].note = "앱저장 \(host) · \(cam)"
         selectedPresetId = id
         savePresets()
         driveNote = "앱 프리셋 \(presets[i].title) 저장(기기 미기록)"

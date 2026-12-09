@@ -221,35 +221,47 @@ final class PhoneCamNdiBridge: ObservableObject {
     }
 
     /**
-     * UI 표시용 이름. 내부 광고명 `RoninPhoneCam-…` 접두는 절대 보이지 않게 한다.
-     * 검색·매칭·수신 연결은 전체 NDI 이름을 그대로 쓴다.
-     * NDI 형식 `Source (host)` / `host (Source)` 모두 저장 이름(접두 제거 후)을 고른다.
+     * UI 표시용 이름 = **저장 이름만**.
+     * `RoninPhoneCam-` · LOCALHOST · IP · 괄호 호스트는 절대 보이지 않게 한다.
+     * 검색·매칭·수신은 전체 NDI 이름을 그대로 쓴다.
      */
     static func displayLabel(fromNdiName raw: String, limit: Int = 24) -> String {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty { return "카메라" }
-        var candidates: [String] = [t]
+        var parts: [String] = []
         if let open = t.firstIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
             let before = String(t[..<open]).trimmingCharacters(in: .whitespacesAndNewlines)
             let inner = String(t[t.index(after: open)..<close]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !before.isEmpty { candidates.insert(before, at: 0) }
-            if !inner.isEmpty { candidates.append(inner) }
+            if !before.isEmpty { parts.append(before) }
+            if !inner.isEmpty { parts.append(inner) }
         }
-        // LOCALHOST · IP · Ronin 접두는 표시 금지. 지정 이름만.
+        parts.append(t)
+        // 저장 본문 후보만. Ronin 광고·호스트 조각은 제외.
         func usable(_ s: String) -> String? {
-            let stripped = stripSourcePrefix(s)
+            var body = stripSourcePrefix(s)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if stripped.isEmpty { return nil }
-            if isJunkHostLabel(stripped) { return nil }
-            return String(stripped.prefix(limit))
+            // 남은 `이름 (host)` 꼬리 제거
+            if let open = body.firstIndex(of: "("), let close = body.lastIndex(of: ")"), open < close {
+                let head = String(body[..<open]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !head.isEmpty { body = head }
+            }
+            if body.isEmpty { return nil }
+            if isJunkHostLabel(body) { return nil }
+            let lower = body.lowercased()
+            if lower.contains("roninphonecam") || lower.contains("localhost") { return nil }
+            if lower.hasPrefix("ronin") { return nil }
+            return String(body.prefix(limit))
         }
-        for c in candidates {
+        // 1) RoninPhoneCam 본문 우선 (저장 이름)
+        for c in parts {
             let lower = c.lowercased()
             if lower.contains("roninphonecam") || lower.hasPrefix("phonecam") {
                 if let s = usable(c) { return s }
             }
         }
-        for c in candidates {
+        // 2) 그 외 짧은 비호스트 조각
+        let ranked = parts.sorted { $0.count < $1.count }
+        for c in ranked {
             if let s = usable(c) { return s }
         }
         return "카메라"
@@ -259,7 +271,7 @@ final class PhoneCamNdiBridge: ObservableObject {
     static func isJunkHostLabel(_ raw: String) -> Bool {
         let h = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if h.isEmpty { return true }
-        if h == "localhost" || h.hasPrefix("localhost:") { return true }
+        if h.contains("localhost") { return true }
         if h.contains("127.0.0.1") || h == "::1" { return true }
         if h.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"#, options: .regularExpression) != nil {
             return true

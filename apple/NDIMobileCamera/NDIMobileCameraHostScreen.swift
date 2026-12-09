@@ -413,7 +413,7 @@ struct NDIMobileCameraHostScreen: View {
                             session.ndi.startSending()
                         }
                     }
-                    Text("표시 \(displayCamName) · 광고 \(session.ndi.sourceName)")
+                    Text("이름 \(displayCamName)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -467,12 +467,16 @@ struct NDIMobileCameraHostScreen: View {
 
     // MARK: Derived
 
+    /// 화면에는 저장 이름만. Ronin·Localhost 광고명은 숨김.
     private var displayCamName: String {
         let draft = session.ndi.customNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !draft.isEmpty {
             return PhoneCamNdiBridge.stripSourcePrefix(draft)
         }
-        return PhoneCamNdiBridge.displayLabel(fromNdiName: session.ndi.sourceName, limit: 24)
+        if let saved = PhoneCamNdiBridge.loadSavedCustomName() {
+            return PhoneCamNdiBridge.stripSourcePrefix(saved)
+        }
+        return PhoneCamNdiBridge.displayLabel(fromNdiName: session.ndi.sourceName, limit: 16)
     }
 
     private var techLine: String {
