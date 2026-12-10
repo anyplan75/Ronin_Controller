@@ -383,7 +383,18 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
     }
 
-    /// - Parameter requeueOnFail: one-shot(홈·모드·핸드셰이크)은 실패 시 앞에 다시 넣음. stick은 값 유지로 재시도.
+    /// withoutResponse 콜백이 안 오는 OM(특히 OM6) 대비 — Android 35ms와 동일.
+    private func scheduleCreditRecovery(after ms: Int = 35) {
+        bleWriteQueue.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
+            guard let self else { return }
+            if !self.bleWriteCredit {
+                self.bleWriteCredit = true
+                self.tickWriteLocked()
+            }
+        }
+    }
+
+    /// - Parameter requeueOnFail: one-shot(홈·모드·핸드셰이크)은 실패 시 앞에 다시 넣음. stick은 Latest 값 유지로 타이머 재시도.
     private func writeFrame(_ frame: [UInt8], requeueOnFail: Bool) {
         if let ch = writeChar, let p = peripheral {
             DispatchQueue.main.async {
@@ -393,11 +404,15 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                     self.bleWriteQueue.async {
                         self.bleWriteCredit = false
                         if requeueOnFail { self.pendingOneShots.insert(frame, at: 0) }
+                        // canSend=false인데 ready 콜백이 안 오면 stick/keepalive가 영구 고착.
+                        self.scheduleCreditRecovery(after: 35)
                     }
                     return
                 }
                 self.bleWriteQueue.async { self.bleWriteCredit = false }
                 p.writeValue(Data(frame), for: ch, type: type)
+                // didWrite/peripheralIsReady 누락 기기: 짧게 크레딧 회복(Android BleGimbal과 동일).
+                self.scheduleCreditRecovery(after: 35)
                 self.phase = .writing
             }
         } else if loopbackEnabled {

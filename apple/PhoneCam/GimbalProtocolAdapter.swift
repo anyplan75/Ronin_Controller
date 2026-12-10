@@ -5,6 +5,7 @@ enum OsmoMobileKind: String, Equatable {
     case om4
     case om5
     case om6
+    case om7
     case osmoOther
     case unknown
 
@@ -13,6 +14,7 @@ enum OsmoMobileKind: String, Equatable {
         case .om4: return "OM4"
         case .om5: return "OM5"
         case .om6: return "OM6"
+        case .om7: return "OM7"
         case .osmoOther: return "Osmo"
         case .unknown: return "?"
         }
@@ -23,18 +25,21 @@ enum OsmoMobileKind: String, Equatable {
         name.uppercased().replacingOccurrences(of: "[\\s\\-_]+", with: "", options: .regularExpression)
     }
 
-    /// BLE 광고 이름 → 기종. OM4/5/6 · Osmo Mobile · HG2xx.
+    /// BLE 광고 이름 → 기종. OM4/5/6/7 · Osmo Mobile · HG/DS 코드.
     static func detect(name: String) -> OsmoMobileKind? {
         let t = name.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty { return nil }
         let n = compact(t)
+        // 숫자 큰 쪽 먼저(OM7이 OM에 걸려 osmoOther로 떨어지지 않게).
+        if n.contains("OM7") || n.contains("MOBILE7") || t.contains("MOBILE 7") { return .om7 }
         if n.contains("OM6") || n.contains("MOBILE6") || t.contains("MOBILE 6") { return .om6 }
         if n.contains("OM5") || n.contains("MOBILE5") || t.contains("MOBILE 5") { return .om5 }
         if n.contains("OM4") || n.contains("MOBILE4") || t.contains("MOBILE 4") { return .om4 }
-        // HG210=OM4, HG211=OM5, HG212/214=OM6
+        // HG210=OM4, HG211=OM5, HG212/214=OM6 · DS307/DS507=OM7/7P
         if n.contains("HG210") || n.contains("HG203") { return .om4 }
         if n.contains("HG211") { return .om5 }
         if n.contains("HG212") || n.contains("HG214") { return .om6 }
+        if n.contains("DS307") || n.contains("DS507") { return .om7 }
         if n.contains("OSMO") || n.contains("HG2") { return .osmoOther }
         if n.contains("DJI") && (n.contains("MOBILE") || n.contains("GIMBAL") || n.contains("OM")) {
             return .osmoOther
@@ -83,8 +88,9 @@ enum OsmoMobileKind: String, Equatable {
     }
 }
 
-/// 기종별 한계·핸드셰이크만 분리. 프레임 조립은 `DumlFrame` 공통.
+/// 기종별 한계·핸드셰이크·축 매핑. 프레임 조립은 `DumlFrame` 공통.
 /// soft/hard ° 한계는 **미실측**이라 nil. 지어낸 숫자를 넣지 않음.
+/// 줌은 Osmo BLE가 아니라 **Camera 디지털 줌**(TCP `zoom` 키).
 protocol GimbalProtocolAdapter {
     var kind: OsmoMobileKind { get }
     /// 조이스틱 정규화[-1,1] → °/s 상한. Assist Force 피크 27과 동일 기본.
@@ -99,6 +105,7 @@ protocol GimbalProtocolAdapter {
 }
 
 extension GimbalProtocolAdapter {
+    /// 기본(OM6 기준): 축 그대로 · roll 유지. 기종 보정은 각 Adapter.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }
@@ -129,6 +136,16 @@ struct OM4Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
+    /// OM4 실기(2026-12-10 갤럭시): 틸트 반전 · 요→팬 합산 · roll DUML=0.
+    func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
+        func unit(_ v: Float) -> Float {
+            if v > 1 { return 1 }
+            if v < -1 { return -1 }
+            return v
+        }
+        let m = maxStickDps
+        return (unit(pan + roll) * m, unit(-tilt) * m, 0)
+    }
 }
 
 struct OM5Adapter: GimbalProtocolAdapter {
@@ -155,6 +172,28 @@ struct OM6Adapter: GimbalProtocolAdapter {
     }
 }
 
+struct OM7Adapter: GimbalProtocolAdapter {
+    let kind: OsmoMobileKind = .om7
+    let maxStickDps: Float = 27
+    let softPanDeg: Float? = nil
+    let softTiltDeg: Float? = nil
+    let hardPanDeg: Float? = nil
+    let hardTiltDeg: Float? = nil
+    func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
+        commonHandshake(startingSeq: &startingSeq)
+    }
+    /// OM7 실기(2026-12-10): 좌우 OK · 위아래 반전 → 틸트만 부호 반전. 요 합산 없음.
+    func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
+        func unit(_ v: Float) -> Float {
+            if v > 1 { return 1 }
+            if v < -1 { return -1 }
+            return v
+        }
+        let m = maxStickDps
+        return (unit(pan) * m, unit(-tilt) * m, unit(roll) * m)
+    }
+}
+
 struct OsmoOtherAdapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .osmoOther
     let maxStickDps: Float = 27
@@ -173,6 +212,7 @@ enum GimbalProtocolAdapters {
         case .om4: return OM4Adapter()
         case .om5: return OM5Adapter()
         case .om6: return OM6Adapter()
+        case .om7: return OM7Adapter()
         case .osmoOther, .unknown: return OsmoOtherAdapter()
         }
     }

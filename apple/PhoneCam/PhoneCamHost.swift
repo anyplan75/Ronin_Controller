@@ -140,18 +140,21 @@ final class PhoneCamHost {
 
     private func applyLatest() {
         guard let snap = ctrlQueue.take() else { return }
+        let hasStick = snap.keys["pan"] != nil || snap.keys["tilt"] != nil || snap.keys["roll"] != nil
         let pan = Self.floatVal(snap.keys["pan"])
         let tilt = Self.floatVal(snap.keys["tilt"])
         let roll = Self.floatVal(snap.keys["roll"])
         let zoom = snap.keys["zoom"] != nil ? Self.floatVal(snap.keys["zoom"]) : nil
         let seq = snap.seq
         Task { @MainActor in
-            // Latest-Wins 스냅샷 → BLE/루프백 DUML stick·deadman(0×3).
-            self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
+            // 줌만 온 스냅샷이 stick을 0으로 덮어쓰지 않음(패드 유지).
+            if hasStick {
+                self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
+                self.onCtrlApplied?(pan, tilt, roll, seq)
+            }
             if let zoom {
                 self.ndi?.setZoom(CGFloat(zoom))
             }
-            self.onCtrlApplied?(pan, tilt, roll, seq)
         }
     }
 

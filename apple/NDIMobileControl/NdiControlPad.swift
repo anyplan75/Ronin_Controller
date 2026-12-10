@@ -37,10 +37,11 @@ struct NdiControlPad: View {
     private let stopRed = Color(red: 0.78, green: 0.22, blue: 0.22)
 
     private var speed: Float {
+        // OM4 실기: 보통=1(느림 제거). 느림만 절반.
         switch slot.speedTier {
-        case 0: return 0.28
+        case 0: return 0.5
         case 2: return 1.0
-        default: return 0.55
+        default: return 1.0
         }
     }
 

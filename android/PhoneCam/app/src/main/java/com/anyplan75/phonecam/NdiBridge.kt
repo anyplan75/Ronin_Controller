@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -77,9 +78,11 @@ class NdiBridge(
     private val framesSent = java.util.concurrent.atomic.AtomicLong(0)
     /** 레이아웃 재조립 중 SurfaceTexture 파괴 방지. */
     @Volatile private var layoutRebuild = false
-    /** Control 세로 줌 슬라이더(디지털). 1…max. */
+    /** Control 세로 줌 슬라이더(디지털 · Camera). 1…max. Osmo BLE 줌 아님. */
     @Volatile private var digitalZoom: Float = 1f
     private var zoomRatioRange: android.util.Range<Float>? = null
+    /** API&lt;30 또는 ZOOM_RATIO 실패 시 SCALER_CROP_REGION용. */
+    private var sensorActiveArray: Rect? = null
 
     /** NDI discovery용 — GC되지 않게 필드로 유지. */
     private val nsdManager: NsdManager =
@@ -369,6 +372,7 @@ class NdiBridge(
         }
         val chars = mgr.getCameraCharacteristics(id)
         sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        sensorActiveArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         if (Build.VERSION.SDK_INT >= 30) {
             zoomRatioRange = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
         }
@@ -442,7 +446,7 @@ class NdiBridge(
             ?: Size(1920, 1080)
     }
 
-    /** Control·TCP 디지털 줌(1…). API30+ CONTROL_ZOOM_RATIO. */
+    /** Control·TCP 디지털 줌(1…). Osmo BLE 줌 아님. ZOOM_RATIO → 실패 시 crop. */
     fun setDigitalZoom(factor: Float) {
         val range = zoomRatioRange
         val maxZ = range?.upper ?: 6f
@@ -455,12 +459,39 @@ class NdiBridge(
                 previewSurface?.let { addTarget(it) }
                 imageReader?.surface?.let { addTarget(it) }
                 set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                if (Build.VERSION.SDK_INT >= 30) {
-                    set(CaptureRequest.CONTROL_ZOOM_RATIO, digitalZoom)
-                }
+                applyZoomToRequest(this)
             }.build()
             s.setRepeatingRequest(req, null, cameraHandler)
         } catch (_: Exception) {
+        }
+    }
+
+    /** CaptureRequest에 디지털 줌 반영. */
+    private fun applyZoomToRequest(builder: CaptureRequest.Builder) {
+        val z = digitalZoom
+        if (z <= 1.01f) {
+            sensorActiveArray?.let { builder.set(CaptureRequest.SCALER_CROP_REGION, it) }
+            return
+        }
+        var ratioOk = false
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, z)
+                ratioOk = true
+            } catch (_: Exception) {
+                ratioOk = false
+            }
+        }
+        if (!ratioOk) {
+            val full = sensorActiveArray ?: return
+            val cx = full.centerX()
+            val cy = full.centerY()
+            val w = (full.width() / z).toInt().coerceAtLeast(2)
+            val h = (full.height() / z).toInt().coerceAtLeast(2)
+            builder.set(
+                CaptureRequest.SCALER_CROP_REGION,
+                Rect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2),
+            )
         }
     }
 
@@ -531,9 +562,7 @@ class NdiBridge(
                         previewSurface?.let { addTarget(it) }
                         imageReader?.surface?.let { addTarget(it) }
                         set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                        if (Build.VERSION.SDK_INT >= 30 && digitalZoom > 1.01f) {
-                            set(CaptureRequest.CONTROL_ZOOM_RATIO, digitalZoom)
-                        }
+                        applyZoomToRequest(this)
                     }.build()
                     s.setRepeatingRequest(req, null, cameraHandler)
                     resolutionText = sendLabel(w, h)

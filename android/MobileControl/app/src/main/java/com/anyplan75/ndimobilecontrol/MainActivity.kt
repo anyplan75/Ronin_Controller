@@ -479,10 +479,11 @@ class MainActivity : Activity() {
             // driveStatus는 모드 줄 등 다른 곳에 쓰이거나 숨김 — 하단은 속도|추적|홈|정지.
             driveStatus.visibility = View.GONE
             pad.onAxes = { p, t, y, z ->
+                // OM4 실기: 보통=1(느림 제거). 느림만 절반.
                 val sp = when (session.speedTier) {
-                    0 -> 0.28f
+                    0 -> 0.5f
                     2 -> 1f
-                    else -> 0.55f
+                    else -> 1f
                 }
                 session.setAxes(p * sp, t * sp, y * sp, z * sp)
             }

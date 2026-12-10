@@ -431,22 +431,23 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = "모드 \(name)(\(m)) 보냄"
     }
 
-    /// 피사체추적 토글. 가운데 프레임 기준 → Follow(1). ActiveTrack 전용 DUML 없음.
+    /// 피사체추적 토글. 녹색=ON.
+    /// OM4 실기(2026-12-10): 기존 ON→Follow(1)이 체감 반대 → ON=Lock(0) / OFF=Follow(1).
+    /// `setMode`는 subjectTracking을 지우므로 여기서 직접 sendMode.
     func toggleSubjectTracking() {
         if subjectTracking {
             subjectTracking = false
-            setMode(0)
-            lastCommandNote = "피사체추적 끔 · Lock"
+            selectedMode = 1
+            socket.sendMode(1)
+            if drivesLocalBle { ble.setMode(1) }
+            lastCommandNote = "피사체추적 끔"
             return
         }
         subjectTracking = true
-        selectedMode = 1
-        socket.sendMode(1)
-        socket.setControl(["track": 1, "trackCenter": 1])
-        if drivesLocalBle {
-            ble.setMode(1)
-        }
-        lastCommandNote = "피사체추적 ON · 가운데 기준 Follow"
+        selectedMode = 0
+        socket.sendMode(0)
+        if drivesLocalBle { ble.setMode(0) }
+        lastCommandNote = "피사체추적 ON"
     }
 
     static func parseHostPort(_ text: String) -> (host: String?, port: Int) {

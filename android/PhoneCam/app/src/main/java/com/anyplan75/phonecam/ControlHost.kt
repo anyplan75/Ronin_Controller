@@ -114,10 +114,13 @@ class ControlHost(
         applyFuture?.cancel(false)
         applyFuture = applyExec.scheduleAtFixedRate({
             val snap = ctrlQueue.take() ?: return@scheduleAtFixedRate
-            val pan = snap.keys["pan"] ?: 0f
-            val tilt = snap.keys["tilt"] ?: 0f
-            val roll = snap.keys["roll"] ?: 0f
-            ble?.setStick(pan, tilt, roll)
+            val hasStick = snap.keys.containsKey("pan") || snap.keys.containsKey("tilt") || snap.keys.containsKey("roll")
+            if (hasStick) {
+                val pan = snap.keys["pan"] ?: 0f
+                val tilt = snap.keys["tilt"] ?: 0f
+                val roll = snap.keys["roll"] ?: 0f
+                ble?.setStick(pan, tilt, roll)
+            }
             val zoom = snap.keys["zoom"]
             if (zoom != null) {
                 ndi?.setDigitalZoom(zoom)
