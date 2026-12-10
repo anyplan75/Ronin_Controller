@@ -221,9 +221,11 @@ final class PhoneCamControlSocket {
             let hasBle = msg.fields["ble"] != nil
             let gimbal = msg.fields["gimbal"] as? String ?? ""
             let ble = msg.fields["ble"] as? String ?? ""
-            if hasGimbal || hasBle {
+            // pong에도 ndiName이 있으면 넘김(빈 문자열로 remoteNdi를 지워 교차 거절 유발 금지).
+            let ndi = msg.fields["ndiName"] as? String ?? ""
+            if hasGimbal || hasBle || !ndi.isEmpty {
                 DispatchQueue.main.async {
-                    self.onHello?("", "", "", gimbal, ble)
+                    self.onHello?("", "", ndi, gimbal, ble)
                 }
             }
             publishStatus(batt: batt, tempC: temp, rttMs: rtt)

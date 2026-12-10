@@ -96,7 +96,14 @@ struct PhoneCamMessage {
         ])
     }
 
-    static func pong(echoTs: Int, batt: Int?, tempC: Double?, gimbal: String? = nil, ble: String? = nil) -> PhoneCamMessage {
+    static func pong(
+        echoTs: Int,
+        batt: Int?,
+        tempC: Double?,
+        gimbal: String? = nil,
+        ble: String? = nil,
+        ndiName: String? = nil
+    ) -> PhoneCamMessage {
         var f: [String: Any] = [
             "ts": echoTs,
             "serverTs": Int(Date().timeIntervalSince1970 * 1000)
@@ -106,6 +113,7 @@ struct PhoneCamMessage {
         // 빈 gimbal/ble도 실어 Control이 idle↔online을 갱신.
         if let gimbal { f["gimbal"] = gimbal }
         if let ble { f["ble"] = ble }
+        if let ndiName, !ndiName.isEmpty { f["ndiName"] = ndiName }
         return PhoneCamMessage(op: "pong", fields: f)
     }
 

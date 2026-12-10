@@ -254,8 +254,11 @@ class SlotSession(
             }
             if (client.online) {
                 if (client.remoteBleOnline) {
-                    // 칸 NDI와 TCP가 맞을 때만 기종 표시.
-                    if (ndiName.isNotBlank() && !tcpMatchesHint(ndiName)) {
+                    // hello/pong ndi가 아직 비면 기종은 보여 줌(표시만). 조작 게이트는 setAxes에서 검사.
+                    if (ndiName.isNotBlank() &&
+                        (remoteNdiName.isNotBlank() || client.remoteNdi.isNotBlank()) &&
+                        !tcpMatchesHint(ndiName)
+                    ) {
                         return "다른 Camera"
                     }
                     val name = client.remoteGimbal.ifBlank { gimbalName }.trim()

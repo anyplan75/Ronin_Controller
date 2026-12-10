@@ -193,12 +193,14 @@ final class PhoneCamHost {
                     return g.linkedName.isEmpty ? g.linkedKind.title : g.linkedName
                 }()
                 let bleSt = ready ? (self.ble?.bleStatusText ?? "online") : "idle"
+                let ndiName = self.ndi?.sourceName ?? "RoninPhoneCam-\(self.deviceId)"
                 client.send(PhoneCamMessage.pong(
                     echoTs: echo,
                     batt: Self.batteryPercent(),
                     tempC: nil,
                     gimbal: gimbal,
-                    ble: bleSt
+                    ble: bleSt,
+                    ndiName: ndiName
                 ))
             }
         case "ctrl":

@@ -137,7 +137,8 @@ class ControlHost(
             "ping" -> {
                 val echo = msg.optLong("ts", 0L)
                 val (gimbal, bleSt) = bleSnapshot()
-                client.send(pongJson(echo, batteryPercent(), gimbal, bleSt))
+                val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
+                client.send(pongJson(echo, batteryPercent(), gimbal, bleSt, ndiName))
             }
             "ctrl" -> {
                 val keys = msg.optJSONObject("keys") ?: return
@@ -202,13 +203,14 @@ class ControlHost(
         return """{"v":${PhoneCamProto.VERSION},"op":"helloOk","deviceId":"$deviceId","name":"$displayName","ndiName":"$ndiName","gimbal":"$gimbal","ble":"$ble","ts":$ts}"""
     }
 
-    fun pongJson(echoTs: Long, batt: Int?, gimbal: String = "", ble: String = ""): String {
+    fun pongJson(echoTs: Long, batt: Int?, gimbal: String = "", ble: String = "", ndiName: String = ""): String {
         val ts = System.currentTimeMillis()
         val b = if (batt != null) ""","batt":$batt""" else ""
         // gimbal/ble는 점유 여부와 무관하게 항상 실어 Control이 idle↔online을 갱신.
         val g = ""","gimbal":${JSONObject.quote(gimbal)}"""
         val bl = ""","ble":${JSONObject.quote(ble)}"""
-        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl}"""
+        val n = if (ndiName.isNotBlank()) ""","ndiName":${JSONObject.quote(ndiName)}""" else ""
+        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl$n}"""
     }
 
     fun statusJson(gimbal: String, ble: String, ndiName: String): String {

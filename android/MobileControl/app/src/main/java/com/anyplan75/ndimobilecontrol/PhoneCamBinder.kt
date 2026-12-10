@@ -81,16 +81,21 @@ class PhoneCamBinder(
             running.set(false)
             return
         }
-        // 힌트 있으면 이름 일치만. 단일·첫 후보 폴백 금지
-        // (갤럭시 Camera가 아이폰 칸 TCP로 붙던 원인).
+        // 힌트 있으면 이름 일치 우선. 후보가 **정확히 1대**일 때만 단일 폴백
+        // (이름 표기 차이로 정상 칸까지 영원히 못 붙던 과차단 완화).
+        // 후보 2대 이상이면 폴백 금지(교차 칸 방지).
         val soft = Runnable {
             if (!running.get() || delivered) return@Runnable
             if (hint.isNotEmpty()) {
                 val byId = pending.firstOrNull { namesMatch(it.third, hint) }
                 if (byId != null) {
                     deliver(byId.first, byId.second, byId.third)
+                    return@Runnable
                 }
-                // 불일치 후보는 붙이지 않음 — hardDeadline까지 대기.
+                if (pending.size == 1) {
+                    val only = pending.first()
+                    deliver(only.first, only.second, only.third)
+                }
                 return@Runnable
             }
             val first = pending.firstOrNull() ?: return@Runnable

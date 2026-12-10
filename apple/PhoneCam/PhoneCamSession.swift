@@ -303,19 +303,24 @@ final class PhoneCamSession: ObservableObject {
                     self.disconnect()
                     self.remoteNdiName = ""
                 }
+                let lan = self.discovery.found.filter {
+                    !$0.host.hasPrefix("127.") && $0.host.lowercased() != "localhost"
+                }
                 if !hint.isEmpty,
-                   let hit = self.discovery.found.first(where: { Self.namesLikelyMatch($0.name, hint) }) {
+                   let hit = lan.first(where: { Self.namesLikelyMatch($0.name, hint) }) {
                     self.ipDraft = hit.port == PhoneCamProto.controlPort ? hit.host : "\(hit.host):\(hit.port)"
                     self.connect(host: hit.host, port: hit.port)
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     continue
                 }
-                if hint.isEmpty, let only = self.discovery.found.first(where: {
-                    !$0.host.hasPrefix("127.") && $0.host.lowercased() != "localhost"
-                }) {
+                // 힌트 불일치여도 LAN Camera가 1대뿐이면 그 칸에 붙임(이름 표기 과차단 완화).
+                // 2대 이상이면 교차 금지 — 이름 일치만.
+                if lan.count == 1, let only = lan.first {
                     self.ipDraft = only.port == PhoneCamProto.controlPort ? only.host : "\(only.host):\(only.port)"
                     self.connect(host: only.host, port: only.port)
-                    return
+                    if hint.isEmpty { return }
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    continue
                 }
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
@@ -340,13 +345,21 @@ final class PhoneCamSession: ObservableObject {
 
     private static func normalizeCamName(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        for p in ["roninphonecam-", "roninphonecam", "phonecam-", "ndi mobile camera"] {
+        // NDI `호스트 (RoninPhoneCam-…)` → 괄호 **안** 스트림명 우선.
+        // 괄호 앞만 쓰면 머신명↔Camera sourceName 불일치로 TCP/Osmo가 거절됨.
+        if let open = s.firstIndex(of: "("), let close = s.lastIndex(of: ")"), close > open {
+            let inner = s[s.index(after: open)..<close]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty { s = String(inner) }
+        }
+        for p in [
+            "roninphonecam-", "roninphonecam",
+            "ndi mobile camera-", "ndi mobile camera",
+            "phonecam-", "phonecam",
+        ] {
             if s.hasPrefix(p) { s = String(s.dropFirst(p.count)) }
         }
-        if let open = s.firstIndex(of: "(") {
-            s = String(s[..<open])
-        }
-        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.trimmingCharacters(in: CharacterSet(charactersIn: "-_ ").union(.whitespacesAndNewlines))
     }
 
     /// 조이스틱. 이 칸 TCP가 칸 NDI와 맞을 때만 전송(다른 폰 교차 조작 금지).

@@ -465,9 +465,9 @@ class NdiBridge(
     }
 
     /**
-     * 프리뷰 = **센서 고정**(폰을 가로로 돌려도 화면 내용이 중력 따라 돌지 않음) + 균등 FILL.
-     * `displayRotation`/중력 보정 **금지**. 송출 가로/세로와도 무관 — 눕힘은 NDI만.
-     * 뷰 크기만 바뀌면 스케일만 다시 맞춤(회전각은 센서 각도 고정).
+     * 프리뷰 = **눈 기준(중력) 똑바로** + 균등 FILL(찌그러짐 없음).
+     * 「카메라 고정」≠ 가로로 눕힌 채 유지 — 폰을 가로로 돌려도 옆으로 누우면 안 됨.
+     * 송출 가로/세로(`sendPortrait`)와 **무관** — 눕힘은 NDI(`orientI420ForSend`)만.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -477,14 +477,15 @@ class NdiBridge(
             if (vw <= 1f || vh <= 1f) return@post
             val bw = bufW.toFloat()
             val bh = bufH.toFloat()
-            // 센서 각도만(보통 후면 90). 디스플레이 회전을 빼면 가로로 돌릴 때 같이 돈다.
-            val deg = ((sensorOrientation % 360) + 360) % 360
+            // 센서 − 디스플레이 회전 = 중력 upright(송출 토글 반영 금지)
+            val deg =
+                (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
             val swap = deg == 90 || deg == 270
             val effW = if (swap) bh else bw
             val effH = if (swap) bw else bh
             val scale = maxOf(vw / effW, vh / effH)
             val matrix = Matrix()
-            // 버퍼 중심 → 고정 회전 → 균등 스케일 → 뷰 중심 (축별 스케일 금지=찌그러짐 방지)
+            // 버퍼 중심 → 중력 회전 → 균등 스케일 → 뷰 중심 (축별 스케일 금지)
             matrix.postTranslate(-bw / 2f, -bh / 2f)
             matrix.postRotate(deg.toFloat())
             matrix.postScale(scale, scale)
