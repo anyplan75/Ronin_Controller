@@ -248,12 +248,13 @@ final class PhoneCamSession: ObservableObject {
     }
 
     /// 이 칸 TCP가 hint(칸 NDI)와 맞는지.
+    /// hello의 remoteNdi/device만 사용 — 칸 `ndiName` 자가매치 금지
+    /// (아이폰 NDI 칸에 갤럭시 TCP·Osmo가 남던 원인).
     private func tcpMatchesHint(_ hint: String) -> Bool {
         let h = hint.trimmingCharacters(in: .whitespacesAndNewlines)
         if h.isEmpty { return true }
         if !remoteNdiName.isEmpty, Self.namesLikelyMatch(remoteNdiName, h) { return true }
         if !deviceName.isEmpty, Self.namesLikelyMatch(deviceName, h) { return true }
-        if !ndiName.isEmpty, Self.namesLikelyMatch(ndiName, h) { return true }
         return false
     }
 
@@ -271,8 +272,9 @@ final class PhoneCamSession: ObservableObject {
             remoteNdiName = ""
         }
         bindTask?.cancel()
-        // 1) 이 칸에 저장한 호스트만 즉시 시도(전역 lastHost 금지).
-        if let last = socket.storedLastHost, !last.isEmpty {
+        // 1) 저장 호스트는 힌트 없을 때만 즉시 시도.
+        // 힌트 있으면 Bonjour 일치 후에만(옛 IP가 다른 폰이면 칸 교차).
+        if hint.isEmpty, let last = socket.storedLastHost, !last.isEmpty {
             let port = socket.storedLastPort
             ipDraft = port == PhoneCamProto.controlPort ? last : "\(last):\(port)"
             connect(host: last, port: port)

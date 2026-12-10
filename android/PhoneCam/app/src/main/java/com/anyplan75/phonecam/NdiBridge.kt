@@ -19,7 +19,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.graphics.Matrix
-import android.graphics.RectF
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
@@ -188,10 +187,11 @@ class NdiBridge(
         textureViewRef = null
     }
 
-    /** 송출만 가로↔세로. 기기 화면 회전과 무관. */
+    /** 송출만 가로↔세로. 프리뷰도 같은 방향으로 맞춤(갱신). */
     fun setSendPortrait(portrait: Boolean) {
         sendPortrait = portrait
         note = if (portrait) "NDI 송출 세로 · ${orientNote()}" else "NDI 송출 가로 · ${orientNote()}"
+        textureViewRef?.let { applyPreviewTransform(it, captureWidth, captureHeight) }
         notifyUi()
     }
 
@@ -466,9 +466,8 @@ class NdiBridge(
     }
 
     /**
-     * 센서·디스플레이 회전 반영 centerCrop(FILL).
-     * 뷰 전체를 카메라로 채움 — contain/레터박스는 실기 가로 검정·축소 원인.
-     * 회전 후 mapped bounds 중심으로 맞춤(버퍼 중심 번역은 90°에서 옆으로 눕힘).
+     * 프리뷰 = 중력 기준 똑바로 + 송출(가로/세로) 방향과 맞춤 + FILL(찌그러짐 없이).
+     * 「센서 고정」= 물리 회전에 끌려 눕거나 찌그러지지 말 것(화면을 누운 채 두지 않음).
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -476,19 +475,31 @@ class NdiBridge(
             val vw = tv.width.toFloat()
             val vh = tv.height.toFloat()
             if (vw <= 1f || vh <= 1f) return@post
-            val rel = (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
             val bw = bufW.toFloat()
             val bh = bufH.toFloat()
+            // 1) 센서↔디스플레이 → 중력 기준 똑바로
+            var deg =
+                (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
+            // 가로 센서 버퍼(w≥h) 기준: 90/270이면 화면상 세로 비율
+            val bufferLandscape = bw >= bh
+            fun visualPortrait(d: Int): Boolean {
+                val r = ((d % 360) + 360) % 360
+                return if (bufferLandscape) r == 90 || r == 270 else r == 0 || r == 180
+            }
+            // 2) 송출 토글과 프리뷰 방향 일치(옆으로 눕지 않게)
+            if (sendPortrait != visualPortrait(deg)) {
+                deg = (deg + 90) % 360
+            }
+            val swap = deg == 90 || deg == 270
+            val effW = if (swap) bh else bw
+            val effH = if (swap) bw else bh
+            val scale = maxOf(vw / effW, vh / effH)
             val matrix = Matrix()
-            matrix.postRotate(rel.toFloat(), bw / 2f, bh / 2f)
-            val rotated = RectF(0f, 0f, bw, bh)
-            matrix.mapRect(rotated)
-            // FILL: 짧은 쪽이 뷰를 채우도록 max. (contain/min → 검정 여백)
-            val scale = maxOf(vw / rotated.width(), vh / rotated.height())
+            // 버퍼 중심 → 회전 → 균등 스케일 → 뷰 중심 (축별 스케일 금지=찌그러짐 방지)
+            matrix.postTranslate(-bw / 2f, -bh / 2f)
+            matrix.postRotate(deg.toFloat())
             matrix.postScale(scale, scale)
-            val mapped = RectF(0f, 0f, bw, bh)
-            matrix.mapRect(mapped)
-            matrix.postTranslate(vw / 2f - mapped.centerX(), vh / 2f - mapped.centerY())
+            matrix.postTranslate(vw / 2f, vh / 2f)
             tv.setTransform(matrix)
         }
     }
@@ -587,8 +598,7 @@ class NdiBridge(
             }
             copyPlane(planes[0].buffer, planes[0].rowStride, w, h)
             copyChroma(planes[1], planes[2], w / 2, h / 2)
-            // 미리보기와 동일: 센서↔디스플레이로 세우기. 그다음 송출 가로/세로 맞춤.
-            // (예전: 가로 송출=무회전 → 세로 들고 가로 프레임만 나감 = 뒤바뀐 체감)
+            // 프리뷰와 동일: 중력 기준 똑바로 + sendPortrait 가로/세로.
             val uprightDeg =
                 (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
             val wantPortrait = sendPortrait

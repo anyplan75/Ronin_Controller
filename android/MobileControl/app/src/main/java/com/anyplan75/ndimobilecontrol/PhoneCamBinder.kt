@@ -81,24 +81,16 @@ class PhoneCamBinder(
             running.set(false)
             return
         }
-        // 힌트 일치 우선. 2.5초 후에도 없으면 꼬리·단일·첫 후보 폴백
-        // (커스텀 NDI ↔ 옛 mDNS 미스매치로 TCP가 영원히 안 붙던 실기 증상).
+        // 힌트 있으면 이름 일치만. 단일·첫 후보 폴백 금지
+        // (갤럭시 Camera가 아이폰 칸 TCP로 붙던 원인).
         val soft = Runnable {
             if (!running.get() || delivered) return@Runnable
             if (hint.isNotEmpty()) {
                 val byId = pending.firstOrNull { namesMatch(it.third, hint) }
                 if (byId != null) {
                     deliver(byId.first, byId.second, byId.third)
-                    return@Runnable
                 }
-                if (pending.size == 1) {
-                    val only = pending.first()
-                    deliver(only.first, only.second, only.third)
-                    return@Runnable
-                }
-                // 여러 후보·힌트 불일치여도 첫 후보로 붙임(실기에서 영원히 미연결 방지).
-                val first = pending.firstOrNull() ?: return@Runnable
-                deliver(first.first, first.second, first.third)
+                // 불일치 후보는 붙이지 않음 — hardDeadline까지 대기.
                 return@Runnable
             }
             val first = pending.firstOrNull() ?: return@Runnable
@@ -162,10 +154,7 @@ class PhoneCamBinder(
             if (x.isEmpty() || y.isEmpty()) return false
             if (x == y) return true
             if (x.contains(y) || y.contains(x)) return true
-            // 꼬리 deviceId(4~8자) 공통이면 동일 폰으로 본다.
-            val tailX = x.takeLast(6)
-            val tailY = y.takeLast(6)
-            if (tailX.length >= 4 && tailX == tailY) return true
+            // 꼬리 deviceId 추정 매칭 제거 — 다른 폰 칸으로 TCP가 새던 원인.
             return false
         }
 
