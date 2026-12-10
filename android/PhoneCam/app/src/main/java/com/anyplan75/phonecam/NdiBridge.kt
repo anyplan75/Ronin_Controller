@@ -76,6 +76,17 @@ class NdiBridge(
     private var fpsWindowStart = 0L
     private val sendBusy = AtomicBoolean(false)
     private val framesSent = java.util.concurrent.atomic.AtomicLong(0)
+    private val framesDropped = java.util.concurrent.atomic.AtomicLong(0)
+    /**
+     * NDI 송출 적응 해상도 단계. 캡처·프리뷰는 1080p 유지, 송출만 낮춤/복귀.
+     * 0=1080p(기본) · 1=720p · 2=480p.
+     */
+    @Volatile private var sendTier: Int = 0
+    private var adaptBadStreak = 0
+    private var adaptGoodStreak = 0
+    private var scaleY = ByteArray(0)
+    private var scaleU = ByteArray(0)
+    private var scaleV = ByteArray(0)
     /** 레이아웃 재조립 중 SurfaceTexture 파괴 방지. */
     @Volatile private var layoutRebuild = false
     /** Control 세로 줌 슬라이더(디지털 · Camera). 1…max. Osmo BLE 줌 아님. */
@@ -600,15 +611,26 @@ class NdiBridge(
         frameCount++
         val now = System.currentTimeMillis()
         if (now - fpsWindowStart >= 1000) {
-            val sent = framesSent.getAndSet(0)
-            fpsText = "${frameCount}fps · NDI ${sent}/s"
+            val sent = framesSent.getAndSet(0).toInt()
+            val dropped = framesDropped.getAndSet(0).toInt()
+            val cap = frameCount
             frameCount = 0
             fpsWindowStart = now
-            resolutionText = sendLabel(w, h)
+            evaluateSendAdapt(sent, dropped, cap)
+            val tierLabel = when (sendTier) {
+                1 -> "720p적응"
+                2 -> "480p적응"
+                else -> "1080p"
+            }
+            fpsText = "${cap}fps · NDI ${sent}/s · $tierLabel"
+            resolutionText = sendLabel(w, h) + if (sendTier > 0) " →$tierLabel" else ""
             notifyUi()
         }
         if (!sending || !NdiNative.loaded) return
-        if (!sendBusy.compareAndSet(false, true)) return
+        if (!sendBusy.compareAndSet(false, true)) {
+            framesDropped.incrementAndGet()
+            return
+        }
         try {
             val planes = image.planes
             if (planes.size < 3) {
@@ -621,12 +643,14 @@ class NdiBridge(
             val uprightDeg =
                 (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
             val wantPortrait = sendPortrait
+            val tier = sendTier
             val y = yBuf
             val u = uBuf
             val v = vBuf
             ndiExec.execute {
                 try {
-                    val oriented = orientI420ForSend(y, u, v, w, h, uprightDeg, wantPortrait)
+                    var oriented = orientI420ForSend(y, u, v, w, h, uprightDeg, wantPortrait)
+                    oriented = downscaleI420ForTier(oriented, tier)
                     NdiNative.nativeSendI420(
                         oriented.width, oriented.height,
                         oriented.y, oriented.width,
@@ -642,6 +666,100 @@ class NdiBridge(
         } catch (_: Exception) {
             sendBusy.set(false)
         }
+    }
+
+    /** 송출 FPS·드롭으로 단계 조절. 기본 1080p, 나쁘면 720→480, 좋아지면 복귀. */
+    private fun evaluateSendAdapt(sent: Int, dropped: Int, captured: Int) {
+        if (!sending) {
+            sendTier = 0
+            adaptBadStreak = 0
+            adaptGoodStreak = 0
+            return
+        }
+        val congested = sent < 18 || (captured > 0 && dropped * 4 >= captured)
+        val healthy = sent >= 24 && dropped == 0
+        if (congested) {
+            adaptBadStreak++
+            adaptGoodStreak = 0
+            if (adaptBadStreak >= 2 && sendTier < 2) {
+                sendTier++
+                adaptBadStreak = 0
+                note = "NDI 적응 ↓${tierName(sendTier)} · 네트워크/부하"
+            }
+        } else if (healthy) {
+            adaptGoodStreak++
+            adaptBadStreak = 0
+            if (adaptGoodStreak >= 5 && sendTier > 0) {
+                sendTier--
+                adaptGoodStreak = 0
+                note = "NDI 적응 ↑${tierName(sendTier)}"
+            }
+        } else {
+            adaptBadStreak = 0
+            adaptGoodStreak = 0
+        }
+    }
+
+    private fun tierName(tier: Int): String = when (tier) {
+        1 -> "720p"
+        2 -> "480p"
+        else -> "1080p"
+    }
+
+    /** 긴 변 상한: 1080p=1920 · 720p=1280 · 480p=854. 이미 작으면 그대로. */
+    private fun tierMaxLong(tier: Int): Int = when (tier) {
+        1 -> 1280
+        2 -> 854
+        else -> 1920
+    }
+
+    private fun downscaleI420ForTier(src: OrientedI420, tier: Int): OrientedI420 {
+        if (tier <= 0) return src
+        val maxLong = tierMaxLong(tier)
+        val longEdge = maxOf(src.width, src.height)
+        if (longEdge <= maxLong) return src
+        val scale = maxLong.toFloat() / longEdge.toFloat()
+        var nw = ((src.width * scale).toInt() / 2) * 2
+        var nh = ((src.height * scale).toInt() / 2) * 2
+        nw = nw.coerceAtLeast(2)
+        nh = nh.coerceAtLeast(2)
+        return scaleI420Nearest(src, nw, nh)
+    }
+
+    /** I420 최근접 축소(송출 전용 · 프리뷰 무관). */
+    private fun scaleI420Nearest(src: OrientedI420, nw: Int, nh: Int): OrientedI420 {
+        val needY = nw * nh
+        val needUv = (nw / 2) * (nh / 2)
+        if (scaleY.size < needY) scaleY = ByteArray(needY)
+        if (scaleU.size < needUv) scaleU = ByteArray(needUv)
+        if (scaleV.size < needUv) scaleV = ByteArray(needUv)
+        val sw = src.width
+        val sh = src.height
+        for (y in 0 until nh) {
+            val sy = (y * sh) / nh
+            val dstRow = y * nw
+            val srcRow = sy * sw
+            for (x in 0 until nw) {
+                val sx = (x * sw) / nw
+                scaleY[dstRow + x] = src.y[srcRow + sx]
+            }
+        }
+        val suw = sw / 2
+        val suh = sh / 2
+        val duw = nw / 2
+        val duh = nh / 2
+        for (y in 0 until duh) {
+            val sy = (y * suh) / duh
+            val dstRow = y * duw
+            val srcRow = sy * suw
+            for (x in 0 until duw) {
+                val sx = (x * suw) / duw
+                val si = srcRow + sx
+                scaleU[dstRow + x] = src.u[si]
+                scaleV[dstRow + x] = src.v[si]
+            }
+        }
+        return OrientedI420(scaleY, scaleU, scaleV, nw, nh)
     }
 
     private data class OrientedI420(

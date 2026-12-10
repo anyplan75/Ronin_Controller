@@ -326,6 +326,13 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     private var measuredFps: Double?
     private var snap = PhoneCamNdiUISnapshot()
     private var lastUIPublish = Date.distantPast
+    /// NDI 송출 적응: 0=1080p(기본) · 1=720p · 2=480p. 캡처·프리뷰는 유지.
+    private var sendTier = 0
+    private var adaptBadStreak = 0
+    private var adaptGoodStreak = 0
+    private var lastAdaptEval = Date.distantPast
+    private var scaleBGRA: UnsafeMutablePointer<UInt8>?
+    private var scaleBGRABytes = 0
 
     init(sourceName: String) {
         self.sourceName = sourceName
@@ -512,6 +519,98 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         captureSession = nil
         cameraDevice = nil
         videoConnection = nil
+        sendTier = 0
+        adaptBadStreak = 0
+        adaptGoodStreak = 0
+        if let scaleBGRA {
+            scaleBGRA.deallocate()
+            self.scaleBGRA = nil
+            scaleBGRABytes = 0
+        }
+    }
+
+    private func tierName(_ tier: Int) -> String {
+        switch tier {
+        case 1: return "720p"
+        case 2: return "480p"
+        default: return "1080p"
+        }
+    }
+
+    private func tierMaxLong(_ tier: Int) -> Int {
+        switch tier {
+        case 1: return 1280
+        case 2: return 854
+        default: return 1920
+        }
+    }
+
+    /// 송출 FPS로 단계 조절. 기본 1080p, 나쁘면 720→480, 좋아지면 복귀.
+    private func evaluateSendAdaptLocked(fps: Double) {
+        let congested = fps < 18
+        let healthy = fps >= 24
+        if congested {
+            adaptBadStreak += 1
+            adaptGoodStreak = 0
+            if adaptBadStreak >= 2, sendTier < 2 {
+                sendTier += 1
+                adaptBadStreak = 0
+                snap.note = "NDI 적응 ↓\(tierName(sendTier)) · 네트워크/부하"
+            }
+        } else if healthy {
+            adaptGoodStreak += 1
+            adaptBadStreak = 0
+            if adaptGoodStreak >= 5, sendTier > 0 {
+                sendTier -= 1
+                adaptGoodStreak = 0
+                snap.note = "NDI 적응 ↑\(tierName(sendTier))"
+            }
+        } else {
+            adaptBadStreak = 0
+            adaptGoodStreak = 0
+        }
+    }
+
+    /// BGRA 최근접 축소. 필요 없으면 nil(원본 사용).
+    private func downscaleBGRAIfNeeded(
+        src: UnsafePointer<UInt8>,
+        width: Int,
+        height: Int,
+        stride: Int,
+        tier: Int
+    ) -> (ptr: UnsafePointer<UInt8>, w: Int, h: Int, stride: Int)? {
+        guard tier > 0 else { return nil }
+        let maxLong = tierMaxLong(tier)
+        let longEdge = max(width, height)
+        guard longEdge > maxLong else { return nil }
+        let scale = CGFloat(maxLong) / CGFloat(longEdge)
+        var nw = (Int(CGFloat(width) * scale) / 2) * 2
+        var nh = (Int(CGFloat(height) * scale) / 2) * 2
+        nw = max(2, nw)
+        nh = max(2, nh)
+        let dstStride = nw * 4
+        let need = dstStride * nh
+        if scaleBGRA == nil || scaleBGRABytes < need {
+            scaleBGRA?.deallocate()
+            scaleBGRA = UnsafeMutablePointer<UInt8>.allocate(capacity: need)
+            scaleBGRABytes = need
+        }
+        guard let dst = scaleBGRA else { return nil }
+        for y in 0..<nh {
+            let sy = (y * height) / nh
+            let dstRow = dst.advanced(by: y * dstStride)
+            let srcRow = src.advanced(by: sy * stride)
+            for x in 0..<nw {
+                let sx = (x * width) / nw
+                let di = x * 4
+                let si = sx * 4
+                dstRow[di] = srcRow[si]
+                dstRow[di + 1] = srcRow[si + 1]
+                dstRow[di + 2] = srcRow[si + 2]
+                dstRow[di + 3] = srcRow[si + 3]
+            }
+        }
+        return (UnsafePointer(dst), nw, nh, dstStride)
     }
 
     /// 디지털 줌. 캡처 중일 때만.
@@ -607,14 +706,36 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         let h = CVPixelBufferGetHeight(pb)
         let stride = CVPixelBufferGetBytesPerRow(pb)
         let ptr = base.assumingMemoryBound(to: UInt8.self)
+        tickFpsLocked()
+        let now = Date()
+        if now.timeIntervalSince(lastAdaptEval) >= 1.0, let fps = measuredFps {
+            lastAdaptEval = now
+            evaluateSendAdaptLocked(fps: fps)
+        }
         // 실측 FPS에 가깝게. 고정 30/1만 쓰면 수신이 어긋날 수 있음.
         let fpsN = Int32(max(15, min(60, Int((measuredFps ?? 30).rounded()))))
-        PhoneCamNdi_sendBGRA(send, ptr, Int32(w), Int32(h), Int32(stride), fpsN, 1)
-        tickFpsLocked()
+        let tier = sendTier
+        let sendW: Int
+        let sendH: Int
+        let sendStride: Int
+        let sendPtr: UnsafePointer<UInt8>
+        if let scaled = downscaleBGRAIfNeeded(src: ptr, width: w, height: h, stride: stride, tier: tier) {
+            sendPtr = scaled.ptr
+            sendW = scaled.w
+            sendH = scaled.h
+            sendStride = scaled.stride
+        } else {
+            sendPtr = UnsafePointer(ptr)
+            sendW = w
+            sendH = h
+            sendStride = stride
+        }
+        PhoneCamNdi_sendBGRA(send, sendPtr, Int32(sendW), Int32(sendH), Int32(sendStride), fpsN, 1)
         snap.sending = true
-        snap.resolution = "\(w)×\(h)"
+        let tierTag = tier > 0 ? " →\(tierName(tier))적응" : ""
+        snap.resolution = "\(w)×\(h)\(tierTag)"
         snap.fps = measuredFps.map { String(format: "%.0f", $0) }
-        snap.note = "NDI 송출 중 · \(sourceName) · \(w)×\(h)"
+        snap.note = "NDI 송출 중 · \(sourceName) · \(sendW)×\(sendH)\(tierTag)"
         if frameCountWindow % 8 == 0 {
             snap.preview = Self.makeCGImage(bgra: UnsafeMutablePointer(mutating: ptr), width: w, height: h, stride: stride)
         }
