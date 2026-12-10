@@ -191,7 +191,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         stopLabel = TextView(this).apply {
-            text = "송출 중지"
+            text = "녹화 정지"
             setTextColor(Color.WHITE)
             textSize = 16f
             setTypeface(typeface, Typeface.BOLD)
@@ -689,7 +689,7 @@ class MainActivity : Activity() {
             orientTile.label.text = if (portrait) "세로 송출" else "가로 송출"
             orientTile.root.background = roundRect(accentBlue, 14)
             stopIcon.text = if (ndi.sending) "■" else "▶"
-            stopLabel.text = if (ndi.sending) "송출 중지" else "송출 시작"
+            stopLabel.text = if (ndi.sending) "녹화 정지" else "녹화 시작"
             stopBtn.background = roundRect(if (ndi.sending) stopRed else accentBlue, 14)
             sleepTile.root.background = roundRect(if (wake.blackout) accentBlue else cardBg, 14)
 

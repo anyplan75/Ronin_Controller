@@ -316,6 +316,13 @@ class BleGimbal(private val context: Context) {
     }
 
     fun disconnect() {
+        // 점유 해제: Follow(1)로 잠금 풀고 루프 중단 후 GATT 끊기.
+        if (writeChar != null && gatt != null) {
+            try {
+                writeFrame(DumlFrame.mode(seq++, 1), requeueOnFail = false)
+            } catch (_: Exception) {
+            }
+        }
         stopWriteLoop()
         try {
             gatt?.disconnect()
@@ -327,10 +334,12 @@ class BleGimbal(private val context: Context) {
         notifyChar = null
         phase = Phase.IDLE
         linkedName = ""
+        linkedKind = OsmoMobileKind.UNKNOWN
         linkedRssi = null
         handshakeDone = false
         loopbackEnabled = false
-        note = "끊음"
+        stick.set(floatArrayOf(0f, 0f, 0f))
+        note = "끊음 · 점유 해제"
         notifyUi()
     }
 
@@ -485,7 +494,7 @@ class BleGimbal(private val context: Context) {
                 handshakeDone = true
                 connectFailCount = 0
                 phase = Phase.READY
-                note = "${linkedKind.title} 준비 · 핸드셰이크 ${frames.size} · FFF5 게이트"
+                note = "${linkedKind.title} 준비 · Follow 잠금해제 · FFF5"
                 val addr = gatt?.device?.address
                 if (!addr.isNullOrBlank()) persistLast(addr, linkedName)
                 startWriteLoop()

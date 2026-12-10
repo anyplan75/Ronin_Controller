@@ -88,12 +88,14 @@ interface GimbalProtocolAdapter {
     val hardPanDeg: Float? get() = null
     val hardTiltDeg: Float? get() = null
 
+    /** 상태→깨우기→keepalive→Follow(1)=잠금 해제. Lock만내면 모터·본체 조작 정지. */
     fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
         var seq = startSeq
         val frames = listOf(
             DumlFrame.statusQuery(seq++),
             DumlFrame.wake(seq++),
             DumlFrame.keepalive(seq++),
+            DumlFrame.mode(seq++, 1),
         )
         return frames to seq
     }
@@ -126,7 +128,8 @@ class OM6Adapter : GimbalProtocolAdapter {
 
 class OM7Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM7
-    /** OM7 실기(2026-12-10): 좌우 OK · 위아래 반전 → 틸트만 부호 반전. */
+    override val maxStickDps: Float get() = 45f
+    /** OM7 실기: 위아래 반전 · 느림→상한 45. */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
@@ -136,6 +139,12 @@ class OM7Adapter : GimbalProtocolAdapter {
 
 class OsmoOtherAdapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OSMO_OTHER
+    /** 이름 미확정도 틸트 반전(OM7 미감지 대비). */
+    override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        val m = maxStickDps
+        return Triple(u(pan) * m, u(-tilt) * m, u(roll) * m)
+    }
 }
 
 object GimbalProtocolAdapters {

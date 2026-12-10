@@ -396,7 +396,7 @@ struct NDIMobileCameraHostScreen: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: session.ndi.sending ? "stop.fill" : "play.fill")
-                Text(session.ndi.sending ? "송출 중지" : "송출 시작")
+                Text(session.ndi.sending ? "녹화 정지" : "녹화 시작")
                     .font(.headline.weight(.bold))
             }
             .foregroundStyle(.white)

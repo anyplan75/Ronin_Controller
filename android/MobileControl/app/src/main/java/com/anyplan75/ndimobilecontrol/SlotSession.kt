@@ -452,9 +452,8 @@ class SlotSession(
     }
 
     /**
-     * 피사체추적 토글. 녹색=`subjectTracking` ON.
-     * OM4 실기(2026-12-10): ON→Follow(1)/OFF→Lock(0)이 체감 반대 → 모드 반전.
-     * TCP는 client.setMode로 Camera BLE에 전달(로컬 GATT만 치던 경로 제거).
+     * 피사체추적 토글. 녹색=`subjectTracking` ON(UI).
+     * ActiveTrack 미구현 → 항상 Follow(1). Lock(0)은 모터·본체 잠금 — 금지.
      */
     fun toggleSubjectTracking() {
         when (driveKind) {
@@ -463,12 +462,12 @@ class SlotSession(
                     subjectTracking = false
                     selectedMode = 1
                     if (client.online && isPhoneCamNdi()) client.setMode(1)
-                    linkNote = "피사체추적 끔"
+                    linkNote = "피사체추적 끔 · Follow"
                 } else {
                     subjectTracking = true
-                    selectedMode = 0
-                    if (client.online && isPhoneCamNdi()) client.setMode(0)
-                    linkNote = "피사체추적 ON"
+                    selectedMode = 1
+                    if (client.online && isPhoneCamNdi()) client.setMode(1)
+                    linkNote = "피사체추적 ON · Follow(잠금 해제)"
                 }
             }
             else -> linkNote = "추적은 Osmo·폰경유만"

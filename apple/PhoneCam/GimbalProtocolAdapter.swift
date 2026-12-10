@@ -116,12 +116,14 @@ extension GimbalProtocolAdapter {
         return (unit(pan) * m, unit(tilt) * m, unit(roll) * m)
     }
 
-    /// 첫 연결 핸드셰이크: 상태조회 → 깨우기 → 제어권한 keepalive.
+    /// 첫 연결 준비: 상태조회 → 깨우기 → 제어권한 keepalive → **Follow(1)=잠금 해제**.
+    /// Lock(0)만내면 모터·본체 조작이 멈춘다(준 OM4 실기·C3 ensureFollow와 동일).
     func commonHandshake(startingSeq seq: inout UInt16) -> [[UInt8]] {
         var frames: [[UInt8]] = []
         frames.append(DumlFrame.statusQuery(seq: seq)); seq &+= 1
         frames.append(DumlFrame.wake(seq: seq)); seq &+= 1
         frames.append(DumlFrame.keepalive(seq: seq)); seq &+= 1
+        frames.append(DumlFrame.mode(seq: seq, mode: 1)); seq &+= 1
         return frames
     }
 }
@@ -174,7 +176,8 @@ struct OM6Adapter: GimbalProtocolAdapter {
 
 struct OM7Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om7
-    let maxStickDps: Float = 27
+    /// OM7 실기: 움직임 느림 → 상한 상향(기본 27→45).
+    let maxStickDps: Float = 45
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
@@ -182,7 +185,7 @@ struct OM7Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
-    /// OM7 실기(2026-12-10): 좌우 OK · 위아래 반전 → 틸트만 부호 반전. 요 합산 없음.
+    /// OM7 실기: 좌우 OK · 위아래 반전 → 틸트만 부호 반전.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }
@@ -203,6 +206,16 @@ struct OsmoOtherAdapter: GimbalProtocolAdapter {
     let hardTiltDeg: Float? = nil
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
+    }
+    /// 이름 미확정(Osmo/DJI-xxxx)도 OM7류 틸트 반전 가정 — 미적용 시 위아래 뒤바뀜 지속.
+    func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
+        func unit(_ v: Float) -> Float {
+            if v > 1 { return 1 }
+            if v < -1 { return -1 }
+            return v
+        }
+        let m = maxStickDps
+        return (unit(pan) * m, unit(-tilt) * m, unit(roll) * m)
     }
 }
 

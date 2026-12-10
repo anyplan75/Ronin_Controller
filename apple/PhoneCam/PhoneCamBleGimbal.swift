@@ -263,6 +263,13 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     func disconnect() {
         autoConnectLast = false
+        // 점유 해제: Follow를 즉시 쓴 뒤 keepalive 중단·GATT 끊기(본체 조작 복귀).
+        if let ch = writeChar, let p = peripheral {
+            let frame = DumlFrame.mode(seq: nextSeq(), mode: 1)
+            let type: CBCharacteristicWriteType =
+                ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+            p.writeValue(Data(frame), for: ch, type: type)
+        }
         stopWriteLoop()
         if let p = peripheral { central.cancelPeripheralConnection(p) }
         peripheral = nil
@@ -270,9 +277,13 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         notifyChar = nil
         phase = .idle
         linkedName = ""
+        linkedKind = .unknown
         linkedRssi = nil
         handshakeDone = false
-        note = "끊음"
+        note = "끊음 · 점유 해제"
+        stickLock.lock()
+        stickPan = 0; stickTilt = 0; stickRoll = 0
+        stickLock.unlock()
     }
 
     private func persistLastDevice(id: UUID, name: String) {
@@ -486,7 +497,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 self.handshakeDone = true
                 self.connectFailCount = 0
                 self.phase = .ready
-                self.note = "\(self.linkedKind.title) 준비 · 핸드셰이크 \(frames.count)프레임 · FFF5 게이트"
+                self.note = "\(self.linkedKind.title) 준비 · Follow 잠금해제 · FFF5"
                 if let id = self.peripheral?.identifier {
                     self.persistLastDevice(id: id, name: self.linkedName)
                 }
