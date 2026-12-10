@@ -1,14 +1,36 @@
 import Darwin
 import Foundation
 
-/// Wi‑Fi/로컬 IPv4 목록. 클라우드·암호 없음.
+/// 폰이 붙인 활성 Wi‑Fi IPv4 하나. 169.254·cellular·VPN·루프백 제외. NIC 순환 금지.
 enum PhoneCamLocalAddress {
-    /// en0·en1 등 IPv4. 없으면 빈 배열.
+    /// 표시·로그용. 없으면 안내 문구.
+    static func preferred() -> String {
+        if let ip = preferredIpv4() { return ip }
+        return "IP 없음 · Wi‑Fi 연결 확인"
+    }
+
     static func ipv4List() -> [String] {
-        var addresses: [String] = []
+        if let ip = preferredIpv4() { return [ip] }
+        return []
+    }
+
+    static func summaryLine() -> String { preferred() }
+
+    /// 하위 호환: 전환 인덱스 무시하고 preferred만.
+    static func pick(at index: inout Int) -> String? {
+        index = 0
+        return preferredIpv4()
+    }
+
+    private static func preferredIpv4() -> String? {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [] }
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }
+
+        var en0: String?
+        var otherWifi: String?
+        var fallback: String?
+
         var ptr: UnsafeMutablePointer<ifaddrs>? = first
         while let p = ptr {
             defer { ptr = p.pointee.ifa_next }
@@ -18,6 +40,16 @@ enum PhoneCamLocalAddress {
             guard isUp, !isLoop else { continue }
             guard let addr = p.pointee.ifa_addr else { continue }
             guard addr.pointee.sa_family == sa_family_t(AF_INET) else { continue }
+
+            let ifName = String(cString: p.pointee.ifa_name)
+            let lower = ifName.lowercased()
+            // cellular · VPN · 개인핫스팟 브리지·AWDL 등 제외
+            if lower.hasPrefix("pdp_ip") || lower.hasPrefix("utun") || lower.hasPrefix("ipsec") ||
+                lower.hasPrefix("awdl") || lower.hasPrefix("llw") || lower.hasPrefix("XHC") ||
+                lower.hasPrefix("ap") && lower != "en0" {
+                continue
+            }
+
             var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             let saLen = socklen_t(MemoryLayout<sockaddr_in>.size)
             let result = getnameinfo(
@@ -31,32 +63,23 @@ enum PhoneCamLocalAddress {
             )
             guard result == 0 else { continue }
             let ip = String(cString: hostname)
-            if !ip.isEmpty, !addresses.contains(ip) {
-                addresses.append(ip)
+            guard isUsableLan(ip) else { continue }
+
+            if lower == "en0" {
+                en0 = ip
+            } else if lower.hasPrefix("en") {
+                if otherWifi == nil { otherWifi = ip }
+            } else if fallback == nil {
+                fallback = ip
             }
         }
-        return addresses
+        return en0 ?? otherWifi ?? fallback
     }
 
-    static func summaryLine() -> String {
-        let list = ipv4List()
-        if list.isEmpty {
-            return "IP 없음 · Wi‑Fi 연결 확인"
-        }
-        return list.joined(separator: " · ")
-    }
-
-    /// IP 전환용. 목록이 비면 nil. index는 순환.
-    static func pick(at index: inout Int) -> String? {
-        let list = ipv4List()
-        guard !list.isEmpty else { return nil }
-        if index < 0 || index >= list.count { index = 0 }
-        let chosen = list[index]
-        index = (index + 1) % list.count
-        return chosen
-    }
-
-    static func preferred() -> String {
-        ipv4List().first ?? "IP 없음"
+    private static func isUsableLan(_ ip: String) -> Bool {
+        if ip.isEmpty { return false }
+        if ip.hasPrefix("127.") { return false }
+        if ip.hasPrefix("169.254.") { return false }
+        return true
     }
 }

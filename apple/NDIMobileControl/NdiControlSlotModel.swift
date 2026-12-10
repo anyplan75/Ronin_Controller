@@ -381,18 +381,17 @@ final class NdiControlSlotModel: ObservableObject {
         isPhoneCamConnected && session.linkState == .online && session.remoteBleOnline
     }
 
-    /// 점유(ready)면 기종명. TCP connecting 잔여로 「연결중」고착 금지.
+    /// 점유(ready)면 기종명. TCP 온라인일 때만 — 끊긴 ble/gimbal 잔여 캐시 무시.
     var osmoPairLine: String {
         guard isPhoneCamConnected else {
             return driveKind == .previewOnly ? "미리보기" : "폰캠 필요"
         }
-        // 기종 표시 최우선 — linkState가 connecting이어도 ready면 기종.
-        if session.remoteBleOnline {
-            let g = session.gimbalName.trimmingCharacters(in: .whitespacesAndNewlines)
-            return g.isEmpty ? "Osmo" : g
-        }
         switch session.linkState {
         case .online:
+            if session.remoteBleOnline {
+                let g = session.gimbalName.trimmingCharacters(in: .whitespacesAndNewlines)
+                return g.isEmpty ? "Osmo" : g
+            }
             let st = session.bleStatus.lowercased()
             if st == "linking" { return "Camera 검색 중" }
             return "미연결"

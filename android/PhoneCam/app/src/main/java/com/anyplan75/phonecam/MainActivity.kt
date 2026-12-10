@@ -269,12 +269,15 @@ class MainActivity : Activity() {
         ndi.onChange = { refreshUi() }
         host.onLog = { refreshUi() }
 
-        ndi.setSendPortrait(false)
+        // 기기 방향에 맞춰 송출 기본값(세로 들고 가로로만 나가던 기본 가로 고정 해제).
+        val devicePortrait =
+            resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        ndi.setSendPortrait(devicePortrait)
         requestRuntimePerms()
         wake.setWake(true)
         host.start()
         ndi.start(preview)
-        refreshIp(advance = false)
+        refreshIp()
         startAudioMeter()
         refreshUi()
         ui.post(object : Runnable {
@@ -565,7 +568,7 @@ class MainActivity : Activity() {
             // 반투명 — 미리보기가 비치도록(불투명 슬랩 금지).
             background = roundRect(0xCC262B35.toInt(), 14)
         }
-        card.addView(statusRow("네트워크 IP", ipValue, ipDot, "⇄ IP") { refreshIp(advance = true) })
+        card.addView(statusRow("네트워크 IP", ipValue, ipDot, "새로고침") { refreshIp() })
         card.addView(View(this).apply {
             setBackgroundColor(0x14FFFFFF)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
@@ -948,17 +951,11 @@ class MainActivity : Activity() {
         refreshList(true)
     }
 
-    private fun refreshIp(advance: Boolean) {
-        val list = LocalAddress.ipv4List()
-        if (list.isEmpty()) {
-            currentIp = "IP 없음"
-            ipValue.text = currentIp
-            return
-        }
-        if (advance) ipIndex = (ipIndex + 1) % list.size
-        if (ipIndex !in list.indices) ipIndex = 0
-        currentIp = list[ipIndex]
+    /** 활성 Wi‑Fi IPv4 하나만. NIC 순환 없음. */
+    private fun refreshIp() {
+        currentIp = LocalAddress.preferredIpv4(this)
         ipValue.text = currentIp
+        ipIndex = 0
     }
 
     private fun showMoreSheet() {

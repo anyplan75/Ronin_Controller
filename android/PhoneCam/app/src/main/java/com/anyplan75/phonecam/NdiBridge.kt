@@ -94,6 +94,11 @@ class NdiBridge(
     private var uBuf = ByteArray(0)
     private var vBuf = ByteArray(0)
     private var rotY = ByteArray(0)
+    private var rotY2 = ByteArray(0)
+    private var rotU2 = ByteArray(0)
+    private var rotV2 = ByteArray(0)
+    /** rotate 출력 슬롯(이중 회전 시 덮어쓰기 방지). */
+    private var rotOutAlt = false
     private var rotU = ByteArray(0)
     private var rotV = ByteArray(0)
 
@@ -582,30 +587,24 @@ class NdiBridge(
             }
             copyPlane(planes[0].buffer, planes[0].rowStride, w, h)
             copyChroma(planes[1], planes[2], w / 2, h / 2)
-            val portrait = sendPortrait
+            // 미리보기와 동일: 센서↔디스플레이로 세우기. 그다음 송출 가로/세로 맞춤.
+            // (예전: 가로 송출=무회전 → 세로 들고 가로 프레임만 나감 = 뒤바뀐 체감)
+            val uprightDeg =
+                (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
+            val wantPortrait = sendPortrait
             val y = yBuf
             val u = uBuf
             val v = vBuf
             ndiExec.execute {
                 try {
-                    if (portrait) {
-                        rotateI420Cw90(y, u, v, w, h)
-                        NdiNative.nativeSendI420(
-                            h, w,
-                            rotY, h,
-                            rotU, h / 2,
-                            rotV, h / 2,
-                            30000, 1001,
-                        )
-                    } else {
-                        NdiNative.nativeSendI420(
-                            w, h,
-                            y, w,
-                            u, w / 2,
-                            v, w / 2,
-                            30000, 1001,
-                        )
-                    }
+                    val oriented = orientI420ForSend(y, u, v, w, h, uprightDeg, wantPortrait)
+                    NdiNative.nativeSendI420(
+                        oriented.width, oriented.height,
+                        oriented.y, oriented.width,
+                        oriented.u, oriented.width / 2,
+                        oriented.v, oriented.width / 2,
+                        30000, 1001,
+                    )
                     framesSent.incrementAndGet()
                 } finally {
                     sendBusy.set(false)
@@ -616,20 +615,93 @@ class NdiBridge(
         }
     }
 
-    /** I420 90° CW → 가로 w×h 가 세로 h×w. */
-    private fun rotateI420Cw90(y: ByteArray, u: ByteArray, v: ByteArray, w: Int, h: Int) {
+    private data class OrientedI420(
+        val y: ByteArray,
+        val u: ByteArray,
+        val v: ByteArray,
+        val width: Int,
+        val height: Int,
+    )
+
+    /**
+     * 1) uprightDeg(0/90/180/270)로 기기 기준으로 세움
+     * 2) wantPortrait와 세로/가로가 안 맞으면 +90
+     */
+    private fun orientI420ForSend(
+        y: ByteArray,
+        u: ByteArray,
+        v: ByteArray,
+        w: Int,
+        h: Int,
+        uprightDeg: Int,
+        wantPortrait: Boolean,
+    ): OrientedI420 {
+        var cy = y
+        var cu = u
+        var cv = v
+        var cw = w
+        var ch = h
+        val step1 = ((uprightDeg % 360) + 360) % 360
+        if (step1 != 0) {
+            val r = rotateI420(cy, cu, cv, cw, ch, step1)
+            cy = r.y; cu = r.u; cv = r.v; cw = r.width; ch = r.height
+        }
+        val isPortrait = ch > cw
+        if (wantPortrait != isPortrait) {
+            val r = rotateI420(cy, cu, cv, cw, ch, 90)
+            cy = r.y; cu = r.u; cv = r.v; cw = r.width; ch = r.height
+        }
+        return OrientedI420(cy, cu, cv, cw, ch)
+    }
+
+    /** I420를 degrees(90/180/270) 회전. 이중 호출 시 출력 버퍼를 번갈아 씀. */
+    private fun rotateI420(
+        y: ByteArray,
+        u: ByteArray,
+        v: ByteArray,
+        w: Int,
+        h: Int,
+        degrees: Int,
+    ): OrientedI420 {
+        val d = ((degrees % 360) + 360) % 360
+        if (d == 0) return OrientedI420(y, u, v, w, h)
+        rotOutAlt = !rotOutAlt
         val needY = w * h
         val needUv = (w / 2) * (h / 2)
-        if (rotY.size < needY) rotY = ByteArray(needY)
-        if (rotU.size < needUv) rotU = ByteArray(needUv)
-        if (rotV.size < needUv) rotV = ByteArray(needUv)
+        val outY: ByteArray
+        val outU: ByteArray
+        val outV: ByteArray
+        if (rotOutAlt) {
+            if (rotY.size < needY) rotY = ByteArray(needY)
+            if (rotU.size < needUv) rotU = ByteArray(needUv)
+            if (rotV.size < needUv) rotV = ByteArray(needUv)
+            outY = rotY; outU = rotU; outV = rotV
+        } else {
+            if (rotY2.size < needY) rotY2 = ByteArray(needY)
+            if (rotU2.size < needUv) rotU2 = ByteArray(needUv)
+            if (rotV2.size < needUv) rotV2 = ByteArray(needUv)
+            outY = rotY2; outU = rotU2; outV = rotV2
+        }
+        if (d == 180) {
+            for (i in 0 until needY) outY[needY - 1 - i] = y[i]
+            for (i in 0 until needUv) {
+                outU[needUv - 1 - i] = u[i]
+                outV[needUv - 1 - i] = v[i]
+            }
+            return OrientedI420(outY, outU, outV, w, h)
+        }
+        val cw90 = d == 90
         val nw = h
+        val nh = w
         for (row in 0 until h) {
             for (col in 0 until w) {
                 val src = row * w + col
-                val dstCol = h - 1 - row
-                val dstRow = col
-                rotY[dstRow * nw + dstCol] = y[src]
+                val dst = if (cw90) {
+                    col * nw + (h - 1 - row)
+                } else {
+                    (w - 1 - col) * nw + row
+                }
+                outY[dst] = y[src]
             }
         }
         val uw = w / 2
@@ -638,13 +710,16 @@ class NdiBridge(
         for (row in 0 until uh) {
             for (col in 0 until uw) {
                 val src = row * uw + col
-                val dstCol = uh - 1 - row
-                val dstRow = col
-                val dst = dstRow * nuw + dstCol
-                rotU[dst] = u[src]
-                rotV[dst] = v[src]
+                val dst = if (cw90) {
+                    col * nuw + (uh - 1 - row)
+                } else {
+                    (uw - 1 - col) * nuw + row
+                }
+                outU[dst] = u[src]
+                outV[dst] = v[src]
             }
         }
+        return OrientedI420(outY, outU, outV, nw, nh)
     }
 
     private fun copyPlane(buf: ByteBuffer, rowStride: Int, width: Int, height: Int) {

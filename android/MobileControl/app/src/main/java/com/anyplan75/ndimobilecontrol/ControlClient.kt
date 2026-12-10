@@ -148,6 +148,10 @@ class ControlClient(
     fun disconnect() {
         running.set(false)
         online = false
+        // 칸 Osmo 잔여 표시 제거(끊긴 뒤 remoteBle/gimbal 유지 금지).
+        remoteBle = ""
+        remoteGimbal = ""
+        remoteNdi = ""
         stickPump?.shutdownNow()
         stickPump = null
         closeQuiet()

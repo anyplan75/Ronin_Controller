@@ -54,7 +54,7 @@ struct NDIMobileCameraHostScreen: View {
         .sheet(isPresented: $showMore) { moreSheet }
         .sheet(isPresented: $showOsmo) { osmoSheet }
         .onAppear {
-            refreshIp(advance: false)
+            refreshIp()
             lanProbe.probe()
             session.ndi.setSendPortrait(false)
             // 오디오미터·마이크 권한은 사용자가 「송출 시작」할 때만.
@@ -311,9 +311,9 @@ struct NDIMobileCameraHostScreen: View {
                 title: "네트워크 IP",
                 value: currentIp,
                 dot: green,
-                actionTitle: "IP 전환",
-                actionImage: "arrow.left.arrow.right"
-            ) { refreshIp(advance: true) }
+                actionTitle: "새로고침",
+                actionImage: "arrow.clockwise"
+            ) { refreshIp() }
             Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
             statusRow(
                 title: "오즈모",
@@ -623,15 +623,10 @@ struct NDIMobileCameraHostScreen: View {
         }
     }
 
-    private func refreshIp(advance: Bool) {
-        let list = PhoneCamLocalAddress.ipv4List()
-        if list.isEmpty {
-            currentIp = "IP 없음"
-            return
-        }
-        if advance { ipIndex = (ipIndex + 1) % list.count }
-        if ipIndex < 0 || ipIndex >= list.count { ipIndex = 0 }
-        currentIp = list[ipIndex]
+    /// 활성 Wi‑Fi IPv4 하나만. NIC 순환 없음.
+    private func refreshIp() {
+        currentIp = PhoneCamLocalAddress.preferred()
+        ipIndex = 0
     }
 }
 

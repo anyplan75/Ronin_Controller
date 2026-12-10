@@ -223,6 +223,11 @@ final class PhoneCamSession: ObservableObject {
         socket.disconnect()
         linkState = .offline
         detail = "끊음"
+        // 칸 Osmo 잔여 표시 제거(끊긴 뒤에도 기종·online이 남던 버그).
+        gimbalName = ""
+        bleStatus = ""
+        remoteNdiName = ""
+        deviceName = ""
     }
 
     /// 로컬 Osmo BLE가 붙었거나 Camera 호스트 모드면 이 기기에서 DUML 직접.
