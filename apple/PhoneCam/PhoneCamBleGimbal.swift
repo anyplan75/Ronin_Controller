@@ -394,8 +394,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
     }
 
-    /// withoutResponse 콜백이 안 오는 OM(특히 OM6) 대비 — Android 35ms와 동일.
-    private func scheduleCreditRecovery(after ms: Int = 35) {
+    /// withoutResponse 콜백이 안 오는 OM(특히 OM6) 대비 — 기본 20ms.
+    private func scheduleCreditRecovery(after ms: Int = 20) {
         bleWriteQueue.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
             guard let self else { return }
             if !self.bleWriteCredit {
@@ -409,21 +409,26 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private func writeFrame(_ frame: [UInt8], requeueOnFail: Bool) {
         if let ch = writeChar, let p = peripheral {
             DispatchQueue.main.async {
-                let type: CBCharacteristicWriteType =
+                var type: CBCharacteristicWriteType =
                     ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+                // OM6: canSend 고착 시 withoutResponse를 버리면 패드·홈 둘 다 무반응.
+                // write(withResponse) 속성이 있으면 그걸로라도 송신.
                 if type == .withoutResponse, !p.canSendWriteWithoutResponse {
-                    self.bleWriteQueue.async {
-                        self.bleWriteCredit = false
-                        if requeueOnFail { self.pendingOneShots.insert(frame, at: 0) }
-                        // canSend=false인데 ready 콜백이 안 오면 stick/keepalive가 영구 고착.
-                        self.scheduleCreditRecovery(after: 35)
+                    if ch.properties.contains(.write) {
+                        type = .withResponse
+                    } else {
+                        self.bleWriteQueue.async {
+                            self.bleWriteCredit = false
+                            if requeueOnFail { self.pendingOneShots.insert(frame, at: 0) }
+                            self.scheduleCreditRecovery(after: 20)
+                        }
+                        return
                     }
-                    return
                 }
                 self.bleWriteQueue.async { self.bleWriteCredit = false }
                 p.writeValue(Data(frame), for: ch, type: type)
-                // didWrite/peripheralIsReady 누락 기기: 짧게 크레딧 회복(Android BleGimbal과 동일).
-                self.scheduleCreditRecovery(after: 35)
+                // didWrite/peripheralIsReady 누락 기기: withResponse는 조금 더 여유.
+                self.scheduleCreditRecovery(after: type == .withResponse ? 40 : 20)
                 self.phase = .writing
             }
         } else if loopbackEnabled {

@@ -410,7 +410,7 @@ class BleGimbal(
                         writeCredit = true
                         tickWrite()
                     }
-                }, 35, TimeUnit.MILLISECONDS)
+                }, 20, TimeUnit.MILLISECONDS)
             }
             ok
         } catch (_: Exception) {

@@ -138,7 +138,7 @@ struct OM4Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
-    /// OM4 실기(2026-12-10 갤럭시): 틸트 반전 · 요→팬 합산 · roll DUML=0.
+    /// OM4 TF30/46: pan+roll 합산=팬·요 혼선. 팬 대각→pitch에 pan 보정. 요=roll 유지.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }
@@ -146,7 +146,8 @@ struct OM4Adapter: GimbalProtocolAdapter {
             return v
         }
         let m = maxStickDps
-        return (unit(pan + roll) * m, unit(-tilt) * m, 0)
+        let p = unit(pan)
+        return (p * m, unit(-tilt + p) * m, unit(roll) * m)
     }
 }
 
@@ -176,8 +177,7 @@ struct OM6Adapter: GimbalProtocolAdapter {
 
 struct OM7Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om7
-    /// OM7 실기: 움직임 느림 → 상한 상향(기본 27→45).
-    let maxStickDps: Float = 45
+    let maxStickDps: Float = 27
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
@@ -185,7 +185,7 @@ struct OM7Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
-    /// OM7 실기: 좌우 OK · 위아래 반전 → 틸트만 부호 반전.
+    /// OM7 TF30/46: 틸트 −만으로 팬 섞임 → pan+=tilt · pitch=tilt. 속도=Control 3단.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }
@@ -193,7 +193,8 @@ struct OM7Adapter: GimbalProtocolAdapter {
             return v
         }
         let m = maxStickDps
-        return (unit(pan) * m, unit(-tilt) * m, unit(roll) * m)
+        let t = unit(tilt)
+        return (unit(pan + t) * m, t * m, unit(roll) * m)
     }
 }
 

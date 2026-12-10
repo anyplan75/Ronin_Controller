@@ -110,11 +110,15 @@ interface GimbalProtocolAdapter {
 
 class OM4Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM4
-    /** OM4 실기(2026-12-10 갤럭시): 틸트 반전 · 요→팬 · roll=0. */
+    /**
+     * OM4 TF30/46: 팬·요를 pan+roll로 합치면 축 혼선(둘 다 같은 대각).
+     * 팬만 우+상/좌+하 → pitch에 pan 보정. 요는 roll 채널 유지(합산 금지).
+     */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
-        return Triple(u(pan + roll) * m, u(-tilt) * m, 0f)
+        val p = u(pan)
+        return Triple(p * m, u(-tilt + p) * m, u(roll) * m)
     }
 }
 
@@ -128,12 +132,15 @@ class OM6Adapter : GimbalProtocolAdapter {
 
 class OM7Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM7
-    override val maxStickDps: Float get() = 45f
-    /** OM7 실기: 위아래 반전 · 느림→상한 45. */
+    /**
+     * OM7 TF30/46: 팬 OK. 틸트만 − 하면 아래→좌상·위→우하(틸트에 팬 섞임).
+     * pan+=tilt 로 대각 상쇄 · pitch=tilt(부호 유지). 속도는 Control 3단 배율.
+     */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
-        return Triple(u(pan) * m, u(-tilt) * m, u(roll) * m)
+        val t = u(tilt)
+        return Triple(u(pan + t) * m, t * m, u(roll) * m)
     }
 }
 

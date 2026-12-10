@@ -473,7 +473,7 @@ class BleGimbal(private val context: Context) {
                         writeCredit = true
                         tickWrite()
                     }
-                }, 35, TimeUnit.MILLISECONDS)
+                }, 20, TimeUnit.MILLISECONDS)
             }
             ok
         } catch (_: Exception) {
