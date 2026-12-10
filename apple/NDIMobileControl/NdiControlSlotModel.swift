@@ -124,7 +124,9 @@ final class NdiControlSlotModel: ObservableObject {
         speedTier = max(0, min(2, snap.speedTier))
         session.ipDraft = snap.ipDraft
         session.selectedMode = max(0, min(2, snap.selectedMode))
-        session.gimbalName = snap.gimbalNameHint
+        // 장소 기종 힌트는 표시용으로 넣지 않음 — 잔여 Osmo 페어로 보임 방지.
+        session.gimbalName = ""
+        session.bleStatus = ""
         session.ndiName = snap.ndiName
         if snap.ndiName.isEmpty {
             session.ndi.stop()
@@ -139,11 +141,9 @@ final class NdiControlSlotModel: ObservableObject {
            saved == .osmoBle || saved == .cameraTcp {
             driveKind = saved
         }
-        if driveKind == .cameraTcp {
-            let host = snap.ipDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !host.isEmpty, !host.lowercased().contains("127.0.0.1"), host.lowercased() != "localhost" {
-                session.connectFromDraft()
-            }
+        // cameraTcp도 힌트 바인딩만(옛 IP 즉시 접속 금지 — 다른 폰 교차).
+        if driveKind == .cameraTcp || driveKind == .osmoBle, isPhoneCamConnected {
+            session.bindPhoneCamControl(hintName: snap.ndiName, force: true)
         }
         saveDrive()
         savePresets()

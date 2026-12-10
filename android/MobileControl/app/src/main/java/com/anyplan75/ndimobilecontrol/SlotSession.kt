@@ -40,19 +40,35 @@ class SlotSession(
     }
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    private var clientHolder: ControlClient? = null
     val client = ControlClient(
         onStatus = { msg ->
             linkNote = scrubText(msg)
             main.post { onUi() }
         },
         onHello = { gimbal, bleSt, ndi ->
+            val slotHint = ndiName.trim()
+            // 칸 NDI와 hello NDI가 다르면 즉시 끊음(아이폰 칸↔갤럭시 Osmo 교차 금지).
+            if (slotHint.isNotEmpty() && !ndi.isNullOrBlank() &&
+                !PhoneCamBinder.namesMatch(ndi, slotHint)
+            ) {
+                linkNote = "TCP 거절 · hello=$ndi ≠ $slotHint"
+                remoteNdiName = ""
+                gimbalName = ""
+                remoteBleStatus = ""
+                main.post {
+                    clientHolder?.disconnect()
+                    onUi()
+                }
+                return@ControlClient
+            }
             // 빈 gimbal도 반영(idle 시 칸 캐시 잔여 제거).
             gimbalName = gimbal
             remoteBleStatus = bleSt
             if (!ndi.isNullOrBlank()) remoteNdiName = ndi
             main.post { onUi() }
         },
-    )
+    ).also { clientHolder = it }
     val ble = BleGimbal(context, slotIndex = index).also { b ->
         // Control은 Osmo에 직접 BLE 하지 않음 — 로컬 연결이 붙어도 경로로 쓰지 않음.
         b.onChange = { main.post { onUi() } }
@@ -238,6 +254,10 @@ class SlotSession(
             }
             if (client.online) {
                 if (client.remoteBleOnline) {
+                    // 칸 NDI와 TCP가 맞을 때만 기종 표시.
+                    if (ndiName.isNotBlank() && !tcpMatchesHint(ndiName)) {
+                        return "다른 Camera"
+                    }
                     val name = client.remoteGimbal.ifBlank { gimbalName }.trim()
                     return name.ifBlank { "Osmo" }
                 }
@@ -303,7 +323,14 @@ class SlotSession(
             DriveKind.PREVIEW -> Unit
             // Control→WiFi→폰→BLE→Osmo. 로컬 GATT 금지.
             DriveKind.OSMO, DriveKind.TCP -> {
-                if (client.online && isPhoneCamNdi()) client.setStick(pan, tilt, yaw)
+                if (!client.online || !isPhoneCamNdi()) return
+                if (ndiName.isNotBlank() && !tcpMatchesHint(ndiName)) {
+                    linkNote = "스틱 차단 · 다른 Camera → 재바인딩"
+                    bindPhoneCamControl(ndiName, force = true)
+                    onUi()
+                    return
+                }
+                client.setStick(pan, tilt, yaw)
             }
             DriveKind.PTZ -> {
                 val host = ptzHostDraft.trim()
@@ -505,7 +532,9 @@ class SlotSession(
         ipDraft = scrubHost(o.optString("ipDraft"))
         speedTier = o.optInt("speedTier", 1).coerceIn(0, 2)
         selectedMode = o.optInt("selectedMode", 1).coerceIn(0, 2)
-        gimbalName = o.optString("gimbalNameHint")
+        // 장소 기종 힌트는 페어 표시에 쓰지 않음(잔여 Osmo 교차 방지).
+        gimbalName = ""
+        remoteBleStatus = ""
         selectedPresetId = o.optString("selectedPresetId").ifEmpty { null }
         val arr = o.optJSONArray("presets")
         if (arr != null && arr.length() > 0) {
@@ -535,7 +564,12 @@ class SlotSession(
         savePresets()
         prefs.edit().putString(nameKey(), ndiName).putString(ipKey(), ipDraft).apply()
         if (ndiName.isEmpty()) stopReceiving() else startReceiving(ndiName)
-        if (driveKind == DriveKind.TCP && ipDraft.isNotEmpty()) connectFromDraft()
+        // 옛 IP 즉시 접속 금지 — 힌트=칸 NDI로만 바인딩(교차 방지).
+        if (isPhoneCamNdi(ndiName) &&
+            (driveKind == DriveKind.TCP || driveKind == DriveKind.OSMO)
+        ) {
+            bindPhoneCamControl(ndiName, force = true)
+        }
         onUi()
     }
 

@@ -100,6 +100,14 @@ final class PhoneCamSession: ObservableObject {
         socket.onHello = { [weak self] _, name, ndiName, gimbal, ble in
             Task { @MainActor in
                 guard let self else { return }
+                // 칸 NDI가 있는데 hello NDI가 다른 폰이면 즉시 끊음(교차 페어 금지).
+                let slotHint = self.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !slotHint.isEmpty, !ndiName.isEmpty,
+                   !Self.namesLikelyMatch(ndiName, slotHint) {
+                    self.disconnect()
+                    self.logLine = "칸\(self.slotIndex + 1) TCP 거절 · hello=\(ndiName) ≠ \(slotHint)"
+                    return
+                }
                 if !name.isEmpty { self.deviceName = name }
                 if !ndiName.isEmpty {
                     self.remoteNdiName = ndiName
@@ -248,13 +256,11 @@ final class PhoneCamSession: ObservableObject {
     }
 
     /// 이 칸 TCP가 hint(칸 NDI)와 맞는지.
-    /// hello의 remoteNdi/device만 사용 — 칸 `ndiName` 자가매치 금지
-    /// (아이폰 NDI 칸에 갤럭시 TCP·Osmo가 남던 원인).
+    /// hello `remoteNdiName`만 — 칸 ndiName 자가매치·deviceName 추정 금지.
     private func tcpMatchesHint(_ hint: String) -> Bool {
         let h = hint.trimmingCharacters(in: .whitespacesAndNewlines)
         if h.isEmpty { return true }
         if !remoteNdiName.isEmpty, Self.namesLikelyMatch(remoteNdiName, h) { return true }
-        if !deviceName.isEmpty, Self.namesLikelyMatch(deviceName, h) { return true }
         return false
     }
 
@@ -325,7 +331,10 @@ final class PhoneCamSession: ObservableObject {
         let y = normalizeCamName(b)
         if x.isEmpty || y.isEmpty { return false }
         if x == y { return true }
-        if x.contains(y) || y.contains(x) { return true }
+        // 짧은 부분문자열 교차 매칭 금지(다른 폰 칸으로 새는 원인).
+        let shorter = x.count <= y.count ? x : y
+        let longer = x.count <= y.count ? y : x
+        if shorter.count >= 4, longer.contains(shorter) { return true }
         return false
     }
 
@@ -340,9 +349,13 @@ final class PhoneCamSession: ObservableObject {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// 조이스틱 정규화. 손 떼면 0,0,0 deadman.
-    /// TCP(카메라 폰 경유) + 로컬 BLE(Control에 짐벌이 붙을 때) 병행.
+    /// 조이스틱. 이 칸 TCP가 칸 NDI와 맞을 때만 전송(다른 폰 교차 조작 금지).
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
+        if !ndiName.isEmpty, linkState == .online, !tcpMatchesHint(ndiName) {
+            lastCommandNote = "스틱 차단 · 다른 Camera → 재바인딩"
+            bindPhoneCamControl(hintName: ndiName, force: true)
+            return
+        }
         socket.setControl(["pan": pan, "tilt": tilt, "roll": roll])
         if drivesLocalBle {
             ble.setStick(pan: pan, tilt: tilt, roll: roll)

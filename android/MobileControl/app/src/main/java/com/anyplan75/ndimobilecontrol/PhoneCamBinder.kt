@@ -153,8 +153,10 @@ class PhoneCamBinder(
             val y = normalize(b)
             if (x.isEmpty() || y.isEmpty()) return false
             if (x == y) return true
-            if (x.contains(y) || y.contains(x)) return true
-            // 꼬리 deviceId 추정 매칭 제거 — 다른 폰 칸으로 TCP가 새던 원인.
+            // 짧은 부분문자열 교차 매칭 금지.
+            val shorter = if (x.length <= y.length) x else y
+            val longer = if (x.length <= y.length) y else x
+            if (shorter.length >= 4 && longer.contains(shorter)) return true
             return false
         }
 
