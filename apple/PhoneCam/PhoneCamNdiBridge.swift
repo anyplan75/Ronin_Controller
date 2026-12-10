@@ -1,0 +1,769 @@
+import AVFoundation
+import CoreGraphics
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// NDI 송출·수신. 제어 TCP·Host·BLE Write와 스레드·소켓 공유 금지.
+/// soft/hard ° 추측 없음. 실기 눈확인 전 「된다」 금지.
+@MainActor
+final class PhoneCamNdiBridge: ObservableObject {
+    @Published private(set) var sourceName: String
+    @Published var customNameDraft: String
+    @Published private(set) var sending = false
+    @Published private(set) var receiving = false
+    @Published private(set) var note = "NDI 준비"
+    @Published private(set) var resolutionText: String? = nil
+    @Published private(set) var fpsText: String? = nil
+    @Published private(set) var previewImage: CGImage? = nil
+    @Published private(set) var sdkLinked = false
+    /// 폰 카메라 디지털 줌(공개 AVCapture). 짐벌 BLE 줌 아님.
+    @Published private(set) var zoomFactor: CGFloat = 1
+    @Published private(set) var zoomMax: CGFloat = 1
+    @Published private(set) var lastStillNote = ""
+    /// NDI 송출 방향. false=가로(기본 1920×1080), true=세로(1080×1920). UI 화면 방향과 별개.
+    @Published private(set) var sendPortrait = false
+
+    static let isolationNote = "NDI≠control/Heartbeat/BLE Write · queue/socket 분리"
+    static let queueLabel = PhoneCamProto.ndiQueueLabel
+    static let appDisplayName = "NDI Mobile Camera"
+    static let sourcePrefix = "RoninPhoneCam"
+    static let customNameKey = "[로닌컨트롤]_ndi_cam_custom_name"
+
+    private let deviceId: String
+    private var engine: PhoneCamNdiEngine
+
+    init(deviceId: String) {
+        self.deviceId = deviceId
+        let saved = Self.loadSavedCustomName()
+        let resolved = Self.resolveSourceName(custom: saved, deviceId: deviceId)
+        sourceName = resolved
+        customNameDraft = saved ?? ""
+        engine = PhoneCamNdiEngine(sourceName: resolved)
+        sdkLinked = PhoneCamNdi_initialize()
+        if sdkLinked {
+            note = "NDI SDK 링크됨 · \(sourceName) · \(Self.isolationNote)"
+        } else {
+            note = "NDI SDK 미링크 · Vendor/NDI 설치 후 빌드 · \(Self.isolationNote)"
+        }
+        wireEngine()
+    }
+
+    /// 사용자 지정 이름 저장·적용. 빈 값이면 RoninPhoneCam-<id>. 광고명은 항상 RoninPhoneCam- 접두.
+    @discardableResult
+    func applyCustomNameFromDraft() -> String {
+        let trimmed = customNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.customNameKey)
+        } else {
+            let safe = Self.sanitize(trimmed)
+            UserDefaults.standard.set(safe, forKey: Self.customNameKey)
+            customNameDraft = safe
+        }
+        let resolved = Self.resolveSourceName(custom: Self.loadSavedCustomName(), deviceId: deviceId)
+        rebuildEngine(sourceName: resolved)
+        return resolved
+    }
+
+    func startSending() {
+        #if canImport(UIKit) && !os(macOS)
+        UIApplication.shared.isIdleTimerDisabled = true
+        #endif
+        requestCameraThen {
+            self.engine.startSending()
+        }
+    }
+
+    /// 호스트 켤 때 호출. 실제 송출 시작.
+    func startPlaceholder() {
+        startSending()
+    }
+
+    func startReceiving(nameHint: String? = nil) {
+        engine.startReceiving(nameHint: nameHint)
+    }
+
+    func stop() {
+        #if canImport(UIKit) && !os(macOS)
+        UIApplication.shared.isIdleTimerDisabled = false
+        #endif
+        engine.stopAll()
+        sending = false
+        receiving = false
+        resolutionText = nil
+        fpsText = nil
+        previewImage = nil
+        zoomFactor = 1
+        note = "NDI 중지 · 제어/BLE 소켓과 무관"
+    }
+
+    /// 송출만 가로↔세로. 기기 화면 회전과 무관.
+    func setSendPortrait(_ portrait: Bool) {
+        sendPortrait = portrait
+        engine.setSendPortrait(portrait)
+        note = portrait ? "NDI 송출 세로 · 1080×1920 자리" : "NDI 송출 가로 · 1920×1080 자리"
+    }
+
+    func toggleSendOrientation() {
+        setSendPortrait(!sendPortrait)
+    }
+
+    /// 디지털 줌 1…device.max. BLE DUML 줌 명령 없음.
+    func setZoom(_ factor: CGFloat) {
+        engine.setZoom(factor) { [weak self] current, maxZ in
+            Task { @MainActor in
+                self?.zoomFactor = current
+                self?.zoomMax = max(1, maxZ)
+            }
+        }
+    }
+
+    /// 미리보기 프레임을 앨범에 저장(공개 Photos). 짐벌 촬영 버튼 BLE 아님.
+    func captureStillToPhotos() {
+        #if canImport(UIKit) && !os(macOS)
+        guard let img = previewImage else {
+            lastStillNote = "미리보기 프레임 없음"
+            return
+        }
+        let ui = UIImage(cgImage: img)
+        UIImageWriteToSavedPhotosAlbum(ui, nil, nil, nil)
+        lastStillNote = "스틸 저장 요청 · 앨범 권한 필요"
+        #else
+        lastStillNote = "스틸은 iOS만"
+        #endif
+    }
+
+    private func rebuildEngine(sourceName: String) {
+        let wasSending = sending
+        let keepPortrait = sendPortrait
+        engine.stopAll()
+        self.sourceName = sourceName
+        engine = PhoneCamNdiEngine(sourceName: sourceName)
+        engine.setSendPortrait(keepPortrait)
+        wireEngine()
+        note = sdkLinked
+            ? "이름 적용 · \(sourceName) · \(Self.isolationNote)"
+            : "NDI SDK 미링크 · \(sourceName)"
+        if wasSending {
+            startSending()
+        }
+    }
+
+    private func wireEngine() {
+        engine.onUI = { [weak self] snap in
+            Task { @MainActor in
+                guard let self else { return }
+                self.sending = snap.sending
+                self.receiving = snap.receiving
+                self.note = snap.note
+                self.resolutionText = snap.resolution
+                self.fpsText = snap.fps
+                if let img = snap.preview { self.previewImage = img }
+                self.sdkLinked = snap.sdkLinked
+            }
+        }
+    }
+
+    private func requestCameraThen(_ work: @escaping @MainActor () -> Void) {
+        #if canImport(UIKit)
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            work()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { ok in
+                Task { @MainActor in
+                    if ok {
+                        work()
+                    } else {
+                        self.sending = false
+                        self.note = "카메라 권한 거부 · 설정에서 허용 후 다시 송출"
+                    }
+                }
+            }
+        default:
+            sending = false
+            note = "카메라 권한 필요 · 설정 → NDI Mobile Camera → 카메라"
+        }
+        #else
+        work()
+        #endif
+    }
+
+    static func loadSavedCustomName() -> String? {
+        let v = UserDefaults.standard.string(forKey: customNameKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (v?.isEmpty == false) ? v : nil
+    }
+
+    /// NDI 광고 이름. 접두 유지 + **deviceId 접미**(같은 커스텀명 충돌·Osmo 교차 방지).
+    static func resolveSourceName(custom: String?, deviceId: String) -> String {
+        let id = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeId = id.isEmpty ? "cam" : id
+        guard let custom, !custom.isEmpty else {
+            return "\(sourcePrefix)-\(safeId)"
+        }
+        let body = stripSourcePrefix(sanitize(custom))
+        if body.isEmpty {
+            return "\(sourcePrefix)-\(safeId)"
+        }
+        if body.caseInsensitiveCompare(safeId) == .orderedSame ||
+            body.lowercased().hasSuffix("-\(safeId.lowercased())") {
+            return String("\(sourcePrefix)-\(body)".prefix(48))
+        }
+        return String("\(sourcePrefix)-\(body)-\(safeId)".prefix(48))
+    }
+
+    /// 이미 붙은 RoninPhoneCam 접두·구분자를 걷어 중복을 막는다.
+    static func stripSourcePrefix(_ raw: String) -> String {
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = sourcePrefix.lowercased()
+        while t.lowercased().hasPrefix(p) {
+            t = String(t.dropFirst(sourcePrefix.count))
+                .trimmingCharacters(in: CharacterSet(charactersIn: "- _"))
+        }
+        return t.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /**
+     * UI 표시용 이름 = **저장 이름만**.
+     * `RoninPhoneCam-` · LOCALHOST · IP · 괄호 호스트는 절대 보이지 않게 한다.
+     * 검색·매칭·수신은 전체 NDI 이름을 그대로 쓴다.
+     */
+    static func displayLabel(fromNdiName raw: String, limit: Int = 24) -> String {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return "카메라" }
+        var parts: [String] = []
+        if let open = t.firstIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
+            let before = String(t[..<open]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let inner = String(t[t.index(after: open)..<close]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !before.isEmpty { parts.append(before) }
+            if !inner.isEmpty { parts.append(inner) }
+        }
+        parts.append(t)
+        // 저장 본문 후보만. Ronin 광고·호스트 조각은 제외.
+        func usable(_ s: String) -> String? {
+            var body = stripSourcePrefix(s)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            // 남은 `이름 (host)` 꼬리 제거
+            if let open = body.firstIndex(of: "("), let close = body.lastIndex(of: ")"), open < close {
+                let head = String(body[..<open]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !head.isEmpty { body = head }
+            }
+            if body.isEmpty { return nil }
+            if isJunkHostLabel(body) { return nil }
+            let lower = body.lowercased()
+            if lower.contains("roninphonecam") || lower.contains("localhost") { return nil }
+            if lower.hasPrefix("ronin") { return nil }
+            return String(body.prefix(limit))
+        }
+        // 1) RoninPhoneCam 본문 우선 (저장 이름)
+        for c in parts {
+            let lower = c.lowercased()
+            if lower.contains("roninphonecam") || lower.hasPrefix("phonecam") {
+                if let s = usable(c) { return s }
+            }
+        }
+        // 2) 그 외 짧은 비호스트 조각
+        let ranked = parts.sorted { $0.count < $1.count }
+        for c in ranked {
+            if let s = usable(c) { return s }
+        }
+        return "카메라"
+    }
+
+    /// NDI 호스트/루프백 찌꺼기. UI 이름에 쓰지 않음.
+    static func isJunkHostLabel(_ raw: String) -> Bool {
+        let h = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if h.isEmpty { return true }
+        if h.contains("localhost") { return true }
+        if h.contains("127.0.0.1") || h == "::1" { return true }
+        if h.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
+    }
+
+    /// NDI/Bonjour에 안전한 짧은 이름.
+    static func sanitize(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mapped = trimmed.map { ch -> Character in
+            if ch.isLetter || ch.isNumber || ch == "-" || ch == "_" || ch == " " {
+                return ch
+            }
+            return "-"
+        }
+        let collapsed = String(mapped)
+            .replacingOccurrences(of: "  ", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let clipped = String(collapsed.prefix(48))
+        return clipped.isEmpty ? "\(sourcePrefix)-cam" : clipped
+    }
+}
+
+// MARK: - NDI 전용 엔진 (제어 큐와 분리)
+
+private struct PhoneCamNdiUISnapshot {
+    var sending = false
+    var receiving = false
+    var note = ""
+    var resolution: String?
+    var fps: String?
+    var preview: CGImage?
+    var sdkLinked = false
+}
+
+private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    let queue = DispatchQueue(label: PhoneCamProto.ndiQueueLabel, qos: .userInitiated)
+    var onUI: ((PhoneCamNdiUISnapshot) -> Void)?
+    private weak var cameraDevice: AVCaptureDevice?
+    private weak var videoConnection: AVCaptureConnection?
+
+    private let sourceName: String
+    private var sendRef: PhoneCamNdiSendRef?
+    private var recvRef: PhoneCamNdiRecvRef?
+    private var captureSession: AVCaptureSession?
+    /// false=가로 송출(기본), true=세로 송출.
+    private var sendPortrait = false
+    private var recvLoopRunning = false
+    private var frameCountWindow = 0
+    private var fpsWindowStarted = Date()
+    private var measuredFps: Double?
+    private var snap = PhoneCamNdiUISnapshot()
+    private var lastUIPublish = Date.distantPast
+    /// NDI 송출 적응: 0=1080p(기본) · 1=720p · 2=480p. 캡처·프리뷰는 유지.
+    private var sendTier = 0
+    private var adaptBadStreak = 0
+    private var adaptGoodStreak = 0
+    private var lastAdaptEval = Date.distantPast
+    private var scaleBGRA: UnsafeMutablePointer<UInt8>?
+    private var scaleBGRABytes = 0
+
+    init(sourceName: String) {
+        self.sourceName = sourceName
+        super.init()
+        snap.sdkLinked = PhoneCamNdi_isAvailable()
+    }
+
+    func setSendPortrait(_ portrait: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.sendPortrait = portrait
+            self.applyVideoOrientationLocked()
+        }
+    }
+
+    func startSending() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.stopRecvLocked()
+            self.teardownCaptureLocked()
+            self.destroySendLocked()
+            guard PhoneCamNdi_initialize() else {
+                self.snap.sending = false
+                self.snap.sdkLinked = false
+                self.snap.note = "NDI SDK 초기화 실패 · 송출 불가 · \(PhoneCamNdiBridge.isolationNote)"
+                self.publish()
+                return
+            }
+            let created = sourceName.withCString { PhoneCamNdi_sendCreate($0) }
+            guard let created else {
+                self.snap.sending = false
+                self.snap.sdkLinked = true
+                self.snap.note = "NDI send 생성 실패 · \(self.sourceName)"
+                self.publish()
+                return
+            }
+            self.sendRef = created
+            let ok = self.startCaptureLocked()
+            self.snap.sending = ok
+            self.snap.receiving = false
+            self.snap.sdkLinked = true
+            self.snap.note = ok
+                ? "NDI 송출 중 · \(self.sourceName) · 수신기에 이 이름으로 보여야 함"
+                : "카메라 세션 실패 · 권한·다른 앱 점유 확인 · \(self.sourceName)"
+            if !ok {
+                self.destroySendLocked()
+            }
+            self.publish()
+        }
+    }
+
+    func startReceiving(nameHint: String?) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.teardownCaptureLocked()
+            self.destroySendLocked()
+            self.stopRecvLocked()
+            guard PhoneCamNdi_initialize() else {
+                self.snap.receiving = false
+                self.snap.sdkLinked = false
+                self.snap.note = "NDI SDK 초기화 실패 · 수신 불가"
+                self.publish()
+                return
+            }
+            let hint = (nameHint?.isEmpty == false) ? nameHint! : self.sourceName
+            // 구도 미리보기 전용 lowest 대역. Camera 송출 본체와 분리.
+            let recv = "RoninControl-preview".withCString { PhoneCamNdi_recvCreate($0, true) }
+            guard let recv else {
+                self.snap.receiving = false
+                self.snap.note = "NDI recv 생성 실패"
+                self.publish()
+                return
+            }
+            self.recvRef = recv
+            let connected = hint.withCString { PhoneCamNdi_recvConnectByNameContains(recv, $0, 6000) }
+            self.snap.receiving = connected
+            self.snap.sending = false
+            self.snap.sdkLinked = true
+            self.snap.note = connected
+                ? "NDI 수신 · \(hint)"
+                : "NDI 소스 미발견 · \(hint) · 멀티캐스트/같은 LAN 확인"
+            self.publish()
+            if connected {
+                self.recvLoopRunning = true
+                self.runRecvLoopLocked()
+            } else {
+                self.destroyRecvLocked()
+            }
+        }
+    }
+
+    func stopAll() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.teardownCaptureLocked()
+            self.destroySendLocked()
+            self.stopRecvLocked()
+            self.snap.sending = false
+            self.snap.receiving = false
+            self.snap.preview = nil
+            self.snap.resolution = nil
+            self.snap.fps = nil
+            self.snap.note = "NDI 중지 · 제어/BLE 소켓과 무관"
+            self.publish()
+        }
+    }
+
+    private func publish() {
+        onUI?(snap)
+    }
+
+    private func publishThrottled() {
+        let now = Date()
+        guard now.timeIntervalSince(lastUIPublish) >= 0.2 else { return }
+        lastUIPublish = now
+        publish()
+    }
+
+    private func startCaptureLocked() -> Bool {
+        let session = AVCaptureSession()
+        session.beginConfiguration()
+        // 기본 1080p. 기종이 못 하면 720p → VGA 순으로 내린다.
+        if session.canSetSessionPreset(.hd1920x1080) {
+            session.sessionPreset = .hd1920x1080
+        } else if session.canSetSessionPreset(.hd1280x720) {
+            session.sessionPreset = .hd1280x720
+        } else {
+            session.sessionPreset = .vga640x480
+        }
+        guard
+            let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+                ?? AVCaptureDevice.default(for: .video),
+            let input = try? AVCaptureDeviceInput(device: device),
+            session.canAddInput(input)
+        else {
+            session.commitConfiguration()
+            return false
+        }
+        cameraDevice = device
+        session.addInput(input)
+        let output = AVCaptureVideoDataOutput()
+        output.alwaysDiscardsLateVideoFrames = true
+        output.videoSettings = [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+        ]
+        output.setSampleBufferDelegate(self, queue: queue)
+        guard session.canAddOutput(output) else {
+            session.commitConfiguration()
+            return false
+        }
+        session.addOutput(output)
+        videoConnection = output.connection(with: .video)
+        applyVideoOrientationLocked()
+        session.commitConfiguration()
+        session.startRunning()
+        captureSession = session
+        frameCountWindow = 0
+        fpsWindowStarted = Date()
+        return session.isRunning
+    }
+
+    /// 기본 가로(landscapeRight→1920×1080). 세로면 portrait→1080×1920.
+    /// 송출 방향 전환 시 세션을 잠깐 멈추고 각도만 바꿔 크래시를 막는다.
+    private func applyVideoOrientationLocked() {
+        guard let conn = videoConnection else { return }
+        let session = captureSession
+        let wasRunning = session?.isRunning == true
+        if wasRunning { session?.stopRunning() }
+        if #available(iOS 17.0, *) {
+            let angle: CGFloat = sendPortrait ? 90 : 0
+            if conn.isVideoRotationAngleSupported(angle) {
+                conn.videoRotationAngle = angle
+            } else if conn.isVideoOrientationSupported {
+                conn.videoOrientation = sendPortrait ? .portrait : .landscapeRight
+            }
+        } else if conn.isVideoOrientationSupported {
+            conn.videoOrientation = sendPortrait ? .portrait : .landscapeRight
+        }
+        if wasRunning { session?.startRunning() }
+    }
+
+    private func teardownCaptureLocked() {
+        captureSession?.stopRunning()
+        captureSession = nil
+        cameraDevice = nil
+        videoConnection = nil
+        sendTier = 0
+        adaptBadStreak = 0
+        adaptGoodStreak = 0
+        if let scaleBGRA {
+            scaleBGRA.deallocate()
+            self.scaleBGRA = nil
+            scaleBGRABytes = 0
+        }
+    }
+
+    private func tierName(_ tier: Int) -> String {
+        switch tier {
+        case 1: return "720p"
+        case 2: return "480p"
+        default: return "1080p"
+        }
+    }
+
+    private func tierMaxLong(_ tier: Int) -> Int {
+        switch tier {
+        case 1: return 1280
+        case 2: return 854
+        default: return 1920
+        }
+    }
+
+    /// 송출 FPS로 단계 조절. 기본 1080p, 나쁘면 720→480, 좋아지면 복귀.
+    private func evaluateSendAdaptLocked(fps: Double) {
+        let congested = fps < 18
+        let healthy = fps >= 24
+        if congested {
+            adaptBadStreak += 1
+            adaptGoodStreak = 0
+            if adaptBadStreak >= 2, sendTier < 2 {
+                sendTier += 1
+                adaptBadStreak = 0
+                snap.note = "NDI 적응 ↓\(tierName(sendTier)) · 네트워크/부하"
+            }
+        } else if healthy {
+            adaptGoodStreak += 1
+            adaptBadStreak = 0
+            if adaptGoodStreak >= 5, sendTier > 0 {
+                sendTier -= 1
+                adaptGoodStreak = 0
+                snap.note = "NDI 적응 ↑\(tierName(sendTier))"
+            }
+        } else {
+            adaptBadStreak = 0
+            adaptGoodStreak = 0
+        }
+    }
+
+    /// BGRA 최근접 축소. 필요 없으면 nil(원본 사용).
+    private func downscaleBGRAIfNeeded(
+        src: UnsafePointer<UInt8>,
+        width: Int,
+        height: Int,
+        stride: Int,
+        tier: Int
+    ) -> (ptr: UnsafePointer<UInt8>, w: Int, h: Int, stride: Int)? {
+        guard tier > 0 else { return nil }
+        let maxLong = tierMaxLong(tier)
+        let longEdge = max(width, height)
+        guard longEdge > maxLong else { return nil }
+        let scale = CGFloat(maxLong) / CGFloat(longEdge)
+        var nw = (Int(CGFloat(width) * scale) / 2) * 2
+        var nh = (Int(CGFloat(height) * scale) / 2) * 2
+        nw = max(2, nw)
+        nh = max(2, nh)
+        let dstStride = nw * 4
+        let need = dstStride * nh
+        if scaleBGRA == nil || scaleBGRABytes < need {
+            scaleBGRA?.deallocate()
+            scaleBGRA = UnsafeMutablePointer<UInt8>.allocate(capacity: need)
+            scaleBGRABytes = need
+        }
+        guard let dst = scaleBGRA else { return nil }
+        for y in 0..<nh {
+            let sy = (y * height) / nh
+            let dstRow = dst.advanced(by: y * dstStride)
+            let srcRow = src.advanced(by: sy * stride)
+            for x in 0..<nw {
+                let sx = (x * width) / nw
+                let di = x * 4
+                let si = sx * 4
+                dstRow[di] = srcRow[si]
+                dstRow[di + 1] = srcRow[si + 1]
+                dstRow[di + 2] = srcRow[si + 2]
+                dstRow[di + 3] = srcRow[si + 3]
+            }
+        }
+        return (UnsafePointer(dst), nw, nh, dstStride)
+    }
+
+    /// 디지털 줌. 캡처 중일 때만.
+    func setZoom(_ factor: CGFloat, done: @escaping (CGFloat, CGFloat) -> Void) {
+        queue.async {
+            guard let device = self.cameraDevice else {
+                done(1, 1)
+                return
+            }
+            let maxZ = min(device.activeFormat.videoMaxZoomFactor, 6)
+            let z = max(1, min(maxZ, factor))
+            do {
+                try device.lockForConfiguration()
+                device.videoZoomFactor = z
+                device.unlockForConfiguration()
+                done(z, maxZ)
+            } catch {
+                done(device.videoZoomFactor, maxZ)
+            }
+        }
+    }
+
+    private func destroySendLocked() {
+        if let send = sendRef {
+            PhoneCamNdi_sendDestroy(send)
+        }
+        sendRef = nil
+    }
+
+    private func destroyRecvLocked() {
+        if let recv = recvRef {
+            PhoneCamNdi_recvDestroy(recv)
+        }
+        recvRef = nil
+    }
+
+    private func stopRecvLocked() {
+        recvLoopRunning = false
+        destroyRecvLocked()
+    }
+
+    private func runRecvLoopLocked() {
+        var skip = 0
+        while recvLoopRunning {
+            guard let recv = recvRef else { break }
+            var data: UnsafeMutablePointer<UInt8>?
+            var w: Int32 = 0
+            var h: Int32 = 0
+            var stride: Int32 = 0
+            // 구도만: 타임아웃 짧게, 프레임 일부 스킵.
+            let ok = PhoneCamNdi_recvCaptureBGRA(recv, &data, &w, &h, &stride, 40)
+            guard ok, let data else { continue }
+            skip += 1
+            if skip % 2 != 0 {
+                free(data)
+                continue
+            }
+            let image = Self.makeCGImage(bgra: data, width: Int(w), height: Int(h), stride: Int(stride))
+            free(data)
+            tickFpsLocked()
+            snap.resolution = "\(w)×\(h) · 구도"
+            snap.fps = measuredFps.map { String(format: "%.0f", $0) }
+            if let image { snap.preview = image }
+            // UI ~8fps. 송출과 무관.
+            let now = Date()
+            if now.timeIntervalSince(lastUIPublish) >= 0.12 {
+                lastUIPublish = now
+                publish()
+            }
+        }
+    }
+
+    private func tickFpsLocked() {
+        frameCountWindow += 1
+        let elapsed = Date().timeIntervalSince(fpsWindowStarted)
+        if elapsed >= 1.0 {
+            measuredFps = Double(frameCountWindow) / elapsed
+            frameCountWindow = 0
+            fpsWindowStarted = Date()
+        }
+    }
+
+    func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer), let send = sendRef else { return }
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return }
+        let w = CVPixelBufferGetWidth(pb)
+        let h = CVPixelBufferGetHeight(pb)
+        let stride = CVPixelBufferGetBytesPerRow(pb)
+        let ptr = base.assumingMemoryBound(to: UInt8.self)
+        tickFpsLocked()
+        let now = Date()
+        if now.timeIntervalSince(lastAdaptEval) >= 1.0, let fps = measuredFps {
+            lastAdaptEval = now
+            evaluateSendAdaptLocked(fps: fps)
+        }
+        // 실측 FPS에 가깝게. 고정 30/1만 쓰면 수신이 어긋날 수 있음.
+        let fpsN = Int32(max(15, min(60, Int((measuredFps ?? 30).rounded()))))
+        let tier = sendTier
+        let sendW: Int
+        let sendH: Int
+        let sendStride: Int
+        let sendPtr: UnsafePointer<UInt8>
+        if let scaled = downscaleBGRAIfNeeded(src: ptr, width: w, height: h, stride: stride, tier: tier) {
+            sendPtr = scaled.ptr
+            sendW = scaled.w
+            sendH = scaled.h
+            sendStride = scaled.stride
+        } else {
+            sendPtr = UnsafePointer(ptr)
+            sendW = w
+            sendH = h
+            sendStride = stride
+        }
+        PhoneCamNdi_sendBGRA(send, sendPtr, Int32(sendW), Int32(sendH), Int32(sendStride), fpsN, 1)
+        snap.sending = true
+        let tierTag = tier > 0 ? " →\(tierName(tier))적응" : ""
+        snap.resolution = "\(w)×\(h)\(tierTag)"
+        snap.fps = measuredFps.map { String(format: "%.0f", $0) }
+        snap.note = "NDI 송출 중 · \(sourceName) · \(sendW)×\(sendH)\(tierTag)"
+        if frameCountWindow % 8 == 0 {
+            snap.preview = Self.makeCGImage(bgra: UnsafeMutablePointer(mutating: ptr), width: w, height: h, stride: stride)
+        }
+        publishThrottled()
+    }
+
+    private static func makeCGImage(bgra: UnsafePointer<UInt8>, width: Int, height: Int, stride: Int) -> CGImage? {
+        guard width > 0, height > 0, stride >= width * 4 else { return nil }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        // 미리보기용 복사(원본 버퍼가 곧 unlock됨).
+        let bytes = stride * height
+        let copy = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes)
+        copy.assign(from: bgra, count: bytes)
+        defer { copy.deallocate() }
+        guard let ctx = CGContext(
+            data: copy,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: stride,
+            space: cs,
+            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        ) else { return nil }
+        return ctx.makeImage()
+    }
+}

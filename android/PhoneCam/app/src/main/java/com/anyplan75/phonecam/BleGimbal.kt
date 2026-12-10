@@ -1,0 +1,660 @@
+package com.anyplan75.phonecam
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import java.util.LinkedHashMap
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * OM4/5/6/Osmo BLE Central. GATT FFF0 / FFF5 WwR / FFF4 notify.
+ * Write 40ms 스로틀 · 핸드셰이크 · 실패3 refresh+재스캔. NDI 큐와 분리.
+ */
+@SuppressLint("MissingPermission")
+class BleGimbal(private val context: Context) {
+    enum class Phase { IDLE, SCANNING, CONNECTING, READY, WRITING, FAILED }
+
+    data class Seen(val address: String, val name: String, val kind: OsmoMobileKind, val rssi: Int)
+
+    // ControlHost가 다른 스레드에서 읽음 → @Volatile 필수(점유 후 pong에 idle 고착 방지).
+    @Volatile var phase: Phase = Phase.IDLE
+        private set
+    @Volatile var linkedKind: OsmoMobileKind = OsmoMobileKind.UNKNOWN
+        private set
+    @Volatile var linkedName: String = ""
+        private set
+    /** 현재 GATT 기기 MAC. UI 목록에서 연결됨 표시. */
+    val linkedAddress: String?
+        get() = gatt?.device?.address
+    @Volatile var linkedRssi: Int? = null
+        private set
+    @Volatile var note: String = "블루투스 대기"
+        private set
+    @Volatile var handshakeDone: Boolean = false
+        private set
+    var connectFailCount: Int = 0
+        private set
+    var lastPanicAtMs: Long? = null
+        private set
+    @Volatile var loopbackEnabled: Boolean = false
+        private set
+    @Volatile var onChange: (() -> Unit)? = null
+    @Volatile var seen: List<Seen> = emptyList()
+        private set
+
+    private var adapter: GimbalProtocolAdapter = OsmoOtherAdapter()
+    private var seq: Int = 0x0100
+    private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
+    private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, PhoneCamProto.BLE_WRITE_QUEUE).apply { isDaemon = true }
+    }
+    private var writeFuture: ScheduledFuture<*>? = null
+    private val pendingOneShots = ArrayDeque<ByteArray>()
+    @Volatile private var writeCredit = true
+    @Volatile private var lastKeepaliveMs = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private var autoConnectLast = false
+    private var lastSavedAddress: String? = prefs.getString(KEY_LAST_ADDR, null)
+
+    private val btAdapter: BluetoothAdapter? =
+        (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+    private var gatt: BluetoothGatt? = null
+    private var writeChar: BluetoothGattCharacteristic? = null
+    private var notifyChar: BluetoothGattCharacteristic? = null
+    private val devices = ConcurrentHashMap<String, BluetoothDevice>()
+    private var scanning = false
+
+    val hasSavedDevice: Boolean
+        get() = !lastSavedAddress.isNullOrBlank()
+
+    private val svcUuid = uuid16(PhoneCamProto.SERVICE_UUID)
+    private val writeUuid = uuid16(PhoneCamProto.WRITE_UUID)
+    private val notifyUuid = uuid16(PhoneCamProto.NOTIFY_UUID)
+    private val cccd = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+
+    val bleStatusText: String
+        get() = when {
+            loopbackEnabled -> "loopback"
+            phase == Phase.READY || phase == Phase.WRITING -> "online"
+            phase == Phase.CONNECTING || phase == Phase.SCANNING -> "linking"
+            phase == Phase.FAILED -> "fail"
+            else -> "idle"
+        }
+
+    /** GATT 쓰기 가능(연결·핸드셰이크 후). UI 연결됨 표시용. */
+    val isDriveReady: Boolean
+        get() = loopbackEnabled || phase == Phase.READY || phase == Phase.WRITING
+
+    fun enableLoopback(kind: OsmoMobileKind = OsmoMobileKind.OM5) {
+        linkedKind = kind
+        adapter = GimbalProtocolAdapters.make(kind)
+        loopbackEnabled = true
+        phase = Phase.READY
+        handshakeDone = true
+        note = "루프백 · ${kind.title} · DUML 40ms"
+        startWriteLoop()
+        notifyUi()
+    }
+
+    /**
+     * 목록용 검색만. 시스템 GATT 붙은 Osmo도 seen에 넣음.
+     * 자동 점유 금지 — 사용자가 목록에서 탭해야 앱이 GATT를 잡음 → 그 뒤 Control에 표시.
+     */
+    fun startSmartConnect() {
+        if (isDriveReady) {
+            note = if (linkedName.isBlank()) "이미 연결됨 · Osmo" else "이미 연결됨 · $linkedName"
+            seedConnectedOsmoIntoSeen()
+            notifyUi()
+            return
+        }
+        autoConnectLast = false
+        startScan()
+    }
+
+    /** 이미 GATT 붙은 Osmo(+현재 링크)를 seen에 넣음. 스캔 광고에 안 나와도 목록에 보임. */
+    fun seedConnectedOsmoIntoSeen() {
+        val list = seen.toMutableList()
+        fun upsert(addr: String, device: BluetoothDevice, nameHint: String?, rssi: Int) {
+            devices[addr] = device
+            val label = nameHint?.ifBlank { null }
+                ?: device.name?.ifBlank { null }
+                ?: prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null }
+                ?: "Osmo"
+            val kind = OsmoMobileKind.detect(label, hasFff0 = true, looksLikeDji = true)
+                ?: OsmoMobileKind.OSMO_OTHER
+            val item = Seen(addr, label, kind, rssi)
+            val i = list.indexOfFirst { it.address.equals(addr, ignoreCase = true) }
+            if (i >= 0) list[i] = item else list.add(0, item)
+        }
+        for (d in connectedOsmoDevices()) {
+            val addr = d.address ?: continue
+            upsert(addr, d, d.name, 0)
+        }
+        // 이 앱이 이미 붙인 GATT(getConnectedDevices가 빠뜨리는 OEM 대비).
+        gatt?.device?.let { d ->
+            val addr = d.address ?: return@let
+            if (phase == Phase.READY || phase == Phase.WRITING || phase == Phase.CONNECTING || isDriveReady) {
+                upsert(addr, d, linkedName.ifBlank { null }, linkedRssi ?: 0)
+            }
+        }
+        seen = list
+        notifyUi()
+    }
+
+    private fun connectedOsmoDevices(): List<BluetoothDevice> {
+        return try {
+            val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+                ?: return emptyList()
+            val out = LinkedHashMap<String, BluetoothDevice>()
+            fun consider(d: BluetoothDevice) {
+                val addr = d.address ?: return
+                val n = d.name ?: ""
+                val saved = !lastSavedAddress.isNullOrBlank() &&
+                    addr.equals(lastSavedAddress, ignoreCase = true)
+                // 이름 실매칭(OM 4·HG210 등). hasFff0=true 가짜로 전체 GATT 넣지 않음.
+                if (saved || OsmoMobileKind.isCandidate(n)) {
+                    out[addr.uppercase()] = d
+                }
+            }
+            mgr.getConnectedDevices(BluetoothProfile.GATT).forEach { consider(it) }
+            // 페어링만 된 OM4도 목록에(광고 안 나와도).
+            btAdapter?.bondedDevices?.forEach { consider(it) }
+            out.values.toList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Osmo 후보: connected GATT 먼저 + 스캔. 근처 전부 나열 금지. */
+    fun startScan() {
+        seen = emptyList()
+        val a = btAdapter
+        if (a == null || !a.isEnabled) {
+            note = "블루투스를 켜 주세요."
+            phase = Phase.FAILED
+            notifyUi()
+            return
+        }
+        stopScan()
+        seedConnectedOsmoIntoSeen()
+        phase = Phase.SCANNING
+        note = when {
+            autoConnectLast -> {
+                val label = prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
+                "이전 기기 $label 재연결…"
+            }
+            seen.isNotEmpty() -> "연결됨 ${seen.size} · 검색 중…"
+            else -> "검색 중…"
+        }
+        scanning = true
+        notifyUi()
+        try {
+            // 광고에 FFF0 없는 OM이 많아 서비스 필터 없이 스캔 후 Osmo만 목록.
+            a.bluetoothLeScanner?.startScan(scanCallback)
+        } catch (e: Exception) {
+            note = "스캔 실패 ${e.message}"
+            // 스캔 실패해도 connected 목록은 남김.
+            if (seen.isEmpty()) phase = Phase.FAILED
+            else phase = Phase.IDLE
+            notifyUi()
+        }
+    }
+
+    fun stopScan() {
+        if (!scanning) return
+        scanning = false
+        try {
+            btAdapter?.bluetoothLeScanner?.stopScan(scanCallback)
+        } catch (_: Exception) {
+        }
+        if (phase == Phase.SCANNING) phase = Phase.IDLE
+        notifyUi()
+    }
+
+    fun connect(item: Seen) {
+        autoConnectLast = false
+        stopScan()
+        // 맵에 없어도 MAC으로 재해석(스캔 갱신 레이스로 devices 비는 경우).
+        val device = devices[item.address]
+            ?: devices.entries.firstOrNull { it.key.equals(item.address, ignoreCase = true) }?.value
+            ?: run {
+                try {
+                    btAdapter?.getRemoteDevice(item.address)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        if (device == null) {
+            note = "기기 없음 · 다시 검색"
+            phase = Phase.FAILED
+            notifyUi()
+            return
+        }
+        devices[item.address] = device
+        linkedName = item.name
+        linkedKind = item.kind
+        linkedRssi = item.rssi
+        adapter = GimbalProtocolAdapters.make(item.kind)
+        pendingConnectAddress = item.address
+        pendingConnectAttempts = 0
+        // 이미 이 주소로 앱이 점유 중이면 재연결 생략(실기에서 close→즉시 connectGatt 실패 많음).
+        val currentAddr = gatt?.device?.address
+        if (isDriveReady && currentAddr != null &&
+            currentAddr.equals(item.address, ignoreCase = true)
+        ) {
+            note = "이미 점유 · ${linkedName.ifBlank { item.kind.title }}"
+            notifyUi()
+            return
+        }
+        phase = Phase.CONNECTING
+        note = "GATT FFF0 연결 중 · ${item.kind.title}"
+        notifyUi()
+        scheduleConnectGatt(device, delayMs = 350L)
+    }
+
+    private var pendingConnectAddress: String? = null
+    private var pendingConnectAttempts: Int = 0
+
+    /** close 직후 즉시 connectGatt 실패(133) 대비 — 지연·재시도. */
+    private fun scheduleConnectGatt(device: BluetoothDevice, delayMs: Long) {
+        try {
+            try {
+                gatt?.disconnect()
+                gatt?.close()
+            } catch (_: Exception) {
+            }
+            gatt = null
+            writeChar = null
+            notifyChar = null
+            handshakeDone = false
+            mainHandler.postDelayed({
+                if (phase != Phase.CONNECTING) return@postDelayed
+                pendingConnectAttempts += 1
+                try {
+                    gatt = if (Build.VERSION.SDK_INT >= 23) {
+                        device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        device.connectGatt(context, false, gattCallback)
+                    }
+                    if (gatt == null) {
+                        registerConnectFail("connectGatt null")
+                    }
+                } catch (e: Exception) {
+                    registerConnectFail(e.message ?: "연결 실패")
+                }
+            }, delayMs)
+        } catch (e: Exception) {
+            registerConnectFail(e.message ?: "연결 실패")
+        }
+    }
+
+    private fun persistLast(address: String, name: String) {
+        lastSavedAddress = address
+        prefs.edit()
+            .putString(KEY_LAST_ADDR, address)
+            .putString(KEY_LAST_NAME, name)
+            .apply()
+    }
+
+    fun disconnect() {
+        // 점유 해제: Follow(1)로 잠금 풀고 루프 중단 후 GATT 끊기.
+        if (writeChar != null && gatt != null) {
+            try {
+                writeFrame(DumlFrame.mode(seq++, 1), requeueOnFail = false)
+            } catch (_: Exception) {
+            }
+        }
+        stopWriteLoop()
+        try {
+            gatt?.disconnect()
+            gatt?.close()
+        } catch (_: Exception) {
+        }
+        gatt = null
+        writeChar = null
+        notifyChar = null
+        phase = Phase.IDLE
+        linkedName = ""
+        linkedKind = OsmoMobileKind.UNKNOWN
+        linkedRssi = null
+        handshakeDone = false
+        loopbackEnabled = false
+        stick.set(floatArrayOf(0f, 0f, 0f))
+        note = "끊음 · 점유 해제"
+        notifyUi()
+    }
+
+    fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
+        stick.set(floatArrayOf(pan, tilt, roll))
+        if (kotlin.math.abs(pan) > 0.001f || kotlin.math.abs(tilt) > 0.001f || kotlin.math.abs(roll) > 0.001f) {
+            writeExec.execute { tickWrite() }
+        }
+    }
+
+    fun deadman() = setStick(0f, 0f, 0f)
+
+    fun panicStop() {
+        deadman()
+        enqueueOneShot(DumlFrame.deadman(seq++))
+        enqueueOneShot(DumlFrame.recenter(seq++))
+        lastPanicAtMs = System.currentTimeMillis()
+        note = "패닉스톱 · 0×3 + recenter"
+        notifyUi()
+    }
+
+    fun recenter() {
+        enqueueOneShot(DumlFrame.recenter(seq++))
+    }
+
+    fun setMode(mode: Int) {
+        enqueueOneShot(DumlFrame.mode(seq++, mode))
+    }
+
+    fun registerConnectFail(reason: String) {
+        connectFailCount += 1
+        phase = Phase.FAILED
+        note = "연결 실패 #$connectFailCount · $reason"
+        if (connectFailCount >= PhoneCamProto.BLE_CONNECT_FAIL_REFRESH_LIMIT) {
+            refreshGattCache()
+            startScan()
+            note = "실패 ${connectFailCount}회 · GATT refresh + 재스캔"
+        }
+        notifyUi()
+    }
+
+    private fun refreshGattCache() {
+        handshakeDone = false
+        linkedRssi = null
+        try {
+            val method = gatt?.javaClass?.getMethod("refresh")
+            method?.invoke(gatt)
+        } catch (_: Exception) {
+        }
+        note = "GATT 캐시 refresh"
+    }
+
+    private fun enqueueOneShot(frame: ByteArray) {
+        writeExec.execute {
+            synchronized(pendingOneShots) { pendingOneShots.addLast(frame) }
+            tickWrite()
+        }
+    }
+
+    private fun startWriteLoop() {
+        stopWriteLoop()
+        writeCredit = true
+        lastKeepaliveMs = 0L
+        writeFuture = writeExec.scheduleAtFixedRate({
+            tickWrite()
+        }, PhoneCamProto.BLE_WRITE_INTERVAL_MS, PhoneCamProto.BLE_WRITE_INTERVAL_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun stopWriteLoop() {
+        writeFuture?.cancel(false)
+        writeFuture = null
+        writeCredit = true
+    }
+
+    private fun tickWrite() {
+        if (writeChar == null && !loopbackEnabled) return
+        if (writeChar != null && !writeCredit) return
+        val one = synchronized(pendingOneShots) {
+            if (pendingOneShots.isNotEmpty()) pendingOneShots.removeFirst() else null
+        }
+        if (one != null) {
+            if (!writeFrame(one, requeueOnFail = true)) return
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS) {
+            lastKeepaliveMs = now
+            writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = true)
+            return
+        }
+        val s = stick.get()
+        if (kotlin.math.abs(s[0]) < 0.001f && kotlin.math.abs(s[1]) < 0.001f && kotlin.math.abs(s[2]) < 0.001f) {
+            if (writeChar != null) phase = Phase.READY
+            return
+        }
+        val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
+        phase = Phase.WRITING
+        writeFrame(DumlFrame.stick(seq++, p, t, r), requeueOnFail = false)
+        if (writeChar != null || loopbackEnabled) phase = Phase.READY
+    }
+
+    /** @return false면 크레딧 없음·재시도 대기. */
+    private fun writeFrame(frame: ByteArray, requeueOnFail: Boolean): Boolean {
+        val ch = writeChar
+        val g = gatt
+        if (ch == null || g == null) return loopbackEnabled
+        if (!writeCredit) {
+            if (requeueOnFail) synchronized(pendingOneShots) { pendingOneShots.addFirst(frame) }
+            return false
+        }
+        writeCredit = false
+        return try {
+            val ok = if (Build.VERSION.SDK_INT >= 33) {
+                g.writeCharacteristic(ch, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) ==
+                    BluetoothGatt.GATT_SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                @Suppress("DEPRECATION")
+                ch.value = frame
+                @Suppress("DEPRECATION")
+                g.writeCharacteristic(ch)
+            }
+            if (!ok) {
+                writeCredit = true
+                if (requeueOnFail) synchronized(pendingOneShots) { pendingOneShots.addFirst(frame) }
+            } else {
+                // NO_RESPONSE도 콜백이 안 오는 기기가 있어 짧게 크레딧 회복.
+                writeExec.schedule({
+                    if (!writeCredit) {
+                        writeCredit = true
+                        tickWrite()
+                    }
+                }, 20, TimeUnit.MILLISECONDS)
+            }
+            ok
+        } catch (_: Exception) {
+            writeCredit = true
+            if (requeueOnFail) synchronized(pendingOneShots) { pendingOneShots.addFirst(frame) }
+            false
+        }
+    }
+
+    private fun finishReady() {
+        val (frames, next) = adapter.handshakeFrames(seq)
+        seq = next
+        writeExec.execute {
+            synchronized(pendingOneShots) { frames.forEach { pendingOneShots.addLast(it) } }
+            writeCredit = true
+            tickWrite()
+            mainHandler.post {
+                handshakeDone = true
+                connectFailCount = 0
+                phase = Phase.READY
+                note = "${linkedKind.title} 준비 · Follow 잠금해제 · FFF5"
+                val addr = gatt?.device?.address
+                if (!addr.isNullOrBlank()) persistLast(addr, linkedName)
+                startWriteLoop()
+                notifyUi()
+            }
+        }
+    }
+
+    companion object {
+        private const val PREFS = "[로닌컨트롤]_phonecam_osmo"
+        private const val KEY_LAST_ADDR = "last_addr"
+        private const val KEY_LAST_NAME = "last_name"
+    }
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val record = result.scanRecord
+            val name = result.device?.name
+                ?: record?.deviceName
+                ?: ""
+            val addr = result.device.address ?: return
+            val hasFff0 = record?.serviceUuids?.any {
+                it.uuid == svcUuid
+            } == true
+            val looksDji = OsmoMobileKind.looksLikeDjiManufacturer(record?.bytes)
+            val savedHit = !lastSavedAddress.isNullOrBlank() &&
+                addr.equals(lastSavedAddress, ignoreCase = true)
+            // 이름 비어 있어도 FFF0·DJI·이전 MAC이면 후보(안드에서 OM 광고명 빈 경우 많음).
+            val kind = OsmoMobileKind.detect(name, hasFff0 = hasFff0, looksLikeDji = looksDji)
+                ?: if (savedHit) OsmoMobileKind.OSMO_OTHER else return
+            devices[addr] = result.device
+            val label = name.ifEmpty {
+                when {
+                    savedHit -> prefs.getString(KEY_LAST_NAME, null)?.ifBlank { null } ?: "Osmo"
+                    hasFff0 -> "FFF0-${addr.takeLast(4)}"
+                    looksDji -> "DJI-${addr.takeLast(4)}"
+                    else -> addr.takeLast(6)
+                }
+            }
+            val item = Seen(addr, label, kind, result.rssi)
+            val list = seen.toMutableList()
+            val idx = list.indexOfFirst { it.address == addr }
+            if (idx >= 0) list[idx] = item else list.add(item)
+            seen = list
+            notifyUi()
+            if (autoConnectLast && phase == Phase.SCANNING && savedHit) {
+                connect(item)
+            }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            note = "스캔 실패 $errorCode"
+            phase = Phase.FAILED
+            notifyUi()
+        }
+    }
+
+    private val gattCallback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                note = "서비스 FFF0 검색"
+                notifyUi()
+                try {
+                    g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                } catch (_: Exception) {
+                }
+                g.discoverServices()
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                stopWriteLoop()
+                writeChar = null
+                notifyChar = null
+                handshakeDone = false
+                // 점유 시도 중 133/연결실패 → 최대 2회 재시도(실기 close 직후 실패 많음).
+                val addr = pendingConnectAddress
+                val device = addr?.let { devices[it] }
+                if (phase == Phase.CONNECTING && device != null && pendingConnectAttempts < 3 &&
+                    status != BluetoothGatt.GATT_SUCCESS
+                ) {
+                    note = "GATT 재시도 ${pendingConnectAttempts}/3 · status=$status"
+                    notifyUi()
+                    try {
+                        g.close()
+                    } catch (_: Exception) {
+                    }
+                    gatt = null
+                    scheduleConnectGatt(device, delayMs = 600L * pendingConnectAttempts.coerceAtLeast(1))
+                    return
+                }
+                phase = if (status == BluetoothGatt.GATT_SUCCESS) Phase.IDLE else Phase.FAILED
+                note = if (status == BluetoothGatt.GATT_SUCCESS) "BLE 끊김" else "BLE 오류 $status"
+                notifyUi()
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                registerConnectFail("서비스 검색 실패 $status")
+                return
+            }
+            val service = g.getService(svcUuid)
+            if (service == null) {
+                registerConnectFail("FFF0 없음")
+                return
+            }
+            writeChar = service.getCharacteristic(writeUuid)
+            notifyChar = service.getCharacteristic(notifyUuid)
+            if (writeChar == null) {
+                registerConnectFail("FFF5 없음")
+                return
+            }
+            val n = notifyChar
+            if (n != null) {
+                g.setCharacteristicNotification(n, true)
+                val desc = n.getDescriptor(cccd)
+                if (desc != null) {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        g.writeDescriptor(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        desc.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        @Suppress("DEPRECATION")
+                        g.writeDescriptor(desc)
+                    }
+                }
+                // 페어 트리거 [0x01, 0x00] — iOS와 동일
+                try {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        g.writeCharacteristic(n, byteArrayOf(0x01, 0x00), BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        n.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        @Suppress("DEPRECATION")
+                        n.value = byteArrayOf(0x01, 0x00)
+                        @Suppress("DEPRECATION")
+                        g.writeCharacteristic(n)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            finishReady()
+        }
+
+        override fun onCharacteristicWrite(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int,
+        ) {
+            writeExec.execute {
+                writeCredit = true
+                tickWrite()
+            }
+        }
+    }
+
+    private fun notifyUi() {
+        mainHandler.post { onChange?.invoke() }
+    }
+
+    private fun uuid16(short: String): UUID {
+        val s = short.lowercase()
+        return UUID.fromString("0000$s-0000-1000-8000-00805f9b34fb")
+    }
+}

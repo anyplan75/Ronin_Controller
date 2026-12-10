@@ -1,0 +1,276 @@
+package com.anyplan75.ndimobilecontrol
+
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * NDI Mobile Camera TCP 9091 클라이언트.
+ * 프로토콜: op=ctrl + keys{pan,tilt,roll} · op=recenter. NDI·BLE와 소켓 공유 금지.
+ */
+class ControlClient(
+    private val onStatus: (String) -> Unit,
+    private val onHello: ((gimbal: String, ble: String, ndi: String) -> Unit)? = null,
+) {
+    companion object {
+        const val PORT = 9091
+        const val VERSION = 1
+    }
+
+    private val exec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ndi.mobile.control").apply { isDaemon = true }
+    }
+    private val running = AtomicBoolean(false)
+    private val seq = AtomicInteger(0)
+    @Volatile private var socket: Socket? = null
+    @Volatile private var writer: BufferedWriter? = null
+    @Volatile private var latestPan = 0f
+    @Volatile private var latestTilt = 0f
+    @Volatile private var latestRoll = 0f
+    @Volatile private var stickDirty = false
+    @Volatile private var stickPump: ScheduledExecutorService? = null
+    @Volatile var online: Boolean = false
+        private set
+    @Volatile var remoteBle: String = ""
+        private set
+    @Volatile var remoteGimbal: String = ""
+        private set
+    @Volatile var remoteNdi: String = ""
+        private set
+
+    val remoteBleOnline: Boolean
+        get() {
+            val s = remoteBle.lowercase().trim()
+            if (s == "online" || s == "loopback" || s == "writing" || s == "ready") return true
+            if (s.contains("ready")) return true
+            // Camera가 한국어 상태를 실어도 점유로 인정.
+            if (s.contains("연결") && !s.contains("중") && !s.contains("끊")) return true
+            // gimbal 이름만으로 online 추정 금지 — 다른 칸 잔여 기종이 페어로 보이던 원인.
+            return false
+        }
+
+    fun connect(host: String, port: Int = PORT) {
+        disconnect()
+        running.set(true)
+        online = false
+        onStatus("연결 중 $host:$port")
+        exec.execute {
+            try {
+                val sock = Socket()
+                sock.connect(InetSocketAddress(host, port), 4000)
+                sock.tcpNoDelay = true
+                socket = sock
+                writer = BufferedWriter(OutputStreamWriter(sock.getOutputStream(), Charsets.UTF_8))
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+                sendRaw(
+                    JSONObject()
+                        .put("op", "hello")
+                        .put("v", VERSION)
+                        .put("role", "controller")
+                        .put("ts", System.currentTimeMillis()),
+                )
+                online = true
+                onStatus("온라인 $host:$port")
+                // Camera Osmo가 이미 붙어 있으면 즉시 사용 · 없으면 smartConnect.
+                sendRaw(
+                    JSONObject()
+                        .put("op", "bleEnsure")
+                        .put("v", VERSION)
+                        .put("ts", System.currentTimeMillis()),
+                )
+                val pump = Executors.newSingleThreadScheduledExecutor { r ->
+                    Thread(r, "ndi.mobile.stick").apply { isDaemon = true }
+                }
+                stickPump = pump
+                pump.scheduleAtFixedRate({
+                    if (!running.get()) return@scheduleAtFixedRate
+                    if (stickDirty) {
+                        stickDirty = false
+                        sendStick(latestPan, latestTilt, latestRoll)
+                    }
+                }, 0, 40, TimeUnit.MILLISECONDS)
+                // Heartbeat 1s — Camera pong에 Osmo BLE 상태 실림.
+                pump.scheduleAtFixedRate({
+                    if (!running.get()) return@scheduleAtFixedRate
+                    sendRaw(
+                        JSONObject()
+                            .put("op", "ping")
+                            .put("v", VERSION)
+                            .put("ts", System.currentTimeMillis()),
+                    )
+                }, 500, 1000, TimeUnit.MILLISECONDS)
+                while (running.get()) {
+                    val line = reader.readLine() ?: break
+                    handleLine(line)
+                }
+                pump.shutdownNow()
+            } catch (e: Exception) {
+                onStatus("실패 ${e.message}")
+            } finally {
+                online = false
+                closeQuiet()
+                if (running.get()) onStatus("오프라인")
+            }
+        }
+    }
+
+    private fun handleLine(line: String) {
+        try {
+            val obj = JSONObject(line.trim())
+            when (obj.optString("op")) {
+                "helloOk", "pong", "status" -> {
+                    val g = obj.optString("gimbal")
+                    val b = obj.optString("ble")
+                    val n = obj.optString("ndiName").ifBlank { obj.optString("ndi") }
+                    // ble/gimbal은 빈 문자열도 반영(idle로 내릴 때 · 점유 직후 online).
+                    if (obj.has("gimbal")) remoteGimbal = g
+                    if (obj.has("ble")) remoteBle = b
+                    if (n.isNotEmpty()) remoteNdi = n
+                    if (obj.has("gimbal") || obj.has("ble") || n.isNotEmpty()) {
+                        onHello?.invoke(remoteGimbal, remoteBle, remoteNdi)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun disconnect() {
+        running.set(false)
+        online = false
+        // 칸 Osmo 잔여 표시 제거(끊긴 뒤 remoteBle/gimbal 유지 금지).
+        remoteBle = ""
+        remoteGimbal = ""
+        remoteNdi = ""
+        stickPump?.shutdownNow()
+        stickPump = null
+        closeQuiet()
+        onStatus("오프라인")
+    }
+
+    fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
+        latestPan = pan
+        latestTilt = tilt
+        latestRoll = roll
+        stickDirty = true
+    }
+
+    /** 폰 카메라 디지털 줌(1…6). Camera ctrl zoom 키. */
+    fun setZoom(factor: Float) {
+        val z = factor.coerceIn(1f, 6f)
+        exec.execute {
+            val keys = JSONObject().put("zoom", z.toDouble())
+            sendRaw(
+                JSONObject()
+                    .put("op", "ctrl")
+                    .put("v", VERSION)
+                    .put("keys", keys)
+                    .put("seq", seq.incrementAndGet())
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    fun deadman() {
+        latestPan = 0f
+        latestTilt = 0f
+        latestRoll = 0f
+        stickDirty = true
+        sendStick(0f, 0f, 0f)
+    }
+
+    fun recenter() {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "recenter")
+                    .put("v", VERSION)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    fun panic() {
+        deadman()
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "panic")
+                    .put("v", VERSION)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    fun setMode(mode: Int) {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "mode")
+                    .put("v", VERSION)
+                    .put("mode", mode)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    /** Camera에 Osmo가 이미 있으면 그 세션 유지 · 없으면 smartConnect 유도. */
+    fun requestBleEnsure() {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "bleEnsure")
+                    .put("v", VERSION)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    private fun sendStick(pan: Float, tilt: Float, roll: Float) {
+        val keys = JSONObject()
+            .put("pan", pan.toDouble())
+            .put("tilt", tilt.toDouble())
+            .put("roll", roll.toDouble())
+        sendRaw(
+            JSONObject()
+                .put("op", "ctrl")
+                .put("v", VERSION)
+                .put("keys", keys)
+                .put("seq", seq.incrementAndGet())
+                .put("ts", System.currentTimeMillis()),
+        )
+    }
+
+    @Synchronized
+    private fun sendRaw(obj: JSONObject) {
+        try {
+            val w = writer ?: return
+            w.write(obj.toString())
+            w.write("\n")
+            w.flush()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun closeQuiet() {
+        try {
+            writer?.close()
+        } catch (_: Exception) {
+        }
+        writer = null
+        try {
+            socket?.close()
+        } catch (_: Exception) {
+        }
+        socket = null
+    }
+}

@@ -1,0 +1,357 @@
+import Foundation
+import Network
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// 카메라 폰 TCP 서버(9091). 컨트롤러 ctrl/ping → BLE 짐벌 · status/pong.
+/// NDI와 소켓 공유 없음.
+final class PhoneCamHost {
+    var onLog: ((String) -> Void)?
+    var onClientCount: ((Int) -> Void)?
+    /// Latest-Wins 적용 직후 (pan,tilt,roll,seq). 스모크·로그용.
+    var onCtrlApplied: ((Float, Float, Float, Int) -> Void)?
+
+    fileprivate let workQueue = DispatchQueue(label: PhoneCamProto.hostQueueLabel)
+    private var listener: NWListener?
+    private var connections: [ObjectIdentifier: PhoneCamHostClient] = [:]
+    private let deviceId: String
+    /// mDNS 광고명 — NDI sourceName과 같아야 Control TCP/Osmo 바인딩이 맞음.
+    private var advertisedName: String
+    private weak var ble: PhoneCamBleGimbal?
+    private weak var wake: PhoneCamWakeLock?
+    private weak var ndi: PhoneCamNdiBridge?
+    private let ctrlQueue = PhoneCamLatestQueue()
+    private var applyTimer: DispatchSourceTimer?
+
+    init(deviceId: String, displayName: String) {
+        self.deviceId = deviceId
+        self.advertisedName = displayName
+    }
+
+    /// 이름 변경 후 mDNS를 NDI sourceName에 맞춤(커스텀+deviceId).
+    func refreshAdvertisement() {
+        workQueue.async {
+            let name = self.ndi?.sourceName ?? self.advertisedName
+            self.advertisedName = name
+            guard let listener = self.listener else { return }
+            listener.service = NWListener.Service(
+                name: name,
+                type: PhoneCamProto.bonjourType,
+                txtRecord: NWTXTRecord([
+                    "id": self.deviceId,
+                    "name": name,
+                    "v": "\(PhoneCamProto.version)"
+                ])
+            )
+            self.onLog?("mDNS 이름 \(name)")
+        }
+    }
+
+    @MainActor
+    func attach(ble: PhoneCamBleGimbal, wake: PhoneCamWakeLock, ndi: PhoneCamNdiBridge) {
+        self.ble = ble
+        self.wake = wake
+        self.ndi = ndi
+    }
+
+    /// 앱 GATT 점유·끊김 직후 Control에 즉시 status push(다음 ping 대기 금지).
+    @MainActor
+    func broadcastBleStatus() {
+        let ready = ble?.isDriveReady == true
+        let gimbal: String = {
+            guard ready, let g = ble else { return "" }
+            return g.linkedName.isEmpty ? g.linkedKind.title : g.linkedName
+        }()
+        let bleSt = ready ? (ble?.bleStatusText ?? "online") : "idle"
+        let ndiName = ndi?.sourceName ?? "RoninPhoneCam-\(deviceId)"
+        let msg = PhoneCamMessage.status(
+            batt: Self.batteryPercent(),
+            tempC: nil,
+            awake: true,
+            blackout: wake?.blackout == true,
+            ndiName: ndiName,
+            gimbal: gimbal,
+            ble: bleSt
+        )
+        workQueue.async {
+            for c in self.connections.values { c.send(msg) }
+        }
+    }
+
+    func start() {
+        workQueue.async {
+            self.stopLocked()
+            do {
+                let listener = try NWListener(
+                    using: .tcp,
+                    on: NWEndpoint.Port(rawValue: UInt16(PhoneCamProto.controlPort))!
+                )
+                let adv = self.ndi?.sourceName ?? self.advertisedName
+                self.advertisedName = adv
+                listener.service = NWListener.Service(
+                    name: adv,
+                    type: PhoneCamProto.bonjourType,
+                    txtRecord: NWTXTRecord([
+                        "id": self.deviceId,
+                        "name": adv,
+                        "v": "\(PhoneCamProto.version)"
+                    ])
+                )
+                listener.stateUpdateHandler = { [weak self] state in
+                    self?.workQueue.async {
+                        switch state {
+                        case .ready:
+                            self?.onLog?("호스트 \(PhoneCamProto.controlPort) 준비 · mDNS")
+                        case .failed(let err):
+                            self?.onLog?("호스트 실패 \(err.localizedDescription)")
+                        default:
+                            break
+                        }
+                    }
+                }
+                listener.newConnectionHandler = { [weak self] conn in
+                    self?.workQueue.async { self?.accept(conn) }
+                }
+                listener.start(queue: self.workQueue)
+                self.listener = listener
+                self.startApplyTimer()
+            } catch {
+                self.onLog?("호스트 시작 실패 \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func stop() {
+        workQueue.async { self.stopLocked() }
+    }
+
+    private func stopLocked() {
+        applyTimer?.cancel()
+        applyTimer = nil
+        for c in connections.values { c.cancel() }
+        connections.removeAll()
+        listener?.cancel()
+        listener = nil
+        onClientCount?(0)
+    }
+
+    private func accept(_ conn: NWConnection) {
+        let client = PhoneCamHostClient(conn: conn, host: self)
+        connections[ObjectIdentifier(client)] = client
+        onClientCount?(connections.count)
+        client.start()
+        onLog?("컨트롤러 접속")
+    }
+
+    fileprivate func drop(_ client: PhoneCamHostClient) {
+        connections.removeValue(forKey: ObjectIdentifier(client))
+        onClientCount?(connections.count)
+    }
+
+    private func startApplyTimer() {
+        applyTimer?.cancel()
+        let t = DispatchSource.makeTimerSource(queue: workQueue)
+        t.schedule(deadline: .now() + 0.04, repeating: 0.04)
+        t.setEventHandler { [weak self] in
+            self?.applyLatest()
+        }
+        t.resume()
+        applyTimer = t
+    }
+
+    private func applyLatest() {
+        guard let snap = ctrlQueue.take() else { return }
+        let hasStick = snap.keys["pan"] != nil || snap.keys["tilt"] != nil || snap.keys["roll"] != nil
+        let pan = Self.floatVal(snap.keys["pan"])
+        let tilt = Self.floatVal(snap.keys["tilt"])
+        let roll = Self.floatVal(snap.keys["roll"])
+        let zoom = snap.keys["zoom"] != nil ? Self.floatVal(snap.keys["zoom"]) : nil
+        let seq = snap.seq
+        Task { @MainActor in
+            // 줌만 온 스냅샷이 stick을 0으로 덮어쓰지 않음(패드 유지).
+            if hasStick {
+                self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
+                self.onCtrlApplied?(pan, tilt, roll, seq)
+            }
+            if let zoom {
+                self.ndi?.setZoom(CGFloat(zoom))
+            }
+        }
+    }
+
+    private static func floatVal(_ any: Any?) -> Float {
+        if let f = any as? Float { return f }
+        if let d = any as? Double { return Float(d) }
+        if let n = any as? NSNumber { return n.floatValue }
+        if let i = any as? Int { return Float(i) }
+        return 0
+    }
+
+    fileprivate func handle(_ msg: PhoneCamMessage, from client: PhoneCamHostClient) {
+        switch msg.op {
+        case "hello":
+            Task { @MainActor in
+                // 앱 GATT 점유 후에만 기종·online. 시스템 BLE만이면 idle.
+                let ready = self.ble?.isDriveReady == true
+                let gimbal: String = {
+                    guard ready, let g = self.ble else { return "" }
+                    return g.linkedName.isEmpty ? g.linkedKind.title : g.linkedName
+                }()
+                let bleSt = ready ? (self.ble?.bleStatusText ?? "online") : "idle"
+                let ndiName = self.ndi?.sourceName ?? "RoninPhoneCam-\(self.deviceId)"
+                self.advertisedName = ndiName
+                client.send(PhoneCamMessage.helloOk(
+                    deviceId: self.deviceId,
+                    name: ndiName,
+                    ndiName: ndiName,
+                    gimbal: gimbal,
+                    ble: bleSt
+                ))
+                // 자동 smartConnect 금지 — Camera 목록 선택·점유 후 Control에 표시.
+            }
+        case "ping":
+            let echo = msg.fields["ts"] as? Int ?? 0
+            Task { @MainActor in
+                let ready = self.ble?.isDriveReady == true
+                let gimbal: String = {
+                    guard ready, let g = self.ble else { return "" }
+                    return g.linkedName.isEmpty ? g.linkedKind.title : g.linkedName
+                }()
+                let bleSt = ready ? (self.ble?.bleStatusText ?? "online") : "idle"
+                let ndiName = self.ndi?.sourceName ?? "RoninPhoneCam-\(self.deviceId)"
+                client.send(PhoneCamMessage.pong(
+                    echoTs: echo,
+                    batt: Self.batteryPercent(),
+                    tempC: nil,
+                    gimbal: gimbal,
+                    ble: bleSt,
+                    ndiName: ndiName
+                ))
+            }
+        case "ctrl":
+            if let keys = msg.fields["keys"] as? [String: Any] {
+                ctrlQueue.merge(keys)
+                if let track = keys["track"] as? Int, track != 0 {
+                    Task { @MainActor in
+                        self.ble?.setMode(1)
+                        self.onLog?("피사체추적 · Follow(가운데 기준)")
+                    }
+                }
+                if keys["still"] != nil {
+                    Task { @MainActor in
+                        self.ndi?.captureStillToPhotos()
+                        self.onLog?("스틸(폰 카메라 프레임) · BLE 촬영 아님")
+                    }
+                }
+            }
+        case "recenter":
+            Task { @MainActor in self.ble?.recenter() }
+        case "panic":
+            Task { @MainActor in
+                self.ble?.panicStop()
+                self.onLog?("패닉스톱 적용 · 0×3 + recenter")
+            }
+        case "mode":
+            let m = (msg.fields["mode"] as? Int) ?? 1
+            Task { @MainActor in self.ble?.setMode(UInt8(clamping: m)) }
+        case "bleEnsure":
+            Task { @MainActor in
+                guard let g = self.ble else {
+                    self.onLog?("bleEnsure · BLE 없음")
+                    return
+                }
+                if g.isDriveReady {
+                    let n = g.linkedName.isEmpty ? "Osmo" : g.linkedName
+                    self.onLog?("bleEnsure · 앱 점유 · \(n)")
+                } else {
+                    g.seedConnectedOsmoIntoSeen()
+                    self.onLog?("bleEnsure · Camera에서 Osmo 선택 필요")
+                }
+            }
+        case "blackout":
+            let on = msg.fields["on"] as? Bool ?? false
+            Task { @MainActor in self.wake?.setBlackout(on) }
+        case "wake":
+            let on = msg.fields["on"] as? Bool ?? true
+            Task { @MainActor in self.wake?.setWake(on) }
+        default:
+            break
+        }
+    }
+
+    @MainActor
+    private static func batteryPercent() -> Int? {
+        #if canImport(UIKit) && !os(macOS)
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let v = UIDevice.current.batteryLevel
+        if v < 0 { return nil }
+        return Int((v * 100).rounded())
+        #else
+        return nil
+        #endif
+    }
+}
+
+private final class PhoneCamHostClient {
+    private let conn: NWConnection
+    private weak var host: PhoneCamHost?
+    private var buffer = Data()
+
+    init(conn: NWConnection, host: PhoneCamHost) {
+        self.conn = conn
+        self.host = host
+    }
+
+    func start() {
+        let q = host?.workQueue ?? .main
+        conn.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                self.receive()
+            case .failed, .cancelled:
+                self.host?.workQueue.async { self.host?.drop(self) }
+            default:
+                break
+            }
+        }
+        conn.start(queue: q)
+    }
+
+    func cancel() {
+        conn.cancel()
+    }
+
+    func send(_ msg: PhoneCamMessage) {
+        guard let line = msg.encodeLine(), let data = line.data(using: .utf8) else { return }
+        conn.send(content: data, completion: .contentProcessed { _ in })
+    }
+
+    private func receive() {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            if let data, !data.isEmpty {
+                self.buffer.append(data)
+                self.drain()
+            }
+            if error != nil || isComplete {
+                self.host?.workQueue.async { self.host?.drop(self) }
+                self.conn.cancel()
+                return
+            }
+            self.receive()
+        }
+    }
+
+    private func drain() {
+        while let range = buffer.range(of: Data([0x0A])) {
+            let lineData = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
+            buffer.removeSubrange(buffer.startIndex...range.lowerBound)
+            guard let text = String(data: lineData, encoding: .utf8),
+                  let msg = PhoneCamMessage.decode(text)
+            else { continue }
+            host?.handle(msg, from: self)
+        }
+    }
+}

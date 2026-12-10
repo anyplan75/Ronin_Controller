@@ -1,0 +1,165 @@
+package com.anyplan75.phonecam
+
+/** Osmo Mobile 기종. soft/hard °는 실측 전 null(빈 자리). */
+enum class OsmoMobileKind(val title: String) {
+    OM4("OM4"),
+    OM5("OM5"),
+    OM6("OM6"),
+    OM7("OM7"),
+    OSMO_OTHER("Osmo"),
+    UNKNOWN("?");
+
+    companion object {
+        /** 공백·하이픈 제거 후 비교(「OM 4」「OM-4」→ OM4). */
+        private fun compact(name: String): String =
+            name.uppercase().replace(Regex("[\\s\\-_]+"), "")
+
+        /** BLE 광고 이름 → 기종. OM4/5/6/7 · Osmo Mobile · HG/DS 코드. */
+        fun detect(name: String): OsmoMobileKind? {
+            val t = name.uppercase().trim()
+            if (t.isEmpty()) return null
+            val n = compact(t)
+            // 숫자 큰 쪽 먼저.
+            if (n.contains("OM7") || n.contains("MOBILE7") || t.contains("MOBILE 7")) return OM7
+            if (n.contains("OM6") || n.contains("MOBILE6") || t.contains("MOBILE 6")) return OM6
+            if (n.contains("OM5") || n.contains("MOBILE5") || t.contains("MOBILE 5")) return OM5
+            if (n.contains("OM4") || n.contains("MOBILE4") || t.contains("MOBILE 4")) return OM4
+            // HG210=OM4, HG211=OM5, HG212/214=OM6 · DS307/DS507=OM7/7P
+            if (n.contains("HG210") || n.contains("HG203")) return OM4
+            if (n.contains("HG211")) return OM5
+            if (n.contains("HG212") || n.contains("HG214")) return OM6
+            if (n.contains("DS307") || n.contains("DS507")) return OM7
+            if (n.contains("OSMO") || n.contains("HG2")) return OSMO_OTHER
+            if (n.contains("DJI") && (n.contains("MOBILE") || n.contains("GIMBAL") || n.contains("OM"))) {
+                return OSMO_OTHER
+            }
+            if (Regex("""^DJI[-_]?[A-Z0-9]{2,8}$""").containsMatchIn(t)) return OSMO_OTHER
+            return null
+        }
+
+        fun isCandidate(name: String, hasFff0: Boolean, looksLikeDji: Boolean = false): Boolean {
+            if (hasFff0 || looksLikeDji) return true
+            return detect(name) != null
+        }
+
+        fun isCandidate(name: String): Boolean = isCandidate(name, hasFff0 = false, looksLikeDji = false)
+
+        fun detect(name: String, hasFff0: Boolean, looksLikeDji: Boolean = false): OsmoMobileKind? {
+            detect(name)?.let { return it }
+            if (hasFff0 || looksLikeDji) return OSMO_OTHER
+            return null
+        }
+
+        /**
+         * DJI 광고 판별:
+         * 1) Company ID 0x08A6 (DJI)
+         * 2) RoninControl 패턴 0xAA 0x08 … 0xFA
+         */
+        fun looksLikeDjiManufacturer(data: ByteArray?): Boolean {
+            if (data == null || data.isEmpty()) return false
+            if (data.size >= 2) {
+                val companyId = (data[0].toInt() and 0xff) or ((data[1].toInt() and 0xff) shl 8)
+                if (companyId == 0x08A6) return true
+            }
+            if (data.size < 5) return false
+            var i = 0
+            while (i <= data.size - 5) {
+                if (data[i] == 0xAA.toByte() && data[i + 1] == 0x08.toByte() && data[i + 4] == 0xFA.toByte()) {
+                    return true
+                }
+                i++
+            }
+            return false
+        }
+    }
+}
+
+/**
+ * 기종별 한계·핸드셰이크·축 매핑. 프레임은 DumlFrame 공통.
+ * softPanDeg / softTiltDeg / hard* 는 실측 전 null — 추측 숫자 금지.
+ * 줌은 Osmo BLE가 아니라 Camera 디지털 줌(TCP zoom 키).
+ */
+interface GimbalProtocolAdapter {
+    val kind: OsmoMobileKind
+    /** Assist Force 피크와 같은 기본 stick °/s 상한. */
+    val maxStickDps: Float get() = 27f
+    val softPanDeg: Float? get() = null
+    val softTiltDeg: Float? get() = null
+    val hardPanDeg: Float? get() = null
+    val hardTiltDeg: Float? get() = null
+
+    /** 상태→깨우기→keepalive→Follow(1)=잠금 해제. Lock만내면 모터·본체 조작 정지. */
+    fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
+        var seq = startSeq
+        val frames = listOf(
+            DumlFrame.statusQuery(seq++),
+            DumlFrame.wake(seq++),
+            DumlFrame.keepalive(seq++),
+            DumlFrame.mode(seq++, 1),
+        )
+        return frames to seq
+    }
+
+    /** 기본(OM6 기준): 축 그대로. 기종 보정은 각 Adapter. */
+    fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        val m = maxStickDps
+        return Triple(u(pan) * m, u(tilt) * m, u(roll) * m)
+    }
+}
+
+class OM4Adapter : GimbalProtocolAdapter {
+    override val kind = OsmoMobileKind.OM4
+    /**
+     * OM4 TF30/46: 팬·요를 pan+roll로 합치면 축 혼선(둘 다 같은 대각).
+     * 팬만 우+상/좌+하 → pitch에 pan 보정. 요는 roll 채널 유지(합산 금지).
+     */
+    override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        val m = maxStickDps
+        val p = u(pan)
+        return Triple(p * m, u(-tilt + p) * m, u(roll) * m)
+    }
+}
+
+class OM5Adapter : GimbalProtocolAdapter {
+    override val kind = OsmoMobileKind.OM5
+}
+
+class OM6Adapter : GimbalProtocolAdapter {
+    override val kind = OsmoMobileKind.OM6
+}
+
+class OM7Adapter : GimbalProtocolAdapter {
+    override val kind = OsmoMobileKind.OM7
+    /**
+     * OM7 TF30/46: 팬 OK. 틸트만 − 하면 아래→좌상·위→우하(틸트에 팬 섞임).
+     * pan+=tilt 로 대각 상쇄 · pitch=tilt(부호 유지). 속도는 Control 3단 배율.
+     */
+    override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        val m = maxStickDps
+        val t = u(tilt)
+        return Triple(u(pan + t) * m, t * m, u(roll) * m)
+    }
+}
+
+class OsmoOtherAdapter : GimbalProtocolAdapter {
+    override val kind = OsmoMobileKind.OSMO_OTHER
+    /** 이름 미확정도 틸트 반전(OM7 미감지 대비). */
+    override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        val m = maxStickDps
+        return Triple(u(pan) * m, u(-tilt) * m, u(roll) * m)
+    }
+}
+
+object GimbalProtocolAdapters {
+    fun make(kind: OsmoMobileKind): GimbalProtocolAdapter = when (kind) {
+        OsmoMobileKind.OM4 -> OM4Adapter()
+        OsmoMobileKind.OM5 -> OM5Adapter()
+        OsmoMobileKind.OM6 -> OM6Adapter()
+        OsmoMobileKind.OM7 -> OM7Adapter()
+        OsmoMobileKind.OSMO_OTHER, OsmoMobileKind.UNKNOWN -> OsmoOtherAdapter()
+    }
+}

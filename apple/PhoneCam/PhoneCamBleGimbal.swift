@@ -1,0 +1,686 @@
+import CoreBluetooth
+import Foundation
+
+/// 카메라 폰이 OM4/5/6/Osmo 에 직접 붙는 BLE Central.
+/// GATT: FFF0 / write FFF5 WwR / notify FFF4.
+/// BLE Write는 `bleWriteQueue`(40ms) — NDI·제어 TCP와 비블로킹 분리.
+@MainActor
+final class PhoneCamBleGimbal: NSObject, ObservableObject {
+    enum Phase: String {
+        case idle = "대기"
+        case scanning = "스캔"
+        case connecting = "연결 중"
+        case ready = "준비"
+        case writing = "쓰기"
+        case failed = "실패"
+    }
+
+    struct Seen: Identifiable, Equatable {
+        var id: UUID
+        var name: String
+        var kind: OsmoMobileKind
+        var rssi: Int
+    }
+
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var seen: [Seen] = []
+    @Published private(set) var linkedName = ""
+    @Published private(set) var linkedKind: OsmoMobileKind = .unknown
+    /// 현재 링크 peripheral id. UI 목록에서 연결됨 표시.
+    var linkedPeripheralId: UUID? { peripheral?.identifier }
+    @Published private(set) var linkedRssi: Int?
+    @Published private(set) var note = "블루투스 대기"
+    @Published private(set) var lastNotifyHex = ""
+    @Published private(set) var lastDumlHex = ""
+    @Published private(set) var lastTiltAxis: UInt16 = 1024
+    @Published private(set) var lastRollAxis: UInt16 = 1024
+    @Published private(set) var lastPanAxis: UInt16 = 1024
+    @Published private(set) var lastWasRecenter = false
+    @Published private(set) var lastModeValue: UInt8?
+    @Published private(set) var loopbackEnabled = false
+    @Published private(set) var handshakeDone = false
+    @Published private(set) var lastPanicAt: Date?
+    @Published private(set) var connectFailCount = 0
+    /// 이름/FFF0 필터에 안 걸린 근처 BLE 수(진단용). soft/hard 무관.
+    @Published private(set) var ignoredNearbyCount = 0
+    /// true면 필터 없이 근처 BLE를 모두 목록에 넣음(탭 후 FFF0 탐색). 기본 경로에서는 끔.
+    @Published var showAllNearby = false
+    @Published private(set) var rawNearby: [Seen] = []
+
+    /// OM GATT 서비스. 광고에 이 UUID가 있으면 이름 없어도 후보.
+    static let omServiceUUID = CBUUID(string: "FFF0")
+    static let lastIdKey = "[로닌컨트롤]_osmo_last_id"
+    static let lastNameKey = "[로닌컨트롤]_osmo_last_name"
+
+    /// Control 칸 — 저장 Osmo를 칸마다 분리(전역 한 대 몰아보내기 방지).
+    let slotIndex: Int
+    private var slotLastIdKey: String { "\(Self.lastIdKey)_\(slotIndex)" }
+    private var slotLastNameKey: String { "\(Self.lastNameKey)_\(slotIndex)" }
+
+    private var central: CBCentralManager!
+    private var peripheral: CBPeripheral?
+    private var writeChar: CBCharacteristic?
+    private var notifyChar: CBCharacteristic?
+    private var adapter: GimbalProtocolAdapter = OsmoOtherAdapter()
+    private var seq: UInt16 = 0x0100
+    private var stickPan: Float = 0
+    private var stickTilt: Float = 0
+    private var stickRoll: Float = 0
+    private let bleWriteQueue: DispatchQueue
+    private var writeTimer: DispatchSourceTimer?
+    private var pendingOneShots: [[UInt8]] = []
+    /// withoutResponse 버퍼가 비었을 때만 다음 프레임(폭주 드롭 방지).
+    private var bleWriteCredit = true
+    private var lastKeepaliveAt: Date = .distantPast
+    private var peripherals: [UUID: CBPeripheral] = [:]
+    private var stickLock = NSLock()
+    /// 저장 기기 보이면 바로 붙임(스마트 연결).
+    private var autoConnectLast = false
+    private var lastSavedId: UUID?
+
+    init(slotIndex: Int = 0) {
+        self.slotIndex = slotIndex
+        bleWriteQueue = DispatchQueue(label: "\(PhoneCamProto.bleWriteQueueLabel).slot\(slotIndex)")
+        if let s = UserDefaults.standard.string(forKey: "\(Self.lastIdKey)_\(slotIndex)"),
+           let u = UUID(uuidString: s) {
+            lastSavedId = u
+        } else if slotIndex == 0,
+                  let s = UserDefaults.standard.string(forKey: Self.lastIdKey),
+                  let u = UUID(uuidString: s) {
+            lastSavedId = u
+        } else {
+            lastSavedId = nil
+        }
+        super.init()
+        central = CBCentralManager(delegate: self, queue: .main)
+    }
+
+    var bleStatusText: String {
+        if loopbackEnabled { return "loopback" }
+        switch phase {
+        case .ready, .writing: return "online"
+        case .connecting, .scanning: return "linking"
+        case .failed: return "fail"
+        case .idle: return "idle"
+        }
+    }
+
+    /// 로컬 GATT 쓰기 가능(연결·핸드셰이크 후). Control 패드가 TCP와 병행할 때 사용.
+    var isDriveReady: Bool {
+        if loopbackEnabled { return true }
+        return phase == .ready || phase == .writing
+    }
+
+    /// 이전에 붙였던 Osmo UUID가 저장돼 있으면 true.
+    var hasSavedDevice: Bool { lastSavedId != nil }
+
+    var savedDeviceName: String {
+        if let n = UserDefaults.standard.string(forKey: slotLastNameKey), !n.isEmpty { return n }
+        if slotIndex == 0 {
+            return UserDefaults.standard.string(forKey: Self.lastNameKey) ?? ""
+        }
+        return ""
+    }
+
+    func enableLoopback(kind: OsmoMobileKind = .om5) {
+        linkedKind = kind
+        adapter = GimbalProtocolAdapters.make(kind)
+        loopbackEnabled = true
+        phase = .ready
+        handshakeDone = true
+        note = "루프백 · \(kind.title) · DUML 40ms 스로틀 · NDI큐 분리"
+        startWriteLoop()
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+    }
+
+    func disableLoopback() {
+        loopbackEnabled = false
+        if writeChar == nil {
+            stopWriteLoop()
+            phase = .idle
+            note = "루프백 끔"
+        }
+    }
+
+    /// 목록용 검색만. connected GATT도 seen에 넣음. 자동 점유 금지(목록 탭 후 Control 표시).
+    func startSmartConnect() {
+        showAllNearby = false
+        if isDriveReady {
+            note = linkedName.isEmpty ? "이미 연결됨 · Osmo" : "이미 연결됨 · \(linkedName)"
+            seedConnectedOsmoIntoSeen()
+            return
+        }
+        autoConnectLast = false
+        startScan()
+    }
+
+    /// 이미 GATT 붙은 Osmo(+저장 UUID·현재 링크)를 seen에 넣음. 스캔 광고에 없어도 목록에 보임.
+    func seedConnectedOsmoIntoSeen() {
+        func upsert(_ p: CBPeripheral, nameHint: String?, rssi: Int, force: Bool = false) {
+            let rawName = nameHint ?? p.name ?? ""
+            let saved = lastSavedId == p.identifier
+            // OM 4·HG210 등 이름 실매칭. FFF0 connected는 force.
+            guard force || saved || OsmoMobileKind.isCandidate(name: rawName) else { return }
+            peripherals[p.identifier] = p
+            let name: String = {
+                if let h = nameHint, !h.isEmpty { return h }
+                if let n = p.name, !n.isEmpty { return n }
+                if !savedDeviceName.isEmpty { return savedDeviceName }
+                return "Osmo"
+            }()
+            let kind = OsmoMobileKind.detect(name: name)
+                ?? OsmoMobileKind.detect(name: name, hasFFF0: force, looksLikeDji: false)
+                ?? .osmoOther
+            let item = Seen(id: p.identifier, name: name, kind: kind, rssi: rssi)
+            if let i = seen.firstIndex(where: { $0.id == item.id }) {
+                seen[i] = item
+            } else {
+                seen.insert(item, at: 0)
+            }
+        }
+        // FFF0로 붙은 기기(OM4 포함) — 이름 없어도 목록에.
+        for p in central.retrieveConnectedPeripherals(withServices: [Self.omServiceUUID]) {
+            upsert(p, nameHint: p.name, rssi: 0, force: true)
+        }
+        if let id = lastSavedId {
+            for p in central.retrievePeripherals(withIdentifiers: [id]) {
+                upsert(p, nameHint: savedDeviceName, rssi: linkedRssi ?? 0, force: true)
+            }
+        }
+        if let p = peripheral, isDriveReady || phase == .connecting || phase == .ready || phase == .writing {
+            upsert(p, nameHint: linkedName, rssi: linkedRssi ?? 0, force: true)
+        }
+    }
+
+    /// Osmo 후보: connected GATT 먼저 + 스캔. 근처 전부 나열 금지.
+    func startScan() {
+        showAllNearby = false
+        seen.removeAll()
+        rawNearby.removeAll()
+        ignoredNearbyCount = 0
+        switch central.state {
+        case .poweredOn:
+            break
+        case .unauthorized:
+            note = "설정 → NDI Mobile Camera → 블루투스 허용"
+            phase = .failed
+            return
+        case .poweredOff:
+            note = "블루투스를 켜 주세요."
+            phase = .failed
+            return
+        default:
+            note = "블루투스 준비 중(\(central.state.rawValue))"
+            return
+        }
+        seedConnectedOsmoIntoSeen()
+        phase = .scanning
+        if autoConnectLast {
+            let label = savedDeviceName.isEmpty ? "Osmo" : savedDeviceName
+            note = "이전 기기 \(label) 재연결…"
+        } else if !seen.isEmpty {
+            note = "연결됨 \(seen.count) · 검색 중…"
+        } else {
+            note = "검색 중…"
+        }
+        // 광고에 FFF0 없는 OM이 많아 서비스 필터 없이 스캔 후 이름·FFF0·DJI로만 목록.
+        central.stopScan()
+        central.scanForPeripherals(
+            withServices: nil,
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+        )
+    }
+
+    /// 목록 항목 연결(Osmo 후보만). 근처 전부 강제하지 않음.
+    func connectRaw(_ item: Seen) {
+        showAllNearby = false
+        connect(item)
+    }
+
+    func stopScan() {
+        central.stopScan()
+        if phase == .scanning { phase = .idle }
+    }
+
+    func connect(_ item: Seen) {
+        autoConnectLast = false
+        stopScan()
+        guard let p = peripherals[item.id] else {
+            note = "스캔 목록에 없음"
+            phase = .failed
+            return
+        }
+        linkedName = item.name
+        linkedKind = item.kind
+        linkedRssi = item.rssi
+        adapter = GimbalProtocolAdapters.make(item.kind)
+        peripheral = p
+        p.delegate = self
+        phase = .connecting
+        note = "GATT FFF0 연결 중"
+        central.connect(p, options: nil)
+    }
+
+    func disconnect() {
+        autoConnectLast = false
+        // 점유 해제: Follow를 즉시 쓴 뒤 keepalive 중단·GATT 끊기(본체 조작 복귀).
+        if let ch = writeChar, let p = peripheral {
+            let frame = DumlFrame.mode(seq: nextSeq(), mode: 1)
+            let type: CBCharacteristicWriteType =
+                ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+            p.writeValue(Data(frame), for: ch, type: type)
+        }
+        stopWriteLoop()
+        if let p = peripheral { central.cancelPeripheralConnection(p) }
+        peripheral = nil
+        writeChar = nil
+        notifyChar = nil
+        phase = .idle
+        linkedName = ""
+        linkedKind = .unknown
+        linkedRssi = nil
+        handshakeDone = false
+        note = "끊음 · 점유 해제"
+        stickLock.lock()
+        stickPan = 0; stickTilt = 0; stickRoll = 0
+        stickLock.unlock()
+    }
+
+    private func persistLastDevice(id: UUID, name: String) {
+        lastSavedId = id
+        UserDefaults.standard.set(id.uuidString, forKey: slotLastIdKey)
+        UserDefaults.standard.set(name, forKey: slotLastNameKey)
+    }
+
+    /// Latest만 보관. 논제로면 write 루프를 바로 깨워 홈과 같이 FFF5로 나가게 함.
+    func setStick(pan: Float, tilt: Float, roll: Float = 0) {
+        stickLock.lock()
+        stickPan = pan
+        stickTilt = tilt
+        stickRoll = roll
+        let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
+        stickLock.unlock()
+        if kick {
+            bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+        }
+    }
+
+    func deadman() {
+        setStick(pan: 0, tilt: 0, roll: 0)
+    }
+
+    func panicStop() {
+        deadman()
+        enqueueOneShot(DumlFrame.deadman(seq: nextSeq()))
+        enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
+        lastPanicAt = Date()
+        note = "패닉스톱 · 0×3 + recenter"
+        bleWriteQueue.async { [weak self] in
+            self?.tickWriteLocked()
+            self?.tickWriteLocked()
+        }
+    }
+
+    func recenter() {
+        enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+    }
+
+    func setMode(_ mode: UInt8) {
+        enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: mode))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+    }
+
+    @discardableResult
+    func emitStickFrame() -> [UInt8] {
+        stickLock.lock()
+        let pan = stickPan, tilt = stickTilt, roll = stickRoll
+        stickLock.unlock()
+        let dps = adapter.clampStick(pan: pan, tilt: tilt, roll: roll)
+        let frame = DumlFrame.stick(seq: nextSeq(), panDps: dps.panDps, pitchDps: dps.pitchDps, rollDps: dps.rollDps)
+        remember(frame)
+        writeFrame(frame, requeueOnFail: false)
+        return frame
+    }
+
+    func registerConnectFail(_ reason: String) {
+        connectFailCount += 1
+        phase = .failed
+        note = "연결 실패 #\(connectFailCount) · \(reason)"
+        if connectFailCount >= PhoneCamProto.bleConnectFailRefreshLimit {
+            note = "실패 \(connectFailCount)회 · GATT 캐시 refresh 자리 + 재스캔"
+            linkedRssi = nil
+            handshakeDone = false
+            startScan()
+        }
+    }
+
+    // MARK: - 내부
+
+    private func nextSeq() -> UInt16 {
+        stickLock.lock()
+        let s = seq
+        seq &+= 1
+        stickLock.unlock()
+        return s
+    }
+
+    private func enqueueOneShot(_ frame: [UInt8]) {
+        remember(frame)
+        bleWriteQueue.async { [weak self] in
+            self?.pendingOneShots.append(frame)
+            self?.tickWriteLocked()
+        }
+    }
+
+    private func remember(_ frame: [UInt8]) {
+        Task { @MainActor in
+            lastDumlHex = frame.map { String(format: "%02x", $0) }.joined()
+            if DumlFrame.isRecenter(frame) {
+                lastWasRecenter = true
+                return
+            }
+            if let m = DumlFrame.modeValue(frame) {
+                lastModeValue = m
+                lastWasRecenter = false
+                return
+            }
+            if let axes = DumlFrame.stickAxes(frame) {
+                lastTiltAxis = axes.tilt
+                lastRollAxis = axes.roll
+                lastPanAxis = axes.pan
+                lastWasRecenter = false
+            }
+        }
+    }
+
+    /// withoutResponse 콜백이 안 오는 OM(특히 OM6) 대비 — 기본 20ms.
+    private func scheduleCreditRecovery(after ms: Int = 20) {
+        bleWriteQueue.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
+            guard let self else { return }
+            if !self.bleWriteCredit {
+                self.bleWriteCredit = true
+                self.tickWriteLocked()
+            }
+        }
+    }
+
+    /// - Parameter requeueOnFail: one-shot(홈·모드·핸드셰이크)은 실패 시 앞에 다시 넣음. stick은 Latest 값 유지로 타이머 재시도.
+    private func writeFrame(_ frame: [UInt8], requeueOnFail: Bool) {
+        if let ch = writeChar, let p = peripheral {
+            DispatchQueue.main.async {
+                var type: CBCharacteristicWriteType =
+                    ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+                // OM6: canSend 고착 시 withoutResponse를 버리면 패드·홈 둘 다 무반응.
+                // write(withResponse) 속성이 있으면 그걸로라도 송신.
+                if type == .withoutResponse, !p.canSendWriteWithoutResponse {
+                    if ch.properties.contains(.write) {
+                        type = .withResponse
+                    } else {
+                        self.bleWriteQueue.async {
+                            self.bleWriteCredit = false
+                            if requeueOnFail { self.pendingOneShots.insert(frame, at: 0) }
+                            self.scheduleCreditRecovery(after: 20)
+                        }
+                        return
+                    }
+                }
+                self.bleWriteQueue.async { self.bleWriteCredit = false }
+                p.writeValue(Data(frame), for: ch, type: type)
+                // didWrite/peripheralIsReady 누락 기기: withResponse는 조금 더 여유.
+                self.scheduleCreditRecovery(after: type == .withResponse ? 40 : 20)
+                self.phase = .writing
+            }
+        } else if loopbackEnabled {
+            Task { @MainActor in self.phase = .ready }
+        }
+    }
+
+    private func startWriteLoop() {
+        stopWriteLoop()
+        bleWriteCredit = true
+        lastKeepaliveAt = .distantPast
+        let t = DispatchSource.makeTimerSource(queue: bleWriteQueue)
+        t.schedule(deadline: .now() + PhoneCamProto.bleWriteInterval,
+                   repeating: PhoneCamProto.bleWriteInterval)
+        t.setEventHandler { [weak self] in self?.tickWriteLocked() }
+        t.resume()
+        writeTimer = t
+    }
+
+    private func stopWriteLoop() {
+        writeTimer?.cancel()
+        writeTimer = nil
+        bleWriteCredit = true
+    }
+
+    /// bleWriteQueue 전용. one-shot(홈·모드) 우선 → keepalive → stick. 크레딧 없으면 대기.
+    private func tickWriteLocked() {
+        guard writeChar != nil || loopbackEnabled else { return }
+        if writeChar != nil, !bleWriteCredit { return }
+        if !pendingOneShots.isEmpty {
+            let one = pendingOneShots.removeFirst()
+            writeFrame(one, requeueOnFail: true)
+            return
+        }
+        let now = Date()
+        if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval {
+            let frame = DumlFrame.keepalive(seq: nextSeq())
+            remember(frame)
+            lastKeepaliveAt = now
+            writeFrame(frame, requeueOnFail: true)
+            return
+        }
+        stickLock.lock()
+        let pan = stickPan, tilt = stickTilt, roll = stickRoll
+        stickLock.unlock()
+        // 유휴(0,0,0)는 keepalive만. 논제로 stick만 연속 송신(홈과 같은 FFF5 경로).
+        if abs(pan) < 0.001, abs(tilt) < 0.001, abs(roll) < 0.001 {
+            if writeChar != nil {
+                Task { @MainActor in self.phase = .ready }
+            }
+            return
+        }
+        _ = emitStickFrame()
+        if writeChar != nil {
+            Task { @MainActor in self.phase = .ready }
+        }
+    }
+
+    private func finishReady() {
+        handshakeDone = false
+        var s = seq
+        let frames = adapter.handshakeFrames(startingSeq: &s)
+        seq = s
+        bleWriteQueue.async { [weak self] in
+            guard let self else { return }
+            self.pendingOneShots.append(contentsOf: frames)
+            for f in frames { self.remember(f) }
+            self.bleWriteCredit = true
+            self.tickWriteLocked()
+            DispatchQueue.main.async {
+                self.handshakeDone = true
+                self.connectFailCount = 0
+                self.phase = .ready
+                self.note = "\(self.linkedKind.title) 준비 · Follow 잠금해제 · FFF5"
+                if let id = self.peripheral?.identifier {
+                    self.persistLastDevice(id: id, name: self.linkedName)
+                }
+            }
+        }
+        startWriteLoop()
+    }
+}
+
+extension PhoneCamBleGimbal: CBCentralManagerDelegate {
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        Task { @MainActor in
+            switch central.state {
+            case .poweredOn: note = "블루투스 켜짐"
+            case .poweredOff: note = "블루투스 꺼짐"; phase = .failed
+            case .unauthorized: note = "블루투스 권한 없음"; phase = .failed
+            default: note = "블루투스 \(central.state.rawValue)"
+            }
+        }
+    }
+
+    nonisolated func centralManager(
+        _ central: CBCentralManager,
+        didDiscover peripheral: CBPeripheral,
+        advertisementData: [String: Any],
+        rssi RSSI: NSNumber
+    ) {
+        let local = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        let name = (peripheral.name?.isEmpty == false ? peripheral.name : nil)
+            ?? (local?.isEmpty == false ? local : nil)
+            ?? ""
+        let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        let hasFFF0 = services.contains(Self.omServiceUUID)
+        let mfg = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+        let looksDji = OsmoMobileKind.looksLikeDjiManufacturer(mfg)
+        Task { @MainActor in
+            self.peripherals[peripheral.identifier] = peripheral
+            let label = name.isEmpty
+                ? (hasFFF0 ? "FFF0-\(peripheral.identifier.uuidString.prefix(4))"
+                   : looksDji ? "DJI-\(peripheral.identifier.uuidString.prefix(4))"
+                   : "BLE-\(peripheral.identifier.uuidString.prefix(4))")
+                : name
+            let rawItem = Seen(
+                id: peripheral.identifier,
+                name: label,
+                kind: OsmoMobileKind.detect(name: name, hasFFF0: hasFFF0, looksLikeDji: looksDji) ?? .unknown,
+                rssi: RSSI.intValue
+            )
+            if let i = self.rawNearby.firstIndex(where: { $0.id == rawItem.id }) {
+                self.rawNearby[i] = rawItem
+            } else {
+                self.rawNearby.append(rawItem)
+            }
+
+            let savedHit = self.lastSavedId == peripheral.identifier
+            let matched = OsmoMobileKind.isCandidate(name: name, hasFFF0: hasFFF0, looksLikeDji: looksDji)
+                || savedHit
+            if matched {
+                let kind = OsmoMobileKind.detect(name: name, hasFFF0: hasFFF0, looksLikeDji: looksDji)
+                    ?? .osmoOther
+                let itemLabel = name.isEmpty && savedHit
+                    ? (self.savedDeviceName.isEmpty ? label : self.savedDeviceName)
+                    : label
+                let item = Seen(id: peripheral.identifier, name: itemLabel, kind: kind, rssi: RSSI.intValue)
+                if let i = self.seen.firstIndex(where: { $0.id == item.id }) {
+                    self.seen[i] = item
+                } else {
+                    self.seen.append(item)
+                }
+                // 저장 기기면 목록 없이 바로 연결(Osmo만).
+                if self.autoConnectLast, self.phase == .scanning, savedHit {
+                    self.connect(item)
+                    return
+                }
+            } else {
+                self.ignoredNearbyCount += 1
+            }
+
+            if self.showAllNearby {
+                self.note = "전체 \(self.rawNearby.count) · 후보 \(self.seen.count) · 탭 후 FFF0 확인"
+            } else if self.phase == .scanning {
+                if self.autoConnectLast {
+                    self.note = "이전 Osmo 찾는 중… · 후보 \(self.seen.count)"
+                } else {
+                    self.note = "Osmo \(self.seen.count)대"
+                }
+            }
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        Task { @MainActor in
+            note = "서비스 FFF0 검색"
+            peripheral.discoverServices([CBUUID(string: "FFF0")])
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        Task { @MainActor in
+            self.registerConnectFail(error?.localizedDescription ?? "연결 실패")
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        Task { @MainActor in
+            stopWriteLoop()
+            writeChar = nil
+            notifyChar = nil
+            handshakeDone = false
+            phase = error == nil ? .idle : .failed
+            note = error?.localizedDescription ?? "BLE 끊김"
+        }
+    }
+}
+
+extension PhoneCamBleGimbal: CBPeripheralDelegate {
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        Task { @MainActor in
+            if let error {
+                registerConnectFail(error.localizedDescription)
+                return
+            }
+            guard let service = peripheral.services?.first(where: { $0.uuid == CBUUID(string: "FFF0") }) else {
+                registerConnectFail("FFF0 없음")
+                return
+            }
+            peripheral.discoverCharacteristics(
+                [CBUUID(string: "FFF5"), CBUUID(string: "FFF4")],
+                for: service
+            )
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        Task { @MainActor in
+            if let error {
+                registerConnectFail(error.localizedDescription)
+                return
+            }
+            writeChar = service.characteristics?.first(where: { $0.uuid == CBUUID(string: "FFF5") })
+            notifyChar = service.characteristics?.first(where: { $0.uuid == CBUUID(string: "FFF4") })
+            guard writeChar != nil else {
+                registerConnectFail("FFF5 없음")
+                return
+            }
+            if let n = notifyChar {
+                peripheral.setNotifyValue(true, for: n)
+                peripheral.writeValue(Data([0x01, 0x00]), for: n, type: .withoutResponse)
+            }
+            finishReady()
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard characteristic.uuid == CBUUID(string: "FFF4"), let data = characteristic.value else { return }
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        Task { @MainActor in
+            lastNotifyHex = String(hex.prefix(48))
+        }
+    }
+
+    nonisolated func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        bleWriteQueue.async { [weak self] in
+            guard let self else { return }
+            self.bleWriteCredit = true
+            self.tickWriteLocked()
+        }
+    }
+
+    nonisolated func peripheral(
+        _ peripheral: CBPeripheral,
+        didWriteValueFor characteristic: CBCharacteristic,
+        error: Error?
+    ) {
+        bleWriteQueue.async { [weak self] in
+            guard let self else { return }
+            self.bleWriteCredit = true
+            self.tickWriteLocked()
+        }
+    }
+}

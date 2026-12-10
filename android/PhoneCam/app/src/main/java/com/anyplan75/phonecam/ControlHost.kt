@@ -1,0 +1,326 @@
+package com.anyplan75.phonecam
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * TCP 9091 제어 서버 + mDNS `_ronin-phonecam._tcp`.
+ * NDI·BLE Write와 소켓/스레드 공유 금지.
+ */
+class ControlHost(
+    private val context: Context,
+    private val deviceId: String,
+    private val displayName: String,
+) {
+    var clientCount: Int = 0
+        private set
+    @Volatile var lastLog: String = "대기"
+        private set
+    @Volatile var onLog: ((String) -> Unit)? = null
+
+    private var ble: BleGimbal? = null
+    private var wake: WakeLockHelper? = null
+    private var ndi: NdiBridge? = null
+
+    private val hostExec = Executors.newCachedThreadPool { r ->
+        Thread(r, PhoneCamProto.HOST_QUEUE).apply { isDaemon = true }
+    }
+    private val applyExec = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "${PhoneCamProto.HOST_QUEUE}.apply").apply { isDaemon = true }
+    }
+    private var applyFuture: ScheduledFuture<*>? = null
+    private var serverSocket: ServerSocket? = null
+    @Volatile private var running = false
+    private val clients = ConcurrentHashMap<Int, Client>()
+    private val clientSeq = AtomicInteger(0)
+    private val ctrlQueue = LatestQueue()
+    private var nsdManager: NsdManager? = null
+    private var nsdRegistration: NsdManager.RegistrationListener? = null
+
+    fun attach(ble: BleGimbal, wake: WakeLockHelper, ndi: NdiBridge) {
+        this.ble = ble
+        this.wake = wake
+        this.ndi = ndi
+    }
+
+    fun start() {
+        stop()
+        running = true
+        hostExec.execute {
+            try {
+                val ss = ServerSocket(PhoneCamProto.CONTROL_PORT)
+                serverSocket = ss
+                log("호스트 ${PhoneCamProto.CONTROL_PORT} 준비")
+                registerNsd()
+                startApplyTimer()
+                while (running) {
+                    try {
+                        val sock = ss.accept()
+                        accept(sock)
+                    } catch (_: Exception) {
+                        if (!running) break
+                    }
+                }
+            } catch (e: Exception) {
+                log("호스트 시작 실패 ${e.message}")
+            }
+        }
+    }
+
+    fun stop() {
+        running = false
+        applyFuture?.cancel(false)
+        applyFuture = null
+        unregisterNsd()
+        clients.values.forEach { it.close() }
+        clients.clear()
+        clientCount = 0
+        try {
+            serverSocket?.close()
+        } catch (_: Exception) {
+        }
+        serverSocket = null
+        lastLog = "호스트 중지"
+    }
+
+    private fun accept(sock: Socket) {
+        val id = clientSeq.incrementAndGet()
+        val client = Client(id, sock)
+        clients[id] = client
+        clientCount = clients.size
+        log("컨트롤러 접속 #$id")
+        hostExec.execute { client.loop() }
+    }
+
+    private fun drop(id: Int) {
+        clients.remove(id)?.close()
+        clientCount = clients.size
+    }
+
+    private fun startApplyTimer() {
+        applyFuture?.cancel(false)
+        applyFuture = applyExec.scheduleAtFixedRate({
+            val snap = ctrlQueue.take() ?: return@scheduleAtFixedRate
+            val hasStick = snap.keys.containsKey("pan") || snap.keys.containsKey("tilt") || snap.keys.containsKey("roll")
+            if (hasStick) {
+                val pan = snap.keys["pan"] ?: 0f
+                val tilt = snap.keys["tilt"] ?: 0f
+                val roll = snap.keys["roll"] ?: 0f
+                ble?.setStick(pan, tilt, roll)
+            }
+            val zoom = snap.keys["zoom"]
+            if (zoom != null) {
+                ndi?.setDigitalZoom(zoom)
+            }
+        }, 40, 40, TimeUnit.MILLISECONDS)
+    }
+
+    private fun handle(msg: JSONObject, client: Client) {
+        when (msg.optString("op")) {
+            "hello" -> {
+                // 앱이 GATT 점유한 뒤에만 기종·online. 시스템 BLE만 붙은 상태는 idle.
+                val (gimbal, bleSt) = bleSnapshot()
+                val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
+                client.send(helloOkJson(gimbal, bleSt, ndiName))
+                // 자동 smartConnect 금지 — Camera 목록에서 선택·점유해야 Control에 뜸.
+            }
+            "ping" -> {
+                val echo = msg.optLong("ts", 0L)
+                val (gimbal, bleSt) = bleSnapshot()
+                val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
+                client.send(pongJson(echo, batteryPercent(), gimbal, bleSt, ndiName))
+            }
+            "ctrl" -> {
+                val keys = msg.optJSONObject("keys") ?: return
+                val map = HashMap<String, Any?>()
+                for (k in keys.keys()) map[k] = keys.get(k)
+                ctrlQueue.merge(map, msg.optInt("seq", 0))
+                if (keys.optInt("track", 0) != 0) {
+                    ble?.setMode(1)
+                    log("피사체추적 · Follow")
+                }
+            }
+            "recenter" -> ble?.recenter()
+            "panic" -> {
+                ble?.panicStop()
+                log("패닉스톱 · 0×3 + recenter")
+            }
+            "mode" -> ble?.setMode(msg.optInt("mode", 1))
+            "bleEnsure" -> {
+                val g = ble
+                when {
+                    g == null -> log("bleEnsure · BLE 없음")
+                    g.isDriveReady ->
+                        log("bleEnsure · 앱 점유 · ${g.linkedName.ifBlank { "Osmo" }}")
+                    else -> {
+                        // 목록에 connected 심기만. 자동 점유 없음(Camera에서 탭).
+                        g.seedConnectedOsmoIntoSeen()
+                        log("bleEnsure · Camera에서 Osmo 선택 필요")
+                    }
+                }
+            }
+            "blackout" -> wake?.setBlackout(msg.optBoolean("on", false))
+            "wake" -> wake?.setWake(msg.optBoolean("on", true))
+        }
+    }
+
+    /** 앱 GATT 점유 직후 Control이 다음 ping을 기다리지 않게 즉시 status push. */
+    fun broadcastBleStatus() {
+        val (gimbal, bleSt) = bleSnapshot()
+        val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
+        val line = statusJson(gimbal, bleSt, ndiName)
+        clients.values.forEach { it.send(line) }
+    }
+
+    /** Control 표시용 — 점유 시 기종명 우선(이름만 비어도 기종은 보임). */
+    private fun bleSnapshot(): Pair<String, String> {
+        val g = ble
+        val ready = g?.isDriveReady == true
+        if (!ready) return "" to "idle"
+        val kind = g?.linkedKind?.title?.takeIf { it.isNotBlank() && it != "?" }
+        val name = g?.linkedName?.ifBlank { null }
+        val gimbal = when {
+            kind != null && name != null && !name.equals(kind, ignoreCase = true) -> "$kind · $name"
+            name != null -> name
+            kind != null -> kind
+            else -> "Osmo"
+        }
+        return gimbal to (g?.bleStatusText ?: "online")
+    }
+
+    fun helloOkJson(gimbal: String, ble: String, ndiName: String): String {
+        val ts = System.currentTimeMillis()
+        return """{"v":${PhoneCamProto.VERSION},"op":"helloOk","deviceId":"$deviceId","name":"$displayName","ndiName":"$ndiName","gimbal":"$gimbal","ble":"$ble","ts":$ts}"""
+    }
+
+    fun pongJson(echoTs: Long, batt: Int?, gimbal: String = "", ble: String = "", ndiName: String = ""): String {
+        val ts = System.currentTimeMillis()
+        val b = if (batt != null) ""","batt":$batt""" else ""
+        // gimbal/ble는 점유 여부와 무관하게 항상 실어 Control이 idle↔online을 갱신.
+        val g = ""","gimbal":${JSONObject.quote(gimbal)}"""
+        val bl = ""","ble":${JSONObject.quote(ble)}"""
+        val n = if (ndiName.isNotBlank()) ""","ndiName":${JSONObject.quote(ndiName)}""" else ""
+        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl$n}"""
+    }
+
+    fun statusJson(gimbal: String, ble: String, ndiName: String): String {
+        val ts = System.currentTimeMillis()
+        return """{"v":${PhoneCamProto.VERSION},"op":"status","deviceId":"$deviceId","ndiName":${JSONObject.quote(ndiName)},"gimbal":${JSONObject.quote(gimbal)},"ble":${JSONObject.quote(ble)},"ts":$ts}"""
+    }
+
+    private fun batteryPercent(): Int? {
+        return try {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+            val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (pct in 0..100) pct else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * mDNS 이름은 NDI sourceName과 맞춤.
+     * Control이 NDI 목록 힌트(`RoninPhoneCam-…`)로 TCP를 찾을 때
+     * `NDI Mobile Camera-$id`만 광고하면 커스텀 이름에서 영원히 미스매치됨.
+     */
+    private fun registerNsd() {
+        try {
+            val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+            nsdManager = nsd
+            val advertised = (ndi?.sourceName?.takeIf { it.isNotBlank() } ?: displayName).take(63)
+            val info = NsdServiceInfo().apply {
+                serviceName = advertised
+                serviceType = PhoneCamProto.BONJOUR_TYPE
+                port = PhoneCamProto.CONTROL_PORT
+            }
+            val listener = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                    log("mDNS 등록 ${serviceInfo.serviceName}")
+                }
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    log("mDNS 등록 실패 $errorCode")
+                }
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {}
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+            }
+            nsdRegistration = listener
+            nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+        } catch (e: Exception) {
+            log("mDNS 예외 ${e.message}")
+        }
+    }
+
+    /** NDI 이름 바뀐 뒤 Control이 다시 찾을 수 있게 mDNS 재등록. */
+    fun refreshNsd() {
+        unregisterNsd()
+        if (running) registerNsd()
+    }
+
+    private fun unregisterNsd() {
+        try {
+            val listener = nsdRegistration
+            if (listener != null) nsdManager?.unregisterService(listener)
+        } catch (_: Exception) {
+        }
+        nsdRegistration = null
+    }
+
+    private fun log(msg: String) {
+        lastLog = msg
+        onLog?.invoke(msg)
+    }
+
+    private inner class Client(val id: Int, private val sock: Socket) {
+        private var writer: BufferedWriter? = null
+
+        fun loop() {
+            try {
+                sock.soTimeout = 0
+                writer = BufferedWriter(OutputStreamWriter(sock.getOutputStream(), Charsets.UTF_8))
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+                while (running && !sock.isClosed) {
+                    val line = reader.readLine() ?: break
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty()) continue
+                    try {
+                        handle(JSONObject(trimmed), this)
+                    } catch (_: Exception) {
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                drop(id)
+            }
+        }
+
+        @Synchronized
+        fun send(line: String) {
+            try {
+                val w = writer ?: return
+                w.write(if (line.endsWith("\n")) line else "$line\n")
+                w.flush()
+            } catch (_: Exception) {
+            }
+        }
+
+        fun close() {
+            try {
+                sock.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+}
