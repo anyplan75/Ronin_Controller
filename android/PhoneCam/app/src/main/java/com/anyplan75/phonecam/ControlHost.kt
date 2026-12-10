@@ -129,22 +129,14 @@ class ControlHost(
         when (msg.optString("op")) {
             "hello" -> {
                 // 앱이 GATT 점유한 뒤에만 기종·online. 시스템 BLE만 붙은 상태는 idle.
-                val ready = ble?.isDriveReady == true
-                val gimbal = if (ready) {
-                    ble?.linkedName?.ifBlank { null } ?: ble?.linkedKind?.title ?: "Osmo"
-                } else ""
-                val bleSt = if (ready) (ble?.bleStatusText ?: "online") else "idle"
+                val (gimbal, bleSt) = bleSnapshot()
                 val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
                 client.send(helloOkJson(gimbal, bleSt, ndiName))
                 // 자동 smartConnect 금지 — Camera 목록에서 선택·점유해야 Control에 뜸.
             }
             "ping" -> {
                 val echo = msg.optLong("ts", 0L)
-                val ready = ble?.isDriveReady == true
-                val gimbal = if (ready) {
-                    ble?.linkedName?.ifBlank { null } ?: ble?.linkedKind?.title ?: ""
-                } else ""
-                val bleSt = if (ready) (ble?.bleStatusText ?: "online") else "idle"
+                val (gimbal, bleSt) = bleSnapshot()
                 client.send(pongJson(echo, batteryPercent(), gimbal, bleSt))
             }
             "ctrl" -> {
@@ -183,14 +175,26 @@ class ControlHost(
 
     /** 앱 GATT 점유 직후 Control이 다음 ping을 기다리지 않게 즉시 status push. */
     fun broadcastBleStatus() {
-        val ready = ble?.isDriveReady == true
-        val gimbal = if (ready) {
-            ble?.linkedName?.ifBlank { null } ?: ble?.linkedKind?.title ?: "Osmo"
-        } else ""
-        val bleSt = if (ready) (ble?.bleStatusText ?: "online") else "idle"
+        val (gimbal, bleSt) = bleSnapshot()
         val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
         val line = statusJson(gimbal, bleSt, ndiName)
         clients.values.forEach { it.send(line) }
+    }
+
+    /** Control 표시용 — 점유 시 기종명 우선(이름만 비어도 기종은 보임). */
+    private fun bleSnapshot(): Pair<String, String> {
+        val g = ble
+        val ready = g?.isDriveReady == true
+        if (!ready) return "" to "idle"
+        val kind = g?.linkedKind?.title?.takeIf { it.isNotBlank() && it != "?" }
+        val name = g?.linkedName?.ifBlank { null }
+        val gimbal = when {
+            kind != null && name != null && !name.equals(kind, ignoreCase = true) -> "$kind · $name"
+            name != null -> name
+            kind != null -> kind
+            else -> "Osmo"
+        }
+        return gimbal to (g?.bleStatusText ?: "online")
     }
 
     fun helloOkJson(gimbal: String, ble: String, ndiName: String): String {

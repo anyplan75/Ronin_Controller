@@ -26,11 +26,13 @@
         android:label="@string/app_name"
         android:allowBackup="false"
         android:supportsRtl="true"
+        android:theme="@style/Theme.PhoneCam"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:theme="@style/Theme.PhoneCam"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
             android:resizeableActivity="true">
             <intent-filter>

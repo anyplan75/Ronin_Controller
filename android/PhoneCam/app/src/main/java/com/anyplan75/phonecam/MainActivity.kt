@@ -36,10 +36,10 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * NDI Mobile Camera — iOS Camera와 동일 플랫 다크·레이아웃.
+ * NDI Mobile Camera — 미리보기 edge-to-edge 전체화면 + 투명 오버레이.
  * #0D0F12/#15181E/#262B35/#2F80ED/#E5484D/#22C55E · tabular-nums.
- * 세로: 헤더(LIVE·이름·해상도·설정) 바로 아래 16:9 · IP·OM · 아이콘타일 · 중지+설정
- * 가로: 좌~68% 뷰파인더 HUD · 우~32% 사이드바(2×2+중지)
+ * 세로·가로 모두 뷰파인더가 화면을 채우고, HUD·조작은 반투명 오버레이.
+ * ActionBar·불투명 하단/사이드 패널·루트 인셋 패딩 금지(실기 잘림·검정 여백 원인).
  */
 class MainActivity : Activity() {
     private lateinit var deviceId: String
@@ -95,15 +95,16 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // edge-to-edge + root 인셋 패딩. 가로 사이드 패널은 ScrollView로 설정이 항상 닿게.
+        // edge-to-edge. 인셋은 오버레이에만 — 루트/뷰파인더 패딩 금지(검정 여백).
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
         } else {
             @Suppress("DEPRECATION")
-            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
         }
-        window.statusBarColor = bg
-        window.navigationBarColor = bg
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        actionBar?.hide()
 
         val androidId = android.provider.Settings.Secure.getString(
             contentResolver,
@@ -196,11 +197,16 @@ class MainActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
+        stopLabel.includeFontPadding = true
+        stopLabel.setPadding(0, 0, 0, dp(2))
         stopBtn = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = roundRect(stopRed, 14)
-            setPadding(dp(8), dp(14), dp(8), dp(14))
+            setPadding(dp(8), dp(16), dp(8), dp(16))
+            minimumHeight = dp(56)
+            clipChildren = false
+            clipToPadding = false
             addView(stopIcon, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
                 it.rightMargin = dp(8)
             })
@@ -209,7 +215,7 @@ class MainActivity : Activity() {
                 if (ndi.sending) ndi.stop() else ndi.start(preview)
                 refreshUi()
             }
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
         overlay = FrameLayout(this)
@@ -245,8 +251,11 @@ class MainActivity : Activity() {
         viewfinderHost.addView(preview, matchParentFrame())
         viewfinderHost.addView(gridView, matchParentFrame())
 
-        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        applySafeInsets(root)
+        root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            // 뷰파인더는 인셋 없이 전체 채움. 오버레이만 인셋.
+            fitsSystemWindows = false
+        }
         setContentView(root)
         root.addView(viewfinderHost, matchParentFrame())
         bindViewfinderTransform(viewfinderHost)
@@ -375,25 +384,27 @@ class MainActivity : Activity() {
 
         val controls = if (landscape) buildLandscapePanel() else buildPortraitPanel()
         controlHost.addView(controls, matchParentFrame())
+        controlHost.setBackgroundColor(Color.TRANSPARENT)
+        controlHost.clipChildren = false
+        controlHost.clipToPadding = false
 
-        // 미리보기 전체화면 유지 + HUD/조작은 투명 오버레이(세로·가로 동일).
-        // 세로에서 controlHost WRAP으로 컬럼이 화면을 넘기던 잘림을 없앰.
+        // 미리보기 전체화면 + HUD/조작은 투명 오버레이(세로·가로 동일).
+        // 불투명 하단/사이드 슬랩·루트 패딩 금지 → 실기 잘림·검정 여백.
         overlay.clipChildren = false
         overlay.clipToPadding = false
-        root.addView(overlay, matchParentFrame())
+        overlay.setBackgroundColor(Color.TRANSPARENT)
+        applyOverlayInsets(overlay)
 
         if (landscape) {
-            val side = (resources.displayMetrics.widthPixels * 0.34f).toInt().coerceIn(dp(160), dp(300))
-            controlHost.setBackgroundColor(0x48000000)
-            root.addView(
+            val side = (resources.displayMetrics.widthPixels * 0.32f).toInt().coerceIn(dp(150), dp(280))
+            overlay.addView(
                 controlHost,
                 FrameLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END),
             )
         } else {
-            // 하단 최대 ~42% · ScrollView로 버튼이 내비에 안 깔리게.
-            val maxH = (resources.displayMetrics.heightPixels * 0.42f).toInt().coerceIn(dp(200), dp(360))
-            controlHost.setBackgroundColor(0xCC0D0F12.toInt())
-            root.addView(
+            // WRAP + 최대높이 ScrollView — 버튼 글자 잘림 없이 미리보기 위에 떠 있음.
+            val maxH = (resources.displayMetrics.heightPixels * 0.46f).toInt().coerceIn(dp(220), dp(420))
+            overlay.addView(
                 controlHost,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -402,24 +413,25 @@ class MainActivity : Activity() {
                 ),
             )
         }
+        root.addView(overlay, matchParentFrame())
         root.addView(blackoutLayer, matchParentFrame())
         root.setBackgroundColor(Color.BLACK)
-        root.requestApplyInsets()
+        overlay.requestApplyInsets()
         viewfinderHost.post { ndi.refreshPreviewTransform() }
     }
 
     private fun matchParentFrame(): FrameLayout.LayoutParams =
         FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
-    /** 레이아웃 크기 확정 후 TextureView contain 변환 갱신. */
+    /** 레이아웃 크기 확정 후 TextureView FILL 변환 갱신. */
     private fun bindViewfinderTransform(host: FrameLayout) {
         val apply = { ndi.refreshPreviewTransform() }
         host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> apply() }
         host.post { apply() }
     }
 
-    /** 상태바·내비·cutout 패딩. inset=0이면 리소스 폴백(제스처바 OEM). */
-    private fun applySafeInsets(target: View) {
+    /** 오버레이만 상태바·내비·cutout 패딩. 뷰파인더는 패딩 없음(edge-to-edge). */
+    private fun applyOverlayInsets(target: View) {
         if (Build.VERSION.SDK_INT >= 30) {
             target.setOnApplyWindowInsetsListener { v, insets ->
                 val bars = insets.getInsets(
@@ -431,7 +443,7 @@ class MainActivity : Activity() {
                     bars.right,
                     max(bars.bottom, fallbackInset("navigation_bar_height")),
                 )
-                WindowInsets.CONSUMED
+                insets
             }
         } else {
             @Suppress("DEPRECATION")
@@ -442,7 +454,7 @@ class MainActivity : Activity() {
                     insets.systemWindowInsetRight,
                     max(insets.systemWindowInsetBottom, fallbackInset("navigation_bar_height")),
                 )
-                insets.consumeSystemWindowInsets()
+                insets
             }
         }
         target.requestApplyInsets()
@@ -458,34 +470,42 @@ class MainActivity : Activity() {
     }
 
     private fun buildLandscapePanel(): View {
-        // 투명 오버레이용 — 불투명 사이드바 배경 금지(미리보기 보이게).
+        // 투명 오버레이 — 사이드 슬랩/불투명 배경 금지(미리보기 비침).
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.TRANSPARENT)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         box.addView(statusCard())
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
         grid.addView(
             rowOf(orientTile.root, stillTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(80)),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         grid.addView(
             rowOf(sleepTile.root, settingsTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(80)).also { it.topMargin = dp(8) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                it.topMargin = dp(8)
+            },
         )
         box.addView(grid)
+        stopBtn.minimumHeight = dp(52)
         box.addView(
             stopBtn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).also { it.topMargin = dp(10) },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.topMargin = dp(10) },
         )
         return ScrollView(this).apply {
-            isFillViewport = true
+            isFillViewport = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             setBackgroundColor(Color.TRANSPARENT)
+            clipToPadding = false
+            clipChildren = false
             addView(
                 box,
                 FrameLayout.LayoutParams(
@@ -497,25 +517,38 @@ class MainActivity : Activity() {
     }
 
     private fun buildPortraitPanel(): View {
+        // 반투명 카드만 — 전체 폭 불투명 패널 금지(미리보기 전체화면 유지).
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-            setPadding(dp(14), dp(10), dp(14), dp(14))
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(12), dp(6), dp(12), dp(10))
+            clipChildren = false
+            clipToPadding = false
         }
         box.addView(statusCard())
         box.addView(
             rowOf(orientTile.root, stillTile.root, sleepTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(88)).also { it.topMargin = dp(10) },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.topMargin = dp(8) },
         )
-        stopBtn.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-        settingsTile.root.layoutParams = LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.MATCH_PARENT)
+        stopBtn.minimumHeight = dp(56)
+        stopBtn.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        settingsTile.root.layoutParams = LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.WRAP_CONTENT)
         box.addView(
             rowOf(stopBtn, settingsTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).also { it.topMargin = dp(8) },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.topMargin = dp(8) },
         )
         return ScrollView(this).apply {
-            isFillViewport = true
+            isFillViewport = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setBackgroundColor(Color.TRANSPARENT)
+            clipToPadding = false
+            clipChildren = false
             addView(
                 box,
                 FrameLayout.LayoutParams(
@@ -529,7 +562,8 @@ class MainActivity : Activity() {
     private fun statusCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundRect(cardBg, 14)
+            // 반투명 — 미리보기가 비치도록(불투명 슬랩 금지).
+            background = roundRect(0xCC262B35.toInt(), 14)
         }
         card.addView(statusRow("네트워크 IP", ipValue, ipDot, "⇄ IP") { refreshIp(advance = true) })
         card.addView(View(this).apply {
@@ -585,21 +619,25 @@ class MainActivity : Activity() {
     private fun rowOf(vararg views: View): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             for ((i, v) in views.withIndex()) {
                 detach(v)
-                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 if (i > 0) lp.leftMargin = dp(10)
                 addView(v, lp)
             }
         }
 
-    /** iOS iconTile과 동일 — 아이콘 + 라벨. */
+    /** iOS iconTile과 동일 — 아이콘 + 라벨. WRAP로 글자 하단 잘림 방지. */
     private fun iconTile(icon: String, title: String, bgColor: Int, onClick: () -> Unit): IconTile {
         val iconView = TextView(this).apply {
             text = icon
             setTextColor(Color.WHITE)
             textSize = 20f
             gravity = Gravity.CENTER
+            includeFontPadding = true
         }
         val label = TextView(this).apply {
             text = title
@@ -607,19 +645,24 @@ class MainActivity : Activity() {
             textSize = 12f
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
+            includeFontPadding = true
+            setPadding(0, 0, 0, dp(2))
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = roundRect(bgColor, 14)
-            setPadding(dp(8), dp(12), dp(8), dp(12))
+            setPadding(dp(8), dp(14), dp(8), dp(14))
+            minimumHeight = dp(92)
+            clipChildren = false
+            clipToPadding = false
             addView(iconView)
             addView(label, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).also { it.topMargin = dp(8) })
             setOnClickListener { onClick() }
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         return IconTile(root, iconView, label)
     }

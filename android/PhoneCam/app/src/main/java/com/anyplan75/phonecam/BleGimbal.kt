@@ -253,6 +253,8 @@ class BleGimbal(private val context: Context) {
         linkedKind = item.kind
         linkedRssi = item.rssi
         adapter = GimbalProtocolAdapters.make(item.kind)
+        pendingConnectAddress = item.address
+        pendingConnectAttempts = 0
         // 이미 이 주소로 앱이 점유 중이면 재연결 생략(실기에서 close→즉시 connectGatt 실패 많음).
         val currentAddr = gatt?.device?.address
         if (isDriveReady && currentAddr != null &&
@@ -265,6 +267,14 @@ class BleGimbal(private val context: Context) {
         phase = Phase.CONNECTING
         note = "GATT FFF0 연결 중 · ${item.kind.title}"
         notifyUi()
+        scheduleConnectGatt(device, delayMs = 350L)
+    }
+
+    private var pendingConnectAddress: String? = null
+    private var pendingConnectAttempts: Int = 0
+
+    /** close 직후 즉시 connectGatt 실패(133) 대비 — 지연·재시도. */
+    private fun scheduleConnectGatt(device: BluetoothDevice, delayMs: Long) {
         try {
             try {
                 gatt?.disconnect()
@@ -272,9 +282,12 @@ class BleGimbal(private val context: Context) {
             } catch (_: Exception) {
             }
             gatt = null
-            // close 직후 즉시 connectGatt 하면 Android가 실패·흑대기 하는 기기 있음.
+            writeChar = null
+            notifyChar = null
+            handshakeDone = false
             mainHandler.postDelayed({
                 if (phase != Phase.CONNECTING) return@postDelayed
+                pendingConnectAttempts += 1
                 try {
                     gatt = if (Build.VERSION.SDK_INT >= 23) {
                         device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
@@ -282,10 +295,13 @@ class BleGimbal(private val context: Context) {
                         @Suppress("DEPRECATION")
                         device.connectGatt(context, false, gattCallback)
                     }
+                    if (gatt == null) {
+                        registerConnectFail("connectGatt null")
+                    }
                 } catch (e: Exception) {
                     registerConnectFail(e.message ?: "연결 실패")
                 }
-            }, 350)
+            }, delayMs)
         } catch (e: Exception) {
             registerConnectFail(e.message ?: "연결 실패")
         }
@@ -532,12 +548,32 @@ class BleGimbal(private val context: Context) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 note = "서비스 FFF0 검색"
                 notifyUi()
+                try {
+                    g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                } catch (_: Exception) {
+                }
                 g.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 stopWriteLoop()
                 writeChar = null
                 notifyChar = null
                 handshakeDone = false
+                // 점유 시도 중 133/연결실패 → 최대 2회 재시도(실기 close 직후 실패 많음).
+                val addr = pendingConnectAddress
+                val device = addr?.let { devices[it] }
+                if (phase == Phase.CONNECTING && device != null && pendingConnectAttempts < 3 &&
+                    status != BluetoothGatt.GATT_SUCCESS
+                ) {
+                    note = "GATT 재시도 ${pendingConnectAttempts}/3 · status=$status"
+                    notifyUi()
+                    try {
+                        g.close()
+                    } catch (_: Exception) {
+                    }
+                    gatt = null
+                    scheduleConnectGatt(device, delayMs = 600L * pendingConnectAttempts.coerceAtLeast(1))
+                    return
+                }
                 phase = if (status == BluetoothGatt.GATT_SUCCESS) Phase.IDLE else Phase.FAILED
                 note = if (status == BluetoothGatt.GATT_SUCCESS) "BLE 끊김" else "BLE 오류 $status"
                 notifyUi()

@@ -81,8 +81,8 @@ class PhoneCamBinder(
             running.set(false)
             return
         }
-        // 힌트 일치 우선. 2.5초 후에도 없으면 deviceId 꼬리·단일 후보만 폴백
-        // (커스텀 NDI ↔ 옛 mDNS 표기 미스매치로 TCP가 영원히 안 붙던 실기 증상).
+        // 힌트 일치 우선. 2.5초 후에도 없으면 꼬리·단일·첫 후보 폴백
+        // (커스텀 NDI ↔ 옛 mDNS 미스매치로 TCP가 영원히 안 붙던 실기 증상).
         val soft = Runnable {
             if (!running.get() || delivered) return@Runnable
             if (hint.isNotEmpty()) {
@@ -94,7 +94,11 @@ class PhoneCamBinder(
                 if (pending.size == 1) {
                     val only = pending.first()
                     deliver(only.first, only.second, only.third)
+                    return@Runnable
                 }
+                // 여러 후보·힌트 불일치여도 첫 후보로 붙임(실기에서 영원히 미연결 방지).
+                val first = pending.firstOrNull() ?: return@Runnable
+                deliver(first.first, first.second, first.third)
                 return@Runnable
             }
             val first = pending.firstOrNull() ?: return@Runnable

@@ -461,25 +461,29 @@ class NdiBridge(
     }
 
     /**
-     * 센서·디스플레이 회전 반영 contain(fitCenter).
-     * 비율 유지·잘림 없음. centerCrop/FILL 금지.
+     * 센서·디스플레이 회전 반영 centerCrop(FILL).
+     * 뷰 전체를 카메라로 채움 — contain/레터박스는 실기 가로 검정·축소 원인.
+     * 회전 후 mapped bounds 중심으로 맞춤(버퍼 중심 번역은 90°에서 옆으로 눕힘).
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
         tv.post {
             val vw = tv.width.toFloat()
             val vh = tv.height.toFloat()
-            if (vw <= 0f || vh <= 0f) return@post
+            if (vw <= 1f || vh <= 1f) return@post
             val rel = (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
             val bw = bufW.toFloat()
             val bh = bufH.toFloat()
             val matrix = Matrix()
             matrix.postRotate(rel.toFloat(), bw / 2f, bh / 2f)
-            val bounds = RectF(0f, 0f, bw, bh)
-            matrix.mapRect(bounds)
-            val scale = minOf(vw / bounds.width(), vh / bounds.height())
-            matrix.postScale(scale, scale, bw / 2f, bh / 2f)
-            matrix.postTranslate(vw / 2f - bw / 2f, vh / 2f - bh / 2f)
+            val rotated = RectF(0f, 0f, bw, bh)
+            matrix.mapRect(rotated)
+            // FILL: 짧은 쪽이 뷰를 채우도록 max. (contain/min → 검정 여백)
+            val scale = maxOf(vw / rotated.width(), vh / rotated.height())
+            matrix.postScale(scale, scale)
+            val mapped = RectF(0f, 0f, bw, bh)
+            matrix.mapRect(mapped)
+            matrix.postTranslate(vw / 2f - mapped.centerX(), vh / 2f - mapped.centerY())
             tv.setTransform(matrix)
         }
     }
