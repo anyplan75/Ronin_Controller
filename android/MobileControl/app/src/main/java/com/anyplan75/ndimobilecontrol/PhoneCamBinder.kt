@@ -81,20 +81,13 @@ class PhoneCamBinder(
             running.set(false)
             return
         }
-        // 힌트 있으면 이름 일치 우선. 후보가 **정확히 1대**일 때만 단일 폴백
-        // (이름 표기 차이로 정상 칸까지 영원히 못 붙던 과차단 완화).
-        // 후보 2대 이상이면 폴백 금지(교차 칸 방지).
+        // 힌트 있으면 **이름 일치만**. 1대 폴백은 와이드↔갤럭시 교차·Osmo 안 뜸 원인.
         val soft = Runnable {
             if (!running.get() || delivered) return@Runnable
             if (hint.isNotEmpty()) {
                 val byId = pending.firstOrNull { namesMatch(it.third, hint) }
                 if (byId != null) {
                     deliver(byId.first, byId.second, byId.third)
-                    return@Runnable
-                }
-                if (pending.size == 1) {
-                    val only = pending.first()
-                    deliver(only.first, only.second, only.third)
                 }
                 return@Runnable
             }
@@ -157,12 +150,8 @@ class PhoneCamBinder(
             val x = normalize(a)
             val y = normalize(b)
             if (x.isEmpty() || y.isEmpty()) return false
-            if (x == y) return true
-            // 짧은 부분문자열 교차 매칭 금지.
-            val shorter = if (x.length <= y.length) x else y
-            val longer = if (x.length <= y.length) y else x
-            if (shorter.length >= 4 && longer.contains(shorter)) return true
-            return false
+            // 정규화 후 **완전 일치만**. contains는 와이드↔와이드-xxxx·다른 폰 교차 원인.
+            return x == y
         }
 
         fun isLoopback(host: String): Boolean {

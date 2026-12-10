@@ -419,6 +419,8 @@ struct NDIMobileCameraHostScreen: View {
                     ))
                     Button("이름 저장·적용") {
                         _ = session.ndi.applyCustomNameFromDraft()
+                        // mDNS를 새 sourceName(커스텀-deviceId)에 맞춤 — Control 교차 방지.
+                        session.refreshHostAdvertisement()
                         if session.hostMode {
                             session.stopHostMode()
                             session.startHostMode(scanBle: false)

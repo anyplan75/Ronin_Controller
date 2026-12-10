@@ -313,14 +313,11 @@ final class PhoneCamSession: ObservableObject {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     continue
                 }
-                // 힌트 불일치여도 LAN Camera가 1대뿐이면 그 칸에 붙임(이름 표기 과차단 완화).
-                // 2대 이상이면 교차 금지 — 이름 일치만.
-                if lan.count == 1, let only = lan.first {
+                // 힌트 있을 때 1대 폴백 금지(와이드↔갤럭시 교차·Osmo 안 뜸).
+                if hint.isEmpty, lan.count == 1, let only = lan.first {
                     self.ipDraft = only.port == PhoneCamProto.controlPort ? only.host : "\(only.host):\(only.port)"
                     self.connect(host: only.host, port: only.port)
-                    if hint.isEmpty { return }
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                    continue
+                    return
                 }
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
@@ -330,17 +327,13 @@ final class PhoneCamSession: ObservableObject {
         }
     }
 
-    /// NDI 광고명 · mDNS 표시명 느슨한 일치(접두·괄호 무시).
+    /// NDI 광고명 · mDNS 표시명 일치(접두·괄호 무시 후 **완전 일치만**).
     static func namesLikelyMatch(_ a: String, _ b: String) -> Bool {
         let x = normalizeCamName(a)
         let y = normalizeCamName(b)
         if x.isEmpty || y.isEmpty { return false }
-        if x == y { return true }
-        // 짧은 부분문자열 교차 매칭 금지(다른 폰 칸으로 새는 원인).
-        let shorter = x.count <= y.count ? x : y
-        let longer = x.count <= y.count ? y : x
-        if shorter.count >= 4, longer.contains(shorter) { return true }
-        return false
+        // contains 부분일치 금지 — 같은 커스텀명·Osmo 교차 바인딩 원인.
+        return x == y
     }
 
     private static func normalizeCamName(_ raw: String) -> String {
@@ -476,6 +469,11 @@ final class PhoneCamSession: ObservableObject {
     }
 
     // MARK: - 폰 호스트 모드
+
+    /// 커스텀 NDI 이름 적용 후 mDNS 광고명을 sourceName에 맞춤.
+    func refreshHostAdvertisement() {
+        host?.refreshAdvertisement()
+    }
 
     func startHostMode(scanBle: Bool = true) {
         if host != nil {

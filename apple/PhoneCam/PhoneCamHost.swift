@@ -16,7 +16,8 @@ final class PhoneCamHost {
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: PhoneCamHostClient] = [:]
     private let deviceId: String
-    private let displayName: String
+    /// mDNS 광고명 — NDI sourceName과 같아야 Control TCP/Osmo 바인딩이 맞음.
+    private var advertisedName: String
     private weak var ble: PhoneCamBleGimbal?
     private weak var wake: PhoneCamWakeLock?
     private weak var ndi: PhoneCamNdiBridge?
@@ -25,7 +26,26 @@ final class PhoneCamHost {
 
     init(deviceId: String, displayName: String) {
         self.deviceId = deviceId
-        self.displayName = displayName
+        self.advertisedName = displayName
+    }
+
+    /// 이름 변경 후 mDNS를 NDI sourceName에 맞춤(커스텀+deviceId).
+    func refreshAdvertisement() {
+        workQueue.async {
+            let name = self.ndi?.sourceName ?? self.advertisedName
+            self.advertisedName = name
+            guard let listener = self.listener else { return }
+            listener.service = NWListener.Service(
+                name: name,
+                type: PhoneCamProto.bonjourType,
+                txtRecord: NWTXTRecord([
+                    "id": self.deviceId,
+                    "name": name,
+                    "v": "\(PhoneCamProto.version)"
+                ])
+            )
+            self.onLog?("mDNS 이름 \(name)")
+        }
     }
 
     @MainActor
@@ -67,12 +87,14 @@ final class PhoneCamHost {
                     using: .tcp,
                     on: NWEndpoint.Port(rawValue: UInt16(PhoneCamProto.controlPort))!
                 )
+                let adv = self.ndi?.sourceName ?? self.advertisedName
+                self.advertisedName = adv
                 listener.service = NWListener.Service(
-                    name: self.displayName,
+                    name: adv,
                     type: PhoneCamProto.bonjourType,
                     txtRecord: NWTXTRecord([
                         "id": self.deviceId,
-                        "name": self.displayName,
+                        "name": adv,
                         "v": "\(PhoneCamProto.version)"
                     ])
                 )
@@ -178,9 +200,10 @@ final class PhoneCamHost {
                 }()
                 let bleSt = ready ? (self.ble?.bleStatusText ?? "online") : "idle"
                 let ndiName = self.ndi?.sourceName ?? "RoninPhoneCam-\(self.deviceId)"
+                self.advertisedName = ndiName
                 client.send(PhoneCamMessage.helloOk(
                     deviceId: self.deviceId,
-                    name: self.displayName,
+                    name: ndiName,
                     ndiName: ndiName,
                     gimbal: gimbal,
                     ble: bleSt

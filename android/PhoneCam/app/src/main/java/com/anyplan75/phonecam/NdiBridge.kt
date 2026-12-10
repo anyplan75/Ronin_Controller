@@ -946,14 +946,23 @@ class NdiBridge(
         const val SOURCE_PREFIX = "RoninPhoneCam"
 
         /**
-         * NDI 광고 이름. 커스텀이 있어도 **항상** `RoninPhoneCam-` 접두를 유지해
-         * Control이 폰캠을 PTZ로 오인하지 않게 한다.
+         * NDI 광고 이름.
+         * - 항상 `RoninPhoneCam-` 접두(PTZ 오인 방지)
+         * - 커스텀이 있어도 **deviceId를 끝에 붙임** — 와이드·갤럭시가 같은 저장명이면
+         *   NDI/mDNS/칸 라벨이 충돌해 화면·Osmo가 한쪽으로 붙는 원인.
          */
         fun resolveSourceName(custom: String?, deviceId: String): String {
-            if (custom.isNullOrEmpty()) return "$SOURCE_PREFIX-$deviceId"
+            val id = deviceId.trim().ifEmpty { "cam" }
+            if (custom.isNullOrEmpty()) return "$SOURCE_PREFIX-$id"
             val body = stripSourcePrefix(sanitize(custom))
-            if (body.isEmpty()) return "$SOURCE_PREFIX-$deviceId"
-            return "$SOURCE_PREFIX-$body".take(64)
+            if (body.isEmpty()) return "$SOURCE_PREFIX-$id"
+            // 이미 …-deviceId 이면 중복 금지.
+            if (body.equals(id, ignoreCase = true) ||
+                body.endsWith("-$id", ignoreCase = true)
+            ) {
+                return "$SOURCE_PREFIX-$body".take(64)
+            }
+            return "$SOURCE_PREFIX-$body-$id".take(64)
         }
 
         /** 이미 붙은 RoninPhoneCam 접두·구분자를 걷어 중복을 막는다. */

@@ -196,17 +196,22 @@ final class PhoneCamNdiBridge: ObservableObject {
         return (v?.isEmpty == false) ? v : nil
     }
 
-    /// NDI 광고 이름. 커스텀이 있어도 항상 `RoninPhoneCam-` 접두를 유지한다.
+    /// NDI 광고 이름. 접두 유지 + **deviceId 접미**(같은 커스텀명 충돌·Osmo 교차 방지).
     static func resolveSourceName(custom: String?, deviceId: String) -> String {
+        let id = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeId = id.isEmpty ? "cam" : id
         guard let custom, !custom.isEmpty else {
-            return "\(sourcePrefix)-\(deviceId)"
+            return "\(sourcePrefix)-\(safeId)"
         }
         let body = stripSourcePrefix(sanitize(custom))
         if body.isEmpty {
-            return "\(sourcePrefix)-\(deviceId)"
+            return "\(sourcePrefix)-\(safeId)"
         }
-        let joined = "\(sourcePrefix)-\(body)"
-        return String(joined.prefix(48))
+        if body.caseInsensitiveCompare(safeId) == .orderedSame ||
+            body.lowercased().hasSuffix("-\(safeId.lowercased())") {
+            return String("\(sourcePrefix)-\(body)".prefix(48))
+        }
+        return String("\(sourcePrefix)-\(body)-\(safeId)".prefix(48))
     }
 
     /// 이미 붙은 RoninPhoneCam 접두·구분자를 걷어 중복을 막는다.
