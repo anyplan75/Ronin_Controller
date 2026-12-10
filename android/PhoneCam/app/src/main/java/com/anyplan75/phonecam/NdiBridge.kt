@@ -187,11 +187,10 @@ class NdiBridge(
         textureViewRef = null
     }
 
-    /** 송출만 가로↔세로. 프리뷰도 같은 방향으로 맞춤(갱신). */
+    /** 송출만 가로↔세로. 프리뷰(화면)는 건드리지 않음. */
     fun setSendPortrait(portrait: Boolean) {
         sendPortrait = portrait
         note = if (portrait) "NDI 송출 세로 · ${orientNote()}" else "NDI 송출 가로 · ${orientNote()}"
-        textureViewRef?.let { applyPreviewTransform(it, captureWidth, captureHeight) }
         notifyUi()
     }
 
@@ -466,8 +465,9 @@ class NdiBridge(
     }
 
     /**
-     * 프리뷰 = 중력 기준 똑바로 + 송출(가로/세로) 방향과 맞춤 + FILL(찌그러짐 없이).
-     * 「센서 고정」= 물리 회전에 끌려 눕거나 찌그러지지 말 것(화면을 누운 채 두지 않음).
+     * 프리뷰 = 중력 기준 똑바로 + 균등 FILL(찌그러짐 없음).
+     * 송출 가로/세로(`sendPortrait`)와 **무관** — 세로 송출+가로 촬영이어도 프리뷰는 정상,
+     * 눕힘·회전은 NDI 송출 버퍼에만 적용(`orientI420ForSend`).
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -477,19 +477,9 @@ class NdiBridge(
             if (vw <= 1f || vh <= 1f) return@post
             val bw = bufW.toFloat()
             val bh = bufH.toFloat()
-            // 1) 센서↔디스플레이 → 중력 기준 똑바로
-            var deg =
+            // 센서↔디스플레이 → 중력 기준 똑바로(송출 토글 반영 금지)
+            val deg =
                 (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
-            // 가로 센서 버퍼(w≥h) 기준: 90/270이면 화면상 세로 비율
-            val bufferLandscape = bw >= bh
-            fun visualPortrait(d: Int): Boolean {
-                val r = ((d % 360) + 360) % 360
-                return if (bufferLandscape) r == 90 || r == 270 else r == 0 || r == 180
-            }
-            // 2) 송출 토글과 프리뷰 방향 일치(옆으로 눕지 않게)
-            if (sendPortrait != visualPortrait(deg)) {
-                deg = (deg + 90) % 360
-            }
             val swap = deg == 90 || deg == 270
             val effW = if (swap) bh else bw
             val effH = if (swap) bw else bh
@@ -598,7 +588,7 @@ class NdiBridge(
             }
             copyPlane(planes[0].buffer, planes[0].rowStride, w, h)
             copyChroma(planes[1], planes[2], w / 2, h / 2)
-            // 프리뷰와 동일: 중력 기준 똑바로 + sendPortrait 가로/세로.
+            // 송출만: 중력 기준 똑바로 + sendPortrait 가로/세로(프리뷰 Matrix와 분리).
             val uprightDeg =
                 (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
             val wantPortrait = sendPortrait
