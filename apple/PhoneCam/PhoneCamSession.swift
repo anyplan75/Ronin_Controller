@@ -57,9 +57,21 @@ final class PhoneCamSession: ObservableObject {
     @Published private(set) var remoteNdiName = ""
     private var bindTask: Task<Void, Never>?
 
+    /// NDI·TCP 광고에 붙는 짧은 id. 실행마다 바꾸면 Control 미리보기·칸 바인딩이 끊김.
+    private static let deviceShortIdKey = "phonecam.deviceShortId"
+
     init(slotIndex: Int = 0) {
         self.slotIndex = slotIndex
-        let id = String(UUID().uuidString.prefix(4)).uppercased()
+        let id: String = {
+            if let saved = UserDefaults.standard.string(forKey: Self.deviceShortIdKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               saved.count >= 4 {
+                return String(saved.prefix(4)).uppercased()
+            }
+            let fresh = String(UUID().uuidString.prefix(4)).uppercased()
+            UserDefaults.standard.set(fresh, forKey: Self.deviceShortIdKey)
+            return fresh
+        }()
         shortId = id
         ndi = PhoneCamNdiBridge(deviceId: id)
         ble = PhoneCamBleGimbal(slotIndex: slotIndex)
