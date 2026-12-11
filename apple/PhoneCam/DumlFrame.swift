@@ -60,14 +60,14 @@ enum DumlFrame {
     }
 
     /// 조이스틱 0x04/0x01. tilt·roll·pan LE + 00 00 02. center=1024.
-    /// dps 스케일: Assist Force ±27°/s → Δ±400. dps>27(OM4 10× 등)은 t±1로 버리지 않고
-    /// 축만 1…2047로 자름(옛 364…1684·t±1이면 게인이 먹히지 않음).
+    /// ±27°/s → Δ±400. dps>27은 t±1로 안 버림(어댑터 게인). 축은 Assist 유효
+    /// 364…1684만(1…2047 확장은 OM이 바깥 구간 무시 → 패드 일부만 반응).
     static func stick(seq: UInt16, panDps: Float, pitchDps: Float, rollDps: Float = 0) -> [UInt8] {
         func axis(_ dps: Float) -> UInt16 {
             let t = dps / 27.0
             var v = Int((1024.0 + t * 400.0).rounded())
-            if v < 1 { v = 1 }
-            if v > 2047 { v = 2047 }
+            if v < 364 { v = 364 }
+            if v > 1684 { v = 1684 }
             return UInt16(v)
         }
         let tilt = axis(pitchDps)

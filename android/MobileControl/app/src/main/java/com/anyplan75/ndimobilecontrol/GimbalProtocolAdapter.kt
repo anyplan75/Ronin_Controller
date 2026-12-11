@@ -102,10 +102,10 @@ interface GimbalProtocolAdapter {
 
 class OM4Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM4
-    override val maxStickDps: Float get() = 270f
+    override val maxStickDps: Float get() = 45f
     /**
      * OM4 TF30/46: 팬·요 pan+roll 합산=축 혼선. 팬 대각→pitch에 pan 보정.
-     * 요는 roll 유지(합산 금지). 속도 10×(준 TF36).
+     * 요는 roll 유지. TF37 270 조기포화 수정 → 풀스틱 Δ±660.
      */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)

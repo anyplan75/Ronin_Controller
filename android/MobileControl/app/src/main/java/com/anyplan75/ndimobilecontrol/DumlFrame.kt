@@ -65,10 +65,10 @@ object DumlFrame {
     fun stick(seq: Int, panDps: Float, pitchDps: Float, rollDps: Float = 0f): ByteArray {
         fun axis(dps: Float): Int {
             val t = dps / 27f
-            // dps>27(OM4 10×) 반영: t±1로 버리지 않음. 축만 1…2047.
+            // dps>27 반영(t±1 미폐기). 축 Assist 유효 364…1684.
             var v = Math.round(1024f + t * 400f)
-            if (v < 1) v = 1
-            if (v > 2047) v = 2047
+            if (v < 364) v = 364
+            if (v > 1684) v = 1684
             return v
         }
         val tilt = axis(pitchDps)

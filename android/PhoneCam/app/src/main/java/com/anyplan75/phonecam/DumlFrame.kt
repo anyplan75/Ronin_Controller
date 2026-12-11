@@ -61,13 +61,13 @@ object DumlFrame {
         return out
     }
 
-    /** 조이스틱 0x04/0x01. center=1024. ±27°/s → Δ±400. dps>27은 t±1로 버리지 않음(1…2047). */
+    /** 조이스틱 0x04/0x01. center=1024. ±27°/s → Δ±400. dps>27 허용, 축 Assist 364…1684. */
     fun stick(seq: Int, panDps: Float, pitchDps: Float, rollDps: Float = 0f): ByteArray {
         fun axis(dps: Float): Int {
             val t = dps / 27f
             var v = Math.round(1024f + t * 400f)
-            if (v < 1) v = 1
-            if (v > 2047) v = 2047
+            if (v < 364) v = 364
+            if (v > 1684) v = 1684
             return v
         }
         val tilt = axis(pitchDps)

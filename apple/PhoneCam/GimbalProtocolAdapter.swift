@@ -130,9 +130,9 @@ extension GimbalProtocolAdapter {
 
 struct OM4Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om4
-    /// 준 TF36 실기: 송신 OK·방향(요 제외) OK·체감 ~10배 과소 → Assist 27의 10배.
-    /// DumlFrame이 dps>27도 축에 반영(옛 t±1 클램프 제거). 요 채널·부호는 그대로(맹목 반전 금지).
-    let maxStickDps: Float = 270
+    /// TF37 `270`은 패드 ~15%에서 축 포화·바깥 무반응. 풀스틱=Assist 풀편차(Δ±660)만.
+    /// 27×(660/400)≈44.55 → 45. 요 채널/부호 미변경.
+    let maxStickDps: Float = 45
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
