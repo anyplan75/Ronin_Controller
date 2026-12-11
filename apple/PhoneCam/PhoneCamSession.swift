@@ -399,13 +399,14 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = String(format: "줌 ×%.1f · 칸%d", z, slotIndex + 1)
     }
 
-    /// 미리보기 스틸 → 앨범. BLE 셔터 아님.
+    /// 미리보기 스틸 → 앨범. BLE 셔터 아님. 셔터음은 Control 설정 저장값.
     func captureStill() {
-        socket.setControl(["still": 1])
+        let sound = PhoneCamProto.shutterSoundEnabled
+        socket.setControl(["still": 1, "shutterSound": sound ? 1 : 0])
         if hostMode || ble.loopbackEnabled {
-            ndi.captureStillToPhotos()
+            ndi.captureStillToPhotos(playSound: sound)
         }
-        lastCommandNote = "스틸 요청 · 폰 카메라"
+        lastCommandNote = sound ? "스틸 요청 · 폰 카메라" : "스틸 요청 · 무음"
     }
 
     /// Camera 앨범 REC ON/OFF(원격). 송출은 끄지 않음.

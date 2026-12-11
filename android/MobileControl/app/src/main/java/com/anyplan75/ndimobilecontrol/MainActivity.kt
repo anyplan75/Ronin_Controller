@@ -90,6 +90,7 @@ class MainActivity : Activity() {
             applyCurrentPlace()
         }
         val ndiBtn = smallBtn("NDI") { browser.start() }
+        val settingsBtn = smallBtn("설정") { showAppSettings() }
         wifiSsidLabel = TextView(this).apply {
             setTextColor(ink)
             textSize = 11f
@@ -113,6 +114,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).also { it.rightMargin = dp(8) })
             addView(ndiBtn)
+            addView(settingsBtn)
         }
 
         phoneTabs = LinearLayout(this).apply {
@@ -186,10 +188,9 @@ class MainActivity : Activity() {
         target.requestApplyInsets()
     }
 
+    /** 큰 화면(sw≥600, 태블릿)=3칸. 폰=항상 1칸+탭(가로여도). */
     private fun isWide(): Boolean {
-        val sw = resources.configuration.smallestScreenWidthDp
-        val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        return sw >= 600 || land
+        return resources.configuration.smallestScreenWidthDp >= 600
     }
 
     private fun rebuildSlotLayout() {
@@ -263,6 +264,21 @@ class MainActivity : Activity() {
                 applyCurrentPlace()
             }
             .setNegativeButton("취소", null)
+            .show()
+    }
+
+    /** Control 설정. 셔터음 기본 ON · 저장(조용한 행사 OFF). */
+    private fun showAppSettings() {
+        val session = slots.firstOrNull() ?: return
+        val soundOn = session.shutterSoundEnabled()
+        val label = if (soundOn) "셔터음 ON(기본) → OFF" else "셔터음 OFF → ON(기본)"
+        AlertDialog.Builder(this)
+            .setTitle("설정")
+            .setMessage("소리\n끄면 스틸 촬영 시 카메라 폰도 조용합니다. 조용한 행사에 사용.")
+            .setItems(arrayOf(label)) { _, _ ->
+                session.setShutterSoundEnabled(!session.shutterSoundEnabled())
+            }
+            .setNegativeButton("닫기", null)
             .show()
     }
 

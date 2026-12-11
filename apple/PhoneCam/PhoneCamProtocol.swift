@@ -7,6 +7,17 @@ enum PhoneCamProto {
     static let controlPort = 9091
     static let lastHostKey = "[로닌컨트롤]_phonecam_last_host"
     static let lastPortKey = "[로닌컨트롤]_phonecam_last_port"
+    /// Control·Camera 설정: 스틸 셔터음. 기본 ON. 조용한 행사에서 OFF.
+    static let shutterSoundKey = "[로닌컨트롤]_shutter_sound"
+
+    /// 저장된 셔터음 여부(기본 true).
+    static var shutterSoundEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: shutterSoundKey) == nil { return true }
+            return UserDefaults.standard.bool(forKey: shutterSoundKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: shutterSoundKey) }
+    }
     static let pingInterval: TimeInterval = 1.0
     static let pongTimeout: TimeInterval = 3.0
     static let missLimit = 3

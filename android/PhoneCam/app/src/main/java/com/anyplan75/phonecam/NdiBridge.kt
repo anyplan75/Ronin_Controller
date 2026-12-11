@@ -351,8 +351,8 @@ class NdiBridge(
         startSession(cam, w, h)
     }
 
-    /** 미리보기 프레임 → 갤러리. BLE 셔터 아님. */
-    fun captureStillToGallery() {
+    /** 미리보기 프레임 → 갤러리. BLE 셔터 아님. playSound=false면 조용한 행사. */
+    fun captureStillToGallery(playSound: Boolean = true) {
         val tv = textureViewRef ?: run {
             note = "스틸 · 미리보기 없음"
             notifyUi()
@@ -379,10 +379,12 @@ class NdiBridge(
                 values,
             )
             if (uri != null) {
-                // 셔터음: 기존 무음 → 시스템 셔터 클릭.
-                try {
-                    android.media.MediaActionSound().play(android.media.MediaActionSound.SHUTTER_CLICK)
-                } catch (_: Exception) {
+                // 셔터음: 설정·Control 플래그. 기본 ON.
+                if (playSound) {
+                    try {
+                        android.media.MediaActionSound().play(android.media.MediaActionSound.SHUTTER_CLICK)
+                    } catch (_: Exception) {
+                    }
                 }
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     // 기본=최고품질(편집용). ProRes급 옵션은 설정 토글.

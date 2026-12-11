@@ -165,15 +165,18 @@ final class PhoneCamNdiBridge: ObservableObject {
     }
 
     /// 미리보기 프레임을 앨범에 저장(공개 Photos). 짐벌 촬영 버튼 BLE 아님.
-    func captureStillToPhotos() {
+    /// playSound=false면 조용한 행사용(설정 OFF·Control 전달).
+    func captureStillToPhotos(playSound: Bool = true) {
         #if canImport(UIKit) && !os(macOS)
         guard let img = previewImage else {
             lastStillNote = "미리보기 프레임 없음"
             return
         }
         let ui = UIImage(cgImage: img)
-        // 셔터음: 기존은 UIImageWrite만 해서 무음이었음 → 시스템 사진 소리.
-        AudioServicesPlaySystemSound(1108)
+        // 셔터음: 설정·Control 플래그. 기본 ON(시스템 사진 소리).
+        if playSound {
+            AudioServicesPlaySystemSound(1108)
+        }
         if editQuality || proResLike, let data = ui.jpegData(compressionQuality: 1.0) {
             // 최고품질 JPEG로 앨범 저장(미리보기 해상도).
             if let image = UIImage(data: data) {

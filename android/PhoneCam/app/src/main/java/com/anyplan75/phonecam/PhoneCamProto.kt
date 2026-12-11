@@ -22,4 +22,6 @@ object PhoneCamProto {
     const val SERVICE_UUID = "FFF0"
     const val WRITE_UUID = "FFF5"
     const val NOTIFY_UUID = "FFF4"
+    /** Control·Camera 설정: 스틸 셔터음. 기본 ON. 조용한 행사에서 OFF. */
+    const val SHUTTER_SOUND_KEY = "[로닌컨트롤]_shutter_sound"
 }

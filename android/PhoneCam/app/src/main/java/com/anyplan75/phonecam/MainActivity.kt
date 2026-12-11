@@ -177,7 +177,7 @@ class MainActivity : Activity() {
             refreshUi()
         }
         stillTile = iconTile("◎", "스틸", cardBg) {
-            ndi.captureStillToGallery()
+            ndi.captureStillToGallery(shutterSoundEnabled())
             Toast.makeText(this, ndi.note, Toast.LENGTH_SHORT).show()
         }
         sleepTile = iconTile("☾", "화면 절전", cardBg) {
@@ -1033,6 +1033,15 @@ class MainActivity : Activity() {
                 text = label()
             }
         })
+        box.addView(section("소리"))
+        box.addView(Button(this).apply {
+            fun label() = if (shutterSoundEnabled()) "셔터음 ON(기본)" else "셔터음 OFF · 조용한 행사"
+            text = label()
+            setOnClickListener {
+                setShutterSoundEnabled(!shutterSoundEnabled())
+                text = label()
+            }
+        })
         box.addView(section("화면"))
         box.addView(Button(this).apply {
             text = if (wake.blackout) "화면 절전 해제" else "화면 절전"
@@ -1084,6 +1093,20 @@ class MainActivity : Activity() {
         getSharedPreferences("phonecam", MODE_PRIVATE)
             .edit()
             .putBoolean("[로닌컨트롤]_cam_prores_like", on)
+            .apply()
+    }
+
+    /** 스틸 셔터음. 기본 ON. 설정에서 OFF(조용한 행사). */
+    private fun shutterSoundEnabled(): Boolean {
+        val p = getSharedPreferences("phonecam", MODE_PRIVATE)
+        return if (!p.contains(PhoneCamProto.SHUTTER_SOUND_KEY)) true
+        else p.getBoolean(PhoneCamProto.SHUTTER_SOUND_KEY, true)
+    }
+
+    private fun setShutterSoundEnabled(on: Boolean) {
+        getSharedPreferences("phonecam", MODE_PRIVATE)
+            .edit()
+            .putBoolean(PhoneCamProto.SHUTTER_SOUND_KEY, on)
             .apply()
     }
 

@@ -105,7 +105,7 @@ struct NDIMobileCameraHostScreen: View {
                         compact: true
                     ) { session.ndi.toggleSendOrientation() }
                     iconTile(title: "스틸", systemImage: "camera.aperture", active: false, compact: true) {
-                        session.ndi.captureStillToPhotos()
+                        session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
                     }
                     iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
                         showMore = true
@@ -170,7 +170,7 @@ struct NDIMobileCameraHostScreen: View {
                                 compact: true
                             ) { session.ndi.toggleSendOrientation() }
                             iconTile(title: "스틸", systemImage: "camera.aperture", active: false, compact: true) {
-                                session.ndi.captureStillToPhotos()
+                                session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
                             }
                             iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
                                 showMore = true
@@ -441,6 +441,15 @@ struct NDIMobileCameraHostScreen: View {
                         set: { session.ndi.proResLike = $0 }
                     ))
                     Text("스틸·로컬 저장 기본=최고품질. ProRes급은 설정에서만.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Section("소리") {
+                    Toggle("셔터음", isOn: Binding(
+                        get: { PhoneCamProto.shutterSoundEnabled },
+                        set: { PhoneCamProto.shutterSoundEnabled = $0 }
+                    ))
+                    Text("끄면 이 폰에서 스틸 찍을 때 무음. 조용한 행사에 사용. Control도 설정에서 끌 수 있습니다.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

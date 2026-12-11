@@ -154,9 +154,11 @@ class ControlHost(
                     log("피사체추적 · Follow")
                 }
                 if (keys.has("still")) {
+                    // shutterSound 생략=구버전 Control → ON. 0이면 무음.
+                    val playSound = !keys.has("shutterSound") || keys.optInt("shutterSound", 1) != 0
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        ndi?.captureStillToGallery()
-                        log("스틸(폰 카메라 프레임) · BLE 촬영 아님")
+                        ndi?.captureStillToGallery(playSound)
+                        log(if (playSound) "스틸(폰 카메라 프레임) · BLE 촬영 아님" else "스틸 무음 · BLE 촬영 아님")
                     }
                 }
                 if (keys.has("ndiSend")) {

@@ -241,9 +241,17 @@ final class PhoneCamHost {
                     }
                 }
                 if keys["still"] != nil {
+                    // shutterSound 생략=구버전 Control → ON. 0이면 무음.
+                    let playSound: Bool = {
+                        if let v = keys["shutterSound"] as? Int { return v != 0 }
+                        if let v = keys["shutterSound"] as? Bool { return v }
+                        return true
+                    }()
                     Task { @MainActor in
-                        self.ndi?.captureStillToPhotos()
-                        self.onLog?("스틸(폰 카메라 프레임) · BLE 촬영 아님")
+                        self.ndi?.captureStillToPhotos(playSound: playSound)
+                        self.onLog?(playSound
+                            ? "스틸(폰 카메라 프레임) · BLE 촬영 아님"
+                            : "스틸 무음 · BLE 촬영 아님")
                     }
                 }
                 if let send = keys["ndiSend"] as? Int {

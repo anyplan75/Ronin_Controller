@@ -16,6 +16,8 @@ struct NdiControlRootView: View {
     @State private var pendingNdi: (slot: Int, name: String, holder: String)?
     @State private var showClaimAlert = false
     @State private var tabEpoch = 0
+    @State private var showSettings = false
+    @AppStorage(PhoneCamProto.shutterSoundKey) private var shutterSound = true
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let panel = Color(red: 0.06, green: 0.07, blue: 0.08)
@@ -25,13 +27,11 @@ struct NdiControlRootView: View {
             panel.ignoresSafeArea()
             VStack(spacing: 0) {
                 header
-                // Control: 가로만. iPad·가로 폭 = 항상 HStack 3열(칸마다 미리보기 위·패드 아래).
-                // 폰 세로만 탭 1칸. VStack로 칸을 쌓지 않음.
+                // iPhone=항상 1칸+탭. iPad(가로)=3열. VStack로 칸을 쌓지 않음.
                 GeometryReader { geo in
-                    let landscape = geo.size.width >= geo.size.height
                     Group {
                         #if os(iOS)
-                        if UIDevice.current.userInterfaceIdiom == .phone && !landscape {
+                        if UIDevice.current.userInterfaceIdiom == .phone {
                             phoneLayout
                         } else {
                             threeColumnLayout
@@ -45,6 +45,7 @@ struct NdiControlRootView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showSettings) { settingsSheet }
         .confirmationDialog("장소", isPresented: $showPlacePick, titleVisibility: .visible) {
             ForEach(places.places) { place in
                 Button(place.name) {
@@ -193,10 +194,47 @@ struct NdiControlRootView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
                 .frame(minWidth: 56, minHeight: 36)
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            .frame(minWidth: 40, minHeight: 36)
+            .accessibilityLabel("설정")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color.black.opacity(0.4))
+    }
+
+    /// Control 설정. 셔터음 기본 ON · 저장(조용한 행사 OFF).
+    private var settingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("셔터음", isOn: $shutterSound)
+                    Text("끄면 스틸 촬영 시 카메라 폰도 조용합니다. 조용한 행사에 사용.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("소리")
+                }
+            }
+            .navigationTitle("설정")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { showSettings = false }
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium])
+        #endif
     }
 
     private func savePlace() {

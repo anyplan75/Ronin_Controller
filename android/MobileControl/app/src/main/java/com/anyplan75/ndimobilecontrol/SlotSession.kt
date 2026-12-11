@@ -370,9 +370,26 @@ class SlotSession(
     @Volatile var remoteRecording: Boolean = false
 
     fun captureStill() {
-        if (client.online) client.sendCtrlKeys(JSONObject().put("still", 1))
-        linkNote = "스틸 요청 · 폰 카메라"
+        val sound = shutterSoundEnabled()
+        if (client.online) {
+            client.sendCtrlKeys(
+                JSONObject()
+                    .put("still", 1)
+                    .put("shutterSound", if (sound) 1 else 0),
+            )
+        }
+        linkNote = if (sound) "스틸 요청 · 폰 카메라" else "스틸 요청 · 무음"
         onUi()
+    }
+
+    /** Control 설정: 스틸 셔터음. 기본 ON. */
+    fun shutterSoundEnabled(): Boolean {
+        return if (!prefs.contains(SHUTTER_SOUND_KEY)) true
+        else prefs.getBoolean(SHUTTER_SOUND_KEY, true)
+    }
+
+    fun setShutterSoundEnabled(on: Boolean) {
+        prefs.edit().putBoolean(SHUTTER_SOUND_KEY, on).apply()
     }
 
     /** Camera 앨범 REC. 송출은 끄지 않음. */
@@ -780,6 +797,8 @@ class SlotSession(
 
     companion object {
         const val PREFS = "ndi_mobile_control"
+        /** 스틸 셔터음. 기본 ON. Control 설정에서 OFF. */
+        const val SHUTTER_SOUND_KEY = "[로닌컨트롤]_shutter_sound"
 
         fun defaultPresets(count: Int): MutableList<PosePreset> =
             (1..count).map { PosePreset("p$it", "P$it", "빈 자리") }.toMutableList()
