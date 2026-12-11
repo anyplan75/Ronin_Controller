@@ -57,11 +57,11 @@ struct NDIMobileCameraHostScreen: View {
             refreshIp()
             lanProbe.probe()
             session.ndi.setSendPortrait(false)
-            // 오디오미터·마이크 권한은 사용자가 「송출 시작」할 때만.
-            // 진입 시 AVAudioEngine/권한 시트가 격자·미리보기를 가리지 않게 함.
+            // 송출 항상 ON — 호스트·NDI 자동 시작.
             if !session.hostMode {
                 session.startHostMode(scanBle: false)
-            } else if !session.ndi.sending {
+            }
+            if !session.ndi.sending {
                 session.ndi.startSending()
             }
         }
@@ -91,41 +91,30 @@ struct NDIMobileCameraHostScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)
 
-            VStack(spacing: 10) {
+            // 미리보기 우선 — 버튼 높이↓ · IP/Osmo만 · 자주 안 쓰는 절전은 설정으로.
+            VStack(spacing: 6) {
                 statusCards
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     iconTile(
-                        title: session.ndi.sendPortrait ? "세로 송출" : "가로 송출",
+                        title: session.ndi.sendPortrait ? "세로" : "가로",
                         systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
-                        active: true
+                        active: true,
+                        compact: true
                     ) { session.ndi.toggleSendOrientation() }
-                    iconTile(title: "스틸", systemImage: "camera.aperture", active: false) {
+                    iconTile(title: "스틸", systemImage: "camera.aperture", active: false, compact: true) {
                         session.ndi.captureStillToPhotos()
                     }
-                    iconTile(
-                        title: "화면 절전",
-                        systemImage: "moon.stars.fill",
-                        active: session.wake.blackout
-                    ) {
-                        let on = !session.wake.blackout
-                        session.setBlackout(on)
-                        session.wake.setBlackout(on)
-                    }
-                }
-                .frame(height: 88)
-                HStack(spacing: 10) {
-                    stopButton
-                    iconTile(title: "설정", systemImage: "gearshape.fill", active: false) {
+                    iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
                         showMore = true
                     }
-                    .frame(width: 88)
                 }
-                .frame(height: 52)
+                .frame(height: 56)
+                stopButton
+                    .frame(height: 44)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
-            // 홈 인디케이터·내비 버튼 밖으로
-            .padding(.bottom, max(safe.bottom, 12))
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            .padding(.bottom, max(safe.bottom, 8))
         }
         .background(bg)
     }
@@ -160,46 +149,38 @@ struct NDIMobileCameraHostScreen: View {
     // MARK: Landscape — 미리보기 전체화면 + 투명 오버레이(정보·버튼)
 
     private func landscapeBody(width: CGFloat, height: CGFloat, safe: EdgeInsets) -> some View {
-        let sideW = min(300, max(160, width * 0.34))
+        // 가로: 버튼↓ · IP/Osmo는 버튼 아래 · 잘림 방지(스크롤) · 폰트↓.
+        let sideW = min(260, max(148, width * 0.30))
         return ZStack {
-            // 전체화면 미리보기 — scaledToFit(자르지 않음).
             previewPane(fill: true, showHud: true, showSettingsGear: false, safeTop: max(safe.top, 8))
                 .frame(width: width, height: height)
 
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 12) {
-                        statusCards
-                            .background(Color.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    VStack(spacing: 8) {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                             iconTile(
-                                title: session.ndi.sendPortrait ? "세로 송출" : "가로 송출",
+                                title: session.ndi.sendPortrait ? "세로" : "가로",
                                 systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
-                                active: true
+                                active: true,
+                                compact: true
                             ) { session.ndi.toggleSendOrientation() }
-                            iconTile(title: "스틸", systemImage: "camera.aperture", active: false) {
+                            iconTile(title: "스틸", systemImage: "camera.aperture", active: false, compact: true) {
                                 session.ndi.captureStillToPhotos()
                             }
-                            iconTile(
-                                title: "화면 절전",
-                                systemImage: "moon.stars.fill",
-                                active: session.wake.blackout
-                            ) {
-                                let on = !session.wake.blackout
-                                session.setBlackout(on)
-                                session.wake.setBlackout(on)
-                            }
-                            iconTile(title: "설정", systemImage: "gearshape.fill", active: false) {
+                            iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
                                 showMore = true
                             }
                         }
-                        .frame(minHeight: 180)
+                        .frame(minHeight: 100)
                         stopButton
-                            .frame(height: 52)
+                            .frame(height: 40)
+                        statusCards
+                            .background(Color.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 12)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
                 }
                 .frame(width: sideW)
                 .background(Color.black.opacity(0.28))
@@ -306,17 +287,18 @@ struct NDIMobileCameraHostScreen: View {
     // MARK: Cards / tiles
 
     private var statusCards: some View {
+        // IP·Osmo만 유지. 진단 덤프는 설정/Osmo 시트로(메인 미리보기 우선).
         VStack(spacing: 0) {
             statusRow(
-                title: "네트워크 IP",
+                title: "IP",
                 value: currentIp,
                 dot: green,
-                actionTitle: "새로고침",
+                actionTitle: "↻",
                 actionImage: "arrow.clockwise"
             ) { refreshIp() }
             Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
             statusRow(
-                title: "오즈모",
+                title: "Osmo",
                 value: osmoStatusLine,
                 dot: session.ble.isDriveReady ? blue : muted,
                 actionTitle: session.ble.isDriveReady ? "기종" : "검색",
@@ -324,25 +306,8 @@ struct NDIMobileCameraHostScreen: View {
             ) {
                 showOsmo = true
             }
-            // 패드 진단: 시트 안만이 아니라 메인에도 — Control 패드 테스트 중 바로 보임.
-            if session.ble.isDriveReady || session.ble.diagLine != "dump · idle" {
-                Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("패드 진단(덤프)")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(blue)
-                    Text(session.ble.diagLine)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(ink)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            }
         }
-        .background(tile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(tile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func statusRow(
@@ -353,51 +318,55 @@ struct NDIMobileCameraHostScreen: View {
         actionImage: String,
         onTap: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.caption2).foregroundStyle(muted)
-                HStack(spacing: 6) {
-                    Circle().fill(dot).frame(width: 7, height: 7)
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 10, weight: .semibold)).foregroundStyle(muted)
+                HStack(spacing: 5) {
+                    Circle().fill(dot).frame(width: 6, height: 6)
                     Text(value)
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
                         .foregroundStyle(ink)
                         .lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
             Button(action: onTap) {
-                HStack(spacing: 4) {
-                    Image(systemName: actionImage).font(.caption2.weight(.semibold))
-                    Text(actionTitle).font(.caption.weight(.semibold))
+                HStack(spacing: 3) {
+                    Image(systemName: actionImage).font(.system(size: 10, weight: .semibold))
+                    Text(actionTitle).font(.system(size: 11, weight: .semibold))
                 }
                 .foregroundStyle(ink)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
                 .background(panel, in: Capsule())
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
     }
 
     private func iconTile(
         title: String,
         systemImage: String,
         active: Bool,
+        compact: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 8) {
+            VStack(spacing: compact ? 4 : 8) {
                 Image(systemName: systemImage)
-                    .font(.title3)
+                    .font(compact ? .body : .title3)
                 Text(title)
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: compact ? 10 : 12, weight: .semibold))
                     .multilineTextAlignment(.center)
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(active ? blue : tile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(
+                active ? blue : tile,
+                in: RoundedRectangle(cornerRadius: compact ? 10 : 14, style: .continuous)
+            )
         }
         .buttonStyle(.plain)
     }
@@ -411,16 +380,16 @@ struct NDIMobileCameraHostScreen: View {
                 audioMeter.start(requestIfNeeded: true)
             }
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: session.ndi.sending ? "stop.fill" : "play.fill")
-                Text(session.ndi.sending ? "녹화 정지" : "녹화 시작")
-                    .font(.headline.weight(.bold))
+            HStack(spacing: 6) {
+                Image(systemName: session.ndi.sending ? "stop.fill" : "record.circle")
+                Text(session.ndi.sending ? "STOP" : "REC")
+                    .font(.system(size: 15, weight: .bold))
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 session.ndi.sending ? red : blue,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
         }
         .buttonStyle(.plain)
@@ -450,6 +419,28 @@ struct NDIMobileCameraHostScreen: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("미리보기") { Toggle("격자", isOn: $showGrid) }
+                Section("저장 품질") {
+                    Toggle("편집용 최고품질(기본)", isOn: Binding(
+                        get: { session.ndi.editQuality },
+                        set: { session.ndi.editQuality = $0 }
+                    ))
+                    Toggle("ProRes급(HEVC 고비트)", isOn: Binding(
+                        get: { session.ndi.proResLike },
+                        set: { session.ndi.proResLike = $0 }
+                    ))
+                    Text("스틸·로컬 저장 기본=최고품질. ProRes급은 설정에서만.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Section("화면") {
+                    Toggle("화면 절전", isOn: Binding(
+                        get: { session.wake.blackout },
+                        set: { on in
+                            session.setBlackout(on)
+                            session.wake.setBlackout(on)
+                        }
+                    ))
+                }
                 Section("연결") {
                     Toggle("제어 호스트(TCP 9091)", isOn: Binding(
                         get: { session.hostMode },

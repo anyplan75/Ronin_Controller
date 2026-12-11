@@ -47,6 +47,10 @@ final class PhoneCamNdiBridge: ObservableObject {
         } else {
             note = "NDI SDK 미링크 · Vendor/NDI 설치 후 빌드 · \(Self.isolationNote)"
         }
+        if UserDefaults.standard.object(forKey: "[로닌컨트롤]_cam_edit_quality") != nil {
+            editQuality = UserDefaults.standard.bool(forKey: "[로닌컨트롤]_cam_edit_quality")
+        }
+        proResLike = UserDefaults.standard.bool(forKey: "[로닌컨트롤]_cam_prores_like")
         wireEngine()
     }
 
@@ -122,6 +126,14 @@ final class PhoneCamNdiBridge: ObservableObject {
         }
     }
 
+    /// 저장 기본=편집용 최고품질. ProRes급은 설정 토글(HEVC/고비트 자리).
+    @Published var editQuality: Bool = true {
+        didSet { UserDefaults.standard.set(editQuality, forKey: "[로닌컨트롤]_cam_edit_quality") }
+    }
+    @Published var proResLike: Bool = false {
+        didSet { UserDefaults.standard.set(proResLike, forKey: "[로닌컨트롤]_cam_prores_like") }
+    }
+
     /// 미리보기 프레임을 앨범에 저장(공개 Photos). 짐벌 촬영 버튼 BLE 아님.
     func captureStillToPhotos() {
         #if canImport(UIKit) && !os(macOS)
@@ -130,8 +142,18 @@ final class PhoneCamNdiBridge: ObservableObject {
             return
         }
         let ui = UIImage(cgImage: img)
-        UIImageWriteToSavedPhotosAlbum(ui, nil, nil, nil)
-        lastStillNote = "스틸 저장 요청 · 앨범 권한 필요"
+        if editQuality || proResLike, let data = ui.jpegData(compressionQuality: 1.0) {
+            // 최고품질 JPEG로 앨범 저장(미리보기 해상도).
+            if let image = UIImage(data: data) {
+                UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+            } else {
+                UIImageWriteToSavedPhotosAlbum(ui, nil, nil, nil)
+            }
+            lastStillNote = proResLike ? "스틸 · ProRes급(최고JPEG)" : "스틸 · 최고품질"
+        } else {
+            UIImageWriteToSavedPhotosAlbum(ui, nil, nil, nil)
+            lastStillNote = "스틸 저장 요청 · 앨범 권한 필요"
+        }
         #else
         lastStillNote = "스틸은 iOS만"
         #endif

@@ -330,6 +330,7 @@ class MainActivity : Activity() {
         private lateinit var ptzChip: Button
         private lateinit var osmoRow: LinearLayout
         private lateinit var trackBtn: Button
+        private lateinit var recBtn: Button
 
         init {
             root.orientation = LinearLayout.VERTICAL
@@ -369,9 +370,14 @@ class MainActivity : Activity() {
                 session.applyDriveKind(SlotSession.DriveKind.PTZ)
                 bind()
             }
+            // 미리보기만·TCP — 「···」만이면 역할 불명·히트 작음 → 「기타」+최소 터치.
             val moreBtn = Button(this@MainActivity).apply {
-                text = "···"
-                textSize = 14f
+                text = "기타"
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minWidth = dp(56)
+                minHeight = dp(44)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 setOnClickListener { showDriveMore() }
             }
             driveStatus.apply {
@@ -422,7 +428,7 @@ class MainActivity : Activity() {
             }
             rebuildPresets()
 
-            // 하단: 속도 | (정중앙 피사체 추적) | 큰 홈 | 정지
+            // 하단: 속도 | (정중앙 홈) | 피사체추적·정지 옆 · 스틸·REC
             val homeBtn = Button(this@MainActivity).apply {
                 text = "홈"
                 textSize = 18f
@@ -451,6 +457,22 @@ class MainActivity : Activity() {
                     bind()
                 }
             }
+            val stillBtn = Button(this@MainActivity).apply {
+                text = "스틸"
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = dp(44)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setOnClickListener { session.captureStill(); bind() }
+            }
+            recBtn = Button(this@MainActivity).apply {
+                text = if (session.remoteNdiSending) "STOP" else "REC"
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = dp(44)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setOnClickListener { session.toggleNdiSend(); bind() }
+            }
             val speedBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(0x14FFFFFF)
@@ -471,10 +493,12 @@ class MainActivity : Activity() {
             val rightActions = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                addView(homeBtn)
+                addView(trackBtn)
                 addView(stopBtn)
+                addView(stillBtn)
+                addView(recBtn)
             }
-            // FrameLayout: 좌·우 액션 + 추적 버튼 바 정중앙.
+            // FrameLayout: 좌·우 액션 + 홈 바 정중앙.
             val bottomBar = android.widget.FrameLayout(this@MainActivity).apply {
                 setPadding(dp(6), dp(6), dp(6), dp(8))
                 val row = LinearLayout(this@MainActivity).apply {
@@ -498,7 +522,7 @@ class MainActivity : Activity() {
                     ),
                 )
                 addView(
-                    trackBtn,
+                    homeBtn,
                     android.widget.FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -706,6 +730,9 @@ class MainActivity : Activity() {
                 trackBtn.isEnabled =
                     session.driveKind == SlotSession.DriveKind.OSMO ||
                         session.driveKind == SlotSession.DriveKind.TCP
+            }
+            if (::recBtn.isInitialized) {
+                recBtn.text = if (session.remoteNdiSending) "STOP" else "REC"
             }
             preview.invalidate()
             pad.invalidate()

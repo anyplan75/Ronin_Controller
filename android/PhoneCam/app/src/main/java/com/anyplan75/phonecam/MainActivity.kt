@@ -177,7 +177,8 @@ class MainActivity : Activity() {
             refreshUi()
         }
         stillTile = iconTile("◎", "스틸", cardBg) {
-            Toast.makeText(this, "스틸은 앨범 연동 자리", Toast.LENGTH_SHORT).show()
+            ndi.captureStillToGallery()
+            Toast.makeText(this, ndi.note, Toast.LENGTH_SHORT).show()
         }
         sleepTile = iconTile("☾", "화면 절전", cardBg) {
             wake.setBlackout(!wake.blackout)
@@ -191,9 +192,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         stopLabel = TextView(this).apply {
-            text = "녹화 정지"
+            text = "STOP"
             setTextColor(Color.WHITE)
-            textSize = 16f
+            textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
@@ -202,9 +203,9 @@ class MainActivity : Activity() {
         stopBtn = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = roundRect(stopRed, 14)
-            setPadding(dp(8), dp(16), dp(8), dp(16))
-            minimumHeight = dp(56)
+            background = roundRect(stopRed, 12)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            minimumHeight = dp(44)
             clipChildren = false
             clipToPadding = false
             addView(stopIcon, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
@@ -479,29 +480,30 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.TRANSPARENT)
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
-        box.addView(statusCard())
+        // 가로: 버튼↓ · IP/Osmo는 버튼 아래 · 스크롤로 잘림 방지.
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(10), 0, 0)
+            setPadding(0, 0, 0, 0)
         }
         grid.addView(
-            rowOf(orientTile.root, stillTile.root),
+            rowOf(orientTile.root, stillTile.root, settingsTile.root),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        grid.addView(
-            rowOf(sleepTile.root, settingsTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
-                it.topMargin = dp(8)
-            },
-        )
         box.addView(grid)
-        stopBtn.minimumHeight = dp(52)
+        stopBtn.minimumHeight = dp(40)
         box.addView(
             stopBtn,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).also { it.topMargin = dp(10) },
+            ).also { it.topMargin = dp(8) },
+        )
+        box.addView(
+            statusCard(),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.topMargin = dp(8) },
         )
         return ScrollView(this).apply {
             isFillViewport = false
@@ -528,23 +530,26 @@ class MainActivity : Activity() {
             clipChildren = false
             clipToPadding = false
         }
+        // 세로: 미리보기 우선 · IP/Osmo · 버튼↓ · 절전은 설정으로.
         box.addView(statusCard())
         box.addView(
-            rowOf(orientTile.root, stillTile.root, sleepTile.root),
+            rowOf(orientTile.root, stillTile.root, settingsTile.root),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).also { it.topMargin = dp(8) },
+            ).also { it.topMargin = dp(6) },
         )
-        stopBtn.minimumHeight = dp(56)
-        stopBtn.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        settingsTile.root.layoutParams = LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.WRAP_CONTENT)
+        stopBtn.minimumHeight = dp(44)
+        stopBtn.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
         box.addView(
-            rowOf(stopBtn, settingsTile.root),
+            stopBtn,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).also { it.topMargin = dp(8) },
+            ).also { it.topMargin = dp(6) },
         )
         return ScrollView(this).apply {
             isFillViewport = false
@@ -568,13 +573,13 @@ class MainActivity : Activity() {
             // 반투명 — 미리보기가 비치도록(불투명 슬랩 금지).
             background = roundRect(0xCC262B35.toInt(), 14)
         }
-        card.addView(statusRow("네트워크 IP", ipValue, ipDot, "새로고침") { refreshIp() })
+        card.addView(statusRow("IP", ipValue, ipDot, "↻") { refreshIp() })
         card.addView(View(this).apply {
             setBackgroundColor(0x14FFFFFF)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
         })
         card.addView(statusRow(
-            "오즈모",
+            "Osmo",
             osmoValue,
             osmoDot,
             if (ble.isDriveReady) "기종" else "검색",
@@ -599,20 +604,21 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply {
                 text = title
                 setTextColor(0xFF888888.toInt())
-                textSize = 11f
+                textSize = 10f
             })
             val line = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)).also { it.rightMargin = dp(6) })
+                addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).also { it.rightMargin = dp(5) })
                 addView(value, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
             addView(line)
         }
+        value.textSize = 12f
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(textAction(action, panelBg, onClick))
         }
@@ -638,32 +644,32 @@ class MainActivity : Activity() {
         val iconView = TextView(this).apply {
             text = icon
             setTextColor(Color.WHITE)
-            textSize = 20f
+            textSize = 15f
             gravity = Gravity.CENTER
             includeFontPadding = true
         }
         val label = TextView(this).apply {
             text = title
             setTextColor(Color.WHITE)
-            textSize = 12f
+            textSize = 10f
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
             includeFontPadding = true
-            setPadding(0, 0, 0, dp(2))
+            setPadding(0, 0, 0, dp(1))
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = roundRect(bgColor, 14)
-            setPadding(dp(8), dp(14), dp(8), dp(14))
-            minimumHeight = dp(92)
+            background = roundRect(bgColor, 10)
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            minimumHeight = dp(56)
             clipChildren = false
             clipToPadding = false
             addView(iconView)
             addView(label, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).also { it.topMargin = dp(8) })
+            ).also { it.topMargin = dp(4) })
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -688,9 +694,9 @@ class MainActivity : Activity() {
             orientTile.icon.text = if (portrait) "▮" else "▭"
             orientTile.label.text = if (portrait) "세로 송출" else "가로 송출"
             orientTile.root.background = roundRect(accentBlue, 14)
-            stopIcon.text = if (ndi.sending) "■" else "▶"
-            stopLabel.text = if (ndi.sending) "녹화 정지" else "녹화 시작"
-            stopBtn.background = roundRect(if (ndi.sending) stopRed else accentBlue, 14)
+            stopIcon.text = if (ndi.sending) "■" else "●"
+            stopLabel.text = if (ndi.sending) "STOP" else "REC"
+            stopBtn.background = roundRect(if (ndi.sending) stopRed else accentBlue, 12)
             sleepTile.root.background = roundRect(if (wake.blackout) accentBlue else cardBg, 14)
 
             liveLabel.text = if (ndi.sending) "LIVE" else "OFF"
@@ -1007,6 +1013,33 @@ class MainActivity : Activity() {
                 refreshUi()
             }
         })
+        box.addView(section("저장 품질"))
+        box.addView(Button(this).apply {
+            text = if (ndi.editQuality) "편집용 최고품질 ON(기본)" else "편집용 최고품질 OFF"
+            setOnClickListener {
+                ndi.editQuality = !ndi.editQuality
+                text = if (ndi.editQuality) "편집용 최고품질 ON(기본)" else "편집용 최고품질 OFF"
+            }
+        })
+        box.addView(Button(this).apply {
+            fun label() = if (prefsProResLike()) "ProRes급 ON" else "ProRes급 OFF"
+            text = label()
+            setOnClickListener {
+                val on = !prefsProResLike()
+                setPrefsProResLike(on)
+                if (on) ndi.editQuality = true
+                text = label()
+            }
+        })
+        box.addView(section("화면"))
+        box.addView(Button(this).apply {
+            text = if (wake.blackout) "화면 절전 해제" else "화면 절전"
+            setOnClickListener {
+                wake.setBlackout(!wake.blackout)
+                text = if (wake.blackout) "화면 절전 해제" else "화면 절전"
+                refreshUi()
+            }
+        })
         box.addView(section("연결"))
         box.addView(TextView(this).apply {
             text = "제어 호스트 TCP :${PhoneCamProto.CONTROL_PORT} · 클라 ${host.clientCount}"
@@ -1040,6 +1073,17 @@ class MainActivity : Activity() {
             textSize = 13f
             setPadding(0, dp(12), 0, dp(4))
         }
+
+    private fun prefsProResLike(): Boolean =
+        getSharedPreferences("phonecam", MODE_PRIVATE)
+            .getBoolean("[로닌컨트롤]_cam_prores_like", false)
+
+    private fun setPrefsProResLike(on: Boolean) {
+        getSharedPreferences("phonecam", MODE_PRIVATE)
+            .edit()
+            .putBoolean("[로닌컨트롤]_cam_prores_like", on)
+            .apply()
+    }
 
     private fun startAudioMeter() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return

@@ -55,6 +55,8 @@ final class PhoneCamSession: ObservableObject {
     private var bleForward: AnyCancellable?
     /// hello로 받은 원격 Camera NDI 이름 — 칸 바인딩 검증용.
     @Published private(set) var remoteNdiName = ""
+    /// Camera NDI 송출 추정(Control REC/STOP 낙관 표시).
+    @Published var remoteNdiSending = false
     private var bindTask: Task<Void, Never>?
 
     /// NDI·TCP 광고에 붙는 짧은 id. 실행마다 바꾸면 Control 미리보기·칸 바인딩이 끊김.
@@ -402,6 +404,17 @@ final class PhoneCamSession: ObservableObject {
             ndi.captureStillToPhotos()
         }
         lastCommandNote = "스틸 요청 · 폰 카메라"
+    }
+
+    /// Camera NDI 송출 ON/OFF(원격). Control REC/STOP.
+    func toggleNdiSend() {
+        let next = !remoteNdiSending
+        socket.setControl(["ndiSend": next ? 1 : 0])
+        if hostMode || ble.loopbackEnabled {
+            if next { ndi.startSending() } else { ndi.stop() }
+        }
+        remoteNdiSending = next
+        lastCommandNote = next ? "Camera 송출 ON" : "Camera 송출 OFF"
     }
 
     func deadman() {

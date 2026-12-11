@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Control25 기준: 모드 · 원형 레이더 패드 + 세로 줌 · 하단 속도/(중앙)추적/큰홈/정지.
-/// leftover: 위=요. 모서리 위=요 회전 · 아래=팬 화살표(큼). 피사체 추적은 하단 정중앙.
+/// Control25 기준: 모드 · 원형 레이더 패드 + 세로 줌 · 하단 속도/(중앙)홈/추적·정지·스틸·REC.
+/// leftover: 위=요. 모서리 위=요 회전 · 아래=팬 화살표(큼).
 struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
     @ObservedObject private var ble: PhoneCamBleGimbal
@@ -214,7 +214,7 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 하단: 속도 | (가운데 피사체 추적) | 큰 홈 | 정지
+    // MARK: - 하단: 속도 | (가운데 홈) | 피사체추적·정지 옆 · 스틸·REC
 
     private var bottomBar: some View {
         ZStack {
@@ -234,14 +234,29 @@ struct NdiControlPad: View {
 
                 Spacer(minLength: 4)
 
-                Button("홈") { slot.recenter() }
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(ink)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 16)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.12)))
-                    .buttonStyle(.plain)
-                    .disabled(slot.driveKind == .previewOnly)
+                // 피사체 추적 = 정지 옆. 홈은 ZStack 정중앙.
+                Button {
+                    slot.toggleSubjectTracking()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "viewfinder")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("피사체 추적")
+                            .font(.system(size: 14, weight: .bold))
+                    }
+                    .foregroundStyle(session.subjectTracking ? Color.white : ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(session.subjectTracking
+                                  ? Color(red: 0.18, green: 0.62, blue: 0.38)
+                                  : Color.white.opacity(0.10))
+                    )
+                }
+                .buttonStyle(.plain)
+                .opacity(osmoActionsEnabled ? 1 : 0.4)
+                .disabled(!osmoActionsEnabled)
 
                 Button {
                     slot.panicStop()
@@ -255,31 +270,37 @@ struct NdiControlPad: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(slot.driveKind == .previewOnly)
+
+                Button("스틸") { session.captureStill() }
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
+                    .buttonStyle(.plain)
+
+                Button(session.remoteNdiSending ? "STOP" : "REC") {
+                    session.toggleNdiSend()
+                }
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(session.remoteNdiSending ? stopRed : accent)
+                )
+                .buttonStyle(.plain)
             }
 
-            // 바 정중앙 — 원형 패드와 겹치지 않는 하단 줄.
-            Button {
-                slot.toggleSubjectTracking()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "viewfinder")
-                        .font(.system(size: 14, weight: .bold))
-                    Text("피사체 추적")
-                        .font(.system(size: 14, weight: .bold))
-                }
-                .foregroundStyle(session.subjectTracking ? Color.white : ink)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(session.subjectTracking
-                              ? Color(red: 0.18, green: 0.62, blue: 0.38)
-                              : Color.white.opacity(0.10))
-                )
-            }
-            .buttonStyle(.plain)
-            .opacity(osmoActionsEnabled ? 1 : 0.4)
-            .disabled(!osmoActionsEnabled)
+            Button("홈") { slot.recenter() }
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(ink)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.14)))
+                .buttonStyle(.plain)
+                .disabled(slot.driveKind == .previewOnly)
         }
     }
 

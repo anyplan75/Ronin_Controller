@@ -170,14 +170,18 @@ struct NdiControlRootView: View {
 
             Spacer(minLength: 0)
 
+            // Wi‑Fi SSID 아님 — 같은망 다른 Control 대수(UDP claim).
             if claims.peers.count > 0 {
-                Text("LAN \(claims.peers.count)")
-                    .font(.caption2)
+                Text("다른Control \(claims.peers.count)")
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .accessibilityLabel("같은 Wi‑Fi의 다른 Control \(claims.peers.count)대")
             }
-            Button(ndiSources.scanning ? "…" : "NDI") { ndiSources.start() }
+            // 스캔 중에도 「NDI」유지(…로 바뀌면 메뉴처럼 보여 안 눌리는 착각).
+            Button(ndiSources.scanning ? "NDI…" : "NDI") { ndiSources.start() }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
+                .frame(minWidth: 56, minHeight: 36)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

@@ -213,6 +213,75 @@ class NdiBridge(
         setSendPortrait(!sendPortrait)
     }
 
+    /** 카메라·프리뷰 유지 · NDI 송출만 ON/OFF(Control REC/STOP). */
+    fun setNdiSending(on: Boolean) {
+        if (on) {
+            if (!sending) startSender()
+        } else {
+            ndiExec.execute {
+                if (NdiNative.loaded) NdiNative.nativeStop()
+                sending = false
+                note = "NDI 송출 OFF · 미리보기 유지"
+                notifyUi()
+            }
+        }
+    }
+
+    /** 미리보기 프레임 → 갤러리. BLE 셔터 아님. */
+    fun captureStillToGallery() {
+        val tv = textureViewRef ?: run {
+            note = "스틸 · 미리보기 없음"
+            notifyUi()
+            return
+        }
+        val bmp = try {
+            tv.bitmap
+        } catch (_: Exception) {
+            null
+        }
+        if (bmp == null) {
+            note = "스틸 · 프레임 없음"
+            notifyUi()
+            return
+        }
+        try {
+            val name = "RoninPhoneCam_${System.currentTimeMillis()}.jpg"
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            }
+            val uri = context.contentResolver.insert(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                values,
+            )
+            if (uri != null) {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    // 기본=최고품질(편집용). ProRes급 옵션은 설정 토글.
+                    val q = if (editQuality) 100 else 92
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, out)
+                }
+                note = "스틸 저장 · $name"
+            } else {
+                note = "스틸 저장 실패"
+            }
+        } catch (e: Exception) {
+            note = "스틸 실패 · ${e.message}"
+        }
+        notifyUi()
+    }
+
+    /** 설정: 편집용 최고품질 JPEG(기본 true). */
+    @Volatile var editQuality: Boolean =
+        context.getSharedPreferences("phonecam", Context.MODE_PRIVATE)
+            .getBoolean("[로닌컨트롤]_cam_edit_quality", true)
+        set(value) {
+            field = value
+            context.getSharedPreferences("phonecam", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("[로닌컨트롤]_cam_edit_quality", value)
+                .apply()
+        }
+
     /** 사용자 지정 이름 저장·적용. 빈 값이면 RoninPhoneCam-<id>. 광고명은 항상 RoninPhoneCam- 접두. */
     fun applyCustomNameFromDraft(): String {
         val trimmed = customNameDraft.trim()

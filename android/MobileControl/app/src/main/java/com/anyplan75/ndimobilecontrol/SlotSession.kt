@@ -366,6 +366,22 @@ class SlotSession(
         }
     }
 
+    @Volatile var remoteNdiSending: Boolean = false
+
+    fun captureStill() {
+        if (client.online) client.sendCtrlKeys(JSONObject().put("still", 1))
+        linkNote = "스틸 요청 · 폰 카메라"
+        onUi()
+    }
+
+    fun toggleNdiSend() {
+        val next = !remoteNdiSending
+        if (client.online) client.sendCtrlKeys(JSONObject().put("ndiSend", if (next) 1 else 0))
+        remoteNdiSending = next
+        linkNote = if (next) "Camera 송출 ON" else "Camera 송출 OFF"
+        onUi()
+    }
+
     fun recenter() {
         when (driveKind) {
             DriveKind.PREVIEW -> Unit

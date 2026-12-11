@@ -264,6 +264,7 @@ struct NdiControlSlotView: View {
         HStack(spacing: 6) {
             driveChip(.osmoBle, "Osmo")
             driveChip(.viscaPtz, "PTZ")
+            // 미리보기만·TCP 고급 — 「…」아이콘만이면 역할이 안 보임·히트도 작음.
             Menu {
                 Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
                     slot.setDriveKind(.previewOnly)
@@ -276,9 +277,13 @@ struct NdiControlSlotView: View {
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
+                Text("기타")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(minWidth: 44, minHeight: 36)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
             }
             // 남는 가로를 상태 칩이 사용. 줄 높이 안 늘림.
             osmoStatusChip

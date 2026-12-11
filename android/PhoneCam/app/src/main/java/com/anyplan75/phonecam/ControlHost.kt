@@ -153,6 +153,19 @@ class ControlHost(
                     ble?.setMode(1)
                     log("피사체추적 · Follow")
                 }
+                if (keys.has("still")) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        ndi?.captureStillToGallery()
+                        log("스틸(폰 카메라 프레임) · BLE 촬영 아님")
+                    }
+                }
+                if (keys.has("ndiSend")) {
+                    val on = keys.optInt("ndiSend", 0) != 0
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        ndi?.setNdiSending(on)
+                        log(if (on) "Control → NDI 송출 ON" else "Control → NDI 송출 OFF")
+                    }
+                }
             }
             "recenter" -> ble?.recenter()
             "panic" -> {

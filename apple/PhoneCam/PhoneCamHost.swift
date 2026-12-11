@@ -246,6 +246,17 @@ final class PhoneCamHost {
                         self.onLog?("스틸(폰 카메라 프레임) · BLE 촬영 아님")
                     }
                 }
+                if let send = keys["ndiSend"] as? Int {
+                    Task { @MainActor in
+                        if send != 0 {
+                            self.ndi?.startSending()
+                            self.onLog?("Control → NDI 송출 ON")
+                        } else {
+                            self.ndi?.stop()
+                            self.onLog?("Control → NDI 송출 OFF")
+                        }
+                    }
+                }
             }
         case "recenter":
             Task { @MainActor in self.ble?.recenter() }

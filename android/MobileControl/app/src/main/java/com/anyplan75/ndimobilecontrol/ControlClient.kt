@@ -185,6 +185,20 @@ class ControlClient(
         }
     }
 
+    /** Camera 스틸·NDI 송출 등 ctrl keys. */
+    fun sendCtrlKeys(keys: JSONObject) {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "ctrl")
+                    .put("v", VERSION)
+                    .put("keys", keys)
+                    .put("seq", seq.incrementAndGet())
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
     fun deadman() {
         latestPan = 0f
         latestTilt = 0f
