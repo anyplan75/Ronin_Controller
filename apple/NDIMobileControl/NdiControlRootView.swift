@@ -72,6 +72,9 @@ struct NdiControlRootView: View {
             }
         }
         .onAppear {
+            #if canImport(UIKit) && !os(macOS)
+            UIApplication.shared.isIdleTimerDisabled = true
+            #endif
             wireSlots()
             places.applyCurrent(to: slots.all)
             claims.start()
@@ -86,6 +89,9 @@ struct NdiControlRootView: View {
             placeNameDraft = places.currentName
         }
         .onDisappear {
+            #if canImport(UIKit) && !os(macOS)
+            UIApplication.shared.isIdleTimerDisabled = false
+            #endif
             claims.stop()
         }
         .onChange(of: claims.note) { n in

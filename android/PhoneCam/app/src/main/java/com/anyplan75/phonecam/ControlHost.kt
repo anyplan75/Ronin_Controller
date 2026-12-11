@@ -126,7 +126,7 @@ class ControlHost(
             if (zoom != null) {
                 ndi?.setDigitalZoom(zoom)
             }
-        }, 40, 40, TimeUnit.MILLISECONDS)
+        }, PhoneCamProto.STICK_FLUSH_INTERVAL_MS, PhoneCamProto.STICK_FLUSH_INTERVAL_MS, TimeUnit.MILLISECONDS)
     }
 
     private fun handle(msg: JSONObject, client: Client) {

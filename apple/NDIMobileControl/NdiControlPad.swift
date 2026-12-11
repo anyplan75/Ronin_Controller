@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Control25 기준: 모드 · 원형 레이더 패드 + 세로 줌 · 하단 속도/추적/홈/정지.
-/// leftover: 위=요. 모서리 위=요 회전 · 아래=팬 화살표(큼). 피사체 추적은 하단 중간.
+/// Control25 기준: 모드 · 원형 레이더 패드 + 세로 줌 · 하단 속도/(중앙)추적/큰홈/정지.
+/// leftover: 위=요. 모서리 위=요 회전 · 아래=팬 화살표(큼). 피사체 추적은 하단 정중앙.
 struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
     @ObservedObject private var ble: PhoneCamBleGimbal
@@ -37,14 +37,14 @@ struct NdiControlPad: View {
     private let stopRed = Color(red: 0.78, green: 0.22, blue: 0.22)
 
     private var speed: Float {
-        // Osmo: Assist 풀편차(Δ660) 안 상대단. 느림0.2·보통0.5·빠름1.0(전패드 선형).
+        // Osmo: peakΔ 고정 · 축 포화 금지. 느림0.5 · 보통·빠름=1.0(Assist 풀).
         // 다른 드라이브는 기존 0.35/0.65/1.0.
         let osmo = slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp
         if osmo {
             switch slot.speedTier {
-            case 0: return 0.2
+            case 0: return 0.5
             case 2: return 1.0
-            default: return 0.5
+            default: return 1.0
             }
         }
         switch slot.speedTier {
@@ -219,70 +219,72 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 하단: 속도 | 피사체 추적 | 홈 | 정지
+    // MARK: - 하단: 속도 | (가운데 피사체 추적) | 큰 홈 | 정지
 
     private var bottomBar: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 0) {
-                ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
-                    Button(title) { slot.setSpeedTier(tier) }
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(slot.speedTier == tier ? Color.white : ink.opacity(0.85))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 12)
-                        .background(slot.speedTier == tier ? accent : Color.clear)
+        ZStack {
+            HStack(spacing: 6) {
+                HStack(spacing: 0) {
+                    ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
+                        Button(title) { slot.setSpeedTier(tier) }
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(slot.speedTier == tier ? Color.white : ink.opacity(0.85))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 12)
+                            .background(slot.speedTier == tier ? accent : Color.clear)
+                    }
                 }
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+
+                Spacer(minLength: 4)
+
+                Button("홈") { slot.recenter() }
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 16)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.12)))
+                    .buttonStyle(.plain)
+                    .disabled(slot.driveKind == .previewOnly)
+
+                Button {
+                    slot.panicStop()
+                } label: {
+                    Text("정지")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(stopRed))
+                }
+                .buttonStyle(.plain)
+                .disabled(slot.driveKind == .previewOnly)
             }
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
 
-            Spacer(minLength: 2)
-
-            // 원과 겹치지 않게 속도·홈·정지 줄 중간.
+            // 바 정중앙 — 원형 패드와 겹치지 않는 하단 줄.
             Button {
                 slot.toggleSubjectTracking()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Image(systemName: "viewfinder")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                     Text("피사체 추적")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                 }
                 .foregroundStyle(session.subjectTracking ? Color.white : ink)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 12)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
                 .background(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: 8)
                         .fill(session.subjectTracking
                               ? Color(red: 0.18, green: 0.62, blue: 0.38)
-                              : Color.white.opacity(0.08))
+                              : Color.white.opacity(0.10))
                 )
             }
             .buttonStyle(.plain)
             .opacity(osmoActionsEnabled ? 1 : 0.4)
             .disabled(!osmoActionsEnabled)
-
-            Button("홈") { slot.recenter() }
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
-                .buttonStyle(.plain)
-                .disabled(slot.driveKind == .previewOnly)
-
-            Button {
-                slot.panicStop()
-            } label: {
-                Text("정지")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(stopRed))
-            }
-            .buttonStyle(.plain)
-            .disabled(slot.driveKind == .previewOnly)
         }
     }
 

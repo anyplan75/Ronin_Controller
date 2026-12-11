@@ -97,7 +97,7 @@ class ControlClient(
                         stickDirty = false
                         sendStick(latestPan, latestTilt, latestRoll)
                     }
-                }, 0, 40, TimeUnit.MILLISECONDS)
+                }, 0, ControlProto.STICK_FLUSH_INTERVAL_MS, TimeUnit.MILLISECONDS)
                 // Heartbeat 1s — Camera pong에 Osmo BLE 상태 실림.
                 pump.scheduleAtFixedRate({
                     if (!running.get()) return@scheduleAtFixedRate

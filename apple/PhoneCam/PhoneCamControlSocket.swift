@@ -263,7 +263,8 @@ final class PhoneCamControlSocket {
         pingTimer = ping
 
         let flush = DispatchSource.makeTimerSource(queue: queue)
-        flush.schedule(deadline: .now() + 0.04, repeating: 0.04)
+        flush.schedule(deadline: .now() + PhoneCamProto.stickFlushInterval,
+                       repeating: PhoneCamProto.stickFlushInterval)
         flush.setEventHandler { [weak self] in
             self?.flushControl()
         }

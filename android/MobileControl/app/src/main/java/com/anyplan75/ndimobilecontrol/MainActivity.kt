@@ -52,6 +52,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 미리보기·조종 중 화면 꺼짐 방지(Cam·Ctrl 상시).
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestRuntimePerms()
         places = PlaceStore(this)
         slots = (0 until 3).map { i ->
@@ -420,14 +422,14 @@ class MainActivity : Activity() {
             }
             rebuildPresets()
 
-            // Control25: 모드 위 · 레이더+줌 · 하단 속도/홈/정지
-            // Osmo 상태 줄이 옆 고정으로 빠진 높이만큼 하단 버튼 키움.
+            // 하단: 속도 | (정중앙 피사체 추적) | 큰 홈 | 정지
             val homeBtn = Button(this@MainActivity).apply {
                 text = "홈"
-                textSize = 13f
+                textSize = 18f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                minHeight = dp(44)
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+                minHeight = dp(56)
+                minWidth = dp(72)
+                setPadding(dp(20), dp(14), dp(20), dp(14))
                 setOnClickListener { session.recenter() }
             }
             val stopBtn = Button(this@MainActivity).apply {
@@ -438,13 +440,12 @@ class MainActivity : Activity() {
                 setPadding(dp(14), dp(10), dp(14), dp(10))
                 setOnClickListener { session.panicStop() }
             }
-            // 피사체 추적: 속도|추적|홈|정지 가운데(원과 겹치지 않음).
             trackBtn = Button(this@MainActivity).apply {
                 text = "피사체 추적"
-                textSize = 12f
+                textSize = 14f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                minHeight = dp(44)
-                setPadding(dp(8), dp(10), dp(8), dp(10))
+                minHeight = dp(52)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
                 setOnClickListener {
                     session.toggleSubjectTracking()
                     bind()
@@ -467,26 +468,55 @@ class MainActivity : Activity() {
                 }
             }
             driveStatus.setPadding(dp(6), 0, 0, 0)
-            val bottomBar = LinearLayout(this@MainActivity).apply {
+            val rightActions = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(6), dp(6), dp(6), dp(8))
-                gravity = Gravity.CENTER_VERTICAL
-                addView(speedBar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(trackBtn)
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
                 addView(homeBtn)
                 addView(stopBtn)
+            }
+            // FrameLayout: 좌·우 액션 + 추적 버튼 바 정중앙.
+            val bottomBar = android.widget.FrameLayout(this@MainActivity).apply {
+                setPadding(dp(6), dp(6), dp(6), dp(8))
+                val row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(speedBar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(
+                        rightActions,
+                        LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ),
+                    )
+                }
+                addView(
+                    row,
+                    android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_VERTICAL,
+                    ),
+                )
+                addView(
+                    trackBtn,
+                    android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER,
+                    ),
+                )
             }
             // driveStatus는 모드 줄 등 다른 곳에 쓰이거나 숨김 — 하단은 속도|추적|홈|정지.
             driveStatus.visibility = View.GONE
             pad.onAxes = { p, t, y, z ->
-                // Osmo/TCP: Assist Δ660 안 상대단 느림0.2·보통0.5·빠름1.0. 그 외 0.35/0.65/1.
+                // Osmo/TCP: peakΔ 고정. 느림0.5 · 보통·빠름=1.0. 그 외 0.35/0.65/1.
                 val osmo = session.driveKind == SlotSession.DriveKind.OSMO ||
                     session.driveKind == SlotSession.DriveKind.TCP
                 val sp = if (osmo) {
                     when (session.speedTier) {
-                        0 -> 0.2f
+                        0 -> 0.5f
                         2 -> 1f
-                        else -> 0.5f
+                        else -> 1f
                     }
                 } else {
                     when (session.speedTier) {

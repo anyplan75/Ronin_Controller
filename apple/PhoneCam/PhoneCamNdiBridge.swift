@@ -81,6 +81,9 @@ final class PhoneCamNdiBridge: ObservableObject {
     }
 
     func startReceiving(nameHint: String? = nil) {
+        #if canImport(UIKit) && !os(macOS)
+        UIApplication.shared.isIdleTimerDisabled = true
+        #endif
         engine.startReceiving(nameHint: nameHint)
     }
 
@@ -331,11 +334,12 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     private var measuredFps: Double?
     private var snap = PhoneCamNdiUISnapshot()
     private var lastUIPublish = Date.distantPast
-    /// NDI 송출 적응: 0=1080p(기본) · 1=720p · 2=480p. 캡처·프리뷰는 유지.
-    private var sendTier = 0
+    /// NDI 송출 적응: 기본 720p(1) · 혼잡→480. 화질↓ OK·끊김 불가. 캡처·프리뷰 유지.
+    private var sendTier = 1
     private var adaptBadStreak = 0
     private var adaptGoodStreak = 0
     private var lastAdaptEval = Date.distantPast
+    private var recvNameHint: String = ""
     private var scaleBGRA: UnsafeMutablePointer<UInt8>?
     private var scaleBGRABytes = 0
 
@@ -403,6 +407,7 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
                 return
             }
             let hint = (nameHint?.isEmpty == false) ? nameHint! : self.sourceName
+            self.recvNameHint = hint
             // 구도 미리보기 전용 lowest 대역. Camera 송출 본체와 분리.
             let recv = "RoninControl-preview".withCString { PhoneCamNdi_recvCreate($0, true) }
             guard let recv else {
@@ -420,12 +425,9 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
                 ? "NDI 수신 · \(hint)"
                 : "NDI 소스 미발견 · \(hint) · 멀티캐스트/같은 LAN 확인"
             self.publish()
-            if connected {
-                self.recvLoopRunning = true
-                self.runRecvLoopLocked()
-            } else {
-                self.destroyRecvLocked()
-            }
+            // 미발견이어도 루프 유지·재연결(끊김 불가).
+            self.recvLoopRunning = true
+            self.runRecvLoopLocked()
         }
     }
 
@@ -550,22 +552,22 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         }
     }
 
-    /// 송출 FPS로 단계 조절. 기본 1080p, 나쁘면 720→480, 좋아지면 복귀.
+    /// 송출 FPS로 단계 조절. 기본 720p, 나쁘면 바로 480, 좋아지면 천천히 복귀.
     private func evaluateSendAdaptLocked(fps: Double) {
-        let congested = fps < 18
-        let healthy = fps >= 24
+        let congested = fps < 22
+        let healthy = fps >= 26
         if congested {
             adaptBadStreak += 1
             adaptGoodStreak = 0
-            if adaptBadStreak >= 2, sendTier < 2 {
+            if adaptBadStreak >= 1, sendTier < 2 {
                 sendTier += 1
                 adaptBadStreak = 0
-                snap.note = "NDI 적응 ↓\(tierName(sendTier)) · 네트워크/부하"
+                snap.note = "NDI 적응 ↓\(tierName(sendTier)) · 끊김방지"
             }
         } else if healthy {
             adaptGoodStreak += 1
             adaptBadStreak = 0
-            if adaptGoodStreak >= 5, sendTier > 0 {
+            if adaptGoodStreak >= 8, sendTier > 0 {
                 sendTier -= 1
                 adaptGoodStreak = 0
                 snap.note = "NDI 적응 ↑\(tierName(sendTier))"
@@ -659,6 +661,8 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
 
     private func runRecvLoopLocked() {
         var skip = 0
+        var lastFrameAt = Date()
+        var lastReconnectAt = Date.distantPast
         while recvLoopRunning {
             guard let recv = recvRef else { break }
             var data: UnsafeMutablePointer<UInt8>?
@@ -667,7 +671,31 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             var stride: Int32 = 0
             // 구도만: 타임아웃 짧게, 프레임 일부 스킵.
             let ok = PhoneCamNdi_recvCaptureBGRA(recv, &data, &w, &h, &stride, 40)
-            guard ok, let data else { continue }
+            if !ok || data == nil {
+                // 2초 무프레임 → 같은 힌트로 재연결(미리보기 끊김 방지).
+                let now = Date()
+                if now.timeIntervalSince(lastFrameAt) >= 2.0,
+                   now.timeIntervalSince(lastReconnectAt) >= 2.0,
+                   !recvNameHint.isEmpty {
+                    lastReconnectAt = now
+                    snap.receiving = false
+                    snap.note = "NDI 재연결 · \(recvNameHint)"
+                    publish()
+                    let again = recvNameHint.withCString {
+                        PhoneCamNdi_recvConnectByNameContains(recv, $0, 2500)
+                    }
+                    if again {
+                        lastFrameAt = Date()
+                        snap.receiving = true
+                        snap.note = "NDI 수신 · \(recvNameHint)"
+                        publish()
+                    }
+                }
+                continue
+            }
+            guard let data else { continue }
+            lastFrameAt = Date()
+            snap.receiving = true
             skip += 1
             if skip % 2 != 0 {
                 free(data)

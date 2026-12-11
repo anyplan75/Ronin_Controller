@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * OM4/5/6/Osmo BLE Central. GATT FFF0 / FFF5 WwR / FFF4 notify.
- * Write 40ms 스로틀 · 핸드셰이크 · 실패3 refresh+재스캔. NDI 큐와 분리.
+ * Write 20ms 스로틀 · 핸드셰이크 · 실패3 refresh+재스캔. NDI 큐와 분리.
  */
 @SuppressLint("MissingPermission")
 class BleGimbal(private val context: Context) {
@@ -134,7 +134,7 @@ class BleGimbal(private val context: Context) {
         loopbackEnabled = true
         phase = Phase.READY
         handshakeDone = true
-        note = "루프백 · ${kind.title} · DUML 40ms"
+        note = "루프백 · ${kind.title} · DUML 20ms"
         startWriteLoop()
         notifyUi()
     }

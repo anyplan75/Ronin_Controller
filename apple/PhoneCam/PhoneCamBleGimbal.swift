@@ -3,7 +3,7 @@ import Foundation
 
 /// 카메라 폰이 OM4/5/6/Osmo 에 직접 붙는 BLE Central.
 /// GATT: FFF0 / write FFF5 WwR / notify FFF4.
-/// BLE Write는 `bleWriteQueue`(40ms) — NDI·제어 TCP와 비블로킹 분리.
+/// BLE Write는 `bleWriteQueue`(20ms) — NDI·제어 TCP와 비블로킹 분리.
 @MainActor
 final class PhoneCamBleGimbal: NSObject, ObservableObject {
     enum Phase: String {
@@ -138,7 +138,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         loopbackEnabled = true
         phase = .ready
         handshakeDone = true
-        note = "루프백 · \(kind.title) · DUML 40ms 스로틀 · NDI큐 분리"
+        note = "루프백 · \(kind.title) · DUML 20ms 스로틀 · NDI큐 분리"
         startWriteLoop()
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
@@ -513,7 +513,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                     self.bleWriteQueue.async {
                         self.bleWriteCredit = false
                         if requeueOnFail { self.pendingOneShots.insert(frame, at: 0) }
-                        self.scheduleCreditRecovery(after: 40)
+                        self.scheduleCreditRecovery(after: 20)
                     }
                     return
                 }
@@ -524,8 +524,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 self.creditOk = false
                 self.bleWriteQueue.async { self.bleWriteCredit = false }
                 p.writeValue(Data(frame), for: ch, type: type)
-                // didWrite/peripheralIsReady 누락 기기: withResponse는 조금 더 여유.
-                self.scheduleCreditRecovery(after: type == .withResponse ? 40 : 20)
+                // 50Hz 루프에 맞춤. didWrite/ready 누락 기기용 상한.
+                self.scheduleCreditRecovery(after: type == .withResponse ? 20 : 12)
                 self.phase = .writing
             }
         } else if loopbackEnabled {

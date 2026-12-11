@@ -79,9 +79,10 @@ class NdiBridge(
     private val framesDropped = java.util.concurrent.atomic.AtomicLong(0)
     /**
      * NDI 송출 적응 해상도 단계. 캡처·프리뷰는 1080p 유지, 송출만 낮춤/복귀.
-     * 0=1080p(기본) · 1=720p · 2=480p.
+     * 끊김 방지: 기본 720p(1) · 혼잡 시 480p. 화질↓ OK · 끊김 불가.
+     * 0=1080p · 1=720p · 2=480p.
      */
-    @Volatile private var sendTier: Int = 0
+    @Volatile private var sendTier: Int = 1
     private var adaptBadStreak = 0
     private var adaptGoodStreak = 0
     private var scaleY = ByteArray(0)
@@ -668,28 +669,28 @@ class NdiBridge(
         }
     }
 
-    /** 송출 FPS·드롭으로 단계 조절. 기본 1080p, 나쁘면 720→480, 좋아지면 복귀. */
+    /** 송출 FPS·드롭으로 단계 조절. 기본 720p, 나쁘면 바로 480, 좋아지면 천천히 복귀. */
     private fun evaluateSendAdapt(sent: Int, dropped: Int, captured: Int) {
         if (!sending) {
-            sendTier = 0
+            sendTier = 1
             adaptBadStreak = 0
             adaptGoodStreak = 0
             return
         }
-        val congested = sent < 18 || (captured > 0 && dropped * 4 >= captured)
-        val healthy = sent >= 24 && dropped == 0
+        val congested = sent < 22 || (captured > 0 && dropped * 3 >= captured)
+        val healthy = sent >= 26 && dropped == 0
         if (congested) {
             adaptBadStreak++
             adaptGoodStreak = 0
-            if (adaptBadStreak >= 2 && sendTier < 2) {
+            if (adaptBadStreak >= 1 && sendTier < 2) {
                 sendTier++
                 adaptBadStreak = 0
-                note = "NDI 적응 ↓${tierName(sendTier)} · 네트워크/부하"
+                note = "NDI 적응 ↓${tierName(sendTier)} · 끊김방지"
             }
         } else if (healthy) {
             adaptGoodStreak++
             adaptBadStreak = 0
-            if (adaptGoodStreak >= 5 && sendTier > 0) {
+            if (adaptGoodStreak >= 8 && sendTier > 0) {
                 sendTier--
                 adaptGoodStreak = 0
                 note = "NDI 적응 ↑${tierName(sendTier)}"

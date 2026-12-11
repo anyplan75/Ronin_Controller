@@ -596,6 +596,8 @@ class SlotSession(
             }
             recvHandle = handle
             NdiNative.nativeRecvConnect(handle, nameHint, 2500)
+            var lastFrameMs = System.currentTimeMillis()
+            var lastReconnectMs = 0L
             while (recvRunning.get()) {
                 val bmp = try {
                     NdiNative.nativeRecvCaptureBitmap(handle, 80)
@@ -603,6 +605,17 @@ class SlotSession(
                     null
                 }
                 if (bmp == null) {
+                    val now = System.currentTimeMillis()
+                    // 2초 무프레임 → 같은 이름으로 재연결(미리보기 끊김 방지).
+                    if (now - lastFrameMs >= 2000L && now - lastReconnectMs >= 2000L) {
+                        lastReconnectMs = now
+                        linkNote = "NDI 재연결…"
+                        main.post { onUi() }
+                        try {
+                            NdiNative.nativeRecvConnect(handle, nameHint, 2000)
+                        } catch (_: Exception) {
+                        }
+                    }
                     try {
                         Thread.sleep(40)
                     } catch (_: InterruptedException) {
@@ -610,6 +623,7 @@ class SlotSession(
                     }
                     continue
                 }
+                lastFrameMs = System.currentTimeMillis()
                 frameSkip++
                 if (frameSkip % 2 != 0) {
                     bmp.recycle()
@@ -624,6 +638,7 @@ class SlotSession(
                 main.post {
                     preview?.recycle()
                     preview = bmp
+                    linkNote = ""
                     onUi()
                 }
             }

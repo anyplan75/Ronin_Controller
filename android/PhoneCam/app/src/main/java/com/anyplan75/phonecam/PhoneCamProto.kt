@@ -6,7 +6,9 @@ object PhoneCamProto {
     const val BONJOUR_TYPE = "_ronin-phonecam._tcp."
     const val BONJOUR_TYPE_SHORT = "_ronin-phonecam._tcp"
     const val CONTROL_PORT = 9091
-    const val BLE_WRITE_INTERVAL_MS = 40L
+    /** peakΔ 고정 · 체감 속도는 Hz(50). */
+    const val BLE_WRITE_INTERVAL_MS = 20L
+    const val STICK_FLUSH_INTERVAL_MS = 20L
     /** 제어권한 keepalive(0x04/0x10). 핸드셰이크만내면 stick이 무시되는 OM 대비. */
     const val BLE_KEEPALIVE_INTERVAL_MS = 1000L
     const val BLE_CONNECT_FAIL_REFRESH_LIMIT = 3

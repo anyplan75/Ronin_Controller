@@ -10,8 +10,10 @@ enum PhoneCamProto {
     static let pingInterval: TimeInterval = 1.0
     static let pongTimeout: TimeInterval = 3.0
     static let missLimit = 3
-    /// BLE write 주기(초). C3 보드 40ms 큐와 같은 원칙.
-    static let bleWriteInterval: TimeInterval = 0.04
+    /// BLE write 주기(초). peakΔ 고정(Assist 364…1684) · 체감 속도는 Hz로.
+    static let bleWriteInterval: TimeInterval = 0.02
+    /// Control→Camera stick TCP flush. BLE와 맞춤.
+    static let stickFlushInterval: TimeInterval = 0.02
     /// 제어권한 keepalive(0x04/0x10) 주기. 핸드셰이크 한 번만내면 stick이 무시되는 OM이 있음.
     static let bleKeepaliveInterval: TimeInterval = 1.0
     /// 지연 경고(ms). Soft/hard·NDI와 무관. Heartbeat RTT만.
@@ -20,7 +22,7 @@ enum PhoneCamProto {
     /// 제어 전용 큐 라벨. NDI 브릿지는 이 라벨·소켓을 쓰지 않음.
     static let controlQueueLabel = "ronin.phonecam.control"
     static let hostQueueLabel = "ronin.phonecam.host"
-    /// BLE Write 전용 큐. NDI·제어 TCP와 분리. 40ms(25Hz) 스로틀.
+    /// BLE Write 전용 큐. NDI·제어 TCP와 분리. 20ms(50Hz) 스로틀.
     static let bleWriteQueueLabel = "ronin.phonecam.blewrite"
     /// NDI 자리 전용 라벨. BLE Write와 공유 금지.
     static let ndiQueueLabel = "ronin.phonecam.ndi"
