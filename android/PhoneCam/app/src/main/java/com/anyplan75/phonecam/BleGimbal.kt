@@ -520,11 +520,16 @@ class BleGimbal(private val context: Context) {
         val mode = lastModeValue?.toString() ?: "-"
         val hex = lastDumlHex.ifBlank { "-" }.take(36)
         val rx = lastNotifyHex.ifBlank { "-" }.take(24)
+        // Δ = |axis-1024| — 단·감도 적용 여부 확인용(peak≤660).
+        val dTilt = kotlin.math.abs(lastTiltAxis - 1024)
+        val dRoll = kotlin.math.abs(lastRollAxis - 1024)
+        val dPan = kotlin.math.abs(lastPanAxis - 1024)
         diagLine =
             "${linkedKind.title} · $hint · mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms " +
-                "tcp=%.2f/%.2f/%.2f axis=%d/%d/%d tx=%s rx=%s".format(
+                "tcp=%.2f/%.2f/%.2f axis=%d/%d/%d Δ=%d/%d/%d tx=%s rx=%s".format(
                     lastTcpPan, lastTcpTilt, lastTcpRoll,
                     lastTiltAxis, lastRollAxis, lastPanAxis,
+                    dTilt, dRoll, dPan,
                     hex, rx,
                 )
         notifyUi()

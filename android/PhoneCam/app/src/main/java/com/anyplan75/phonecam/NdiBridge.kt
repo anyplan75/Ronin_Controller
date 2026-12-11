@@ -379,6 +379,11 @@ class NdiBridge(
                 values,
             )
             if (uri != null) {
+                // 셔터음: 기존 무음 → 시스템 셔터 클릭.
+                try {
+                    android.media.MediaActionSound().play(android.media.MediaActionSound.SHUTTER_CLICK)
+                } catch (_: Exception) {
+                }
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     // 기본=최고품질(편집용). ProRes급 옵션은 설정 토글.
                     val q = if (editQuality) 100 else 92

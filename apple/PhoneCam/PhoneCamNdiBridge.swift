@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import CoreGraphics
 import Foundation
 #if canImport(UIKit)
@@ -171,6 +172,8 @@ final class PhoneCamNdiBridge: ObservableObject {
             return
         }
         let ui = UIImage(cgImage: img)
+        // 셔터음: 기존은 UIImageWrite만 해서 무음이었음 → 시스템 사진 소리.
+        AudioServicesPlaySystemSound(1108)
         if editQuality || proResLike, let data = ui.jpegData(compressionQuality: 1.0) {
             // 최고품질 JPEG로 앨범 저장(미리보기 해상도).
             if let image = UIImage(data: data) {

@@ -434,8 +434,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let tip = txHint ?? "-"
         let hex = String(lastDumlHex.prefix(36))
         let rx = lastNotifyHex.isEmpty ? "-" : String(lastNotifyHex.prefix(24))
+        // Δ = |axis-1024| — 단·감도 적용 여부 확인용(peak≤660).
+        let dTilt = abs(Int(lastTiltAxis) - 1024)
+        let dRoll = abs(Int(lastRollAxis) - 1024)
+        let dPan = abs(Int(lastPanAxis) - 1024)
         diagLine = String(
-            format: "%@ · %@ · mode=%@ credit=%d write=%@ drop=%d ka=%dms tcp=%.2f/%.2f/%.2f axis=%u/%u/%u tx=%@ rx=%@",
+            format: "%@ · %@ · mode=%@ credit=%d write=%@ drop=%d ka=%dms tcp=%.2f/%.2f/%.2f axis=%u/%u/%u Δ=%d/%d/%d tx=%@ rx=%@",
             linkedKind.title,
             tip,
             mode,
@@ -445,6 +449,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             ka,
             lastTcpPan, lastTcpTilt, lastTcpRoll,
             lastTiltAxis, lastRollAxis, lastPanAxis,
+            dTilt, dRoll, dPan,
             hex.isEmpty ? "-" : hex,
             rx
         )
