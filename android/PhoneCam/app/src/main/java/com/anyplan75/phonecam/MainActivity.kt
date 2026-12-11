@@ -401,24 +401,15 @@ class MainActivity : Activity() {
         overlay.setBackgroundColor(Color.TRANSPARENT)
         applyOverlayInsets(overlay)
 
-        if (landscape) {
-            val side = (resources.displayMetrics.widthPixels * 0.32f).toInt().coerceIn(dp(150), dp(280))
-            overlay.addView(
-                controlHost,
-                FrameLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END),
-            )
-        } else {
-            // WRAP — 예전 고정 maxH(화면 46%)가 아래 큰 여백 원인.
-            // 미리보기는 풀스크린·원비율 FIT, 조작은 버튼 높이만큼만 하단에.
-            overlay.addView(
-                controlHost,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM,
-                ),
-            )
-        }
+        // 세로·가로 모두 하단 바(WRAP). 가로는 아래 3열: IP/Osmo | REC/PHOTO | 송출·설정.
+        overlay.addView(
+            controlHost,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ),
+        )
         root.addView(overlay, matchParentFrame())
         root.addView(blackoutLayer, matchParentFrame())
         root.setBackgroundColor(Color.BLACK)
@@ -429,7 +420,7 @@ class MainActivity : Activity() {
     private fun matchParentFrame(): FrameLayout.LayoutParams =
         FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
-    /** 레이아웃 크기 확정 후 TextureView 원비율 FIT 변환 갱신. */
+    /** 레이아웃 크기 확정 후 TextureView 원비율 채움(균등·늘리기 금지) 변환 갱신. */
     private fun bindViewfinderTransform(host: FrameLayout) {
         val apply = { ndi.refreshPreviewTransform() }
         host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> apply() }
@@ -482,45 +473,73 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.TRANSPARENT)
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
-        // 가로: 버튼↓ · IP/Osmo는 버튼 아래 · 스크롤로 잘림 방지.
-        val grid = LinearLayout(this).apply {
+        // 가로: 아래 왼쪽 IP/Osmo · 중앙 REC/PHOTO 세로 · 오른쪽 송출·설정 (iPhone과 동일).
+        stillTile.label.text = "PHOTO"
+        stopBtn.minimumHeight = dp(44)
+        stopBtn.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        val left = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, 0)
-        }
-        grid.addView(
-            rowOf(orientTile.root, stillTile.root, settingsTile.root),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        box.addView(grid)
-        stopBtn.minimumHeight = dp(40)
-        box.addView(
-            stopBtn,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).also { it.topMargin = dp(8) },
-        )
-        box.addView(
-            statusCard(),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).also { it.topMargin = dp(8) },
-        )
-        return ScrollView(this).apply {
-            isFillViewport = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            setBackgroundColor(Color.TRANSPARENT)
-            clipToPadding = false
-            clipChildren = false
+            gravity = Gravity.START or Gravity.BOTTOM
             addView(
-                box,
-                FrameLayout.LayoutParams(
+                statusCard(),
+                LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
         }
+        val center = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(
+                stopBtn,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            addView(
+                stillTile.root,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                    it.topMargin = dp(8)
+                },
+            )
+        }
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END or Gravity.BOTTOM
+            addView(
+                orientTile.root,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            addView(
+                settingsTile.root,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                    it.topMargin = dp(8)
+                },
+            )
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f))
+            addView(
+                center,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f).also {
+                    it.leftMargin = dp(8)
+                    it.rightMargin = dp(8)
+                },
+            )
+            addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f))
+        }
+        box.addView(
+            row,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        return box
     }
 
     private fun buildPortraitPanel(): View {

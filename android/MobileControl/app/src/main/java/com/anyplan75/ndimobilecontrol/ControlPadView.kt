@@ -157,8 +157,11 @@ class ControlPadView @JvmOverloads constructor(
                     stripHold = null
                     yaw = 0f
                     zoom = 0f
-                    pan = (dx / reach).coerceIn(-1f, 1f)
-                    tilt = (-dy / reach).coerceIn(-1f, 1f)
+                    // 원 안으로 정규화 — 대각에서 한 축만 포화되지 않게(iOS stickReach와 동일).
+                    val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                    val scale = if (dist > reach && reach > 0f) reach / dist else 1f
+                    pan = ((dx * scale) / reach).coerceIn(-1f, 1f)
+                    tilt = ((-dy * scale) / reach).coerceIn(-1f, 1f)
                 } else {
                     applyOutside(event.x, event.y, w, h, cx, cy, r)
                 }
@@ -170,8 +173,10 @@ class ControlPadView @JvmOverloads constructor(
                 if (inCircleGesture) {
                     val dx = event.x - cx
                     val dy = event.y - cy
-                    pan = (dx / reach).coerceIn(-1f, 1f)
-                    tilt = (-dy / reach).coerceIn(-1f, 1f)
+                    val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                    val scale = if (dist > reach && reach > 0f) reach / dist else 1f
+                    pan = ((dx * scale) / reach).coerceIn(-1f, 1f)
+                    tilt = ((-dy * scale) / reach).coerceIn(-1f, 1f)
                     yaw = 0f
                     zoom = 0f
                     cornerHold = null

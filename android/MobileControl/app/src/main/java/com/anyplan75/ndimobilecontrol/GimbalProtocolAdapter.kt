@@ -89,7 +89,7 @@ interface GimbalProtocolAdapter {
             DumlFrame.statusQuery(seq++),
             DumlFrame.wake(seq++),
             DumlFrame.keepalive(seq++),
-            DumlFrame.mode(seq++, 1),
+            DumlFrame.mode(seq++, 2), // FPV — Follow면 OM 요(roll) 잠금
         )
         return frames to seq
     }

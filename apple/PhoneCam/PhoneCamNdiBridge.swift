@@ -767,16 +767,30 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
 
     @discardableResult
     private func applyZoomLocked(_ factor: CGFloat, device: AVCaptureDevice) -> CGFloat {
-        let maxZ = min(device.activeFormat.videoMaxZoomFactor, 6)
-        let z = max(1, min(maxZ, factor))
+        // activeFormat.max만 쓰면 일부 기기·프리셋에서 1×로 굳어 줌 무반응.
+        let formatMax = device.activeFormat.videoMaxZoomFactor
+        let deviceMax: CGFloat = {
+            if #available(iOS 15.0, *) {
+                return device.maxAvailableVideoZoomFactor
+            }
+            return formatMax
+        }()
+        let maxZ = min(max(formatMax, deviceMax), 6)
+        let z = max(1, min(max(1, maxZ), factor))
         do {
             try device.lockForConfiguration()
             if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
             device.videoZoomFactor = z
             device.unlockForConfiguration()
             pendingZoomFactor = z
-            return z
+            return device.videoZoomFactor
         } catch {
+            // 잠금 실패 시 한 틱 뒤 재시도(송출 재구성 직후).
+            let want = z
+            queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self, let dev = self.cameraDevice else { return }
+                _ = self.applyZoomLocked(want, device: dev)
+            }
             return device.videoZoomFactor
         }
     }

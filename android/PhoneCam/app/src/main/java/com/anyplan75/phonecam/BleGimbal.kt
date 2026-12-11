@@ -472,16 +472,28 @@ class BleGimbal(private val context: Context) {
             if (!writeFrame(one, requeueOnFail = true)) return
             return
         }
+        val s = stick.get()
+        val stickLive =
+            kotlin.math.abs(s[0]) > 0.001f ||
+                kotlin.math.abs(s[1]) > 0.001f ||
+                kotlin.math.abs(s[2]) > 0.001f
         val now = System.currentTimeMillis()
-        if (now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS) {
+        // 패드 조작 중에는 stick 우선 — keepalive가 대각(팬+틸트) 프레임을 한 틱 통째로 삼키지 않게.
+        if (!stickLive && now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS) {
             lastKeepaliveMs = now
             writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = true)
             return
         }
-        val s = stick.get()
-        if (kotlin.math.abs(s[0]) < 0.001f && kotlin.math.abs(s[1]) < 0.001f && kotlin.math.abs(s[2]) < 0.001f) {
+        if (!stickLive) {
             if (writeChar != null) phase = Phase.READY
             return
+        }
+        // 조작 중 keepalive는 stick 뒤에 가끔 끼움(권한 유지·대각 끊김 방지).
+        if (now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS * 2) {
+            lastKeepaliveMs = now
+            synchronized(pendingOneShots) {
+                pendingOneShots.addLast(DumlFrame.keepalive(seq++))
+            }
         }
         val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
         phase = Phase.WRITING
@@ -608,7 +620,7 @@ class BleGimbal(private val context: Context) {
                 handshakeDone = true
                 connectFailCount = 0
                 phase = Phase.READY
-                note = "${linkedKind.title} 준비 · Follow 잠금해제 · FFF5"
+                note = "${linkedKind.title} 준비 · FPV(요=roll) · FFF5"
                 val addr = gatt?.device?.address
                 if (!addr.isNullOrBlank()) persistLast(addr, linkedName)
                 startWriteLoop()

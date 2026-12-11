@@ -96,10 +96,10 @@ struct NDIMobileCameraHostScreen: View {
                 .padding(.top, max(safe.top, 8))
                 .padding(.bottom, 10)
 
-            // 남는 세로 공간 채움. 영상은 원비율 FIT(송출 방향과 무관 · 기기 세로 프리뷰).
+            // 남는 세로 공간 채움. 영상=원비율 채움(scaledToFill·늘어남 금지).
             previewPane(
                 fill: true,
-                imageFill: false,
+                imageFill: true,
                 showHud: false,
                 showSettingsGear: false,
                 safeTop: 0
@@ -165,62 +165,64 @@ struct NDIMobileCameraHostScreen: View {
     // MARK: Landscape — 미리보기 전체화면 + 투명 오버레이(정보·버튼)
 
     private func landscapeBody(width: CGFloat, height: CGFloat, safe: EdgeInsets) -> some View {
-        // 가로: IP/Osmo = 왼쪽 플로팅(넓게·세로 나열) · 버튼 = 오른쪽.
-        let leftW = min(300, max(210, width * 0.36))
-        let rightW = min(200, max(132, width * 0.24))
+        // 가로(Galaxy 동일): 아래 왼쪽 IP/Osmo · 중앙 REC/PHOTO 세로 · 오른쪽 송출·설정.
+        let leftW = min(280, max(180, width * 0.30))
+        let midW = min(120, max(88, width * 0.16))
+        let rightW = min(140, max(100, width * 0.18))
         return ZStack {
             previewPane(
                 fill: true,
-                imageFill: false,
+                imageFill: true,
                 showHud: true,
                 showSettingsGear: false,
                 safeTop: max(safe.top, 8)
             )
             .frame(width: width, height: height)
 
-            // 왼쪽 플로팅: IP · Osmo (글자 잘림 방지 · 세로 나열)
-            HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    landscapeFloatingStatus
-                }
-                .frame(width: leftW, alignment: .leading)
-                .background(Color.black.opacity(0.52), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .padding(.leading, max(safe.leading, 10))
-                .padding(.top, max(safe.top, 8) + 52)
+            VStack(spacing: 0) {
                 Spacer(minLength: 0)
-            }
-            .allowsHitTesting(true)
+                HStack(alignment: .bottom, spacing: 10) {
+                    // 아래 왼쪽: IP·Osmo 플로팅 왼쪽 정렬
+                    VStack(alignment: .leading, spacing: 0) {
+                        landscapeFloatingStatus
+                    }
+                    .frame(width: leftW, alignment: .leading)
+                    .background(Color.black.opacity(0.52), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-            // 오른쪽: 송출방향·스틸·설정·REC (Scroll 제거 → 탭 즉시)
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                VStack(spacing: 8) {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    Spacer(minLength: 4)
+
+                    // 중앙: REC / PHOTO 위아래·중앙정렬
+                    VStack(spacing: 8) {
+                        stopButton
+                            .frame(height: 44)
+                        iconTile(title: "PHOTO", systemImage: "camera.aperture", active: false, compact: true) {
+                            session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
+                        }
+                        .frame(height: 56)
+                    }
+                    .frame(width: midW)
+
+                    Spacer(minLength: 4)
+
+                    // 오른쪽: 가로/세로송출 · 설정 오른쪽 정렬
+                    VStack(spacing: 8) {
                         iconTile(
                             title: session.ndi.sendPortrait ? "세로" : "가로",
                             systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
                             active: true,
                             compact: true
                         ) { session.ndi.toggleSendOrientation() }
-                        iconTile(title: "스틸", systemImage: "camera.aperture", active: false, compact: true) {
-                            session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
-                        }
+                        .frame(height: 56)
                         iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
                             showMore = true
                         }
+                        .frame(height: 56)
                     }
-                    .frame(minHeight: 100)
-                    stopButton
-                        .frame(height: 40)
-                    Spacer(minLength: 0)
+                    .frame(width: rightW, alignment: .trailing)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
-                .frame(width: rightW)
-                .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .padding(.top, max(safe.top, 8))
-                .padding(.bottom, max(safe.bottom, 8))
-                .padding(.trailing, max(safe.trailing, 8))
+                .padding(.leading, max(safe.leading, 10))
+                .padding(.trailing, max(safe.trailing, 10))
+                .padding(.bottom, max(safe.bottom, 10))
             }
         }
         .frame(width: width, height: height)

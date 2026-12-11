@@ -561,7 +561,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         Task { @MainActor in self.canSendBlockedSince = nil }
     }
 
-    /// bleWriteQueue 전용. one-shot(홈·모드) 우선 → keepalive → stick. 크레딧 없으면 대기.
+    /// bleWriteQueue 전용. one-shot(홈·모드) 우선 → stick(조작 중) → keepalive. 크레딧 없으면 대기.
     private func tickWriteLocked() {
         guard writeChar != nil || loopbackEnabled else { return }
         if writeChar != nil, !bleWriteCredit { return }
@@ -570,23 +570,28 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             writeFrame(one, requeueOnFail: true)
             return
         }
-        let now = Date()
-        if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval {
-            let frame = DumlFrame.keepalive(seq: nextSeq())
-            remember(frame)
-            lastKeepaliveAt = now
-            writeFrame(frame, requeueOnFail: true)
-            return
-        }
         stickLock.lock()
         let pan = stickPan, tilt = stickTilt, roll = stickRoll
         stickLock.unlock()
-        // 유휴(0,0,0)는 keepalive만. 논제로 stick만 연속 송신(홈과 같은 FFF5 경로).
-        if abs(pan) < 0.001, abs(tilt) < 0.001, abs(roll) < 0.001 {
-            if writeChar != nil {
+        let stickLive = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
+        let now = Date()
+        // 조작 중 stick 우선 — keepalive가 대각 프레임을 삼키지 않게.
+        if !stickLive {
+            if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval {
+                let frame = DumlFrame.keepalive(seq: nextSeq())
+                remember(frame)
+                lastKeepaliveAt = now
+                writeFrame(frame, requeueOnFail: true)
+            } else if writeChar != nil {
                 Task { @MainActor in self.phase = .ready }
             }
             return
+        }
+        if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval * 2 {
+            let frame = DumlFrame.keepalive(seq: nextSeq())
+            remember(frame)
+            lastKeepaliveAt = now
+            pendingOneShots.append(frame)
         }
         _ = emitStickFrame()
         if writeChar != nil {
@@ -609,7 +614,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 self.handshakeDone = true
                 self.connectFailCount = 0
                 self.phase = .ready
-                self.note = "\(self.linkedKind.title) 준비 · Follow 잠금해제 · FFF5"
+                self.note = "\(self.linkedKind.title) 준비 · FPV(요=roll) · FFF5"
                 if let id = self.peripheral?.identifier {
                     self.persistLastDevice(id: id, name: self.linkedName)
                 }

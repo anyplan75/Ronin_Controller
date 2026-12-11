@@ -66,8 +66,12 @@ final class PhoneCamControlSocket {
     }
 
     /// 제어 키를 최신값으로 덮어씁니다. 즉시 flush 타이머가 보냅니다.
+    /// 줌만 온 경우 타이머를 기다리지 않고 바로 한 줄 보냄(아이폰 줌 무반응 방지).
     func setControl(_ keys: [String: Any]) {
         ctrlQueue.merge(keys)
+        if keys["zoom"] != nil, keys["pan"] == nil, keys["tilt"] == nil, keys["roll"] == nil {
+            queue.async { [weak self] in self?.flushControl() }
+        }
     }
 
     func sendBlackout(_ on: Bool) {

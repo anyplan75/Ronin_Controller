@@ -93,11 +93,12 @@ interface GimbalProtocolAdapter {
     /** 상태→깨우기→keepalive→Follow(1)=잠금 해제. Lock만내면 모터·본체 조작 정지. */
     fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
         var seq = startSeq
+        // FPV(2): Follow(1)는 OM 롤(요) 잠금 → Assist roll 무반응. 팬 합산 금지·요=roll.
         val frames = listOf(
             DumlFrame.statusQuery(seq++),
             DumlFrame.wake(seq++),
             DumlFrame.keepalive(seq++),
-            DumlFrame.mode(seq++, 1),
+            DumlFrame.mode(seq++, 2),
         )
         return frames to seq
     }

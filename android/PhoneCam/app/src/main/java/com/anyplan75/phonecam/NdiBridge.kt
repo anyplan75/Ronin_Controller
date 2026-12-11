@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
@@ -710,8 +711,8 @@ class NdiBridge(
     }
 
     /**
-     * 프리뷰 = 눈 기준(중력) 똑바로 + **원비율 균등 FIT**(letterbox).
-     * 가로·세로 모두 축별 스케일 금지 → 찌그러짐(늘어남) 없음.
+     * 프리뷰 = 눈 기준(중력) 똑바로 + **원비율 균등 채움**(centerCrop).
+     * Camera2Basic과 같은 RectF+균등 max — 축별 늘리기(찌그러짐) 금지. 잘림 OK.
      * 송출 가로/세로(`sendPortrait`)와 무관 — 눕힘은 NDI만.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
@@ -722,20 +723,28 @@ class NdiBridge(
             if (vw <= 1f || vh <= 1f) return@post
             val bw = bufW.toFloat()
             val bh = bufH.toFloat()
-            // 센서 − 디스플레이 회전 = 중력 upright(송출 토글 반영 금지)
             val deg =
                 (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
-            val swap = deg == 90 || deg == 270
-            val effW = if (swap) bh else bw
-            val effH = if (swap) bw else bh
-            // FIT = min(균등). 원비율 유지·늘어남 없음. (FILL max는 잘림으로 「늘어난 것처럼」 보이기도 함)
-            val scale = minOf(vw / effW, vh / effH)
+            val viewRect = RectF(0f, 0f, vw, vh)
+            val cx = viewRect.centerX()
+            val cy = viewRect.centerY()
             val matrix = Matrix()
-            matrix.postTranslate(-bw / 2f, -bh / 2f)
-            matrix.postRotate(deg.toFloat())
-            matrix.postScale(scale, scale)
-            matrix.postTranslate(vw / 2f, vh / 2f)
-            // TextureView 기본 stretch 잔여 제거.
+            if (deg == 90 || deg == 270) {
+                // 논리 버퍼(회전 후) 크기로 맞춘 뒤 균등 max로 채움.
+                val bufferRect = RectF(0f, 0f, bh, bw)
+                bufferRect.offset(cx - bufferRect.centerX(), cy - bufferRect.centerY())
+                matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+                val scale = maxOf(vh / bh, vw / bw)
+                matrix.postScale(scale, scale, cx, cy)
+                matrix.postRotate(deg.toFloat(), cx, cy)
+            } else {
+                if (deg == 180) {
+                    matrix.postRotate(180f, cx, cy)
+                }
+                // 0/180: TextureView 기본 stretch 보정 × 균등 채움.
+                val fill = maxOf(vw / bw, vh / bh)
+                matrix.postScale(fill * bw / vw, fill * bh / vh, cx, cy)
+            }
             tv.scaleX = 1f
             tv.scaleY = 1f
             tv.setTransform(matrix)

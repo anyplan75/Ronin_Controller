@@ -119,14 +119,15 @@ extension GimbalProtocolAdapter {
         return (unit(pan) * m, unit(tilt) * m, unit(roll) * m)
     }
 
-    /// 첫 연결 준비: 상태조회 → 깨우기 → 제어권한 keepalive → **Follow(1)=잠금 해제**.
-    /// Lock(0)만내면 모터·본체 조작이 멈춘다(준 OM4 실기·C3 ensureFollow와 동일).
+    /// 첫 연결 준비: 상태조회 → 깨우기 → 제어권한 keepalive → **FPV(2)**.
+    /// Follow(1)는 OM에서 롤(요) 잠금 → Assist roll 무반응. FPV로 3축(요=roll) 개방.
+    /// Lock(0)만내면 모터·본체 조작이 멈춘다.
     func commonHandshake(startingSeq seq: inout UInt16) -> [[UInt8]] {
         var frames: [[UInt8]] = []
         frames.append(DumlFrame.statusQuery(seq: seq)); seq &+= 1
         frames.append(DumlFrame.wake(seq: seq)); seq &+= 1
         frames.append(DumlFrame.keepalive(seq: seq)); seq &+= 1
-        frames.append(DumlFrame.mode(seq: seq, mode: 1)); seq &+= 1
+        frames.append(DumlFrame.mode(seq: seq, mode: 2)); seq &+= 1
         return frames
     }
 }
