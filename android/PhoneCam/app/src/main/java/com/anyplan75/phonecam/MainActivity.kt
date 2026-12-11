@@ -471,21 +471,15 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.TRANSPARENT)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(8), dp(4), dp(8), dp(6))
         }
-        // 가로: 작은 하단 바 — 눌릴 정도만(미리보기 가림 최소).
+        // 가로: REC·PHOTO 둥근정사각 가로붙여 중앙 · 송출·설정 둥근정사각 가로붙여 우측(=iPhone).
+        val sq = dp(52)
         stillTile.label.text = "PHOTO"
-        shrinkLandscapeTile(stillTile)
-        shrinkLandscapeTile(orientTile)
-        shrinkLandscapeTile(settingsTile)
-        stopBtn.minimumHeight = dp(32)
-        stopBtn.setPadding(dp(4), dp(4), dp(4), dp(4))
-        stopIcon.textSize = 11f
-        stopLabel.textSize = 11f
-        stopBtn.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        )
+        styleLandscapeSquareTile(stillTile, sq)
+        styleLandscapeSquareTile(orientTile, sq)
+        styleLandscapeSquareTile(settingsTile, sq)
+        styleLandscapeSquareStop(sq)
         val left = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.START or Gravity.BOTTOM
@@ -498,49 +492,53 @@ class MainActivity : Activity() {
             )
         }
         val center = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(
-                stopBtn,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(stopBtn, LinearLayout.LayoutParams(sq, sq))
             addView(
                 stillTile.root,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
-                    it.topMargin = dp(4)
-                },
+                LinearLayout.LayoutParams(sq, sq).also { it.leftMargin = dp(6) },
             )
         }
         val right = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END or Gravity.BOTTOM
-            addView(
-                orientTile.root,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            addView(orientTile.root, LinearLayout.LayoutParams(sq, sq))
             addView(
                 settingsTile.root,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
-                    it.topMargin = dp(4)
-                },
+                LinearLayout.LayoutParams(sq, sq).also { it.leftMargin = dp(6) },
             )
         }
-        val row = LinearLayout(this).apply {
+        // 좌 | Spacer | 중앙(REC·PHOTO) | Spacer | 우(송출·설정)
+        val balanced = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
-            addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f))
+            addView(
+                left,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
             addView(
                 center,
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f).also {
-                    it.leftMargin = dp(6)
-                    it.rightMargin = dp(6)
-                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
             )
-            addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(
+                right,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
         }
-        box.setPadding(dp(8), dp(4), dp(8), dp(6))
         box.addView(
-            row,
+            balanced,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -549,11 +547,57 @@ class MainActivity : Activity() {
         return box
     }
 
-    private fun shrinkLandscapeTile(tile: IconTile) {
-        tile.root.minimumHeight = dp(36)
-        tile.root.setPadding(dp(4), dp(4), dp(4), dp(4))
-        tile.icon.textSize = 12f
+    private fun styleLandscapeSquareTile(tile: IconTile, side: Int) {
+        tile.root.orientation = LinearLayout.VERTICAL
+        tile.root.gravity = Gravity.CENTER
+        tile.root.minimumHeight = 0
+        tile.root.minimumWidth = 0
+        tile.root.setPadding(dp(4), dp(6), dp(4), dp(6))
+        val bg = if (tile === orientTile) accentBlue else cardBg
+        tile.root.background = roundRect(bg, 12)
+        tile.icon.textSize = 14f
         tile.label.textSize = 9f
+        tile.root.layoutParams = LinearLayout.LayoutParams(side, side)
+    }
+
+    private fun styleLandscapeSquareStop(side: Int) {
+        stopBtn.orientation = LinearLayout.VERTICAL
+        stopBtn.gravity = Gravity.CENTER
+        stopBtn.minimumHeight = 0
+        stopBtn.setPadding(dp(4), dp(6), dp(4), dp(6))
+        stopIcon.textSize = 14f
+        stopLabel.textSize = 9f
+        (stopIcon.layoutParams as? LinearLayout.LayoutParams)?.apply {
+            width = ViewGroup.LayoutParams.WRAP_CONTENT
+            height = ViewGroup.LayoutParams.WRAP_CONTENT
+            rightMargin = 0
+            bottomMargin = dp(2)
+        }
+        stopBtn.layoutParams = LinearLayout.LayoutParams(side, side)
+    }
+
+    private fun restorePortraitTile(tile: IconTile) {
+        tile.root.orientation = LinearLayout.VERTICAL
+        tile.root.gravity = Gravity.CENTER
+        tile.root.minimumHeight = dp(56)
+        tile.root.setPadding(dp(6), dp(8), dp(6), dp(8))
+        tile.icon.textSize = 15f
+        tile.label.textSize = 10f
+        tile.root.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    }
+
+    private fun restorePortraitStop() {
+        stopBtn.orientation = LinearLayout.HORIZONTAL
+        stopBtn.gravity = Gravity.CENTER
+        stopBtn.minimumHeight = dp(44)
+        stopBtn.setPadding(dp(8), dp(10), dp(8), dp(10))
+        stopIcon.textSize = 16f
+        stopLabel.textSize = 15f
+        (stopIcon.layoutParams as? LinearLayout.LayoutParams)?.apply {
+            rightMargin = dp(8)
+            bottomMargin = 0
+        }
+        stopBtn.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     }
 
     /** 가로 하단용 작은 IP/Osmo 카드. */
@@ -573,6 +617,11 @@ class MainActivity : Activity() {
             clipToPadding = false
         }
         // 세로: IP/Osmo + 기본 버튼만(WRAP). Scroll 제거 — 여백·지연 탭 방지.
+        // 가로에서 바꾼 정사각·세로 배치를 세로 UI용으로 복구.
+        restorePortraitTile(stillTile)
+        restorePortraitTile(orientTile)
+        restorePortraitTile(settingsTile)
+        restorePortraitStop()
         box.addView(statusCard())
         box.addView(
             rowOf(orientTile.root, stillTile.root, settingsTile.root),

@@ -179,10 +179,9 @@ struct NDIMobileCameraHostScreen: View {
     // MARK: Landscape — 미리보기 전체화면 + 투명 오버레이(정보·버튼)
 
     private func landscapeBody(width: CGFloat, height: CGFloat, safe: EdgeInsets) -> some View {
-        // 가로: 작은 하단 바(눌릴 정도만) · 미리보기 가림 최소.
+        // 가로: 왼쪽 IP/Osmo · 중앙 REC+PHOTO 가로붙여 중앙 · 오른쪽 송출+설정 가로붙여 우측.
         let leftW = min(200, max(140, width * 0.26))
-        let midW = min(72, max(56, width * 0.10))
-        let rightW = min(72, max(56, width * 0.10))
+        let sq: CGFloat = 52
         return ZStack {
             previewPane(
                 fill: true,
@@ -195,41 +194,56 @@ struct NDIMobileCameraHostScreen: View {
 
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                HStack(alignment: .bottom, spacing: 6) {
+                HStack(alignment: .bottom, spacing: 8) {
                     VStack(alignment: .leading, spacing: 0) {
                         landscapeFloatingStatus
                     }
                     .frame(width: leftW, alignment: .leading)
                     .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                    Spacer(minLength: 2)
+                    Spacer(minLength: 4)
 
-                    VStack(spacing: 4) {
-                        stopButton
-                            .frame(height: 30)
-                        iconTile(title: "PHOTO", systemImage: "camera.aperture", active: false, compact: true) {
+                    // REC · PHOTO — 둥근 정사각, 가로로 붙여 중앙.
+                    HStack(spacing: 6) {
+                        landscapeSquareTile(
+                            title: session.ndi.recording ? "STOP" : "REC",
+                            systemImage: session.ndi.recording ? "stop.fill" : "record.circle",
+                            bg: session.ndi.recording ? red : blue,
+                            side: sq
+                        ) {
+                            ensureSendAlwaysOn()
+                            session.ndi.toggleLocalRecording()
+                            if session.ndi.recording {
+                                audioMeter.start(requestIfNeeded: true)
+                            }
+                        }
+                        landscapeSquareTile(
+                            title: "PHOTO",
+                            systemImage: "camera.aperture",
+                            bg: tile,
+                            side: sq
+                        ) {
                             session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
                         }
-                        .frame(height: 36)
                     }
-                    .frame(width: midW)
 
-                    Spacer(minLength: 2)
+                    Spacer(minLength: 4)
 
-                    VStack(spacing: 4) {
-                        iconTile(
+                    // 가로/세로송출 · 설정 — 둥근 정사각, 가로로 붙여 오른쪽.
+                    HStack(spacing: 6) {
+                        landscapeSquareTile(
                             title: session.ndi.sendPortrait ? "세로" : "가로",
                             systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
-                            active: true,
-                            compact: true
+                            bg: blue,
+                            side: sq
                         ) { session.ndi.toggleSendOrientation() }
-                        .frame(height: 36)
-                        iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
-                            showMore = true
-                        }
-                        .frame(height: 36)
+                        landscapeSquareTile(
+                            title: "설정",
+                            systemImage: "gearshape.fill",
+                            bg: tile,
+                            side: sq
+                        ) { showMore = true }
                     }
-                    .frame(width: rightW, alignment: .trailing)
                 }
                 .padding(.leading, max(safe.leading, 8))
                 .padding(.trailing, max(safe.trailing, 8))
@@ -238,6 +252,30 @@ struct NDIMobileCameraHostScreen: View {
         }
         .frame(width: width, height: height)
         .background(Color.black)
+    }
+
+    /// 가로 하단용 둥근 정사각(아이콘+라벨). Galaxy와 동일 규격.
+    private func landscapeSquareTile(
+        title: String,
+        systemImage: String,
+        bg: Color,
+        side: CGFloat,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(.white)
+            .frame(width: side, height: side)
+            .background(bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     /// 가로 왼쪽 플로팅 IP/Osmo — 넓게·세로 나열·글자 전체 표시.
