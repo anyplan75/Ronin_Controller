@@ -110,6 +110,8 @@ interface GimbalProtocolAdapter {
 
 class OM4Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM4
+    /** 준 TF36: 방향 OK·체감 ~10배 과소 → 27°/s×10. 요 부호/채널 미변경. */
+    override val maxStickDps: Float get() = 270f
     /**
      * OM4 TF30/46: 팬·요를 pan+roll로 합치면 축 혼선(둘 다 같은 대각).
      * 팬만 우+상/좌+하 → pitch에 pan 보정. 요는 roll 채널 유지(합산 금지).

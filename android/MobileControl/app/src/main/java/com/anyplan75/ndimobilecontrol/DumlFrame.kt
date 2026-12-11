@@ -64,12 +64,11 @@ object DumlFrame {
     /** 조이스틱 0x04/0x01. center=1024. ±27°/s → Δ±400. */
     fun stick(seq: Int, panDps: Float, pitchDps: Float, rollDps: Float = 0f): ByteArray {
         fun axis(dps: Float): Int {
-            var t = dps / 27f
-            if (t > 1f) t = 1f
-            if (t < -1f) t = -1f
+            val t = dps / 27f
+            // dps>27(OM4 10×) 반영: t±1로 버리지 않음. 축만 1…2047.
             var v = Math.round(1024f + t * 400f)
-            if (v < 364) v = 364
-            if (v > 1684) v = 1684
+            if (v < 1) v = 1
+            if (v > 2047) v = 2047
             return v
         }
         val tilt = axis(pitchDps)
