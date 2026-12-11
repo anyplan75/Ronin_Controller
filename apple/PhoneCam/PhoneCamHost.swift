@@ -152,7 +152,8 @@ final class PhoneCamHost {
     private func startApplyTimer() {
         applyTimer?.cancel()
         let t = DispatchSource.makeTimerSource(queue: workQueue)
-        t.schedule(deadline: .now() + 0.04, repeating: 0.04)
+        t.schedule(deadline: .now() + PhoneCamProto.stickFlushInterval,
+                   repeating: PhoneCamProto.stickFlushInterval)
         t.setEventHandler { [weak self] in
             self?.applyLatest()
         }

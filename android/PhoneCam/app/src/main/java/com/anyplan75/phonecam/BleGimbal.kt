@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * OM4/5/6/Osmo BLE Central. GATT FFF0 / FFF5 WwR / FFF4 notify.
- * Write 20ms 스로틀 · 핸드셰이크 · 실패3 refresh+재스캔. NDI 큐와 분리.
+ * Write 16ms 스로틀 · HIGH 우선 · 핸드셰이크 · 실패3 refresh+재스캔. NDI 큐와 분리.
  */
 @SuppressLint("MissingPermission")
 class BleGimbal(private val context: Context) {
@@ -88,7 +88,11 @@ class BleGimbal(private val context: Context) {
     private var seq: Int = 0x0100
     private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
     private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, PhoneCamProto.BLE_WRITE_QUEUE).apply { isDaemon = true }
+        Thread(r, PhoneCamProto.BLE_WRITE_QUEUE).apply {
+            isDaemon = true
+            // NDI 송출보다 stick 우선 — Wide에서 체감 느림 완화.
+            priority = Thread.MAX_PRIORITY
+        }
     }
     private var writeFuture: ScheduledFuture<*>? = null
     private val pendingOneShots = ArrayDeque<ByteArray>()
@@ -134,7 +138,7 @@ class BleGimbal(private val context: Context) {
         loopbackEnabled = true
         phase = Phase.READY
         handshakeDone = true
-        note = "루프백 · ${kind.title} · DUML 20ms"
+        note = "루프백 · ${kind.title} · DUML 16ms"
         startWriteLoop()
         notifyUi()
     }
@@ -376,9 +380,20 @@ class BleGimbal(private val context: Context) {
         publishDiag("tcp")
     }
 
+    @Volatile private var lastPriorityBoostMs = 0L
+
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
         stick.set(floatArrayOf(pan, tilt, roll))
         if (kotlin.math.abs(pan) > 0.001f || kotlin.math.abs(tilt) > 0.001f || kotlin.math.abs(roll) > 0.001f) {
+            // iOS CoreBluetooth 대비 Android 연결간격이 김 → 패드 중 HIGH를 가끔 재요청.
+            val now = System.currentTimeMillis()
+            if (now - lastPriorityBoostMs >= 2000L) {
+                lastPriorityBoostMs = now
+                try {
+                    gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                } catch (_: Exception) {
+                }
+            }
             writeExec.execute { tickWrite() }
         }
     }
@@ -564,7 +579,7 @@ class BleGimbal(private val context: Context) {
                         publishDiag("credit+")
                         tickWrite()
                     }
-                }, 20, TimeUnit.MILLISECONDS)
+                }, PhoneCamProto.BLE_CREDIT_RECOVERY_MS, TimeUnit.MILLISECONDS)
             }
             ok
         } catch (_: Exception) {

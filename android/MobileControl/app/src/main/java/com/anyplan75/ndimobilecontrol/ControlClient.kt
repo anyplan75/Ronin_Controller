@@ -93,7 +93,12 @@ class ControlClient(
                 stickPump = pump
                 pump.scheduleAtFixedRate({
                     if (!running.get()) return@scheduleAtFixedRate
-                    if (stickDirty) {
+                    // 논제로면 매 틱 재송신(터치 MOVE 없어도 Camera BLE가 최신 유지).
+                    // iOS flush+BLE 루프와 맞춤 — Wide에서 dirty-only면 갱신 공백이 김.
+                    val active = kotlin.math.abs(latestPan) > 0.001f ||
+                        kotlin.math.abs(latestTilt) > 0.001f ||
+                        kotlin.math.abs(latestRoll) > 0.001f
+                    if (stickDirty || active) {
                         stickDirty = false
                         sendStick(latestPan, latestTilt, latestRoll)
                     }

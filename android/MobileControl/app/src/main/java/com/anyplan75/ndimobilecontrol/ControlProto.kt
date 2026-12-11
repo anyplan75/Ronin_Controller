@@ -4,9 +4,10 @@ package com.anyplan75.ndimobilecontrol
 object ControlProto {
     const val VERSION = 1
     const val CONTROL_PORT = 9091
-    /** peakΔ 고정 · 체감 속도는 Hz(50). */
-    const val BLE_WRITE_INTERVAL_MS = 20L
-    const val STICK_FLUSH_INTERVAL_MS = 20L
+    /** peakΔ 고정 · Camera BLE와 맞춤 16ms. */
+    const val BLE_WRITE_INTERVAL_MS = 16L
+    const val STICK_FLUSH_INTERVAL_MS = 16L
+    const val BLE_CREDIT_RECOVERY_MS = 10L
     /** 제어권한 keepalive(0x04/0x10). 핸드셰이크만내면 stick이 무시되는 OM 대비. */
     const val BLE_KEEPALIVE_INTERVAL_MS = 1000L
     const val BLE_CONNECT_FAIL_REFRESH_LIMIT = 3

@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * OM4/5/6/Osmo BLE Central. GATT FFF0 / FFF5 WwR / FFF4 notify.
- * Write 20ms 스로틀 · 핸드셰이크 · 실패3 refresh+재스캔. NDI 큐와 분리.
+ * Write 16ms 스로틀 · 핸드셰이크 · 실패3 refresh+재스캔. NDI 큐와 분리.
  */
 @SuppressLint("MissingPermission")
 class BleGimbal(
@@ -62,7 +62,10 @@ class BleGimbal(
     private var seq: Int = 0x0100
     private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
     private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, ControlProto.BLE_WRITE_QUEUE).apply { isDaemon = true }
+        Thread(r, ControlProto.BLE_WRITE_QUEUE).apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY
+        }
     }
     private var writeFuture: ScheduledFuture<*>? = null
     private val pendingOneShots = ArrayDeque<ByteArray>()
@@ -110,7 +113,7 @@ class BleGimbal(
         loopbackEnabled = true
         phase = Phase.READY
         handshakeDone = true
-        note = "루프백 · ${kind.title} · DUML 20ms"
+        note = "루프백 · ${kind.title} · DUML 16ms"
         startWriteLoop()
         notifyUi()
     }
@@ -413,7 +416,7 @@ class BleGimbal(
                         writeCredit = true
                         tickWrite()
                     }
-                }, 20, TimeUnit.MILLISECONDS)
+                }, ControlProto.BLE_CREDIT_RECOVERY_MS, TimeUnit.MILLISECONDS)
             }
             ok
         } catch (_: Exception) {
