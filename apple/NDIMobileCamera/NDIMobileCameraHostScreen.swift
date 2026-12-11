@@ -7,6 +7,7 @@ import UIKit
 /// 가로: 미리보기 전체화면(자르지 않음) + 위·옆 투명 오버레이(정보·버튼)
 /// 세로: 헤더 → 미리보기 → 하단 카드·버튼
 struct NDIMobileCameraHostScreen: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session = PhoneCamSession()
     @StateObject private var lanProbe = PhoneCamLocalNetworkProbe()
     @StateObject private var audioMeter = PhoneCamAudioMeter()
@@ -57,18 +58,19 @@ struct NDIMobileCameraHostScreen: View {
             refreshIp()
             lanProbe.probe()
             session.ndi.setSendPortrait(false)
-            // 송출 항상 ON — 호스트·NDI 자동 시작.
-            if !session.hostMode {
-                session.startHostMode(scanBle: false)
-            }
-            if !session.ndi.sending {
-                session.ndi.startSending()
-            }
+            ensureSendAlwaysOn()
+        }
+        .onChange(of: scenePhase) { phase in
+            // 백그라운드 복귀 시 송출 재개 — 목록에서 아이폰 사라짐 방지.
+            if phase == .active { ensureSendAlwaysOn() }
         }
         .onChange(of: session.ndi.sending) { sending in
-            // 자동 송출(재진입)은 권한 시트 안 띄움. 미터는 수동 송출 버튼에서만 start(request:true).
+            // 송출은 항상 ON. 끊기면 짧게 쉬고 재시작(REC와 무관 · 권한거부 루프 완화).
             if !sending {
                 audioMeter.stop()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    ensureSendAlwaysOn()
+                }
             }
         }
         .onDisappear {
@@ -371,28 +373,37 @@ struct NDIMobileCameraHostScreen: View {
         .buttonStyle(.plain)
     }
 
+    /// REC/STOP = 앨범 저장만. NDI 송출은 항상 ON(끄면 Control 목록에서 사라짐).
     private var stopButton: some View {
         Button {
-            if session.ndi.sending {
-                session.ndi.stop()
-            } else {
-                session.ndi.startSending()
+            ensureSendAlwaysOn()
+            session.ndi.toggleLocalRecording()
+            if session.ndi.recording {
                 audioMeter.start(requestIfNeeded: true)
             }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: session.ndi.sending ? "stop.fill" : "record.circle")
-                Text(session.ndi.sending ? "STOP" : "REC")
+                Image(systemName: session.ndi.recording ? "stop.fill" : "record.circle")
+                Text(session.ndi.recording ? "STOP" : "REC")
                     .font(.system(size: 15, weight: .bold))
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                session.ndi.sending ? red : blue,
+                session.ndi.recording ? red : blue,
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
         }
         .buttonStyle(.plain)
+    }
+
+    private func ensureSendAlwaysOn() {
+        if !session.hostMode {
+            session.startHostMode(scanBle: false)
+        }
+        if !session.ndi.sending {
+            session.ndi.startSending()
+        }
     }
 
     private var moreSheet: some View {

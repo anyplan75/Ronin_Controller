@@ -162,8 +162,19 @@ class ControlHost(
                 if (keys.has("ndiSend")) {
                     val on = keys.optInt("ndiSend", 0) != 0
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        ndi?.setNdiSending(on)
-                        log(if (on) "Control → NDI 송출 ON" else "Control → NDI 송출 OFF")
+                        // 송출 항상 ON — OFF 무시.
+                        ndi?.setNdiSending(true)
+                        log(if (on) "Control → NDI 송출 ON" else "Control → 송출 OFF 무시 · 항상 ON")
+                    }
+                }
+                if (keys.has("rec")) {
+                    val on = keys.optInt("rec", 0) != 0
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        val n = ndi
+                        if (n == null) return@post
+                        if (on && !n.recording) n.startLocalRecording()
+                        if (!on && n.recording) n.stopLocalRecording()
+                        log(if (on) "Control → REC(저장) ON" else "Control → REC STOP · 송출 유지")
                     }
                 }
             }

@@ -279,8 +279,8 @@ struct NdiControlPad: View {
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
                     .buttonStyle(.plain)
 
-                Button(session.remoteNdiSending ? "STOP" : "REC") {
-                    session.toggleNdiSend()
+                Button(session.remoteRecording ? "STOP" : "REC") {
+                    session.toggleRemoteRecord()
                 }
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(.white)
@@ -288,7 +288,7 @@ struct NdiControlPad: View {
                 .padding(.vertical, 12)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(session.remoteNdiSending ? stopRed : accent)
+                        .fill(session.remoteRecording ? stopRed : accent)
                 )
                 .buttonStyle(.plain)
             }

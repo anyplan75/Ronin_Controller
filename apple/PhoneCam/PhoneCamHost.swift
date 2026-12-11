@@ -248,12 +248,21 @@ final class PhoneCamHost {
                 }
                 if let send = keys["ndiSend"] as? Int {
                     Task { @MainActor in
-                        if send != 0 {
-                            self.ndi?.startSending()
-                            self.onLog?("Control → NDI 송출 ON")
+                        // 송출 항상 ON — OFF 요청은 무시(목록에서 아이폰 사라짐 방지).
+                        self.ndi?.startSending()
+                        self.onLog?(send != 0
+                            ? "Control → NDI 송출 ON"
+                            : "Control → 송출 OFF 무시 · 항상 ON")
+                    }
+                }
+                if let rec = keys["rec"] as? Int {
+                    Task { @MainActor in
+                        if rec != 0 {
+                            self.ndi?.startLocalRecording()
+                            self.onLog?("Control → REC(앨범) ON")
                         } else {
-                            self.ndi?.stop()
-                            self.onLog?("Control → NDI 송출 OFF")
+                            self.ndi?.stopLocalRecording()
+                            self.onLog?("Control → REC(앨범) STOP")
                         }
                     }
                 }

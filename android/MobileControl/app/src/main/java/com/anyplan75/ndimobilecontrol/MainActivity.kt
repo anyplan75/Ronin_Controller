@@ -509,12 +509,12 @@ class MainActivity : Activity() {
                 setOnClickListener { session.captureStill(); bind() }
             }
             recBtn = Button(this@MainActivity).apply {
-                text = if (session.remoteNdiSending) "STOP" else "REC"
+                text = if (session.remoteRecording) "STOP" else "REC"
                 textSize = 12f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 minHeight = dp(44)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
-                setOnClickListener { session.toggleNdiSend(); bind() }
+                setOnClickListener { session.toggleRemoteRecord(); bind() }
             }
             val speedBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -775,7 +775,7 @@ class MainActivity : Activity() {
                         session.driveKind == SlotSession.DriveKind.TCP
             }
             if (::recBtn.isInitialized) {
-                recBtn.text = if (session.remoteNdiSending) "STOP" else "REC"
+                recBtn.text = if (session.remoteRecording) "STOP" else "REC"
             }
             preview.invalidate()
             pad.invalidate()

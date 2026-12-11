@@ -366,7 +366,8 @@ class SlotSession(
         }
     }
 
-    @Volatile var remoteNdiSending: Boolean = false
+    @Volatile var remoteNdiSending: Boolean = true
+    @Volatile var remoteRecording: Boolean = false
 
     fun captureStill() {
         if (client.online) client.sendCtrlKeys(JSONObject().put("still", 1))
@@ -374,12 +375,20 @@ class SlotSession(
         onUi()
     }
 
-    fun toggleNdiSend() {
-        val next = !remoteNdiSending
-        if (client.online) client.sendCtrlKeys(JSONObject().put("ndiSend", if (next) 1 else 0))
-        remoteNdiSending = next
-        linkNote = if (next) "Camera 송출 ON" else "Camera 송출 OFF"
+    /** Camera 앨범 REC. 송출은 끄지 않음. */
+    fun toggleRemoteRecord() {
+        val next = !remoteRecording
+        if (client.online) {
+            client.sendCtrlKeys(JSONObject().put("rec", if (next) 1 else 0).put("ndiSend", 1))
+        }
+        remoteRecording = next
+        remoteNdiSending = true
+        linkNote = if (next) "Camera REC(저장) ON" else "Camera REC STOP · 송출 유지"
         onUi()
+    }
+
+    fun toggleNdiSend() {
+        toggleRemoteRecord()
     }
 
     fun recenter() {

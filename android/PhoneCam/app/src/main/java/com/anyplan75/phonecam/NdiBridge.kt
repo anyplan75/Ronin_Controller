@@ -47,6 +47,9 @@ class NdiBridge(
         private set
     @Volatile var sending: Boolean = false
         private set
+    /** 앨범/파일 REC. NDI 송출과 별개. */
+    @Volatile var recording: Boolean = false
+        private set
     @Volatile var note: String = "NDI 준비"
         private set
     @Volatile var resolutionText: String? = null
@@ -213,18 +216,139 @@ class NdiBridge(
         setSendPortrait(!sendPortrait)
     }
 
-    /** 카메라·프리뷰 유지 · NDI 송출만 ON/OFF(Control REC/STOP). */
+    /**
+     * NDI 송출 ON 유지. OFF 요청은 무시(Control 목록에서 아이폰/Wide 사라짐 방지).
+     * REC/STOP는 [toggleLocalRecording] — 송출과 분리.
+     */
     fun setNdiSending(on: Boolean) {
         if (on) {
             if (!sending) startSender()
         } else {
-            ndiExec.execute {
-                if (NdiNative.loaded) NdiNative.nativeStop()
-                sending = false
-                note = "NDI 송출 OFF · 미리보기 유지"
-                notifyUi()
-            }
+            if (!sending) startSender()
+            note = "송출 OFF 무시 · 항상 ON"
+            notifyUi()
         }
+    }
+
+    /** 갤러리 동영상 REC/STOP. NDI 송출은 유지. */
+    fun toggleLocalRecording() {
+        if (recording) stopLocalRecording() else startLocalRecording()
+    }
+
+    fun startLocalRecording() {
+        if (recording) return
+        if (!sending) startSender()
+        try {
+            val dir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)
+                ?: context.filesDir
+            val file = java.io.File(dir, "RoninPhoneCam_${System.currentTimeMillis()}.mp4")
+            val rec = if (Build.VERSION.SDK_INT >= 31) {
+                android.media.MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                android.media.MediaRecorder()
+            }
+            rec.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE)
+            rec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            rec.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264)
+            rec.setVideoSize(1280, 720)
+            rec.setVideoFrameRate(30)
+            rec.setVideoEncodingBitRate(8_000_000)
+            rec.setOutputFile(file.absolutePath)
+            rec.prepare()
+            mediaRecorder = rec
+            recorderSurface = rec.surface
+            recordFile = file
+            restartSessionWithRecorder()
+            rec.start()
+            recording = true
+            note = "REC · 저장 중 · 송출 유지"
+            notifyUi()
+        } catch (e: Exception) {
+            releaseRecorder()
+            note = "REC 실패 · ${e.message ?: "recorder"}"
+            notifyUi()
+        }
+    }
+
+    fun stopLocalRecording() {
+        if (!recording) return
+        try {
+            mediaRecorder?.apply {
+                stop()
+                reset()
+                release()
+            }
+        } catch (_: Exception) {
+        }
+        mediaRecorder = null
+        recorderSurface = null
+        val file = recordFile
+        recordFile = null
+        recording = false
+        restartSessionWithRecorder()
+        if (file != null && file.exists() && file.length() > 0) {
+            try {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, file.name)
+                    put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        put(android.provider.MediaStore.Video.Media.RELATIVE_PATH, "Movies/RoninPhoneCam")
+                        put(android.provider.MediaStore.Video.Media.IS_PENDING, 1)
+                    }
+                }
+                val uri = context.contentResolver.insert(
+                    android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    values,
+                )
+                if (uri != null) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        file.inputStream().use { it.copyTo(out) }
+                    }
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        values.clear()
+                        values.put(android.provider.MediaStore.Video.Media.IS_PENDING, 0)
+                        context.contentResolver.update(uri, values, null, null)
+                    }
+                    note = "REC 저장 · 갤러리 · 송출 유지"
+                } else {
+                    note = "REC 저장 · ${file.absolutePath}"
+                }
+            } catch (e: Exception) {
+                note = "REC 저장 실패 · ${e.message ?: "gallery"}"
+            }
+            file.delete()
+        } else {
+            note = "REC 중지 · 송출 유지"
+        }
+        notifyUi()
+    }
+
+    private var mediaRecorder: android.media.MediaRecorder? = null
+    private var recorderSurface: Surface? = null
+    private var recordFile: java.io.File? = null
+
+    private fun releaseRecorder() {
+        try {
+            mediaRecorder?.release()
+        } catch (_: Exception) {
+        }
+        mediaRecorder = null
+        recorderSurface = null
+        recordFile = null
+        recording = false
+    }
+
+    private fun restartSessionWithRecorder() {
+        val cam = cameraDevice ?: return
+        val w = captureWidth
+        val h = captureHeight
+        try {
+            session?.close()
+        } catch (_: Exception) {
+        }
+        session = null
+        startSession(cam, w, h)
     }
 
     /** 미리보기 프레임 → 갤러리. BLE 셔터 아님. */
@@ -536,9 +660,11 @@ class NdiBridge(
         val cam = cameraDevice ?: return
         val s = session ?: return
         try {
-            val req = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            val template = if (recorderSurface != null) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
+            val req = cam.createCaptureRequest(template).apply {
                 previewSurface?.let { addTarget(it) }
                 imageReader?.surface?.let { addTarget(it) }
+                recorderSurface?.let { addTarget(it) }
                 set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                 applyZoomToRequest(this)
             }.build()
@@ -634,14 +760,20 @@ class NdiBridge(
     }
 
     private fun startSession(camera: CameraDevice, w: Int, h: Int) {
-        val surfaces = listOfNotNull(previewSurface, imageReader?.surface)
+        val surfaces = listOfNotNull(previewSurface, imageReader?.surface, recorderSurface)
         camera.createCaptureSession(surfaces, object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(s: CameraCaptureSession) {
                 session = s
                 try {
-                    val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                    val template = if (recorderSurface != null) {
+                        CameraDevice.TEMPLATE_RECORD
+                    } else {
+                        CameraDevice.TEMPLATE_PREVIEW
+                    }
+                    val req = camera.createCaptureRequest(template).apply {
                         previewSurface?.let { addTarget(it) }
                         imageReader?.surface?.let { addTarget(it) }
+                        recorderSurface?.let { addTarget(it) }
                         set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                         applyZoomToRequest(this)
                     }.build()

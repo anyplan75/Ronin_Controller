@@ -55,8 +55,10 @@ final class PhoneCamSession: ObservableObject {
     private var bleForward: AnyCancellable?
     /// hello로 받은 원격 Camera NDI 이름 — 칸 바인딩 검증용.
     @Published private(set) var remoteNdiName = ""
-    /// Camera NDI 송출 추정(Control REC/STOP 낙관 표시).
-    @Published var remoteNdiSending = false
+    /// Camera NDI 송출 추정(표시용 · 송출은 항상 ON).
+    @Published var remoteNdiSending = true
+    /// Camera 앨범 REC 추정(Control REC/STOP).
+    @Published var remoteRecording = false
     private var bindTask: Task<Void, Never>?
 
     /// NDI·TCP 광고에 붙는 짧은 id. 실행마다 바꾸면 Control 미리보기·칸 바인딩이 끊김.
@@ -406,15 +408,21 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = "스틸 요청 · 폰 카메라"
     }
 
-    /// Camera NDI 송출 ON/OFF(원격). Control REC/STOP.
-    func toggleNdiSend() {
-        let next = !remoteNdiSending
-        socket.setControl(["ndiSend": next ? 1 : 0])
+    /// Camera 앨범 REC ON/OFF(원격). 송출은 끄지 않음.
+    func toggleRemoteRecord() {
+        let next = !remoteRecording
+        socket.setControl(["rec": next ? 1 : 0, "ndiSend": 1])
         if hostMode || ble.loopbackEnabled {
-            if next { ndi.startSending() } else { ndi.stop() }
+            if next { ndi.startLocalRecording() } else { ndi.stopLocalRecording() }
         }
-        remoteNdiSending = next
-        lastCommandNote = next ? "Camera 송출 ON" : "Camera 송출 OFF"
+        remoteRecording = next
+        remoteNdiSending = true
+        lastCommandNote = next ? "Camera REC(앨범) ON" : "Camera REC STOP · 송출 유지"
+    }
+
+    /// 하위 호환: 예전 REC=송출 토글 → 이제는 송출 유지 + REC.
+    func toggleNdiSend() {
+        toggleRemoteRecord()
     }
 
     func deadman() {

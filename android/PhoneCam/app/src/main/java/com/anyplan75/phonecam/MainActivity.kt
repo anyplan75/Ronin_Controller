@@ -213,7 +213,9 @@ class MainActivity : Activity() {
             })
             addView(stopLabel)
             setOnClickListener {
-                if (ndi.sending) ndi.stop() else ndi.start(preview)
+                // REC/STOP = 저장만. 송출 OFF 금지(Control 목록 유지).
+                if (!ndi.sending) ndi.start(preview)
+                ndi.toggleLocalRecording()
                 refreshUi()
             }
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -694,9 +696,9 @@ class MainActivity : Activity() {
             orientTile.icon.text = if (portrait) "▮" else "▭"
             orientTile.label.text = if (portrait) "세로 송출" else "가로 송출"
             orientTile.root.background = roundRect(accentBlue, 14)
-            stopIcon.text = if (ndi.sending) "■" else "●"
-            stopLabel.text = if (ndi.sending) "STOP" else "REC"
-            stopBtn.background = roundRect(if (ndi.sending) stopRed else accentBlue, 12)
+            stopIcon.text = if (ndi.recording) "■" else "●"
+            stopLabel.text = if (ndi.recording) "STOP" else "REC"
+            stopBtn.background = roundRect(if (ndi.recording) stopRed else accentBlue, 12)
             sleepTile.root.background = roundRect(if (wake.blackout) accentBlue else cardBg, 14)
 
             liveLabel.text = if (ndi.sending) "LIVE" else "OFF"

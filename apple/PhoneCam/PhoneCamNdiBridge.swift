@@ -13,6 +13,8 @@ final class PhoneCamNdiBridge: ObservableObject {
     @Published var customNameDraft: String
     @Published private(set) var sending = false
     @Published private(set) var receiving = false
+    /// 앨범 동영상 저장(REC). NDI 송출과 별개 — 끄면 목록에서 사라짐.
+    @Published private(set) var recording = false
     @Published private(set) var note = "NDI 준비"
     @Published private(set) var resolutionText: String? = nil
     @Published private(set) var fpsText: String? = nil
@@ -134,6 +136,33 @@ final class PhoneCamNdiBridge: ObservableObject {
         didSet { UserDefaults.standard.set(proResLike, forKey: "[로닌컨트롤]_cam_prores_like") }
     }
 
+    /// 앨범 동영상 REC/STOP. NDI 송출은 끄지 않음(Control 목록 유지).
+    func toggleLocalRecording() {
+        if recording {
+            stopLocalRecording()
+        } else {
+            startLocalRecording()
+        }
+    }
+
+    func startLocalRecording() {
+        guard !recording else { return }
+        #if canImport(UIKit) && !os(macOS)
+        UIApplication.shared.isIdleTimerDisabled = true
+        #endif
+        if !sending { startSending() }
+        engine.setRecording(true)
+        recording = true
+        note = "REC · 앨범 저장 중 · 송출 유지"
+    }
+
+    func stopLocalRecording() {
+        guard recording else { return }
+        engine.setRecording(false)
+        recording = false
+        note = sending ? "NDI 송출 중 · REC 저장 완료" : "REC 저장 완료"
+    }
+
     /// 미리보기 프레임을 앨범에 저장(공개 Photos). 짐벌 촬영 버튼 BLE 아님.
     func captureStillToPhotos() {
         #if canImport(UIKit) && !os(macOS)
@@ -181,6 +210,7 @@ final class PhoneCamNdiBridge: ObservableObject {
                 guard let self else { return }
                 self.sending = snap.sending
                 self.receiving = snap.receiving
+                self.recording = snap.recording
                 self.note = snap.note
                 self.resolutionText = snap.resolution
                 self.fpsText = snap.fps
@@ -331,6 +361,7 @@ final class PhoneCamNdiBridge: ObservableObject {
 private struct PhoneCamNdiUISnapshot {
     var sending = false
     var receiving = false
+    var recording = false
     var note = ""
     var resolution: String?
     var fps: String?
@@ -364,11 +395,30 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     private var recvNameHint: String = ""
     private var scaleBGRA: UnsafeMutablePointer<UInt8>?
     private var scaleBGRABytes = 0
+    private var assetWriter: AVAssetWriter?
+    private var assetInput: AVAssetWriterInput?
+    private var pixelAdaptor: AVAssetWriterInputPixelBufferAdaptor?
+    private var recordURL: URL?
+    private var recordStarted = false
+    private var wantRecording = false
 
     init(sourceName: String) {
         self.sourceName = sourceName
         super.init()
         snap.sdkLinked = PhoneCamNdi_isAvailable()
+    }
+
+    /// 앨범 동영상 저장 ON/OFF. NDI send와 독립.
+    func setRecording(_ on: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.wantRecording = on
+            if on {
+                self.beginRecordingLocked()
+            } else {
+                self.finishRecordingLocked()
+            }
+        }
     }
 
     func setSendPortrait(_ portrait: Bool) {
@@ -456,11 +506,14 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     func stopAll() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.wantRecording = false
+            self.finishRecordingLocked(save: true)
             self.teardownCaptureLocked()
             self.destroySendLocked()
             self.stopRecvLocked()
             self.snap.sending = false
             self.snap.receiving = false
+            self.snap.recording = false
             self.snap.preview = nil
             self.snap.resolution = nil
             self.snap.fps = nil
@@ -786,15 +839,125 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             sendStride = stride
         }
         PhoneCamNdi_sendBGRA(send, sendPtr, Int32(sendW), Int32(sendH), Int32(sendStride), fpsN, 1)
+        if wantRecording {
+            appendRecordingLocked(pixelBuffer: pb, sampleBuffer: sampleBuffer)
+        }
         snap.sending = true
+        snap.recording = wantRecording && assetWriter != nil
         let tierTag = tier > 0 ? " →\(tierName(tier))적응" : ""
         snap.resolution = "\(w)×\(h)\(tierTag)"
         snap.fps = measuredFps.map { String(format: "%.0f", $0) }
-        snap.note = "NDI 송출 중 · \(sourceName) · \(sendW)×\(sendH)\(tierTag)"
+        let recTag = snap.recording ? " · REC" : ""
+        snap.note = "NDI 송출 중 · \(sourceName) · \(sendW)×\(sendH)\(tierTag)\(recTag)"
         if frameCountWindow % 8 == 0 {
             snap.preview = Self.makeCGImage(bgra: UnsafeMutablePointer(mutating: ptr), width: w, height: h, stride: stride)
         }
         publishThrottled()
+    }
+
+    private func beginRecordingLocked() {
+        finishRecordingLocked(save: false)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RoninPhoneCam_\(Int(Date().timeIntervalSince1970)).mp4")
+        do {
+            let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+            let settings: [String: Any] = [
+                AVVideoCodecKey: AVVideoCodecType.hevc,
+                AVVideoWidthKey: 1280,
+                AVVideoHeightKey: 720,
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: 8_000_000,
+                    AVVideoExpectedSourceFrameRateKey: 30
+                ]
+            ]
+            let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+            input.expectsMediaDataInRealTime = true
+            let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+                assetWriterInput: input,
+                sourcePixelBufferAttributes: [
+                    kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+                ]
+            )
+            guard writer.canAdd(input) else {
+                snap.note = "REC 실패 · writer input"
+                publish()
+                return
+            }
+            writer.add(input)
+            guard writer.startWriting() else {
+                snap.note = "REC 실패 · \(writer.error?.localizedDescription ?? "writer")"
+                publish()
+                return
+            }
+            assetWriter = writer
+            assetInput = input
+            pixelAdaptor = adaptor
+            recordURL = url
+            recordStarted = false
+            snap.recording = true
+            snap.note = "REC · 앨범 저장 중 · 송출 유지"
+            publish()
+        } catch {
+            snap.note = "REC 실패 · \(error.localizedDescription)"
+            publish()
+        }
+    }
+
+    private func appendRecordingLocked(pixelBuffer: CVPixelBuffer, sampleBuffer: CMSampleBuffer) {
+        guard let writer = assetWriter, let input = assetInput, let adaptor = pixelAdaptor else {
+            beginRecordingLocked()
+            return
+        }
+        let t = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        if !recordStarted {
+            writer.startSession(atSourceTime: t)
+            recordStarted = true
+        }
+        guard input.isReadyForMoreMediaData else { return }
+        _ = adaptor.append(pixelBuffer, withPresentationTime: t)
+    }
+
+    private func finishRecordingLocked(save: Bool = true) {
+        guard let writer = assetWriter else {
+            snap.recording = false
+            return
+        }
+        let url = recordURL
+        assetInput?.markAsFinished()
+        writer.finishWriting { [weak self] in
+            self?.queue.async {
+                guard let self else { return }
+                self.assetWriter = nil
+                self.assetInput = nil
+                self.pixelAdaptor = nil
+                self.recordURL = nil
+                self.recordStarted = false
+                self.snap.recording = false
+                if save, writer.status == .completed, let url {
+                    #if canImport(UIKit) && !os(macOS)
+                    UISaveVideoAtPathToSavedPhotosAlbum(url.path, nil, nil, nil)
+                    self.snap.note = "REC 저장 · 앨범 · 송출 유지"
+                    // 앨범 복사 후 임시파일 삭제(바로 지우면 저장 실패).
+                    self.queue.asyncAfter(deadline: .now() + 8) {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                    #else
+                    self.snap.note = "REC 저장 · \(url.lastPathComponent)"
+                    #endif
+                } else if save {
+                    self.snap.note = "REC 저장 실패 · \(writer.error?.localizedDescription ?? "status")"
+                    if let url { try? FileManager.default.removeItem(at: url) }
+                } else if let url {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                self.publish()
+            }
+        }
+        assetWriter = nil
+        assetInput = nil
+        pixelAdaptor = nil
+        recordURL = nil
+        recordStarted = false
     }
 
     private static func makeCGImage(bgra: UnsafePointer<UInt8>, width: Int, height: Int, stride: Int) -> CGImage? {
