@@ -23,6 +23,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -573,61 +574,83 @@ class MainActivity : Activity() {
                 }
             }
             driveStatus.setPadding(dp(6), 0, 0, 0)
-            // 넓으면 한 줄: 속도 | 추적 | 홈 | REC|PHOTO.
-            // 좁으면 두 줄로 늘림: 속도 | 추적 / 홈 | REC|PHOTO (글자 줄바꿈·잘림 대신 높이를 씀).
-            val row1 = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            // 한 줄 고정: 속도(왼) | 피사체추적·홈(가운데) | REC|PHOTO(오른).
+            // 자리가 모자라면 두 줄이 아니라 글자·여백을 줄인 한 줄(단계 0→1→2). 줄바꿈·잘림 없음.
+            val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+            val gap = dp(6)
+            val leftBox = FrameLayout(this@MainActivity).apply {
+                addView(speedBar, FrameLayout.LayoutParams(wrap, wrap, Gravity.START or Gravity.CENTER_VERTICAL))
             }
-            val row2 = LinearLayout(this@MainActivity).apply {
+            val centerBox = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                addView(trackBtn, LinearLayout.LayoutParams(wrap, wrap))
+                addView(homeBtn, LinearLayout.LayoutParams(wrap, wrap).also { it.leftMargin = gap })
+            }
+            val rightBox = FrameLayout(this@MainActivity).apply {
+                addView(recPhoto, FrameLayout.LayoutParams(wrap, wrap, Gravity.END or Gravity.CENTER_VERTICAL))
             }
             val bottomBar = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(6), dp(6), dp(6), dp(8))
-                addView(row1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(row2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
-                    it.topMargin = dp(4)
+                addView(leftBox, LinearLayout.LayoutParams(0, wrap, 1f))
+                addView(centerBox, LinearLayout.LayoutParams(wrap, wrap).also {
+                    it.leftMargin = gap
+                    it.rightMargin = gap
                 })
+                addView(rightBox, LinearLayout.LayoutParams(0, wrap, 1f))
             }
-            val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-            var twoRows: Boolean? = null
-            fun arrange(two: Boolean) {
-                if (twoRows == two) return
-                twoRows = two
-                listOf(speedBar, trackBtn, homeBtn, recPhoto).forEach { v -> (v.parent as? ViewGroup)?.removeView(v) }
-                row1.removeAllViews()
-                row2.removeAllViews()
-                val gap = dp(6)
-                if (!two) {
-                    // 속도칸은 글자 폭만큼(+여유) — weight로 늘려 남는 자리를 먹지 않게.
-                    row1.addView(speedBar, LinearLayout.LayoutParams(wrap, wrap))
-                    row1.addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-                    row1.addView(trackBtn, LinearLayout.LayoutParams(wrap, wrap).also { it.leftMargin = gap })
-                    row1.addView(homeBtn, LinearLayout.LayoutParams(wrap, wrap).also { it.leftMargin = gap })
-                    row1.addView(recPhoto, LinearLayout.LayoutParams(wrap, wrap).also { it.leftMargin = gap })
-                    row2.visibility = View.GONE
-                } else {
-                    row1.addView(speedBar, LinearLayout.LayoutParams(0, wrap, 1f))
-                    row1.addView(trackBtn, LinearLayout.LayoutParams(wrap, wrap).also { it.leftMargin = gap })
-                    row2.addView(homeBtn, LinearLayout.LayoutParams(0, wrap, 1f))
-                    row2.addView(recPhoto, LinearLayout.LayoutParams(wrap, wrap).also { it.leftMargin = gap })
-                    row2.visibility = View.VISIBLE
+            val speedBtns = (0..2).mapNotNull { speedLabel[it] }
+            fun applyLevel(level: Int) {
+                val sp = intArrayOf(10, 7, 5)[level]
+                speedBtns.forEach {
+                    it.textSize = if (level == 0) 13f else 12f
+                    it.setPadding(dp(sp), dp(10), dp(sp), dp(10))
+                }
+                trackBtn.text = if (level == 2) "추적" else "피사체 추적"
+                trackBtn.textSize = if (level == 0) 14f else 12f
+                val tp = intArrayOf(14, 9, 6)[level]
+                trackBtn.setPadding(dp(tp), dp(12), dp(tp), dp(12))
+                homeBtn.textSize = if (level == 0) 18f else 16f
+                val hp = intArrayOf(20, 12, 8)[level]
+                homeBtn.setPadding(dp(hp), dp(14), dp(hp), dp(14))
+                val rp = intArrayOf(12, 8, 6)[level]
+                listOf(recBtn, stillBtn).forEach {
+                    it.textSize = if (level == 0) 12f else 11f
+                    it.setPadding(dp(rp), dp(10), dp(rp), dp(10))
                 }
             }
-            arrange(false)
+            // 가운데를 화면 정중앙에 두려면 양옆 칸이 같은 폭 → 필요 폭 = 2×큰 옆칸 + 가운데.
+            fun needWidth(): Int {
+                val free = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                speedBar.measure(free, free)
+                centerBox.measure(free, free)
+                recPhoto.measure(free, free)
+                return 2 * max(speedBar.measuredWidth, recPhoto.measuredWidth) + centerBox.measuredWidth + gap * 2
+            }
+            var level = 0
+            var lastAvail = -1
+            applyLevel(0)
             bottomBar.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
                 val avail = (r - l) - v.paddingLeft - v.paddingRight
-                if (avail <= 0) return@addOnLayoutChangeListener
-                val free = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                var need = dp(6) * 3
-                for (part in listOf(speedBar, trackBtn, homeBtn, recPhoto)) {
-                    part.measure(free, free)
-                    need += part.measuredWidth
+                if (avail <= 0 || avail == lastAvail) return@addOnLayoutChangeListener
+                lastAvail = avail
+                v.post {
+                    var pick = 2
+                    for (lv in 0..2) {
+                        applyLevel(lv)
+                        if (needWidth() <= avail) {
+                            pick = lv
+                            break
+                        }
+                    }
+                    applyLevel(pick)
+                    if (pick != level) {
+                        level = pick
+                        v.requestLayout()
+                    }
                 }
-                val two = need > avail
-                if (two != twoRows) v.post { arrange(two) }
             }
             driveStatus.visibility = View.GONE
             pad.onAxes = { p, t, y, z ->

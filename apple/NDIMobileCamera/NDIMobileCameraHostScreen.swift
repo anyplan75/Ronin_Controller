@@ -2,6 +2,9 @@ import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #endif
+#if os(iOS)
+import AVFoundation
+#endif
 
 /// NDI Mobile Camera — 플랫 다크 팔레트.
 /// 가로: 미리보기 전체화면(자르지 않음) + 위·옆 투명 오버레이(정보·버튼)
@@ -342,13 +345,6 @@ struct NDIMobileCameraHostScreen: View {
     // MARK: Viewfinder + HUD (목업)
 
     /// 미리보기 패널. fill=레이아웃 채움 · imageFill=영상 scaledToFill(격자 맞춤).
-    /// 프리뷰 프레임을 찍은 각도 = 지금 화면 방향일 때만 그림.
-    /// 회전 직후 옛 방향 프레임(눕음·뒤집힘)은 새 프레임이 올 때까지(약 0.3초) 검은 화면.
-    private var previewMatchesScreen: Bool {
-        guard let a = session.ndi.previewAngle else { return true }
-        return abs(a - session.ndi.interfaceAngle) < 0.5
-    }
-
     private func previewPane(
         fill: Bool,
         imageFill: Bool = false,
@@ -359,18 +355,26 @@ struct NDIMobileCameraHostScreen: View {
         GeometryReader { geo in
             ZStack {
                 Color.black
-                if let img = session.ndi.previewImage, previewMatchesScreen {
-                    Image(decorative: img, scale: 1.0)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: imageFill ? .fill : .fit)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                } else if session.ndi.previewImage == nil {
+                #if os(iOS)
+                if let capture = session.ndi.captureSession {
+                    // 로컬 라이브뷰 = 시스템 카메라 미리보기 레이어(방향은 AVFoundation이 화면 기준으로 맞춤).
+                    PhoneCamCapturePreview(
+                        session: capture,
+                        fill: imageFill,
+                        interfaceAngle: session.ndi.interfaceAngle
+                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                } else {
                     Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
                         .font(.subheadline)
                         .foregroundStyle(muted)
                 }
+                #else
+                Text("미리보기는 iOS만")
+                    .font(.subheadline)
+                    .foregroundStyle(muted)
+                #endif
                 if showGrid {
                     PreviewRuleGrid()
                         .frame(width: geo.size.width, height: geo.size.height)
@@ -904,3 +908,117 @@ private struct AudioMeterBars: View {
         .frame(width: 5)
     }
 }
+
+#if os(iOS)
+/// 로컬 라이브뷰: `AVCaptureVideoPreviewLayer`. 세로·가로·반대 가로 모두 눈에 보이는 장면 그대로.
+/// iOS 17+는 RotationCoordinator가 화면 기준 각도를 줌. 그 전은 화면 방향 → 각도 표.
+struct PhoneCamCapturePreview: UIViewRepresentable {
+    let session: AVCaptureSession
+    let fill: Bool
+    /// 값이 바뀌면 updateUIView가 불려 각도를 다시 맞춤(가로↔반대 가로는 크기 변화가 없음).
+    let interfaceAngle: CGFloat
+
+    func makeUIView(context: Context) -> PreviewView {
+        let v = PreviewView()
+        v.backgroundColor = .black
+        v.attach(session)
+        v.setFill(fill)
+        return v
+    }
+
+    func updateUIView(_ v: PreviewView, context: Context) {
+        v.attach(session)
+        v.setFill(fill)
+        v.applyRotation()
+    }
+
+    final class PreviewView: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        private var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        private var rotationCoordinator: AnyObject?
+        private var rotationObservation: NSKeyValueObservation?
+
+        func attach(_ session: AVCaptureSession) {
+            guard previewLayer.session !== session else { return }
+            previewLayer.session = session
+            rotationCoordinator = nil
+            rotationObservation = nil
+            setNeedsLayout()
+        }
+
+        func setFill(_ fill: Bool) {
+            let g: AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
+            if previewLayer.videoGravity != g { previewLayer.videoGravity = g }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            applyRotation()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyRotation()
+        }
+
+        func applyRotation() {
+            guard let conn = previewLayer.connection else { return }
+            if #available(iOS 17.0, *) {
+                if rotationCoordinator == nil, window != nil, let device = captureDevice() {
+                    let rc = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
+                    rotationCoordinator = rc
+                    rotationObservation = rc.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] rc, _ in
+                        let angle = rc.videoRotationAngleForHorizonLevelPreview
+                        DispatchQueue.main.async {
+                            guard let self else { return }
+                            self.setAngle(angle, on: self.previewLayer.connection)
+                        }
+                    }
+                }
+                if let rc = rotationCoordinator as? AVCaptureDevice.RotationCoordinator {
+                    setAngle(rc.videoRotationAngleForHorizonLevelPreview, on: conn)
+                    return
+                }
+            }
+            setAngle(Self.angle(for: window?.windowScene?.interfaceOrientation), on: conn)
+        }
+
+        private func captureDevice() -> AVCaptureDevice? {
+            previewLayer.session?.inputs
+                .compactMap { ($0 as? AVCaptureDeviceInput)?.device }
+                .first { $0.hasMediaType(.video) }
+        }
+
+        private func setAngle(_ angle: CGFloat, on conn: AVCaptureConnection?) {
+            guard let conn else { return }
+            if #available(iOS 17.0, *) {
+                if conn.isVideoRotationAngleSupported(angle), abs(conn.videoRotationAngle - angle) > 0.5 {
+                    conn.videoRotationAngle = angle
+                }
+                return
+            }
+            if conn.isVideoOrientationSupported {
+                conn.videoOrientation = Self.orientation(forAngle: angle)
+            }
+        }
+
+        private static func angle(for o: UIInterfaceOrientation?) -> CGFloat {
+            switch o {
+            case .landscapeRight: return 0
+            case .landscapeLeft: return 180
+            case .portraitUpsideDown: return 270
+            default: return 90
+            }
+        }
+
+        private static func orientation(forAngle angle: CGFloat) -> AVCaptureVideoOrientation {
+            switch Int(angle.rounded()) {
+            case 0: return .landscapeRight
+            case 180: return .landscapeLeft
+            case 270: return .portraitUpsideDown
+            default: return .portrait
+            }
+        }
+    }
+}
+#endif

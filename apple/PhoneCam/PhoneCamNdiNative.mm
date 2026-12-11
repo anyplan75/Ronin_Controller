@@ -66,7 +66,9 @@ PhoneCamNdiSendRef PhoneCamNdi_sendCreate(const char *ndiNameUTF8) {
     std::memset(&desc, 0, sizeof(desc));
     desc.p_ndi_name = box->nameOwned.c_str();
     desc.p_groups = nullptr;
-    desc.clock_video = true;
+    // Android와 같게 false: 카메라 콜백 리듬 그대로 송출. true면 SDK가 프레임 박자를 맞추느라
+    // 송출 호출이 묶여 가로↔세로 전환이 Control에 늦게 보임.
+    desc.clock_video = false;
     desc.clock_audio = false;
     NDIlib_send_instance_t send = NDIlib_send_create(&desc);
     if (send == nullptr) {

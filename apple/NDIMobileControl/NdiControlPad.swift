@@ -219,44 +219,41 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 하단: 속도 | 피사체추적 | 홈 | REC|PHOTO — 글자 한 줄 고정
-    // 넓으면 한 줄, 좁으면 두 줄(속도·추적 / 홈·REC|PHOTO)로 늘려 줄바꿈·잘림 없음.
+    // MARK: - 하단 한 줄: 속도(왼) | 피사체추적·홈(가운데) | REC|PHOTO(오른)
+    // 자리가 모자라면 두 줄이 아니라 글자·여백을 줄인 한 줄(단계 0→1→2)로 맞춤. 글자 줄바꿈·잘림 없음.
 
     private var bottomBar: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                speedSegment
-                Spacer(minLength: 4)
-                trackButton
-                homeButton
-                Spacer(minLength: 4)
-                recPhotoPair
-            }
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    speedSegment
-                    Spacer(minLength: 4)
-                    trackButton
-                }
-                HStack(spacing: 6) {
-                    homeButton
-                    Spacer(minLength: 4)
-                    recPhotoPair
-                }
-            }
+            bottomRow(level: 0)
+            bottomRow(level: 1)
+            bottomRow(level: 2)
         }
     }
 
-    private var speedSegment: some View {
+    private func bottomRow(level: Int) -> some View {
+        HStack(spacing: level == 0 ? 6 : 4) {
+            speedSegment(level: level)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: level == 0 ? 6 : 4) {
+                trackButton(level: level)
+                homeButton(level: level)
+            }
+            .fixedSize()
+            recPhotoPair(level: level)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private func speedSegment(level: Int) -> some View {
         HStack(spacing: 0) {
             ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
                 Button { slot.setSpeedTier(tier) } label: {
                     Text(title)
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: level == 0 ? 13 : 12, weight: .bold))
                         .lineLimit(1)
                         .fixedSize()
                         .foregroundStyle(slot.speedTier == tier ? Color.white : ink.opacity(0.85))
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, [10, 7, 5][level])
                         .padding(.vertical, 12)
                         .background(slot.speedTier == tier ? accent : Color.clear)
                 }
@@ -268,21 +265,21 @@ struct NdiControlPad: View {
         .fixedSize()
     }
 
-    // 추적은 홈 왼쪽(옛 정지 자리=오른쪽 아님).
-    private var trackButton: some View {
+    // 추적은 홈 왼쪽. 가장 좁을 때(단계 2)는 아이콘+「추적」.
+    private func trackButton(level: Int) -> some View {
         Button {
             slot.toggleSubjectTracking()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: "viewfinder")
-                    .font(.system(size: 14, weight: .bold))
-                Text("피사체 추적")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: level == 0 ? 14 : 13, weight: .bold))
+                Text(level == 2 ? "추적" : "피사체 추적")
+                    .font(.system(size: level == 0 ? 14 : 12, weight: .bold))
                     .lineLimit(1)
             }
             .fixedSize()
             .foregroundStyle(session.subjectTracking ? Color.white : ink)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, [12, 8, 6][level])
             .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 8)
@@ -296,15 +293,15 @@ struct NdiControlPad: View {
         .disabled(!osmoActionsEnabled)
     }
 
-    private var homeButton: some View {
+    private func homeButton(level: Int) -> some View {
         Button { slot.recenter() } label: {
             Text("홈")
-                .font(.system(size: 18, weight: .bold))
+                .font(.system(size: level == 0 ? 18 : 16, weight: .bold))
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundStyle(ink)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 16)
+                .padding(.horizontal, [22, 14, 10][level])
+                .padding(.vertical, level == 0 ? 16 : 14)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.14)))
         }
         .buttonStyle(.plain)
@@ -312,15 +309,15 @@ struct NdiControlPad: View {
     }
 
     // Camera와 동일: REC|PHOTO 한 묶음.
-    private var recPhotoPair: some View {
+    private func recPhotoPair(level: Int) -> some View {
         HStack(spacing: 2) {
             Button { session.toggleRemoteRecord() } label: {
                 Text(session.remoteRecording ? "STOP" : "REC")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: level == 0 ? 12 : 11, weight: .bold))
                     .lineLimit(1)
                     .fixedSize()
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, [12, 8, 6][level])
                     .padding(.vertical, 12)
                     .background(
                         RoundedRectangle(cornerRadius: 6)
@@ -331,16 +328,13 @@ struct NdiControlPad: View {
 
             Button { session.captureStill() } label: {
                 Text("PHOTO")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: level == 0 ? 12 : 11, weight: .bold))
                     .lineLimit(1)
                     .fixedSize()
                     .foregroundStyle(ink)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, [12, 8, 6][level])
                     .padding(.vertical, 12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Color.white.opacity(0.10))
-                    )
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
             }
             .buttonStyle(.plain)
         }
