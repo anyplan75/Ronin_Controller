@@ -409,7 +409,7 @@ class MainActivity : Activity() {
             )
         } else {
             // WRAP — 예전 고정 maxH(화면 46%)가 아래 큰 여백 원인.
-            // 미리보기는 풀스크린 FILL, 조작은 버튼 높이만큼만 하단에.
+            // 미리보기는 풀스크린·원비율 FIT, 조작은 버튼 높이만큼만 하단에.
             overlay.addView(
                 controlHost,
                 FrameLayout.LayoutParams(
@@ -429,7 +429,7 @@ class MainActivity : Activity() {
     private fun matchParentFrame(): FrameLayout.LayoutParams =
         FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
-    /** 레이아웃 크기 확정 후 TextureView FILL 변환 갱신. */
+    /** 레이아웃 크기 확정 후 TextureView 원비율 FIT 변환 갱신. */
     private fun bindViewfinderTransform(host: FrameLayout) {
         val apply = { ndi.refreshPreviewTransform() }
         host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> apply() }

@@ -710,8 +710,8 @@ class NdiBridge(
     }
 
     /**
-     * 프리뷰 = 눈 기준(중력) 똑바로 + **원비율 균등 FILL**(center-crop).
-     * 가로·세로 모두 축별 스케일 금지 → letterbox·찌그러짐(늘어남) 없음.
+     * 프리뷰 = 눈 기준(중력) 똑바로 + **원비율 균등 FIT**(letterbox).
+     * 가로·세로 모두 축별 스케일 금지 → 찌그러짐(늘어남) 없음.
      * 송출 가로/세로(`sendPortrait`)와 무관 — 눕힘은 NDI만.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
@@ -728,8 +728,8 @@ class NdiBridge(
             val swap = deg == 90 || deg == 270
             val effW = if (swap) bh else bw
             val effH = if (swap) bw else bh
-            // FILL = max(균등). min이면 letterbox. 축별(vw/effW, vh/effH)이면 늘어남.
-            val scale = maxOf(vw / effW, vh / effH)
+            // FIT = min(균등). 원비율 유지·늘어남 없음. (FILL max는 잘림으로 「늘어난 것처럼」 보이기도 함)
+            val scale = minOf(vw / effW, vh / effH)
             val matrix = Matrix()
             matrix.postTranslate(-bw / 2f, -bh / 2f)
             matrix.postRotate(deg.toFloat())

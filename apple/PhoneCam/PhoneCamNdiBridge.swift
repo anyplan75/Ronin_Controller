@@ -78,6 +78,7 @@ final class PhoneCamNdiBridge: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         #endif
         requestCameraThen {
+            self.refreshPreviewOrientationForDevice()
             self.engine.startSending()
         }
     }
@@ -113,12 +114,19 @@ final class PhoneCamNdiBridge: ObservableObject {
     func setSendPortrait(_ portrait: Bool) {
         guard sendPortrait != portrait else { return }
         sendPortrait = portrait
-        note = portrait ? "NDI 송출 세로 · 1080×1920 자리" : "NDI 송출 가로 · 1920×1080 자리"
+        note = portrait ? "NDI 송출 세로 · Control 즉시 반영" : "NDI 송출 가로 · Control 즉시 반영"
+        // 캡처/프리뷰 각도는 유지 · 다음 NDI 프레임부터 가로/세로 바뀜.
         engine.setSendPortrait(portrait)
+        objectWillChange.send()
     }
 
     func toggleSendOrientation() {
         setSendPortrait(!sendPortrait)
+    }
+
+    /// 기기 회전 시 캡처 프리뷰 각도만 갱신(송출 토글과 무관).
+    func refreshPreviewOrientationForDevice() {
+        engine.refreshInterfaceOrientationFromUI()
     }
 
     /// 디지털 줌 1…device.max. BLE DUML 줌 명령 없음.
@@ -432,8 +440,9 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     func setSendPortrait(_ portrait: Bool) {
         queue.async { [weak self] in
             guard let self else { return }
+            // 송출 방향만 바꿈. 캡처/로컬 프리뷰 각도는 기기 방향 유지(프리뷰≠송출).
             self.sendPortrait = portrait
-            self.applyVideoOrientationLocked()
+            self.publish()
         }
     }
 
@@ -579,19 +588,23 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         session.commitConfiguration()
         session.startRunning()
         captureSession = session
+        // 재시작 시 기본 1×로 돌아가므로 Control 줌 pending 복구.
+        applyPendingZoomLocked()
         frameCountWindow = 0
         fpsWindowStarted = Date()
         return session.isRunning
     }
 
-    /// 기본 가로(landscapeRight→1920×1080). 세로면 portrait→1080×1920.
-    /// iOS 17+는 세션 유지한 채 각도만 바꿔 즉시 반응. 구버전만 stop/start.
+    /// 캡처 각도 = **기기/인터페이스 방향**(중력 똑바로). 송출 `sendPortrait`와 분리.
+    /// iOS 17+는 세션 유지한 채 각도만. 구버전만 stop/start.
     private func applyVideoOrientationLocked() {
         guard let conn = videoConnection else { return }
+        let devicePortrait = interfacePortraitCached
         if #available(iOS 17.0, *) {
-            let angle: CGFloat = sendPortrait ? 90 : 0
+            let angle: CGFloat = devicePortrait ? 90 : 0
             if conn.isVideoRotationAngleSupported(angle) {
                 conn.videoRotationAngle = angle
+                applyPendingZoomLocked()
                 return
             }
         }
@@ -599,9 +612,34 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         let wasRunning = session?.isRunning == true
         if wasRunning { session?.stopRunning() }
         if conn.isVideoOrientationSupported {
-            conn.videoOrientation = sendPortrait ? .portrait : .landscapeRight
+            conn.videoOrientation = devicePortrait ? .portrait : .landscapeRight
         }
         if wasRunning { session?.startRunning() }
+        applyPendingZoomLocked()
+    }
+
+    /// 기기 세로 여부(캐시). 엔진 큐에서 UIKit 직접 읽지 않음.
+    private var interfacePortraitCached = false
+
+    /// 메인에서만 호출. 창 방향 → 캐시 갱신 후 캡처 각도 재적용.
+    func refreshInterfaceOrientationFromUI() {
+        #if canImport(UIKit) && !os(macOS)
+        var portrait = UIScreen.main.bounds.height >= UIScreen.main.bounds.width
+        for scene in UIApplication.shared.connectedScenes {
+            guard let win = (scene as? UIWindowScene) else { continue }
+            switch win.interfaceOrientation {
+            case .portrait, .portraitUpsideDown: portrait = true
+            case .landscapeLeft, .landscapeRight: portrait = false
+            default: continue
+            }
+            break
+        }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.interfacePortraitCached = portrait
+            self.applyVideoOrientationLocked()
+        }
+        #endif
     }
 
     private func teardownCaptureLocked() {
@@ -616,6 +654,11 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             scaleBGRA.deallocate()
             self.scaleBGRA = nil
             scaleBGRABytes = 0
+        }
+        if let rotateBGRA {
+            rotateBGRA.deallocate()
+            self.rotateBGRA = nil
+            rotateBGRABytes = 0
         }
     }
 
@@ -703,24 +746,45 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         return (UnsafePointer(dst), nw, nh, dstStride)
     }
 
-    /// 디지털 줌. 캡처 중일 때만.
+    /// 캡처 재시작·방향 변경 뒤에도 복구할 줌(1…).
+    private var pendingZoomFactor: CGFloat = 1
+
+    /// 디지털 줌. 캡처 전이면 pending만 저장 → startCapture 후 재적용.
     func setZoom(_ factor: CGFloat, done: @escaping (CGFloat, CGFloat) -> Void) {
         queue.async {
+            let want = max(1, min(6, factor))
+            self.pendingZoomFactor = want
             guard let device = self.cameraDevice else {
-                done(1, 1)
+                // 송출 전·재구성 중 — 나중에 applyPendingZoomLocked.
+                done(want, 6)
                 return
             }
+            let applied = self.applyZoomLocked(want, device: device)
             let maxZ = min(device.activeFormat.videoMaxZoomFactor, 6)
-            let z = max(1, min(maxZ, factor))
-            do {
-                try device.lockForConfiguration()
-                device.videoZoomFactor = z
-                device.unlockForConfiguration()
-                done(z, maxZ)
-            } catch {
-                done(device.videoZoomFactor, maxZ)
-            }
+            done(applied, max(1, maxZ))
         }
+    }
+
+    @discardableResult
+    private func applyZoomLocked(_ factor: CGFloat, device: AVCaptureDevice) -> CGFloat {
+        let maxZ = min(device.activeFormat.videoMaxZoomFactor, 6)
+        let z = max(1, min(maxZ, factor))
+        do {
+            try device.lockForConfiguration()
+            if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
+            device.videoZoomFactor = z
+            device.unlockForConfiguration()
+            pendingZoomFactor = z
+            return z
+        } catch {
+            return device.videoZoomFactor
+        }
+    }
+
+    private func applyPendingZoomLocked() {
+        guard let device = cameraDevice else { return }
+        guard pendingZoomFactor > 1.001 else { return }
+        _ = applyZoomLocked(pendingZoomFactor, device: device)
     }
 
     private func destroySendLocked() {
@@ -831,20 +895,33 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         // 실측 FPS에 가깝게. 고정 30/1만 쓰면 수신이 어긋날 수 있음.
         let fpsN = Int32(max(15, min(60, Int((measuredFps ?? 30).rounded()))))
         let tier = sendTier
+        // 프리뷰 = 캡처 그대로(기기 방향). 송출만 sendPortrait에 맞춰 회전.
+        var workPtr: UnsafePointer<UInt8> = UnsafePointer(ptr)
+        var workW = w
+        var workH = h
+        var workStride = stride
+        let bufPortrait = workH > workW
+        if sendPortrait != bufPortrait,
+           let rotated = rotateBGRA90CW(src: workPtr, width: workW, height: workH, stride: workStride) {
+            workPtr = rotated.ptr
+            workW = rotated.w
+            workH = rotated.h
+            workStride = rotated.stride
+        }
         let sendW: Int
         let sendH: Int
         let sendStride: Int
         let sendPtr: UnsafePointer<UInt8>
-        if let scaled = downscaleBGRAIfNeeded(src: ptr, width: w, height: h, stride: stride, tier: tier) {
+        if let scaled = downscaleBGRAIfNeeded(src: workPtr, width: workW, height: workH, stride: workStride, tier: tier) {
             sendPtr = scaled.ptr
             sendW = scaled.w
             sendH = scaled.h
             sendStride = scaled.stride
         } else {
-            sendPtr = UnsafePointer(ptr)
-            sendW = w
-            sendH = h
-            sendStride = stride
+            sendPtr = workPtr
+            sendW = workW
+            sendH = workH
+            sendStride = workStride
         }
         PhoneCamNdi_sendBGRA(send, sendPtr, Int32(sendW), Int32(sendH), Int32(sendStride), fpsN, 1)
         if wantRecording {
@@ -853,14 +930,50 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         snap.sending = true
         snap.recording = wantRecording && assetWriter != nil
         let tierTag = tier > 0 ? " →\(tierName(tier))적응" : ""
-        snap.resolution = "\(w)×\(h)\(tierTag)"
+        let orientTag = sendPortrait ? "세로송출" : "가로송출"
+        snap.resolution = "\(sendW)×\(sendH) · \(orientTag)\(tierTag)"
         snap.fps = measuredFps.map { String(format: "%.0f", $0) }
         let recTag = snap.recording ? " · REC" : ""
-        snap.note = "NDI 송출 중 · \(sourceName) · \(sendW)×\(sendH)\(tierTag)\(recTag)"
+        snap.note = "NDI 송출 중 · \(sourceName) · \(sendW)×\(sendH) · \(orientTag)\(tierTag)\(recTag)"
         if frameCountWindow % 8 == 0 {
+            // 로컬 프리뷰는 기기 방향 버퍼(송출 회전 전).
             snap.preview = Self.makeCGImage(bgra: UnsafeMutablePointer(mutating: ptr), width: w, height: h, stride: stride)
         }
         publishThrottled()
+    }
+
+    /// BGRA 90° 시계방향. 송출 가로↔세로만.
+    private var rotateBGRA: UnsafeMutablePointer<UInt8>?
+    private var rotateBGRABytes = 0
+
+    private func rotateBGRA90CW(
+        src: UnsafePointer<UInt8>,
+        width: Int,
+        height: Int,
+        stride: Int
+    ) -> (ptr: UnsafePointer<UInt8>, w: Int, h: Int, stride: Int)? {
+        let nw = height
+        let nh = width
+        let dstStride = nw * 4
+        let need = dstStride * nh
+        if rotateBGRA == nil || rotateBGRABytes < need {
+            rotateBGRA?.deallocate()
+            rotateBGRA = UnsafeMutablePointer<UInt8>.allocate(capacity: need)
+            rotateBGRABytes = need
+        }
+        guard let dst = rotateBGRA else { return nil }
+        for y in 0..<height {
+            let srcRow = src.advanced(by: y * stride)
+            for x in 0..<width {
+                let di = ((x * nw) + (height - 1 - y)) * 4
+                let si = x * 4
+                dst[di] = srcRow[si]
+                dst[di + 1] = srcRow[si + 1]
+                dst[di + 2] = srcRow[si + 2]
+                dst[di + 3] = srcRow[si + 3]
+            }
+        }
+        return (UnsafePointer(dst), nw, nh, dstStride)
     }
 
     private func beginRecordingLocked() {

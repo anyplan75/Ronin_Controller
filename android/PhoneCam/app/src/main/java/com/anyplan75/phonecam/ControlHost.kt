@@ -156,6 +156,14 @@ class ControlHost(
                 val map = HashMap<String, Any?>()
                 for (k in keys.keys()) map[k] = keys.get(k)
                 ctrlQueue.merge(map, msg.optInt("seq", 0))
+                // 줌은 stick 타이머와 분리 — 즉시 적용(축 수정에 묶이지 않음).
+                if (keys.has("zoom")) {
+                    val z = keys.optDouble("zoom", 1.0).toFloat()
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        ndi?.setDigitalZoom(z)
+                        log("줌 ×%.2f · TCP즉시".format(z))
+                    }
+                }
                 if (keys.optInt("track", 0) != 0) {
                     ble?.setMode(1)
                     log("피사체추적 · Follow")

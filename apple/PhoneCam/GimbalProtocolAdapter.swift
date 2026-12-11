@@ -143,8 +143,8 @@ struct OM4Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
-    /// 틸트− 유지. DUML roll 무반응(준) → 요(roll 입력)을 팬에 합산 · rollDps=0.
-    /// 팬·틸트 부호/대각 매핑은 건드리지 않음(요만).
+    /// Assist `04/01` = tilt|roll|pan. 요=roll(2번째) · 팬=pan(3번째) 분리.
+    /// 예전 요→팬 합산은 요가 팬처럼만 움직임=실패. 틸트− 유지.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }
@@ -152,7 +152,7 @@ struct OM4Adapter: GimbalProtocolAdapter {
             return v
         }
         let m = maxStickDps
-        return (unit(pan + roll) * m, unit(-tilt) * m, 0)
+        return (unit(pan) * m, unit(-tilt) * m, unit(roll) * m)
     }
 }
 
@@ -168,7 +168,7 @@ struct OM5Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
-    /// OM4와 동일: roll 채널 무반응 → 요를 팬 합산. 틸트 부호는 기본(미반전).
+    /// Assist 요=roll 분리. 틸트 부호 기본(미반전).
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }
@@ -176,7 +176,7 @@ struct OM5Adapter: GimbalProtocolAdapter {
             return v
         }
         let m = maxStickDps
-        return (unit(pan + roll) * m, unit(tilt) * m, 0)
+        return (unit(pan) * m, unit(tilt) * m, unit(roll) * m)
     }
 }
 

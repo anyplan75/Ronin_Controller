@@ -50,6 +50,9 @@ struct NDIMobileCameraHostScreen: View {
                         }
                 }
             }
+            .onChange(of: landscape) { _ in
+                session.ndi.refreshPreviewOrientationForDevice()
+            }
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showMore) { moreSheet }
@@ -59,11 +62,15 @@ struct NDIMobileCameraHostScreen: View {
             refreshIp()
             lanProbe.probe()
             session.ndi.setSendPortrait(false)
+            session.ndi.refreshPreviewOrientationForDevice()
             ensureSendAlwaysOn()
         }
         .onChange(of: scenePhase) { phase in
             // 백그라운드 복귀 시 송출 재개 — 목록에서 아이폰 사라짐 방지.
-            if phase == .active { ensureSendAlwaysOn() }
+            if phase == .active {
+                session.ndi.refreshPreviewOrientationForDevice()
+                ensureSendAlwaysOn()
+            }
         }
         .onChange(of: session.ndi.sending) { sending in
             // 송출은 항상 ON. 끊기면 짧게 쉬고 재시작(REC와 무관 · 권한거부 루프 완화).
@@ -89,10 +96,10 @@ struct NDIMobileCameraHostScreen: View {
                 .padding(.top, max(safe.top, 8))
                 .padding(.bottom, 10)
 
-            // 남는 세로 공간을 미리보기가 꽉 채움. 세로송출+격자 → 확대 채움으로 격자 맞춤.
+            // 남는 세로 공간 채움. 영상은 원비율 FIT(송출 방향과 무관 · 기기 세로 프리뷰).
             previewPane(
                 fill: true,
-                imageFill: showGrid && session.ndi.sendPortrait,
+                imageFill: false,
                 showHud: false,
                 showSettingsGear: false,
                 safeTop: 0

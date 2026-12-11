@@ -382,8 +382,10 @@ final class PhoneCamSession: ObservableObject {
     /// 조이스틱. 이 칸 TCP가 칸 NDI와 맞을 때만 전송(다른 폰 교차 조작 금지).
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         if !ndiName.isEmpty, linkState == .online, !tcpMatchesHint(ndiName) {
-            lastCommandNote = "스틱 차단 · 다른 Camera → 재바인딩"
+            lastCommandNote = "스틱 재바인딩+전송 · 칸\(slotIndex + 1)"
             bindPhoneCamControl(hintName: ndiName, force: true)
+            // 줌과 동일: 재바인딩만 하고 return 하면 이번 입력이 버려짐.
+            socket.setControl(["pan": pan, "tilt": tilt, "roll": roll])
             return
         }
         socket.setControl(["pan": pan, "tilt": tilt, "roll": roll])
@@ -396,8 +398,10 @@ final class PhoneCamSession: ObservableObject {
     func setZoom(_ factor: Float) {
         let z = max(1, factor)
         if !ndiName.isEmpty, linkState == .online, !tcpMatchesHint(ndiName) {
-            lastCommandNote = "줌 차단 · 다른 Camera에 붙음 → 재바인딩"
+            lastCommandNote = String(format: "줌 재바인딩+전송 ×%.1f · 칸%d", z, slotIndex + 1)
             bindPhoneCamControl(hintName: ndiName, force: true)
+            // 예전: return만 해서 이번 줌이 버려짐 → 재바인딩 후에도 반드시 전송.
+            socket.setControl(["zoom": z])
             return
         }
         socket.setControl(["zoom": z])

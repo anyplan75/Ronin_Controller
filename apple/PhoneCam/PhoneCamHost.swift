@@ -244,6 +244,14 @@ final class PhoneCamHost {
         case "ctrl":
             if let keys = msg.fields["keys"] as? [String: Any] {
                 ctrlQueue.merge(keys)
+                // 줌은 stick 타이머와 분리 — still처럼 즉시 적용(축 수정에 묶이지 않음).
+                if keys["zoom"] != nil {
+                    let z = Self.floatVal(keys["zoom"])
+                    Task { @MainActor in
+                        self.ndi?.setZoom(CGFloat(z))
+                        self.onLog?(String(format: "줌 ×%.2f · TCP즉시", z))
+                    }
+                }
                 if let track = keys["track"] as? Int, track != 0 {
                     Task { @MainActor in
                         self.ble?.setMode(1)
