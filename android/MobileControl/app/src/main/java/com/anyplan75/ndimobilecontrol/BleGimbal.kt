@@ -376,7 +376,10 @@ class BleGimbal(
         }
         val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
         phase = Phase.WRITING
-        writeFrame(DumlFrame.stick(seq++, p, t, r), requeueOnFail = false)
+        writeFrame(
+            DumlFrame.stick(seq++, p, t, r, adapter.maxStickDps, adapter.stickAxisPeakDelta),
+            requeueOnFail = false,
+        )
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 

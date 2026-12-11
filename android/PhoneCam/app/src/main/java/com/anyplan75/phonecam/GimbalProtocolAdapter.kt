@@ -83,6 +83,8 @@ interface GimbalProtocolAdapter {
     val kind: OsmoMobileKind
     /** Assist Force 피크와 같은 기본 stick °/s 상한. */
     val maxStickDps: Float get() = 27f
+    /** DumlFrame peak: axis=1024+(dps/maxStickDps)*stickAxisPeakDelta. Assist=400. */
+    val stickAxisPeakDelta: Float get() = 400f
     val softPanDeg: Float? get() = null
     val softTiltDeg: Float? get() = null
     val hardPanDeg: Float? get() = null
@@ -110,17 +112,14 @@ interface GimbalProtocolAdapter {
 
 class OM4Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM4
-    /** TF37 270=조기포화·바깥 무반응 → 풀스틱=Δ±660(27×660/400≈45). 요 미변경. */
-    override val maxStickDps: Float get() = 45f
-    /**
-     * OM4 TF30/46: 팬·요를 pan+roll로 합치면 축 혼선(둘 다 같은 대각).
-     * 팬만 우+상/좌+하 → pitch에 pan 보정. 요는 roll 채널 유지(합산 금지).
-     */
+    override val maxStickDps: Float get() = 27f
+    /** TF38 Δ660의 ×10 시도(빠름). Control 느림 0.2 → 옛×2. */
+    override val stickAxisPeakDelta: Float get() = 6600f
+    /** 준: 좌→좌상 = pitch에 pan 섞임 제거. 틸트− · 요=roll. */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
-        val p = u(pan)
-        return Triple(p * m, u(-tilt + p) * m, u(roll) * m)
+        return Triple(u(pan) * m, u(-tilt) * m, u(roll) * m)
     }
 }
 

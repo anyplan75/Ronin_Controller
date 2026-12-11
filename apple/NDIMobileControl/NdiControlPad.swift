@@ -37,7 +37,16 @@ struct NdiControlPad: View {
     private let stopRed = Color(red: 0.78, green: 0.22, blue: 0.22)
 
     private var speed: Float {
-        // 3단 구분: 느림/보통/빠름 (보통=빠름이면 속도선택 무역할).
+        // Osmo(카메라 TCP·로컬 BLE): 느림=옛×2(0.2) · 보통=×5(0.5) · 빠름=×10(1.0).
+        // 다른 드라이브는 기존 0.35/0.65/1.0.
+        let osmo = slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp
+        if osmo {
+            switch slot.speedTier {
+            case 0: return 0.2
+            case 2: return 1.0
+            default: return 0.5
+            }
+        }
         switch slot.speedTier {
         case 0: return 0.35
         case 2: return 1.0

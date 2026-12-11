@@ -479,11 +479,21 @@ class MainActivity : Activity() {
             // driveStatus는 모드 줄 등 다른 곳에 쓰이거나 숨김 — 하단은 속도|추적|홈|정지.
             driveStatus.visibility = View.GONE
             pad.onAxes = { p, t, y, z ->
-                // 3단 구분: 느림/보통/빠름 (보통=빠름이면 속도선택 무역할).
-                val sp = when (session.speedTier) {
-                    0 -> 0.35f
-                    2 -> 1f
-                    else -> 0.65f
+                // Osmo/TCP: 느림=옛×2(0.2)·보통=×5(0.5)·빠름=×10(1.0). 그 외 0.35/0.65/1.
+                val osmo = session.driveKind == SlotSession.DriveKind.OSMO ||
+                    session.driveKind == SlotSession.DriveKind.TCP
+                val sp = if (osmo) {
+                    when (session.speedTier) {
+                        0 -> 0.2f
+                        2 -> 1f
+                        else -> 0.5f
+                    }
+                } else {
+                    when (session.speedTier) {
+                        0 -> 0.35f
+                        2 -> 1f
+                        else -> 0.65f
+                    }
                 }
                 session.setAxes(p * sp, t * sp, y * sp, z * sp)
             }

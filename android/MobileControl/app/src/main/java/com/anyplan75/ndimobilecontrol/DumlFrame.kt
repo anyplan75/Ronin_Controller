@@ -61,14 +61,21 @@ object DumlFrame {
         return out
     }
 
-    /** 조이스틱 0x04/0x01. center=1024. ±27°/s → Δ±400. */
-    fun stick(seq: Int, panDps: Float, pitchDps: Float, rollDps: Float = 0f): ByteArray {
+    /** 조이스틱 0x04/0x01. center=1024. axis=1024+(dps/refDps)*peakDelta. */
+    fun stick(
+        seq: Int,
+        panDps: Float,
+        pitchDps: Float,
+        rollDps: Float = 0f,
+        refDps: Float = 27f,
+        peakDelta: Float = 400f,
+    ): ByteArray {
+        val ref = if (refDps == 0f) 27f else refDps
         fun axis(dps: Float): Int {
-            val t = dps / 27f
-            // dps>27 반영(t±1 미폐기). 축 Assist 유효 364…1684.
-            var v = Math.round(1024f + t * 400f)
-            if (v < 364) v = 364
-            if (v > 1684) v = 1684
+            val t = dps / ref
+            var v = Math.round(1024f + t * peakDelta)
+            if (v < 0) v = 0
+            if (v > 65535) v = 65535
             return v
         }
         val tilt = axis(pitchDps)

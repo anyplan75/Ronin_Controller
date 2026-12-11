@@ -60,14 +60,22 @@ enum DumlFrame {
     }
 
     /// 조이스틱 0x04/0x01. tilt·roll·pan LE + 00 00 02. center=1024.
-    /// ±27°/s → Δ±400. dps>27은 t±1로 안 버림(어댑터 게인). 축은 Assist 유효
-    /// 364…1684만(1…2047 확장은 OM이 바깥 구간 무시 → 패드 일부만 반응).
-    static func stick(seq: UInt16, panDps: Float, pitchDps: Float, rollDps: Float = 0) -> [UInt8] {
+    /// `axis = 1024 + (dps/refDps)*peakDelta`. 기본 Assist ref=27·peak=400.
+    /// OM4 등 peak가 크면 조기포화 없이 전 패드 선형(클램프는 UInt16).
+    static func stick(
+        seq: UInt16,
+        panDps: Float,
+        pitchDps: Float,
+        rollDps: Float = 0,
+        refDps: Float = 27,
+        peakDelta: Float = 400
+    ) -> [UInt8] {
+        let ref = refDps == 0 ? 27 : refDps
         func axis(_ dps: Float) -> UInt16 {
-            let t = dps / 27.0
-            var v = Int((1024.0 + t * 400.0).rounded())
-            if v < 364 { v = 364 }
-            if v > 1684 { v = 1684 }
+            let t = dps / ref
+            var v = Int((1024.0 + Double(t) * Double(peakDelta)).rounded())
+            if v < 0 { v = 0 }
+            if v > 65535 { v = 65535 }
             return UInt16(v)
         }
         let tilt = axis(pitchDps)

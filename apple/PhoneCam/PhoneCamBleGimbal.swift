@@ -355,7 +355,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let pan = stickPan, tilt = stickTilt, roll = stickRoll
         stickLock.unlock()
         let dps = adapter.clampStick(pan: pan, tilt: tilt, roll: roll)
-        let frame = DumlFrame.stick(seq: nextSeq(), panDps: dps.panDps, pitchDps: dps.pitchDps, rollDps: dps.rollDps)
+        let frame = DumlFrame.stick(
+            seq: nextSeq(),
+            panDps: dps.panDps,
+            pitchDps: dps.pitchDps,
+            rollDps: dps.rollDps,
+            refDps: adapter.maxStickDps,
+            peakDelta: adapter.stickAxisPeakDelta
+        )
         remember(frame)
         writeFrame(frame, requeueOnFail: false)
         return frame

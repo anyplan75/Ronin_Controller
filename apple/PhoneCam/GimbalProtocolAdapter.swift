@@ -95,6 +95,8 @@ protocol GimbalProtocolAdapter {
     var kind: OsmoMobileKind { get }
     /// 조이스틱 정규화[-1,1] → °/s 상한. Assist Force 피크 27과 동일 기본.
     var maxStickDps: Float { get }
+    /// DumlFrame: `axis = 1024 + (dps/maxStickDps)*stickAxisPeakDelta`. Assist Force=400.
+    var stickAxisPeakDelta: Float { get }
     /// 실측 전 nil(빈 자리). 생기면 어댑터만 채움. 추측 ° 금지.
     var softPanDeg: Float? { get }
     var softTiltDeg: Float? { get }
@@ -105,6 +107,7 @@ protocol GimbalProtocolAdapter {
 }
 
 extension GimbalProtocolAdapter {
+    var stickAxisPeakDelta: Float { 400 }
     /// 기본(OM6 기준): 축 그대로 · roll 유지. 기종 보정은 각 Adapter.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
@@ -130,9 +133,9 @@ extension GimbalProtocolAdapter {
 
 struct OM4Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om4
-    /// TF37 `270`은 패드 ~15%에서 축 포화·바깥 무반응. 풀스틱=Assist 풀편차(Δ±660)만.
-    /// 27×(660/400)≈44.55 → 45. 요 채널/부호 미변경.
-    let maxStickDps: Float = 45
+    let maxStickDps: Float = 27
+    /// TF38 피크 Δ660의 10배 시도(빠름). 느림=Control 0.2 → Δ1320=옛×2.
+    let stickAxisPeakDelta: Float = 6600
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
@@ -140,7 +143,7 @@ struct OM4Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
-    /// OM4 TF30/46: pan+roll 합산=팬·요 혼선. 팬 대각→pitch에 pan 보정. 요=roll 유지.
+    /// 준 TF38: 좌→좌상·우→우하 = pitch에 pan 섞임. pan/tilt 분리·틸트− 유지. 요=roll.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }
@@ -148,14 +151,14 @@ struct OM4Adapter: GimbalProtocolAdapter {
             return v
         }
         let m = maxStickDps
-        let p = unit(pan)
-        return (p * m, unit(-tilt + p) * m, unit(roll) * m)
+        return (unit(pan) * m, unit(-tilt) * m, unit(roll) * m)
     }
 }
 
 struct OM5Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om5
     let maxStickDps: Float = 27
+    let stickAxisPeakDelta: Float = 400
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
@@ -168,6 +171,7 @@ struct OM5Adapter: GimbalProtocolAdapter {
 struct OM6Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om6
     let maxStickDps: Float = 27
+    let stickAxisPeakDelta: Float = 400
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
@@ -180,6 +184,7 @@ struct OM6Adapter: GimbalProtocolAdapter {
 struct OM7Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om7
     let maxStickDps: Float = 27
+    let stickAxisPeakDelta: Float = 400
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
@@ -203,6 +208,7 @@ struct OM7Adapter: GimbalProtocolAdapter {
 struct OsmoOtherAdapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .osmoOther
     let maxStickDps: Float = 27
+    let stickAxisPeakDelta: Float = 400
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
