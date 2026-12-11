@@ -3,15 +3,15 @@ import Foundation
 /// Osmo(TCP·BLE) 패드 절대 속도단. iOS·Android 동일 수치.
 ///
 /// 곡선: 중앙에 가까울수록 느림, 멀어질수록 빠름(편향량).
-/// 3단 = 그 곡선의 배율·천장 + 감도(gain). peakΔ≤660.
-/// TF45 무변화 원인: 천장 480/600/660이 직전과 동일·감도≈1 → 풀·중간 체감 동일.
-/// 보통·빠름은 gain으로 같은 밀기에서 천장에 빨리 도달(체감↑). 느림 Δ·감도 유지.
+/// 3단 = 배율·천장 + 감도(gain). peakΔ≤660 · 하드웨어 Max Control 120°/s 안 배분.
+/// 느림 Δ·감도 유지. 보통/빠름은 천장 간격으로 구분 · 빠름=Assist 풀로 120에 빨리 도달.
 enum OsmoStickSpeed {
     static let peakDelta: Float = 660
     /// 느림: 지금 값 그대로.
     static let slowDelta: Float = 480
-    static let normalDelta: Float = 600
-    /// 빠름: Assist 풀.
+    /// 보통: 빠름(660)과 풀스틱 간격 확보(구 600은 너무 근접).
+    static let normalDelta: Float = 520
+    /// 빠름: Assist 풀(=120°/s 목표 천장).
     static let fastDelta: Float = 660
 
     static var slow: Float { slowDelta / peakDelta }
@@ -20,8 +20,8 @@ enum OsmoStickSpeed {
 
     /// 감도. 1=선형 진입. >1이면 더 작은 밀기로 단 천장에 도달(중앙 0은 유지).
     static let slowGain: Float = 1.0
-    static let normalGain: Float = 2.5
-    static let fastGain: Float = 5.0
+    static let normalGain: Float = 1.8
+    static let fastGain: Float = 4.0
 
     /// 편향 지수. >1 중앙 미세. 보통·빠름은 gain이 주레버라 1.0.
     static let slowExpo: Float = 1.2
@@ -29,7 +29,7 @@ enum OsmoStickSpeed {
     static let fastExpo: Float = 1.0
 
     static let startTier: Int = 1
-    static let scaleVersion = 7
+    static let scaleVersion = 8
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func amount(tier: Int) -> Float {

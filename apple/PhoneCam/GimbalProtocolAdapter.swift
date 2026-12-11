@@ -143,7 +143,8 @@ struct OM4Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
-    /// pan/tilt 분리·틸트−. 요=roll. (대각용 pan→pitch 합산 금지)
+    /// 틸트− 유지. DUML roll 무반응(준) → 요(roll 입력)을 팬에 합산 · rollDps=0.
+    /// 팬·틸트 부호/대각 매핑은 건드리지 않음(요만).
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }
@@ -151,7 +152,7 @@ struct OM4Adapter: GimbalProtocolAdapter {
             return v
         }
         let m = maxStickDps
-        return (unit(pan) * m, unit(-tilt) * m, unit(roll) * m)
+        return (unit(pan + roll) * m, unit(-tilt) * m, 0)
     }
 }
 
@@ -166,6 +167,16 @@ struct OM5Adapter: GimbalProtocolAdapter {
     let hardTiltDeg: Float? = nil
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
+    }
+    /// OM4와 동일: roll 채널 무반응 → 요를 팬 합산. 틸트 부호는 기본(미반전).
+    func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
+        func unit(_ v: Float) -> Float {
+            if v > 1 { return 1 }
+            if v < -1 { return -1 }
+            return v
+        }
+        let m = maxStickDps
+        return (unit(pan + roll) * m, unit(tilt) * m, 0)
     }
 }
 

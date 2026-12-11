@@ -115,16 +115,22 @@ class OM4Adapter : GimbalProtocolAdapter {
     override val maxStickDps: Float get() = 27f
     /** TF39 6600=조기포화 → Assist Δ660 전 패드 선형. */
     override val stickAxisPeakDelta: Float get() = 660f
-    /** pan/tilt 분리·틸트− · 요=roll. */
+    /** 틸트− 유지. roll 무반응 → 요를 팬 합산 · rollDps=0. 팬/틸트 대각 매핑 미변경. */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
-        return Triple(u(pan) * m, u(-tilt) * m, u(roll) * m)
+        return Triple(u(pan + roll) * m, u(-tilt) * m, 0f)
     }
 }
 
 class OM5Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM5
+    /** OM4와 동일: 요→팬 합산. 틸트는 기본(미반전). */
+    override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        val m = maxStickDps
+        return Triple(u(pan + roll) * m, u(tilt) * m, 0f)
+    }
 }
 
 class OM6Adapter : GimbalProtocolAdapter {
