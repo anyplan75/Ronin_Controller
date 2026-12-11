@@ -9,6 +9,7 @@ struct NdiControlRootView: View {
     @StateObject private var ndiSources = PhoneCamNdiSourceBrowser()
     @StateObject private var places = NdiPlaceStore()
     @StateObject private var claims = NdiClaimBus()
+    @StateObject private var wifiSsid = ControlWifiSsid()
     @State private var phoneSlot = 0
     @State private var showPlacePick = false
     @State private var placeNameDraft = ""
@@ -78,6 +79,7 @@ struct NdiControlRootView: View {
             wireSlots()
             places.applyCurrent(to: slots.all)
             claims.start()
+            wifiSsid.start()
             if let place = places.currentPlace {
                 claims.setPlace(id: place.id, name: place.name)
                 if !place.controlLabel.isEmpty {
@@ -93,6 +95,7 @@ struct NdiControlRootView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             #endif
             claims.stop()
+            wifiSsid.stop()
         }
         .onChange(of: claims.note) { n in
             if n.contains("인계") {
@@ -170,7 +173,14 @@ struct NdiControlRootView: View {
 
             Spacer(minLength: 0)
 
-            // Wi‑Fi SSID 아님 — 같은망 다른 Control 대수(UDP claim).
+            // 현재 Wi‑Fi SSID(예: JMEDIA 5G) · 다른Control 대수와 별개.
+            if !wifiSsid.ssid.isEmpty {
+                Text(wifiSsid.ssid)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(ink.opacity(0.9))
+                    .lineLimit(1)
+                    .accessibilityLabel("Wi‑Fi \(wifiSsid.ssid)")
+            }
             if claims.peers.count > 0 {
                 Text("다른Control \(claims.peers.count)")
                     .font(.caption2.weight(.semibold))

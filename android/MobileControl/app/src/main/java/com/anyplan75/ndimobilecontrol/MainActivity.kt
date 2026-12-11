@@ -13,6 +13,8 @@ import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -43,8 +45,16 @@ class MainActivity : Activity() {
     private lateinit var rootSlots: LinearLayout
     private lateinit var placeInput: EditText
     private lateinit var phoneTabs: LinearLayout
+    private lateinit var wifiSsidLabel: TextView
     private var phoneSlot = 0
     private var showTcpAdvanced = false
+    private val wifiSsidHandler = Handler(Looper.getMainLooper())
+    private val wifiSsidTick = object : Runnable {
+        override fun run() {
+            refreshWifiSsid()
+            wifiSsidHandler.postDelayed(this, 4000L)
+        }
+    }
 
     private val ink = 0xFFEEEFF0.toInt()
     private val board = 0xFF1E2124.toInt()
@@ -80,6 +90,14 @@ class MainActivity : Activity() {
             applyCurrentPlace()
         }
         val ndiBtn = smallBtn("NDI") { browser.start() }
+        wifiSsidLabel = TextView(this).apply {
+            setTextColor(ink)
+            textSize = 11f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setSingleLine()
+            maxWidth = dp(120)
+        }
+        refreshWifiSsid()
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF000000.toInt())
@@ -90,6 +108,10 @@ class MainActivity : Activity() {
             addView(pickBtn)
             addView(delBtn)
             addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(wifiSsidLabel, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.rightMargin = dp(8) })
             addView(ndiBtn)
         }
 
@@ -119,6 +141,27 @@ class MainActivity : Activity() {
         for (s in slots) {
             if (s.ndiName.isNotEmpty()) s.startReceiving(s.ndiName)
         }
+        wifiSsidHandler.post(wifiSsidTick)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshWifiSsid()
+        wifiSsidHandler.removeCallbacks(wifiSsidTick)
+        wifiSsidHandler.postDelayed(wifiSsidTick, 4000L)
+    }
+
+    override fun onPause() {
+        wifiSsidHandler.removeCallbacks(wifiSsidTick)
+        super.onPause()
+    }
+
+    private fun refreshWifiSsid() {
+        if (!::wifiSsidLabel.isInitialized) return
+        val ssid = ControlWifiSsid.current(this)
+        wifiSsidLabel.text = ssid
+        wifiSsidLabel.visibility = if (ssid.isEmpty()) View.GONE else View.VISIBLE
+        wifiSsidLabel.contentDescription = if (ssid.isEmpty()) null else "Wi‑Fi $ssid"
     }
 
     /** 상태바·내비 제스처 영역이 헤더/패드와 겹치지 않게. */
