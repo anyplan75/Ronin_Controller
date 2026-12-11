@@ -89,8 +89,14 @@ struct NDIMobileCameraHostScreen: View {
                 .padding(.top, max(safe.top, 8))
                 .padding(.bottom, 10)
 
-            // 남는 세로 공간을 미리보기가 꽉 채움(16:9 레터박스 금지). 격자·영상은 이 안.
-            previewPane(fill: true, showHud: false, showSettingsGear: false, safeTop: 0)
+            // 남는 세로 공간을 미리보기가 꽉 채움. 세로송출+격자 → 확대 채움으로 격자 맞춤.
+            previewPane(
+                fill: true,
+                imageFill: showGrid && session.ndi.sendPortrait,
+                showHud: false,
+                showSettingsGear: false,
+                safeTop: 0
+            )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)
 
@@ -152,41 +158,59 @@ struct NDIMobileCameraHostScreen: View {
     // MARK: Landscape — 미리보기 전체화면 + 투명 오버레이(정보·버튼)
 
     private func landscapeBody(width: CGFloat, height: CGFloat, safe: EdgeInsets) -> some View {
-        // 가로: 버튼↓ · IP/Osmo는 버튼 아래 · 잘림 방지(스크롤) · 폰트↓.
-        let sideW = min(260, max(148, width * 0.30))
+        // 가로: IP/Osmo = 왼쪽 플로팅(넓게·세로 나열) · 버튼 = 오른쪽.
+        let leftW = min(300, max(210, width * 0.36))
+        let rightW = min(200, max(132, width * 0.24))
         return ZStack {
-            previewPane(fill: true, showHud: true, showSettingsGear: false, safeTop: max(safe.top, 8))
-                .frame(width: width, height: height)
+            previewPane(
+                fill: true,
+                imageFill: false,
+                showHud: true,
+                showSettingsGear: false,
+                safeTop: max(safe.top, 8)
+            )
+            .frame(width: width, height: height)
 
+            // 왼쪽 플로팅: IP · Osmo (글자 잘림 방지 · 세로 나열)
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    landscapeFloatingStatus
+                }
+                .frame(width: leftW, alignment: .leading)
+                .background(Color.black.opacity(0.52), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.leading, max(safe.leading, 10))
+                .padding(.top, max(safe.top, 8) + 52)
+                Spacer(minLength: 0)
+            }
+            .allowsHitTesting(true)
+
+            // 오른쪽: 송출방향·스틸·설정·REC (Scroll 제거 → 탭 즉시)
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 8) {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            iconTile(
-                                title: session.ndi.sendPortrait ? "세로" : "가로",
-                                systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
-                                active: true,
-                                compact: true
-                            ) { session.ndi.toggleSendOrientation() }
-                            iconTile(title: "스틸", systemImage: "camera.aperture", active: false, compact: true) {
-                                session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
-                            }
-                            iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
-                                showMore = true
-                            }
+                VStack(spacing: 8) {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        iconTile(
+                            title: session.ndi.sendPortrait ? "세로" : "가로",
+                            systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
+                            active: true,
+                            compact: true
+                        ) { session.ndi.toggleSendOrientation() }
+                        iconTile(title: "스틸", systemImage: "camera.aperture", active: false, compact: true) {
+                            session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
                         }
-                        .frame(minHeight: 100)
-                        stopButton
-                            .frame(height: 40)
-                        statusCards
-                            .background(Color.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
+                            showMore = true
+                        }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
+                    .frame(minHeight: 100)
+                    stopButton
+                        .frame(height: 40)
+                    Spacer(minLength: 0)
                 }
-                .frame(width: sideW)
-                .background(Color.black.opacity(0.28))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+                .frame(width: rightW)
+                .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .padding(.top, max(safe.top, 8))
                 .padding(.bottom, max(safe.bottom, 8))
                 .padding(.trailing, max(safe.trailing, 8))
@@ -196,20 +220,86 @@ struct NDIMobileCameraHostScreen: View {
         .background(Color.black)
     }
 
+    /// 가로 왼쪽 플로팅 IP/Osmo — 넓게·세로 나열·글자 전체 표시.
+    private var landscapeFloatingStatus: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            landscapeStatusBlock(
+                title: "IP",
+                value: currentIp.isEmpty ? "—" : currentIp,
+                dot: green,
+                actionTitle: "↻",
+                actionImage: "arrow.clockwise"
+            ) { refreshIp() }
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            landscapeStatusBlock(
+                title: "Osmo",
+                value: osmoStatusLine,
+                dot: session.ble.isDriveReady ? blue : muted,
+                actionTitle: session.ble.isDriveReady ? "기종" : "검색",
+                actionImage: "antenna.radiowaves.left.and.right"
+            ) { showOsmo = true }
+        }
+    }
+
+    private func landscapeStatusBlock(
+        title: String,
+        value: String,
+        dot: Color,
+        actionTitle: String,
+        actionImage: String,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
+                Spacer(minLength: 0)
+                Button(action: onTap) {
+                    HStack(spacing: 3) {
+                        Image(systemName: actionImage).font(.system(size: 11, weight: .semibold))
+                        Text(actionTitle).font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(panel, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            HStack(alignment: .top, spacing: 6) {
+                Circle().fill(dot).frame(width: 7, height: 7).padding(.top, 4)
+                Text(value)
+                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(ink)
+                    .lineLimit(4)
+                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
     // MARK: Viewfinder + HUD (목업)
 
-    /// 미리보기 패널. fill=남는 공간을 꽉 채움 · 격자는 이 바운드 안에서만.
-    private func previewPane(fill: Bool, showHud: Bool, showSettingsGear: Bool, safeTop: CGFloat) -> some View {
+    /// 미리보기 패널. fill=레이아웃 채움 · imageFill=영상 scaledToFill(격자 맞춤).
+    private func previewPane(
+        fill: Bool,
+        imageFill: Bool = false,
+        showHud: Bool,
+        showSettingsGear: Bool,
+        safeTop: CGFloat
+    ) -> some View {
         GeometryReader { geo in
             ZStack {
                 Color.black
                 if let img = session.ndi.previewImage {
-                    // scaledToFit — 비율 유지·자르지 않음(여백 OK).
                     Image(decorative: img, scale: 1.0)
                         .resizable()
                         .interpolation(.high)
-                        .scaledToFit()
+                        .aspectRatio(contentMode: imageFill ? .fill : .fit)
                         .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
                 } else {
                     Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
                         .font(.subheadline)

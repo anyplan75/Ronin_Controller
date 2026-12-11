@@ -109,10 +109,12 @@ final class PhoneCamNdiBridge: ObservableObject {
     }
 
     /// 송출만 가로↔세로. 기기 화면 회전과 무관.
+    /// UI(@Published)를 먼저 바꾸고, 캡처 각도 적용은 엔진 큐에서(멈춤 체감 분리).
     func setSendPortrait(_ portrait: Bool) {
+        guard sendPortrait != portrait else { return }
         sendPortrait = portrait
-        engine.setSendPortrait(portrait)
         note = portrait ? "NDI 송출 세로 · 1080×1920 자리" : "NDI 송출 가로 · 1920×1080 자리"
+        engine.setSendPortrait(portrait)
     }
 
     func toggleSendOrientation() {
@@ -583,20 +585,20 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     }
 
     /// 기본 가로(landscapeRight→1920×1080). 세로면 portrait→1080×1920.
-    /// 송출 방향 전환 시 세션을 잠깐 멈추고 각도만 바꿔 크래시를 막는다.
+    /// iOS 17+는 세션 유지한 채 각도만 바꿔 즉시 반응. 구버전만 stop/start.
     private func applyVideoOrientationLocked() {
         guard let conn = videoConnection else { return }
-        let session = captureSession
-        let wasRunning = session?.isRunning == true
-        if wasRunning { session?.stopRunning() }
         if #available(iOS 17.0, *) {
             let angle: CGFloat = sendPortrait ? 90 : 0
             if conn.isVideoRotationAngleSupported(angle) {
                 conn.videoRotationAngle = angle
-            } else if conn.isVideoOrientationSupported {
-                conn.videoOrientation = sendPortrait ? .portrait : .landscapeRight
+                return
             }
-        } else if conn.isVideoOrientationSupported {
+        }
+        let session = captureSession
+        let wasRunning = session?.isRunning == true
+        if wasRunning { session?.stopRunning() }
+        if conn.isVideoOrientationSupported {
             conn.videoOrientation = sendPortrait ? .portrait : .landscapeRight
         }
         if wasRunning { session?.startRunning() }

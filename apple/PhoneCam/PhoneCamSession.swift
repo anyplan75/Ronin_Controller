@@ -53,6 +53,8 @@ final class PhoneCamSession: ObservableObject {
     private let shortId: String
     private var smokeTask: Task<Void, Never>?
     private var bleForward: AnyCancellable?
+    /// NDI @Published(송출방향 등) → Session UI 즉시 갱신. 중첩 Observable 미전파 방지.
+    private var ndiForward: AnyCancellable?
     /// hello로 받은 원격 Camera NDI 이름 — 칸 바인딩 검증용.
     @Published private(set) var remoteNdiName = ""
     /// Camera NDI 송출 추정(표시용 · 송출은 항상 ON).
@@ -93,6 +95,12 @@ final class PhoneCamSession: ObservableObject {
                 if self.hostMode {
                     self.host?.broadcastBleStatus()
                 }
+            }
+        // 가로/세로 송출 토글 등 ndi @Published가 화면에 바로 안 보이던 원인.
+        ndiForward = ndi.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
             }
         socket.onState = { [weak self] st in
             Task { @MainActor in
