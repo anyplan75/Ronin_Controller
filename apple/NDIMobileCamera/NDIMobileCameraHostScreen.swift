@@ -181,7 +181,8 @@ struct NDIMobileCameraHostScreen: View {
     private func landscapeBody(width: CGFloat, height: CGFloat, safe: EdgeInsets) -> some View {
         // 가로: 왼쪽 IP/Osmo · 중앙 REC+PHOTO 가로붙여 중앙 · 오른쪽 송출+설정 가로붙여 우측.
         let leftW = min(200, max(140, width * 0.26))
-        let sq: CGFloat = 52
+        // 준: 가로 버튼 ~30% 키움(52→68).
+        let sq: CGFloat = 68
         return ZStack {
             previewPane(
                 fill: true,
@@ -263,17 +264,17 @@ struct NDIMobileCameraHostScreen: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
             .foregroundStyle(.white)
             .frame(width: side, height: side)
-            .background(bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
     }

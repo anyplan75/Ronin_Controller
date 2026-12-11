@@ -474,6 +474,12 @@ class BleGimbal(private val context: Context) {
         writeCredit = true
     }
 
+    /**
+     * iOS `tickWriteLocked`와 동일 순서:
+     * 1) one-shot(홈·모드) 우선(단 stick 중 keepalive는 큐에서 제거)
+     * 2) 조작 없으면 keepalive
+     * 3) 조작 중 stick만(keepalive가 대각 틱 가로채지 않음)
+     */
     private fun tickWrite() {
         if (writeChar == null && !loopbackEnabled) return
         if (writeChar != null && !writeCredit) return
@@ -482,29 +488,10 @@ class BleGimbal(private val context: Context) {
             kotlin.math.abs(s[0]) > 0.001f ||
                 kotlin.math.abs(s[1]) > 0.001f ||
                 kotlin.math.abs(s[2]) > 0.001f
-        // 조작 중: 실패한 keepalive 재큐가 대각 stick 틱을 삼키지 않게 제거·보류.
         if (stickLive) {
             synchronized(pendingOneShots) {
                 pendingOneShots.removeAll { DumlFrame.isKeepalive(it) }
             }
-            val critical = synchronized(pendingOneShots) {
-                val i = pendingOneShots.indexOfFirst {
-                    DumlFrame.isRecenter(it) || DumlFrame.modeValue(it) != null
-                }
-                if (i >= 0) pendingOneShots.removeAt(i) else null
-            }
-            if (critical != null) {
-                if (!writeFrame(critical, requeueOnFail = true)) return
-                return
-            }
-            val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
-            phase = Phase.WRITING
-            writeFrame(
-                DumlFrame.stick(seq++, p, t, r, adapter.maxStickDps, adapter.stickAxisPeakDelta),
-                requeueOnFail = false,
-            )
-            if (writeChar != null || loopbackEnabled) phase = Phase.READY
-            return
         }
         val one = synchronized(pendingOneShots) {
             if (pendingOneShots.isNotEmpty()) pendingOneShots.removeFirst() else null
@@ -513,14 +500,24 @@ class BleGimbal(private val context: Context) {
             if (!writeFrame(one, requeueOnFail = true)) return
             return
         }
-        val now = System.currentTimeMillis()
-        if (now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS) {
-            lastKeepaliveMs = now
-            // 실패 재큐 금지 — stick 시작 직후 keepalive가 큐를 막아 대각이 빠지던 경로.
-            writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = false)
+        if (!stickLive) {
+            val now = System.currentTimeMillis()
+            if (now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS) {
+                lastKeepaliveMs = now
+                // iOS와 동일 requeueOnFail=true. stickLive 진입 시 위에서 keepalive 제거.
+                writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = true)
+            } else if (writeChar != null) {
+                phase = Phase.READY
+            }
             return
         }
-        if (writeChar != null) phase = Phase.READY
+        val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
+        phase = Phase.WRITING
+        writeFrame(
+            DumlFrame.stick(seq++, p, t, r, adapter.maxStickDps, adapter.stickAxisPeakDelta),
+            requeueOnFail = false,
+        )
+        if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 
     private fun remember(frame: ByteArray) {

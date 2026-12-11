@@ -219,7 +219,7 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 하단: 속도 | 피사체추적 | 홈(가운데·큼) | 스틸·REC — 정지 없음·겹침 없음
+    // MARK: - 하단: 속도 | 피사체추적 | 홈(가운데·큼) | REC·PHOTO — 정지 없음·겹침 없음
 
     private var bottomBar: some View {
         HStack(spacing: 6) {
@@ -273,14 +273,7 @@ struct NdiControlPad: View {
 
             Spacer(minLength: 4)
 
-            Button("스틸") { session.captureStill() }
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(ink)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
-                .buttonStyle(.plain)
-
+            // Camera와 동일: REC · PHOTO 순서.
             Button(session.remoteRecording ? "STOP" : "REC") {
                 session.toggleRemoteRecord()
             }
@@ -293,6 +286,14 @@ struct NdiControlPad: View {
                     .fill(session.remoteRecording ? stopRed : accent)
             )
             .buttonStyle(.plain)
+
+            Button("PHOTO") { session.captureStill() }
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
+                .buttonStyle(.plain)
         }
     }
 

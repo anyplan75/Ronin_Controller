@@ -494,7 +494,7 @@ class MainActivity : Activity() {
             }
             rebuildPresets()
 
-            // 하단: 속도 | 피사체추적 | 홈(큼) | 스틸·REC — 정지 없음·겹침 없음
+            // 하단: 속도 | 피사체추적 | 홈(큼) | REC·PHOTO — 정지 없음·겹침 없음
             val homeBtn = Button(this@MainActivity).apply {
                 text = "홈"
                 textSize = 18f
@@ -515,14 +515,6 @@ class MainActivity : Activity() {
                     bind()
                 }
             }
-            val stillBtn = Button(this@MainActivity).apply {
-                text = "스틸"
-                textSize = 12f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                minHeight = dp(44)
-                setPadding(dp(10), dp(10), dp(10), dp(10))
-                setOnClickListener { session.captureStill(); bind() }
-            }
             recBtn = Button(this@MainActivity).apply {
                 text = if (session.remoteRecording) "STOP" else "REC"
                 textSize = 12f
@@ -530,6 +522,14 @@ class MainActivity : Activity() {
                 minHeight = dp(44)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
                 setOnClickListener { session.toggleRemoteRecord(); bind() }
+            }
+            val stillBtn = Button(this@MainActivity).apply {
+                text = "PHOTO"
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = dp(44)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setOnClickListener { session.captureStill(); bind() }
             }
             val speedBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -551,7 +551,7 @@ class MainActivity : Activity() {
                 }
             }
             driveStatus.setPadding(dp(6), 0, 0, 0)
-            // 한 줄: 속도 | 추적(홈 왼쪽) | 홈 | 스틸 | REC — Frame 오버레이 없음
+            // 한 줄: 속도 | 추적(홈 왼쪽) | 홈 | REC | PHOTO — Frame 오버레이 없음
             val bottomBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -559,8 +559,8 @@ class MainActivity : Activity() {
                 addView(speedBar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(trackBtn)
                 addView(homeBtn)
-                addView(stillBtn)
                 addView(recBtn)
+                addView(stillBtn)
             }
             driveStatus.visibility = View.GONE
             pad.onAxes = { p, t, y, z ->

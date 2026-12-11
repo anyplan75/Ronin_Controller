@@ -475,7 +475,8 @@ class MainActivity : Activity() {
             clipChildren = false
             clipToPadding = false
         }
-        val sq = dp(52)
+        // iPhone과 동일 ~30% 키움(52→68).
+        val sq = dp(68)
         val leftW = dp(156) // 짧게 — MATCH_PARENT 카드가 가로 전체 잠식하던 원인 제거.
         stillTile.label.text = "PHOTO"
         styleLandscapeSquareTile(stillTile, sq)
@@ -542,8 +543,8 @@ class MainActivity : Activity() {
         tile.root.setPadding(dp(4), dp(6), dp(4), dp(6))
         val bg = if (tile === orientTile) accentBlue else cardBg
         tile.root.background = roundRect(bg, 12)
-        tile.icon.textSize = 14f
-        tile.label.textSize = 9f
+        tile.icon.textSize = 17f
+        tile.label.textSize = 11f
         tile.root.layoutParams = LinearLayout.LayoutParams(side, side)
     }
 
@@ -552,8 +553,8 @@ class MainActivity : Activity() {
         stopBtn.gravity = Gravity.CENTER
         stopBtn.minimumHeight = 0
         stopBtn.setPadding(dp(4), dp(6), dp(4), dp(6))
-        stopIcon.textSize = 14f
-        stopLabel.textSize = 9f
+        stopIcon.textSize = 17f
+        stopLabel.textSize = 11f
         (stopIcon.layoutParams as? LinearLayout.LayoutParams)?.apply {
             width = ViewGroup.LayoutParams.WRAP_CONTENT
             height = ViewGroup.LayoutParams.WRAP_CONTENT
