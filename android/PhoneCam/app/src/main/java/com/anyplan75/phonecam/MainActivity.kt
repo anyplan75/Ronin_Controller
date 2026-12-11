@@ -468,13 +468,15 @@ class MainActivity : Activity() {
 
     private fun buildLandscapePanel(): View {
         // 투명 오버레이 — 사이드 슬랩/불투명 배경 금지(미리보기 비침).
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        // FrameLayout: IP/Osmo 짧게 좌측 · REC|PHOTO 중앙 · 송출|설정 우측(서로 안 밀림).
+        val box = FrameLayout(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             setPadding(dp(8), dp(4), dp(8), dp(6))
+            clipChildren = false
+            clipToPadding = false
         }
-        // 가로: REC·PHOTO 둥근정사각 가로붙여 중앙 · 송출·설정 둥근정사각 가로붙여 우측(=iPhone).
         val sq = dp(52)
+        val leftW = dp(156) // 짧게 — MATCH_PARENT 카드가 가로 전체 잠식하던 원인 제거.
         stillTile.label.text = "PHOTO"
         styleLandscapeSquareTile(stillTile, sq)
         styleLandscapeSquareTile(orientTile, sq)
@@ -509,39 +511,24 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(sq, sq).also { it.leftMargin = dp(6) },
             )
         }
-        // 좌 | Spacer | 중앙(REC·PHOTO) | Spacer | 우(송출·설정)
-        val balanced = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-            addView(
-                left,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(
-                center,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(
-                right,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        }
         box.addView(
-            balanced,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
+            left,
+            FrameLayout.LayoutParams(leftW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.BOTTOM),
+        )
+        box.addView(
+            center,
+            FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM,
+            ),
+        )
+        box.addView(
+            right,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.END or Gravity.BOTTOM,
             ),
         )
         return box

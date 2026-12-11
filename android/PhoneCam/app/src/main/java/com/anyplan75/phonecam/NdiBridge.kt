@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
@@ -710,8 +711,8 @@ class NdiBridge(
     }
 
     /**
-     * 프리뷰 = 일반 Camera와 같이 **눈(중력) 똑바로** + 원비율 균등 채움.
-     * TF53 RectF FILL 경로 되돌림(장면 각도·늘리기 깨짐). 송출 토글과 무관.
+     * 프리뷰 = 일반 Camera2 샘플과 동일: 중력 똑바로 + ScaleToFit.FILL(원비율·축별 늘리기 금지).
+     * 송출 토글과 무관.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -719,20 +720,45 @@ class NdiBridge(
             val vw = tv.width.toFloat()
             val vh = tv.height.toFloat()
             if (vw <= 1f || vh <= 1f) return@post
-            val bw = bufW.toFloat()
-            val bh = bufH.toFloat()
-            val deg =
-                (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
-            val swap = deg == 90 || deg == 270
-            val effW = if (swap) bh else bw
-            val effH = if (swap) bw else bh
-            // 균등 max만 — 축별 스케일(찌그러짐) 금지.
-            val scale = maxOf(vw / effW, vh / effH)
+            val rotation = displayRotation()
+            val viewRect = RectF(0f, 0f, vw, vh)
+            // 센서 버퍼는 보통 가로형 — 회전에 맞게 bufferRect를 잡음(Camera2Basic).
+            val bufferRect = RectF(0f, 0f, bufH.toFloat(), bufW.toFloat())
+            val cx = viewRect.centerX()
+            val cy = viewRect.centerY()
             val matrix = Matrix()
-            matrix.postTranslate(-bw / 2f, -bh / 2f)
-            matrix.postRotate(deg.toFloat())
-            matrix.postScale(scale, scale)
-            matrix.postTranslate(vw / 2f, vh / 2f)
+            when (rotation) {
+                Surface.ROTATION_90, Surface.ROTATION_270 -> {
+                    bufferRect.offset(cx - bufferRect.centerX(), cy - bufferRect.centerY())
+                    matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+                    val scale = maxOf(vh / bufH.toFloat(), vw / bufW.toFloat())
+                    matrix.postScale(scale, scale, cx, cy)
+                    matrix.postRotate((90 * (rotation - 2)).toFloat(), cx, cy)
+                }
+                Surface.ROTATION_180 -> {
+                    matrix.setRectToRect(
+                        RectF(0f, 0f, bufW.toFloat(), bufH.toFloat()),
+                        viewRect,
+                        Matrix.ScaleToFit.FILL,
+                    )
+                    matrix.postRotate(180f, cx, cy)
+                }
+                else -> {
+                    // ROTATION_0: 센서 90° 보정 포함 — 눈과 같게 세움.
+                    val deg =
+                        (sensorOrientation - rotationToDegrees(rotation) + 360) % 360
+                    val bw = bufW.toFloat()
+                    val bh = bufH.toFloat()
+                    val swap = deg == 90 || deg == 270
+                    val effW = if (swap) bh else bw
+                    val effH = if (swap) bw else bh
+                    val scale = maxOf(vw / effW, vh / effH)
+                    matrix.postTranslate(-bw / 2f, -bh / 2f)
+                    matrix.postRotate(deg.toFloat())
+                    matrix.postScale(scale, scale)
+                    matrix.postTranslate(cx, cy)
+                }
+            }
             tv.scaleX = 1f
             tv.scaleY = 1f
             tv.setTransform(matrix)
