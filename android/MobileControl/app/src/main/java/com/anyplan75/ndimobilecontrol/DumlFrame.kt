@@ -119,4 +119,8 @@ object DumlFrame {
         val got = (raw[total - 2].toInt() and 0xFF) or ((raw[total - 1].toInt() and 0xFF) shl 8)
         return expect == got
     }
+
+    fun isKeepalive(raw: ByteArray): Boolean =
+        isValid(raw) && raw.size >= 14 &&
+            (raw[9].toInt() and 0xFF) == 0x04 && (raw[10].toInt() and 0xFF) == 0x10
 }

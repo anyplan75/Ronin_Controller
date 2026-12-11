@@ -11,6 +11,9 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.app.Dialog
+import android.hardware.display.DisplayManager
+import android.util.TypedValue
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -104,6 +107,11 @@ class MainActivity : Activity() {
         }
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
+        // targetSdk 35: 3버튼 내비 뒤 반투명 검정 막(scrim)이 기본 — 가로 버튼 뒤 어두운 띠 원인.
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
         actionBar?.hide()
 
         val androidId = android.provider.Settings.Secure.getString(
@@ -263,6 +271,8 @@ class MainActivity : Activity() {
         root.addView(viewfinderHost, matchParentFrame())
         bindViewfinderTransform(viewfinderHost)
         rebuildChrome()
+        // 가로↔반대 가로(180°)는 configuration 변경이 없어 onConfigurationChanged가 안 옴.
+        (getSystemService(DISPLAY_SERVICE) as DisplayManager).registerDisplayListener(displayListener, ui)
 
         ble.onChange = {
             refreshUi()
@@ -438,7 +448,7 @@ class MainActivity : Activity() {
                     bars.left,
                     max(bars.top, fallbackInset("status_bar_height")),
                     bars.right,
-                    max(bars.bottom, fallbackInset("navigation_bar_height")),
+                    bottomInset(bars.bottom),
                 )
                 insets
             }
@@ -449,12 +459,18 @@ class MainActivity : Activity() {
                     insets.systemWindowInsetLeft,
                     max(insets.systemWindowInsetTop, fallbackInset("status_bar_height")),
                     insets.systemWindowInsetRight,
-                    max(insets.systemWindowInsetBottom, fallbackInset("navigation_bar_height")),
+                    bottomInset(insets.systemWindowInsetBottom),
                 )
                 insets
             }
         }
         target.requestApplyInsets()
+    }
+
+    /** 가로에서 3버튼 내비는 옆에 붙음 → 아래 0이 정상. 세로만 폴백(버튼이 내비에 가리지 않게). */
+    private fun bottomInset(actual: Int): Int {
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        return if (landscape) actual else max(actual, fallbackInset("navigation_bar_height"))
     }
 
     private fun fallbackInset(name: String): Int {
@@ -475,32 +491,25 @@ class MainActivity : Activity() {
             clipChildren = false
             clipToPadding = false
         }
-        // iPhone과 동일 ~30% 키움(52→68).
+        // iPhone과 동일 68. 글자는 dp 고정(시스템 글꼴 크기로 정사각 밖으로 잘리지 않게).
         val sq = dp(68)
-        val leftW = dp(156) // 짧게 — MATCH_PARENT 카드가 가로 전체 잠식하던 원인 제거.
+        val gap = dp(6)
+        val groupW = sq * 2 + gap
+        // 준: IP/Osmo 폭 ×2(156→312). 가운데 REC|PHOTO와 겹치면 그만큼만 줄임.
+        val leftWant = dp(312)
         stillTile.label.text = "PHOTO"
         styleLandscapeSquareTile(stillTile, sq)
         styleLandscapeSquareTile(orientTile, sq)
         styleLandscapeSquareTile(settingsTile, sq)
         styleLandscapeSquareStop(sq)
-        val left = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.START or Gravity.BOTTOM
-            addView(
-                compactStatusCard(),
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        }
+        val left = compactStatusCard()
         val center = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             addView(stopBtn, LinearLayout.LayoutParams(sq, sq))
             addView(
                 stillTile.root,
-                LinearLayout.LayoutParams(sq, sq).also { it.leftMargin = dp(6) },
+                LinearLayout.LayoutParams(sq, sq).also { it.leftMargin = gap },
             )
         }
         val right = LinearLayout(this).apply {
@@ -509,30 +518,33 @@ class MainActivity : Activity() {
             addView(orientTile.root, LinearLayout.LayoutParams(sq, sq))
             addView(
                 settingsTile.root,
-                LinearLayout.LayoutParams(sq, sq).also { it.leftMargin = dp(6) },
+                LinearLayout.LayoutParams(sq, sq).also { it.leftMargin = gap },
             )
         }
-        box.addView(
-            left,
-            FrameLayout.LayoutParams(leftW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.BOTTOM),
-        )
+        val leftLp = FrameLayout.LayoutParams(leftWant, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.BOTTOM)
+        box.addView(left, leftLp)
         box.addView(
             center,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM,
-            ),
+            FrameLayout.LayoutParams(groupW, sq, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM),
         )
         box.addView(
             right,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.END or Gravity.BOTTOM,
-            ),
+            FrameLayout.LayoutParams(groupW, sq, Gravity.END or Gravity.BOTTOM),
         )
+        box.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
+            val avail = (r - l) - v.paddingLeft - v.paddingRight
+            if (avail <= 0) return@addOnLayoutChangeListener
+            val fit = min(leftWant, (avail - groupW) / 2 - dp(8)).coerceAtLeast(dp(120))
+            if (leftLp.width != fit) {
+                leftLp.width = fit
+                v.post { left.layoutParams = leftLp }
+            }
+        }
         return box
+    }
+
+    private fun setDp(view: TextView, sizeDp: Float) {
+        view.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sizeDp)
     }
 
     private fun styleLandscapeSquareTile(tile: IconTile, side: Int) {
@@ -540,11 +552,13 @@ class MainActivity : Activity() {
         tile.root.gravity = Gravity.CENTER
         tile.root.minimumHeight = 0
         tile.root.minimumWidth = 0
-        tile.root.setPadding(dp(4), dp(6), dp(4), dp(6))
+        tile.root.setPadding(dp(3), dp(4), dp(3), dp(4))
         val bg = if (tile === orientTile) accentBlue else cardBg
-        tile.root.background = roundRect(bg, 12)
-        tile.icon.textSize = 17f
-        tile.label.textSize = 11f
+        tile.root.background = roundRect(bg, 14)
+        setDp(tile.icon, 16f)
+        setDp(tile.label, 10f)
+        tile.label.isSingleLine = true
+        tile.label.ellipsize = null
         tile.root.layoutParams = LinearLayout.LayoutParams(side, side)
     }
 
@@ -552,9 +566,11 @@ class MainActivity : Activity() {
         stopBtn.orientation = LinearLayout.VERTICAL
         stopBtn.gravity = Gravity.CENTER
         stopBtn.minimumHeight = 0
-        stopBtn.setPadding(dp(4), dp(6), dp(4), dp(6))
-        stopIcon.textSize = 17f
-        stopLabel.textSize = 11f
+        stopBtn.setPadding(dp(3), dp(4), dp(3), dp(4))
+        setDp(stopIcon, 16f)
+        setDp(stopLabel, 10f)
+        stopLabel.isSingleLine = true
+        stopLabel.setPadding(0, 0, 0, 0)
         (stopIcon.layoutParams as? LinearLayout.LayoutParams)?.apply {
             width = ViewGroup.LayoutParams.WRAP_CONTENT
             height = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -571,6 +587,7 @@ class MainActivity : Activity() {
         tile.root.setPadding(dp(6), dp(8), dp(6), dp(8))
         tile.icon.textSize = 15f
         tile.label.textSize = 10f
+        tile.label.isSingleLine = true
         tile.root.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     }
 
@@ -581,6 +598,7 @@ class MainActivity : Activity() {
         stopBtn.setPadding(dp(8), dp(10), dp(8), dp(10))
         stopIcon.textSize = 16f
         stopLabel.textSize = 15f
+        stopLabel.setPadding(0, 0, 0, dp(2))
         (stopIcon.layoutParams as? LinearLayout.LayoutParams)?.apply {
             rightMargin = dp(8)
             bottomMargin = 0
@@ -588,12 +606,8 @@ class MainActivity : Activity() {
         stopBtn.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     }
 
-    /** 가로 하단용 작은 IP/Osmo 카드. */
-    private fun compactStatusCard(): View {
-        val card = statusCard()
-        card.setPadding(dp(8), dp(4), dp(8), dp(4))
-        return card
-    }
+    /** 가로 하단 IP/Osmo — 넓게·작은 글자·옅은 배경(iPhone 검정 45%와 같음). */
+    private fun compactStatusCard(): View = statusCard(compact = true)
 
     private fun buildPortraitPanel(): View {
         // 반투명 카드만 — 전체 폭 불투명 패널 금지(미리보기 전체화면 유지).
@@ -629,13 +643,13 @@ class MainActivity : Activity() {
         return box
     }
 
-    private fun statusCard(): View {
+    private fun statusCard(compact: Boolean = false): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             // 반투명 — 미리보기가 비치도록(불투명 슬랩 금지).
-            background = roundRect(0xCC262B35.toInt(), 14)
+            background = roundRect(if (compact) 0x73000000 else 0xCC262B35.toInt(), if (compact) 10 else 14)
         }
-        card.addView(statusRow("IP", ipValue, ipDot, "↻") { refreshIp() })
+        card.addView(statusRow("IP", ipValue, ipDot, "↻", compact) { refreshIp() })
         card.addView(View(this).apply {
             setBackgroundColor(0x14FFFFFF)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
@@ -645,6 +659,7 @@ class MainActivity : Activity() {
             osmoValue,
             osmoDot,
             if (ble.isDriveReady) "기종" else "검색",
+            compact,
         ) {
             ensureBlePerms()
             showOsmoSheet()
@@ -657,6 +672,7 @@ class MainActivity : Activity() {
         value: TextView,
         dot: View,
         action: String,
+        compact: Boolean,
         onClick: () -> Unit,
     ): View {
         detach(value)
@@ -666,7 +682,7 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply {
                 text = title
                 setTextColor(0xFF888888.toInt())
-                textSize = 10f
+                if (compact) setDp(this, 9f) else textSize = 10f
             })
             val line = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -676,13 +692,25 @@ class MainActivity : Activity() {
             }
             addView(line)
         }
-        value.textSize = 12f
+        if (compact) {
+            setDp(value, 11f)
+            value.isSingleLine = false
+            value.maxLines = 2
+        } else {
+            value.textSize = 12f
+            value.isSingleLine = true
+        }
+        val actionView = textAction(action, panelBg, onClick)
+        if (compact) {
+            setDp(actionView, 11f)
+            actionView.setPadding(dp(9), dp(5), dp(9), dp(5))
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            if (compact) setPadding(dp(10), dp(5), dp(8), dp(5)) else setPadding(dp(10), dp(7), dp(10), dp(7))
             addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(textAction(action, panelBg, onClick))
+            addView(actionView)
         }
         return row
     }
@@ -926,7 +954,8 @@ class MainActivity : Activity() {
             }
         }
         refreshList = { force ->
-            ble.seedConnectedOsmoIntoSeen()
+            // seed → notifyUi → onChange → refreshList 재호출 → 강제 갱신 때만(무한 갱신 방지).
+            if (force) ble.seedConnectedOsmoIntoSeen()
             refreshHeaderOnly()
             val sig = listSignature()
             if (force || sig != lastListSig) {
@@ -974,38 +1003,85 @@ class MainActivity : Activity() {
                 refreshList(true)
             }
         }
-        box.addView(status)
+        // 가로: 왼쪽=상태·버튼·덤프 / 오른쪽=목록(남은 높이 전부). 세로: 위=상태 / 아래=목록(남은 높이 전부).
+        // 예전 AlertDialog+고정 높이 목록은 가로에서 아래가 잘림.
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val dlg = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+        val closeBtn = Button(this).apply {
+            text = "닫기"
+            setOnClickListener { dlg.dismiss() }
+        }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(status, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(closeBtn)
+        }
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(searchBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(disconnectBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        dumpView.maxLines = if (landscape) 4 else 6
+        box.addView(titleRow)
         box.addView(statusSub)
+        box.addView(buttons)
         box.addView(dumpView)
-        box.addView(
-            LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(searchBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(disconnectBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            },
-        )
-        box.addView(TextView(this).apply {
-            text = "목록"
-            setTextColor(ink)
-            setTypeface(typeface, Typeface.BOLD)
-            textSize = 13f
-            setPadding(0, dp(12), 0, dp(6))
-        })
-        // 가로에서 아래 잘림 방지 — 화면 높이의 대부분을 스크롤 영역에.
-        val listH = (resources.displayMetrics.heightPixels * 0.55f).toInt().coerceIn(dp(220), dp(520))
-        box.addView(ScrollView(this).apply {
-            isFillViewport = true
-            addView(listBox)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                listH,
+        val listCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = "목록"
+                setTextColor(ink)
+                setTypeface(typeface, Typeface.BOLD)
+                textSize = 13f
+                setPadding(0, dp(8), 0, dp(6))
+            })
+            addView(
+                ScrollView(this@MainActivity).apply {
+                    addView(listBox)
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
             )
-        })
-        val dlg = AlertDialog.Builder(this)
-            .setTitle("Osmo")
-            .setView(box)
-            .setNegativeButton("닫기", null)
-            .create()
+        }
+        val sheet = LinearLayout(this).apply {
+            setBackgroundColor(panelBg)
+            orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            if (landscape) {
+                addView(
+                    ScrollView(this@MainActivity).apply { addView(box) },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f),
+                )
+                addView(
+                    listCol,
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.3f).also {
+                        it.rightMargin = dp(12)
+                    },
+                )
+            } else {
+                addView(box)
+                addView(
+                    listCol,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).also {
+                        it.leftMargin = dp(16)
+                        it.rightMargin = dp(16)
+                    },
+                )
+            }
+            setOnApplyWindowInsetsListener { v, insets ->
+                @Suppress("DEPRECATION")
+                v.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom,
+                )
+                insets
+            }
+        }
+        dlg.setContentView(
+            sheet,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
         val prev = ble.onChange
         ble.onChange = {
             runOnUiThread {
@@ -1023,11 +1099,11 @@ class MainActivity : Activity() {
             }
         }
         dlg.show()
-        // 가로에서도 목록 전체가 보이도록 창 높이 확보.
         dlg.window?.setLayout(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
+        sheet.requestApplyInsets()
         ensureBlePerms()
         ble.seedConnectedOsmoIntoSeen()
         if (ble.phase != BleGimbal.Phase.SCANNING && !ble.isDriveReady) {
@@ -1281,7 +1357,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            ndi.refreshPreviewTransform()
+        }
+    }
+
     override fun onDestroy() {
+        (getSystemService(DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener)
         audioRunning = false
         audioThread = null
         host.stop()

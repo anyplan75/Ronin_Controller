@@ -219,82 +219,132 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 하단: 속도 | 피사체추적 | 홈(가운데·큼) | REC·PHOTO — 정지 없음·겹침 없음
+    // MARK: - 하단: 속도 | 피사체추적 | 홈 | REC|PHOTO — 글자 한 줄 고정
+    // 넓으면 한 줄, 좁으면 두 줄(속도·추적 / 홈·REC|PHOTO)로 늘려 줄바꿈·잘림 없음.
 
     private var bottomBar: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 0) {
-                ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
-                    Button(title) { slot.setSpeedTier(tier) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                speedSegment
+                Spacer(minLength: 4)
+                trackButton
+                homeButton
+                Spacer(minLength: 4)
+                recPhotoPair
+            }
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    speedSegment
+                    Spacer(minLength: 4)
+                    trackButton
+                }
+                HStack(spacing: 6) {
+                    homeButton
+                    Spacer(minLength: 4)
+                    recPhotoPair
+                }
+            }
+        }
+    }
+
+    private var speedSegment: some View {
+        HStack(spacing: 0) {
+            ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
+                Button { slot.setSpeedTier(tier) } label: {
+                    Text(title)
                         .font(.system(size: 13, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(slot.speedTier == tier ? Color.white : ink.opacity(0.85))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 12)
                         .background(slot.speedTier == tier ? accent : Color.clear)
                 }
+                .buttonStyle(.plain)
             }
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        .fixedSize()
+    }
 
-            Spacer(minLength: 4)
-
-            // 추적은 홈 왼쪽(옛 정지 자리=오른쪽 아님).
-            Button {
-                slot.toggleSubjectTracking()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "viewfinder")
-                        .font(.system(size: 14, weight: .bold))
-                    Text("피사체 추적")
-                        .font(.system(size: 14, weight: .bold))
-                }
-                .foregroundStyle(session.subjectTracking ? Color.white : ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(session.subjectTracking
-                              ? Color(red: 0.18, green: 0.62, blue: 0.38)
-                              : Color.white.opacity(0.10))
-                )
+    // 추적은 홈 왼쪽(옛 정지 자리=오른쪽 아님).
+    private var trackButton: some View {
+        Button {
+            slot.toggleSubjectTracking()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "viewfinder")
+                    .font(.system(size: 14, weight: .bold))
+                Text("피사체 추적")
+                    .font(.system(size: 14, weight: .bold))
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .opacity(osmoActionsEnabled ? 1 : 0.4)
-            .disabled(!osmoActionsEnabled)
+            .fixedSize()
+            .foregroundStyle(session.subjectTracking ? Color.white : ink)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(session.subjectTracking
+                          ? Color(red: 0.18, green: 0.62, blue: 0.38)
+                          : Color.white.opacity(0.10))
+            )
+        }
+        .buttonStyle(.plain)
+        .opacity(osmoActionsEnabled ? 1 : 0.4)
+        .disabled(!osmoActionsEnabled)
+    }
 
-            Button("홈") { slot.recenter() }
+    private var homeButton: some View {
+        Button { slot.recenter() } label: {
+            Text("홈")
                 .font(.system(size: 18, weight: .bold))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(ink)
                 .padding(.horizontal, 22)
                 .padding(.vertical, 16)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.14)))
-                .buttonStyle(.plain)
-                .disabled(slot.driveKind == .previewOnly)
+        }
+        .buttonStyle(.plain)
+        .disabled(slot.driveKind == .previewOnly)
+    }
 
-            Spacer(minLength: 4)
-
-            // Camera와 동일: REC · PHOTO 순서.
-            Button(session.remoteRecording ? "STOP" : "REC") {
-                session.toggleRemoteRecord()
+    // Camera와 동일: REC|PHOTO 한 묶음.
+    private var recPhotoPair: some View {
+        HStack(spacing: 2) {
+            Button { session.toggleRemoteRecord() } label: {
+                Text(session.remoteRecording ? "STOP" : "REC")
+                    .font(.system(size: 12, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(session.remoteRecording ? stopRed : accent)
+                    )
             }
-            .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(session.remoteRecording ? stopRed : accent)
-            )
             .buttonStyle(.plain)
 
-            Button("PHOTO") { session.captureStill() }
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(ink)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
-                .buttonStyle(.plain)
+            Button { session.captureStill() } label: {
+                Text("PHOTO")
+                    .font(.system(size: 12, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color.white.opacity(0.10))
+                    )
+            }
+            .buttonStyle(.plain)
         }
+        .fixedSize()
     }
 
     // MARK: - 제스처

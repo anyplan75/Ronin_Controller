@@ -815,8 +815,15 @@ class BleGimbal(private val context: Context) {
         }
     }
 
+    private val uiPending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** stick 10ms마다 덤프가 바뀌어도 UI 갱신은 최대 20Hz로 묶음(메인 스레드 폭주 방지). */
     private fun notifyUi() {
-        mainHandler.post { onChange?.invoke() }
+        if (!uiPending.compareAndSet(false, true)) return
+        mainHandler.postDelayed({
+            uiPending.set(false)
+            onChange?.invoke()
+        }, 50L)
     }
 
     private fun uuid16(short: String): UUID {

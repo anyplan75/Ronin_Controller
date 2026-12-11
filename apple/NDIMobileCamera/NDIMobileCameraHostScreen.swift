@@ -342,6 +342,13 @@ struct NDIMobileCameraHostScreen: View {
     // MARK: Viewfinder + HUD (목업)
 
     /// 미리보기 패널. fill=레이아웃 채움 · imageFill=영상 scaledToFill(격자 맞춤).
+    /// 프리뷰 프레임을 찍은 각도 = 지금 화면 방향일 때만 그림.
+    /// 회전 직후 옛 방향 프레임(눕음·뒤집힘)은 새 프레임이 올 때까지(약 0.3초) 검은 화면.
+    private var previewMatchesScreen: Bool {
+        guard let a = session.ndi.previewAngle else { return true }
+        return abs(a - session.ndi.interfaceAngle) < 0.5
+    }
+
     private func previewPane(
         fill: Bool,
         imageFill: Bool = false,
@@ -352,14 +359,14 @@ struct NDIMobileCameraHostScreen: View {
         GeometryReader { geo in
             ZStack {
                 Color.black
-                if let img = session.ndi.previewImage {
+                if let img = session.ndi.previewImage, previewMatchesScreen {
                     Image(decorative: img, scale: 1.0)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: imageFill ? .fill : .fit)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                } else {
+                } else if session.ndi.previewImage == nil {
                     Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
                         .font(.subheadline)
                         .foregroundStyle(muted)

@@ -710,8 +710,15 @@ class NdiBridge(
     }
 
     /**
-     * 프리뷰 = 세로·가로 동일 로직: 센서−디스플레이 각도 + 원비율 균등 FILL.
-     * (가로만 Camera2Basic 분기하면 세로가 눕던 회귀 제거.) 송출 토글과 무관.
+     * 프리뷰 = 일반 카메라 앱(CameraX PreviewView TextureView 모드와 같은 식).
+     *
+     * Camera2가 SurfaceTexture에 붙이는 변환이 이미 센서 각도를 보정해
+     * TextureView에는 「기기 기본 방향(세로) 기준으로 똑바로 선 영상」이 뷰 크기로 늘어나 그려진다.
+     * 그래서 여기서 할 일은 세 가지뿐:
+     *  1) 뷰 크기로 늘어난 것을 원래 비율(기본 방향 기준 W×H)로 되돌림
+     *  2) 화면 회전(displayRotation)만큼 반대로 돌림 — 센서 각도는 다시 넣지 않음(넣으면 눕는다)
+     *  3) 균등 배율로 화면을 채움(FILL · 축별 배율 금지)
+     * 송출(sendPortrait)과 무관.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -719,23 +726,10 @@ class NdiBridge(
             val vw = tv.width.toFloat()
             val vh = tv.height.toFloat()
             if (vw <= 1f || vh <= 1f) return@post
-            val bw = bufW.toFloat()
-            val bh = bufH.toFloat()
-            val deg =
-                (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
-            val swap = deg == 90 || deg == 270
-            val effW = if (swap) bh else bw
-            val effH = if (swap) bw else bh
-            // 균등 max만 — 축별 스케일(찌그러짐) 금지.
-            val scale = maxOf(vw / effW, vh / effH)
-            val matrix = Matrix()
-            matrix.postTranslate(-bw / 2f, -bh / 2f)
-            matrix.postRotate(deg.toFloat())
-            matrix.postScale(scale, scale)
-            matrix.postTranslate(vw / 2f, vh / 2f)
+            val m = previewMatrix(vw, vh, bufW, bufH, sensorOrientation, rotationToDegrees(displayRotation()))
             tv.scaleX = 1f
             tv.scaleY = 1f
-            tv.setTransform(matrix)
+            tv.setTransform(m)
         }
     }
 
@@ -1153,6 +1147,34 @@ class NdiBridge(
         /** iOS와 동일 키 — 커스텀 NDI 이름 유지. */
         const val CUSTOM_NAME_KEY = "[로닌컨트롤]_ndi_cam_custom_name"
         const val SOURCE_PREFIX = "RoninPhoneCam"
+
+        /**
+         * TextureView용 미리보기 Matrix. [sensorDeg]는 기본 방향 기준 영상 크기를 정할 때만 쓴다.
+         * [displayDeg] = 화면 회전(0/90/180/270).
+         */
+        fun previewMatrix(
+            vw: Float,
+            vh: Float,
+            bufW: Int,
+            bufH: Int,
+            sensorDeg: Int,
+            displayDeg: Int,
+        ): Matrix {
+            val sensorSwap = sensorDeg % 180 != 0
+            val natW = if (sensorSwap) bufH.toFloat() else bufW.toFloat()
+            val natH = if (sensorSwap) bufW.toFloat() else bufH.toFloat()
+            val displaySwap = displayDeg % 180 != 0
+            val shownW = if (displaySwap) natH else natW
+            val shownH = if (displaySwap) natW else natH
+            val fill = maxOf(vw / shownW, vh / shownH)
+            return Matrix().apply {
+                postScale(natW / vw, natH / vh)
+                postTranslate(-natW / 2f, -natH / 2f)
+                postRotate(-displayDeg.toFloat())
+                postScale(fill, fill)
+                postTranslate(vw / 2f, vh / 2f)
+            }
+        }
 
         /**
          * NDI 광고 이름.

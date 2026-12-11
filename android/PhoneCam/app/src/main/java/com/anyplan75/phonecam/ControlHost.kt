@@ -227,7 +227,12 @@ class ControlHost(
         val (gimbal, bleSt) = bleSnapshot()
         val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
         val line = statusJson(gimbal, bleSt, ndiName)
-        clients.values.forEach { it.send(line) }
+        // 메인 스레드 소켓 쓰기는 NetworkOnMainThread로 조용히 실패 → 작업 스레드에서.
+        if (!running) return
+        try {
+            hostExec.execute { clients.values.forEach { it.send(line) } }
+        } catch (_: Exception) {
+        }
     }
 
     /** Control 표시용 — 점유 시 기종명 우선(이름만 비어도 기종은 보임). */

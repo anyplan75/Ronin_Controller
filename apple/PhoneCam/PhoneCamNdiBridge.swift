@@ -20,6 +20,10 @@ final class PhoneCamNdiBridge: ObservableObject {
     @Published private(set) var resolutionText: String? = nil
     @Published private(set) var fpsText: String? = nil
     @Published private(set) var previewImage: CGImage? = nil
+    /// `previewImage`를 찍은 캡처 각도. 송출(카메라) 화면에서만 채워짐 · 수신(Control)은 nil.
+    @Published private(set) var previewAngle: CGFloat? = nil
+    /// 지금 화면(UI) 방향 각도. 같은 기준(세로90·오른가로0·왼가로180·역세로270).
+    @Published private(set) var interfaceAngle: CGFloat = 90
     @Published private(set) var sdkLinked = false
     /// 폰 카메라 디지털 줌(공개 AVCapture). 짐벌 BLE 줌 아님.
     @Published private(set) var zoomFactor: CGFloat = 1
@@ -105,6 +109,7 @@ final class PhoneCamNdiBridge: ObservableObject {
         resolutionText = nil
         fpsText = nil
         previewImage = nil
+        previewAngle = nil
         zoomFactor = 1
         note = "NDI 중지 · 제어/BLE 소켓과 무관"
     }
@@ -125,8 +130,38 @@ final class PhoneCamNdiBridge: ObservableObject {
     }
 
     /// 기기 회전 시 캡처 프리뷰 각도만 갱신(송출 토글과 무관).
+    /// 회전 알림이 UI 회전보다 먼저 올 수 있어 조금 뒤에 몇 번 더 읽음(같으면 무시).
     func refreshPreviewOrientationForDevice() {
-        engine.refreshInterfaceOrientationFromUI()
+        applyCurrentInterfaceAngle()
+        for delay in [0.15, 0.4, 0.8] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.applyCurrentInterfaceAngle()
+            }
+        }
+        observeInterfaceGeometry()
+    }
+
+    private func applyCurrentInterfaceAngle() {
+        guard let angle = PhoneCamNdiEngine.settledInterfaceAngle(keeping: interfaceAngle) else { return }
+        if abs(interfaceAngle - angle) >= 0.5 { interfaceAngle = angle }
+        engine.setInterfaceAngle(angle)
+    }
+
+    #if canImport(UIKit) && !os(macOS)
+    private var geometryObservation: NSKeyValueObservation?
+    #endif
+
+    /// UI 회전이 끝나 scene 방향이 확정되는 순간(가로 좌↔우 포함)을 바로 받음.
+    private func observeInterfaceGeometry() {
+        #if canImport(UIKit) && !os(macOS)
+        guard geometryObservation == nil,
+              let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).first
+        else { return }
+        geometryObservation = scene.observe(\.effectiveGeometry, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.applyCurrentInterfaceAngle() }
+        }
+        #endif
     }
 
     /// 디지털 줌 1…device.max. BLE DUML 줌 명령 없음.
@@ -211,6 +246,7 @@ final class PhoneCamNdiBridge: ObservableObject {
         self.sourceName = sourceName
         engine = PhoneCamNdiEngine(sourceName: sourceName)
         engine.setSendPortrait(keepPortrait)
+        engine.setInterfaceAngle(interfaceAngle)
         wireEngine()
         note = sdkLinked
             ? "이름 적용 · \(sourceName) · \(Self.isolationNote)"
@@ -230,7 +266,10 @@ final class PhoneCamNdiBridge: ObservableObject {
                 self.note = snap.note
                 self.resolutionText = snap.resolution
                 self.fpsText = snap.fps
-                if let img = snap.preview { self.previewImage = img }
+                if let img = snap.preview {
+                    self.previewImage = img
+                    self.previewAngle = snap.previewAngle
+                }
                 self.sdkLinked = snap.sdkLinked
             }
         }
@@ -382,6 +421,8 @@ private struct PhoneCamNdiUISnapshot {
     var resolution: String?
     var fps: String?
     var preview: CGImage?
+    /// `preview`를 찍을 때의 캡처 각도(세로90·오른가로0·왼가로180·역세로270). 수신 프리뷰는 nil.
+    var previewAngle: CGFloat?
     var sdkLinked = false
 }
 
@@ -536,6 +577,7 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             self.snap.receiving = false
             self.snap.recording = false
             self.snap.preview = nil
+            self.snap.previewAngle = nil
             self.snap.resolution = nil
             self.snap.fps = nil
             self.snap.note = "NDI 중지 · 제어/BLE 소켓과 무관"
@@ -548,10 +590,12 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     }
 
     private var lastPublishedPreviewPortrait: Bool?
+    private var lastPublishedPreviewAngle: CGFloat?
+    private var lastRecvPortrait: Bool?
 
     private func publishThrottled() {
         let now = Date()
-        // 송출 가로↔세로로 프리뷰 종횡비가 바뀌면 인터벌 무시 → Control 즉시.
+        // 기기 회전으로 프리뷰 각도·종횡비가 바뀌면 인터벌 무시 → 화면 즉시.
         let previewPortrait: Bool? = {
             guard let img = snap.preview else { return nil }
             return img.height > img.width
@@ -560,9 +604,11 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             previewPortrait != nil &&
             lastPublishedPreviewPortrait != nil &&
             previewPortrait != lastPublishedPreviewPortrait
-        if !aspectChanged, now.timeIntervalSince(lastUIPublish) < 0.2 { return }
+        let angleChanged = snap.previewAngle != lastPublishedPreviewAngle
+        if !aspectChanged, !angleChanged, now.timeIntervalSince(lastUIPublish) < 0.2 { return }
         lastUIPublish = now
         if let previewPortrait { lastPublishedPreviewPortrait = previewPortrait }
+        lastPublishedPreviewAngle = snap.previewAngle
         publish()
     }
 
@@ -616,6 +662,8 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     private func applyVideoOrientationLocked() {
         guard let conn = videoConnection else { return }
         let angle = interfaceRotationAngleCached
+        // 각도를 바꾼 직후 파이프라인에 남은 옛 방향 프레임은 프리뷰에 쓰지 않음(눕음·뒤집힘 깜빡 방지).
+        angleAppliedAt = Date()
         if #available(iOS 17.0, *) {
             if conn.isVideoRotationAngleSupported(angle) {
                 if abs(conn.videoRotationAngle - angle) > 0.5 {
@@ -637,9 +685,7 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
 
     /// 백 카메라 기준 각도: 세로90 · 오른가로0 · 왼가로180 · 역세로270.
     private var interfaceRotationAngleCached: CGFloat = 90
-    /// 메인 스레드 미러 — 디바운스 후 L/R 모호할 때 이전 가로 유지용.
-    private var lastSettledUIAngle: CGFloat = 90
-    private var pendingOrientationWorkItem: DispatchWorkItem?
+    private var angleAppliedAt = Date.distantPast
 
     private static func videoOrientation(forAngle angle: CGFloat) -> AVCaptureVideoOrientation {
         switch Int(angle.rounded()) {
@@ -660,7 +706,8 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     }
 
     /// 확정된 UI 방향만. unknown·bounds 추측으로 좌/우 가로를 섞지 않음(플리커·뒤집힘 원인).
-    private static func settledInterfaceAngle(keeping previous: CGFloat) -> CGFloat? {
+    /// 메인 스레드에서만 호출.
+    fileprivate static func settledInterfaceAngle(keeping previous: CGFloat) -> CGFloat? {
         #if canImport(UIKit) && !os(macOS)
         for scene in UIApplication.shared.connectedScenes {
             guard let win = scene as? UIWindowScene else { continue }
@@ -679,26 +726,15 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         #endif
     }
 
-    /// 메인에서만. 회전 중 중간 orientation은 버리고, 안정 후 재측정한 각도만 커밋.
-    func refreshInterfaceOrientationFromUI() {
-        #if canImport(UIKit) && !os(macOS)
-        pendingOrientationWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
+    /// UI가 실제로 돈 방향(scene 기준)을 캡처에 바로 적용. 디바운스 없음 —
+    /// scene 방향은 지원 방향 중 확정값만 주므로 중간값(눕힘·뒤집힘)이 없음.
+    func setInterfaceAngle(_ angle: CGFloat) {
+        queue.async { [weak self] in
             guard let self else { return }
-            // 디바운스 끝난 뒤 메인에서 다시 읽어 “지금 확정된” 방향만 씀.
-            guard let angle = Self.settledInterfaceAngle(keeping: self.lastSettledUIAngle) else { return }
-            if abs(self.lastSettledUIAngle - angle) < 0.5 { return }
-            self.lastSettledUIAngle = angle
-            self.queue.async {
-                if abs(self.interfaceRotationAngleCached - angle) < 0.5 { return }
-                self.interfaceRotationAngleCached = angle
-                self.applyVideoOrientationLocked()
-            }
+            if abs(self.interfaceRotationAngleCached - angle) < 0.5 { return }
+            self.interfaceRotationAngleCached = angle
+            self.applyVideoOrientationLocked()
         }
-        pendingOrientationWorkItem = work
-        // 회전 애니·센서 흔들림 무시(약 220ms). Geometry/알림이 연속 와도 마지막만 적용.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
-        #endif
     }
 
     private func teardownCaptureLocked() {
@@ -916,8 +952,11 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             guard let data else { continue }
             lastFrameAt = Date()
             snap.receiving = true
+            // 카메라가 가로↔세로 송출을 바꾸면 첫 프레임을 건너뛰지 않고 바로 화면에.
+            let framePortrait = h > w
+            let aspectChanged = framePortrait != lastRecvPortrait
             skip += 1
-            if skip % 2 != 0 {
+            if !aspectChanged, skip % 2 != 0 {
                 free(data)
                 continue
             }
@@ -926,10 +965,13 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             tickFpsLocked()
             snap.resolution = "\(w)×\(h) · 구도"
             snap.fps = measuredFps.map { String(format: "%.0f", $0) }
-            if let image { snap.preview = image }
+            if let image {
+                snap.preview = image
+                lastRecvPortrait = framePortrait
+            }
             // UI ~8fps. 송출과 무관.
             let now = Date()
-            if now.timeIntervalSince(lastUIPublish) >= 0.12 {
+            if aspectChanged || now.timeIntervalSince(lastUIPublish) >= 0.12 {
                 lastUIPublish = now
                 publish()
             }
@@ -1008,9 +1050,16 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         snap.fps = measuredFps.map { String(format: "%.0f", $0) }
         let recTag = snap.recording ? " · REC" : ""
         snap.note = "NDI 송출 중 · \(sourceName) · \(sendW)×\(sendH) · \(orientTag)\(tierTag)\(recTag)"
-        if frameCountWindow % 8 == 0 {
-            // 로컬 프리뷰는 기기 방향 버퍼(송출 회전 전).
+        // 로컬 프리뷰는 기기 방향 버퍼(송출 회전 전).
+        // 각도 변경 직후 0.25s·종횡비가 각도와 안 맞는 버퍼는 건너뜀(옛 방향 프레임 = 눕음·뒤집힘).
+        let angle = interfaceRotationAngleCached
+        let wantPortraitBuf = Int(angle.rounded()) % 180 != 0
+        let bufMatchesAngle = (h > w) == wantPortraitBuf
+        let settled = now.timeIntervalSince(angleAppliedAt) >= 0.25
+        let angleIsNew = snap.previewAngle != angle
+        if bufMatchesAngle, settled, angleIsNew || frameCountWindow % 8 == 0 {
             snap.preview = Self.makeCGImage(bgra: UnsafeMutablePointer(mutating: ptr), width: w, height: h, stride: stride)
+            snap.previewAngle = angle
         }
         publishThrottled()
     }
