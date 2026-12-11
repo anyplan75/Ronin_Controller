@@ -667,13 +667,10 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
                 return
             }
         }
-        let session = captureSession
-        let wasRunning = session?.isRunning == true
-        if wasRunning { session?.stopRunning() }
-        if conn.isVideoOrientationSupported {
+        // 실행 중 변경 가능. 세션을 멈췄다 켜면 로컬 미리보기가 멈추고 검게 됨.
+        if conn.isVideoOrientationSupported, conn.videoOrientation != Self.videoOrientation(forAngle: angle) {
             conn.videoOrientation = Self.videoOrientation(forAngle: angle)
         }
-        if wasRunning { session?.startRunning() }
         applyPendingZoomLocked()
     }
 

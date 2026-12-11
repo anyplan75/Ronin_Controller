@@ -238,7 +238,9 @@ final class PhoneCamHost {
                     tempC: nil,
                     gimbal: gimbal,
                     ble: bleSt,
-                    ndiName: ndiName
+                    ndiName: ndiName,
+                    blackout: self.wake?.blackout == true,
+                    sendPortrait: self.ndi?.sendPortrait == true
                 ))
             }
         case "ctrl":
@@ -326,6 +328,13 @@ final class PhoneCamHost {
         case "wake":
             let on = msg.fields["on"] as? Bool ?? true
             Task { @MainActor in self.wake?.setWake(on) }
+        case "sendPortrait":
+            let on = msg.fields["on"] as? Bool ?? false
+            Task { @MainActor in
+                self.ndi?.setSendPortrait(on)
+                self.ble?.setPhonePortrait(on)
+                self.onLog?(on ? "Control → 세로 송출" : "Control → 가로 송출")
+            }
         default:
             break
         }

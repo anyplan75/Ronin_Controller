@@ -104,6 +104,12 @@ enum DumlFrame {
         build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x4C, payload: [0xFE, 0x01])
     }
 
+    /// 0x04/0x3A Gimbal Rotate Camera X Axis(빈 페이로드) — 가로↔세로 토글(M 두 번 누름과 같은 동작 후보).
+    /// DJI DUML 명령표 이름 기준 · OM 실기 미확인.
+    static func rotatePortraitToggle(seq: UInt16) -> [UInt8] {
+        build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x3A, payload: [])
+    }
+
     /// 모드 0x04/0x4C {mode,0}. 0=lock 1=follow 2=fpv.
     static func mode(seq: UInt16, mode: UInt8) -> [UInt8] {
         build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x4C, payload: [mode, 0])

@@ -133,7 +133,7 @@ struct NDIMobileCameraHostScreen: View {
                         systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
                         active: true,
                         compact: true
-                    ) { session.ndi.toggleSendOrientation() }
+                    ) { toggleSendOrientation() }
                     iconTile(title: "스틸", systemImage: "camera.aperture", active: false, compact: true) {
                         session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
                     }
@@ -240,7 +240,7 @@ struct NDIMobileCameraHostScreen: View {
                             systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
                             bg: blue,
                             side: sq
-                        ) { session.ndi.toggleSendOrientation() }
+                        ) { toggleSendOrientation() }
                         landscapeSquareTile(
                             title: "설정",
                             systemImage: "gearshape.fill",
@@ -256,6 +256,12 @@ struct NDIMobileCameraHostScreen: View {
         }
         .frame(width: width, height: height)
         .background(Color.black)
+    }
+
+    /// 송출 가로↔세로 + Osmo 클램프도 같은 방향으로.
+    private func toggleSendOrientation() {
+        session.ndi.toggleSendOrientation()
+        session.ble.setPhonePortrait(session.ndi.sendPortrait)
     }
 
     /// 가로 하단용 둥근 정사각(아이콘+라벨). Galaxy와 동일 규격.
@@ -918,21 +924,71 @@ struct PhoneCamCapturePreview: UIViewRepresentable {
     /// 값이 바뀌면 updateUIView가 불려 각도를 다시 맞춤(가로↔반대 가로는 크기 변화가 없음).
     let interfaceAngle: CGFloat
 
-    func makeUIView(context: Context) -> PreviewView {
-        let v = PreviewView()
-        v.backgroundColor = .black
-        v.attach(session)
-        v.setFill(fill)
-        return v
+    func makeUIView(context: Context) -> Container {
+        let c = Container()
+        c.backgroundColor = .black
+        c.adopt(session: session, fill: fill)
+        return c
     }
 
-    func updateUIView(_ v: PreviewView, context: Context) {
-        v.attach(session)
-        v.setFill(fill)
-        v.applyRotation()
+    func updateUIView(_ c: Container, context: Context) {
+        c.adopt(session: session, fill: fill)
+    }
+
+    /// 세로·가로 레이아웃이 서로 다른 뷰 트리라 회전마다 컨테이너가 새로 생김.
+    /// 미리보기 레이어를 새로 만들면 세션 그래프가 재구성되어 멈춤·검정이 남 →
+    /// 레이어(PreviewView)는 하나만 두고 가장 최근 컨테이너로 옮겨 붙임.
+    final class Container: UIView {
+        private static var latestId = 0
+        private let id: Int
+
+        override init(frame: CGRect) {
+            Container.latestId += 1
+            id = Container.latestId
+            super.init(frame: frame)
+            clipsToBounds = true
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
+
+        func adopt(session: AVCaptureSession, fill: Bool) {
+            let v = PreviewView.shared
+            v.attach(session)
+            v.setFill(fill)
+            guard id == Container.latestId else { return }
+            if v.superview !== self {
+                v.frame = bounds
+                v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                addSubview(v)
+            }
+            v.applyRotation()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, id == Container.latestId else { return }
+            let v = PreviewView.shared
+            if v.superview !== self {
+                v.frame = bounds
+                v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                addSubview(v)
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let v = PreviewView.shared
+            if v.superview === self, v.frame != bounds { v.frame = bounds }
+        }
     }
 
     final class PreviewView: UIView {
+        static let shared: PreviewView = {
+            let v = PreviewView()
+            v.backgroundColor = .black
+            return v
+        }()
+
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         private var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
         private var rotationCoordinator: AnyObject?

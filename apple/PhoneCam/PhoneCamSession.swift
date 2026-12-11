@@ -108,6 +108,11 @@ final class PhoneCamSession: ObservableObject {
                 self?.refreshLinkWarn()
             }
         }
+        socket.onSendPortrait = { [weak self] p in
+            Task { @MainActor in
+                if self?.remoteSendPortrait != p { self?.remoteSendPortrait = p }
+            }
+        }
         socket.onReconnectCount = { [weak self] n in
             Task { @MainActor in self?.reconnectCount = n }
         }
@@ -501,8 +506,18 @@ final class PhoneCamSession: ObservableObject {
         return (trimmed, PhoneCamProto.controlPort)
     }
 
+    /// Control: 원격 Camera 송출 방향(세로=true). 모르면 수신 프레임 비율로 추정.
+    @Published var remoteSendPortrait: Bool?
+
+    func setRemoteSendPortrait(_ on: Bool) {
+        socket.sendSendPortrait(on)
+        remoteSendPortrait = on
+        lastCommandNote = on ? "Camera 세로 송출 요청" : "Camera 가로 송출 요청"
+    }
+
     func setBlackout(_ on: Bool) {
         socket.sendBlackout(on)
+        if !hostMode { blackout = on }
         // 호스트(이 기기=폰)면 로컬 딤도 즉시. NDI 자리는 유지.
         if hostMode {
             wake.setBlackout(on)

@@ -116,7 +116,9 @@ struct PhoneCamMessage {
         tempC: Double?,
         gimbal: String? = nil,
         ble: String? = nil,
-        ndiName: String? = nil
+        ndiName: String? = nil,
+        blackout: Bool? = nil,
+        sendPortrait: Bool? = nil
     ) -> PhoneCamMessage {
         var f: [String: Any] = [
             "ts": echoTs,
@@ -128,7 +130,17 @@ struct PhoneCamMessage {
         if let gimbal { f["gimbal"] = gimbal }
         if let ble { f["ble"] = ble }
         if let ndiName, !ndiName.isEmpty { f["ndiName"] = ndiName }
+        if let blackout { f["blackout"] = blackout }
+        if let sendPortrait { f["sendPortrait"] = sendPortrait }
         return PhoneCamMessage(op: "pong", fields: f)
+    }
+
+    /// Control → Camera: NDI 송출 가로(false)/세로(true).
+    static func sendPortrait(_ on: Bool) -> PhoneCamMessage {
+        PhoneCamMessage(op: "sendPortrait", fields: [
+            "on": on,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
     }
 
     static func status(

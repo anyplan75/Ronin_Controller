@@ -182,6 +182,7 @@ class MainActivity : Activity() {
         osmoDot = View(this).apply { background = oval(muted) }
         orientTile = iconTile("▭", "가로 송출", accentBlue) {
             ndi.toggleSendOrientation()
+            ble.setPhonePortrait(ndi.sendPortrait)
             refreshUi()
         }
         stillTile = iconTile("◎", "스틸", cardBg) {

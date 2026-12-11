@@ -13,8 +13,8 @@ android {
         applicationId = "com.anyplan75.phonecam"
         minSdk = 26
         targetSdk = 35
-        versionCode = 62
-        versionName = "3.41"
+        versionCode = 63
+        versionName = "3.42"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -60,6 +60,10 @@ android {
             keepDebugSymbols += listOf("**/libndi.so", "**/libphonecam_ndi.so")
         }
     }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }
 
 // NDI SDK: android/Vendor/NDI (gitignore). Desktop Install_NDI_SDK_v6_Android 에서 추출.

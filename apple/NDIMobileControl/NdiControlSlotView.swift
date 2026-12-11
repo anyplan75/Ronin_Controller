@@ -157,10 +157,55 @@ struct NdiControlSlotView: View {
                     .foregroundStyle(.orange)
                     .lineLimit(1)
             }
+            if slot.isPhoneCamConnected {
+                camBarToggle(
+                    title: remotePortrait ? "세로" : "가로",
+                    systemImage: remotePortrait ? "iphone" : "iphone.landscape",
+                    on: true
+                ) { slot.session.setRemoteSendPortrait(!remotePortrait) }
+                camBarToggle(
+                    title: "절전",
+                    systemImage: slot.session.blackout ? "moon.fill" : "moon",
+                    on: slot.session.blackout
+                ) { slot.session.setBlackout(!slot.session.blackout) }
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(Color.black.opacity(0.35))
+    }
+
+    /// Camera가 알려준 송출 방향. 구버전 Camera면 받은 영상 비율로.
+    private var remotePortrait: Bool {
+        if let p = slot.session.remoteSendPortrait { return p }
+        if let img = slot.session.ndi.previewImage { return img.height > img.width }
+        return false
+    }
+
+    private func camBarToggle(
+        title: String,
+        systemImage: String,
+        on: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.caption.weight(.semibold))
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(on ? Color.white : ink)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                on ? Color(red: 0.18, green: 0.5, blue: 0.93) : Color.white.opacity(0.12),
+                in: Capsule()
+            )
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
     }
 
     private var heldLabel: String? {

@@ -352,6 +352,18 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
 
+    /// 앱이 아는 Osmo 클램프 방향. 연결 때 가로로 시작. M 버튼으로 바꾸면 어긋날 수 있음.
+    private(set) var osmoPortrait = false
+
+    /// 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 같은 방향이면 안 보냄(토글 명령이라).
+    func setPhonePortrait(_ portrait: Bool) {
+        guard handshakeDone, writeChar != nil, osmoPortrait != portrait else { return }
+        osmoPortrait = portrait
+        enqueueOneShot(DumlFrame.rotatePortraitToggle(seq: nextSeq()))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+        note = portrait ? "Osmo 세로 전환 요청(04/3A)" : "Osmo 가로 전환 요청(04/3A)"
+    }
+
     func setMode(_ mode: UInt8) {
         enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: mode))
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
@@ -615,6 +627,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             self.tickWriteLocked()
             DispatchQueue.main.async {
                 self.handshakeDone = true
+                self.osmoPortrait = false
                 self.connectFailCount = 0
                 self.phase = .ready
                 self.note = "\(self.linkedKind.title) 준비 · FPV(요=roll) · FFF5"

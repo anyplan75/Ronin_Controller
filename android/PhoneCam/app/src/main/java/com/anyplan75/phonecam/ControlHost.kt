@@ -217,7 +217,21 @@ class ControlHost(
                     }
                 }
             }
-            "blackout" -> wake?.setBlackout(msg.optBoolean("on", false))
+            "blackout" -> {
+                val on = msg.optBoolean("on", false)
+                wake?.setBlackout(on)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    log(if (on) "Control → 화면 절전" else "Control → 화면 절전 해제")
+                }
+            }
+            "sendPortrait" -> {
+                val on = msg.optBoolean("on", false)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    ndi?.setSendPortrait(on)
+                    ble?.setPhonePortrait(on)
+                    log(if (on) "Control → 세로 송출" else "Control → 가로 송출")
+                }
+            }
             "wake" -> wake?.setWake(msg.optBoolean("on", true))
         }
     }
@@ -263,7 +277,9 @@ class ControlHost(
         val g = ""","gimbal":${JSONObject.quote(gimbal)}"""
         val bl = ""","ble":${JSONObject.quote(ble)}"""
         val n = if (ndiName.isNotBlank()) ""","ndiName":${JSONObject.quote(ndiName)}""" else ""
-        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl$n}"""
+        // Control 칸 상단 「절전」「가로/세로」 버튼 상태.
+        val st = ""","blackout":${wake?.blackout == true},"sendPortrait":${ndi?.sendPortrait == true}"""
+        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl$n$st}"""
     }
 
     fun statusJson(gimbal: String, ble: String, ndiName: String): String {

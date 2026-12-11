@@ -398,6 +398,36 @@ class MainActivity : Activity() {
         private lateinit var osmoRow: LinearLayout
         private lateinit var trackBtn: Button
         private lateinit var recBtn: Button
+        /** 카메라 이름 줄 오른쪽 끝 — Camera 송출 가로/세로(Osmo도 같이). */
+        private val orientBtn = camBarToggle { session.toggleRemoteSendPortrait() }
+        /** 카메라 이름 줄 오른쪽 끝 — Camera 화면절전. */
+        private val blackoutBtn = camBarToggle { session.toggleRemoteBlackout() }
+
+        private fun camBarToggle(click: () -> Unit): Button =
+            Button(this@MainActivity).apply {
+                textSize = 11f
+                isAllCaps = false
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = 0
+                minimumHeight = 0
+                setPadding(dp(10), 0, dp(10), 0)
+                setTextColor(Color.WHITE)
+                visibility = View.GONE
+                setOnClickListener { click() }
+            }
+
+        private fun bindCamBarToggles() {
+            val phone = session.isPhoneCamNdi() && session.client.online
+            orientBtn.visibility = if (phone) View.VISIBLE else View.GONE
+            blackoutBtn.visibility = if (phone) View.VISIBLE else View.GONE
+            if (!phone) return
+            orientBtn.text = if (session.remoteSendPortrait) "세로 송출" else "가로 송출"
+            orientBtn.setBackgroundColor(0x33FFFFFF)
+            val dark = session.remoteBlackout
+            blackoutBtn.text = if (dark) "절전 켜짐" else "절전"
+            blackoutBtn.setBackgroundColor(if (dark) 0xFFFF9800.toInt() else 0x33FFFFFF)
+        }
 
         init {
             root.orientation = LinearLayout.VERTICAL
@@ -427,6 +457,12 @@ class MainActivity : Activity() {
                     setTextColor(0xFFAAAAAA.toInt())
                 })
                 addView(heldLabel)
+                addView(orientBtn, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(30),
+                ).also { it.leftMargin = dp(6) })
+                addView(blackoutBtn, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(30),
+                ).also { it.leftMargin = dp(6) })
             }
 
             osmoChip = chip("Osmo") {
@@ -803,6 +839,7 @@ class MainActivity : Activity() {
 
         fun bind() {
             camTitle.text = session.tabTitle()
+            bindCamBarToggles()
             driveStatus.text = session.driveStatusTitle
             driveStatus.setTextColor(
                 if (session.driveStatusReady) 0xFF59D173.toInt() else 0xFF888888.toInt(),

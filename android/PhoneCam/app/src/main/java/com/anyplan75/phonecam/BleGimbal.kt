@@ -97,6 +97,8 @@ class BleGimbal(private val context: Context) {
     private var writeFuture: ScheduledFuture<*>? = null
     private val pendingOneShots = ArrayDeque<ByteArray>()
     @Volatile private var writeCredit = true
+    @Volatile private var mtu = 23
+    private val mtuPending = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var lastKeepaliveMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -425,6 +427,20 @@ class BleGimbal(private val context: Context) {
         enqueueOneShot(DumlFrame.recenter(seq++))
     }
 
+    /** 앱이 아는 Osmo 클램프 방향. 연결 때 가로로 시작(전원 켠 기본). M 버튼으로 바꾸면 어긋날 수 있음. */
+    @Volatile var osmoPortrait = false
+        private set
+
+    /** 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 같은 방향이면 안 보냄(토글 명령이라). */
+    fun setPhonePortrait(portrait: Boolean) {
+        if (!handshakeDone || writeChar == null) return
+        if (osmoPortrait == portrait) return
+        osmoPortrait = portrait
+        enqueueOneShot(DumlFrame.rotatePortraitToggle(seq++))
+        note = if (portrait) "Osmo 세로 전환 요청(04/3A)" else "Osmo 가로 전환 요청(04/3A)"
+        notifyUi()
+    }
+
     fun setMode(mode: Int) {
         enqueueOneShot(DumlFrame.mode(seq++, mode))
     }
@@ -553,7 +569,7 @@ class BleGimbal(private val context: Context) {
         val dRoll = kotlin.math.abs(lastRollAxis - 1024)
         val dPan = kotlin.math.abs(lastPanAxis - 1024)
         diagLine =
-            "${linkedKind.title} · $hint · mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms " +
+            "${linkedKind.title} · $hint · mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms " +
                 "tcp=%.2f/%.2f/%.2f axis=%d/%d/%d Δ=%d/%d/%d tx=%s rx=%s".format(
                     lastTcpPan, lastTcpTilt, lastTcpRoll,
                     lastTiltAxis, lastRollAxis, lastPanAxis,
@@ -634,6 +650,7 @@ class BleGimbal(private val context: Context) {
             tickWrite()
             mainHandler.post {
                 handshakeDone = true
+                osmoPortrait = false
                 connectFailCount = 0
                 phase = Phase.READY
                 note = "${linkedKind.title} 준비 · FPV(요=roll) · FFF5"
@@ -703,7 +720,18 @@ class BleGimbal(private val context: Context) {
                     g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
                 } catch (_: Exception) {
                 }
-                g.discoverServices()
+                // stick 프레임 22바이트 > 기본 MTU(23)의 Write 20바이트 → 잘리면 CRC 깨짐.
+                // iOS는 자동 협상. 실패·무응답이면 1초 뒤 그냥 서비스 검색.
+                mtu = 23
+                mtuPending.set(true)
+                val asked = try { g.requestMtu(185) } catch (_: Exception) { false }
+                if (asked) {
+                    mainHandler.postDelayed({
+                        if (gatt === g && mtuPending.compareAndSet(true, false)) g.discoverServices()
+                    }, 1000L)
+                } else if (mtuPending.compareAndSet(true, false)) {
+                    g.discoverServices()
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 stopWriteLoop()
                 writeChar = null
@@ -729,6 +757,12 @@ class BleGimbal(private val context: Context) {
                 note = if (status == BluetoothGatt.GATT_SUCCESS) "BLE 끊김" else "BLE 오류 $status"
                 notifyUi()
             }
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS) mtu = newMtu
+            publishDiag("mtu")
+            if (mtuPending.compareAndSet(true, false)) g.discoverServices()
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
