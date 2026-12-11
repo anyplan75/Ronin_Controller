@@ -113,9 +113,9 @@ interface GimbalProtocolAdapter {
 class OM4Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM4
     override val maxStickDps: Float get() = 27f
-    /** TF38 Δ660의 ×10 시도(빠름). Control 느림 0.2 → 옛×2. */
-    override val stickAxisPeakDelta: Float get() = 6600f
-    /** 준: 좌→좌상 = pitch에 pan 섞임 제거. 틸트− · 요=roll. */
+    /** TF39 6600=조기포화 → Assist Δ660 전 패드 선형. */
+    override val stickAxisPeakDelta: Float get() = 660f
+    /** pan/tilt 분리·틸트− · 요=roll. */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps

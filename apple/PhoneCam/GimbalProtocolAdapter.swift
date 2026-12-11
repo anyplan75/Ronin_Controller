@@ -134,8 +134,8 @@ extension GimbalProtocolAdapter {
 struct OM4Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om4
     let maxStickDps: Float = 27
-    /// TF38 피크 Δ660의 10배 시도(빠름). 느림=Control 0.2 → Δ1320=옛×2.
-    let stickAxisPeakDelta: Float = 6600
+    /// TF39 peak 6600=조기포화. Assist 풀편차 Δ660만 — 전 패드 선형.
+    let stickAxisPeakDelta: Float = 660
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
@@ -143,7 +143,7 @@ struct OM4Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
-    /// 준 TF38: 좌→좌상·우→우하 = pitch에 pan 섞임. pan/tilt 분리·틸트− 유지. 요=roll.
+    /// pan/tilt 분리·틸트−. 요=roll. (대각용 pan→pitch 합산 금지)
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }

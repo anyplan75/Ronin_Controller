@@ -61,7 +61,7 @@ object DumlFrame {
         return out
     }
 
-    /** 조이스틱 0x04/0x01. center=1024. axis=1024+(dps/refDps)*peakDelta. */
+    /** 조이스틱 0x04/0x01. center=1024. axis=1024+(dps/ref)*peak. Assist 364…1684. */
     fun stick(
         seq: Int,
         panDps: Float,
@@ -71,11 +71,12 @@ object DumlFrame {
         peakDelta: Float = 400f,
     ): ByteArray {
         val ref = if (refDps == 0f) 27f else refDps
+        val peak = minOf(peakDelta, 660f)
         fun axis(dps: Float): Int {
-            val t = dps / ref
-            var v = Math.round(1024f + t * peakDelta)
-            if (v < 0) v = 0
-            if (v > 65535) v = 65535
+            val t = (dps / ref).coerceIn(-1f, 1f)
+            var v = Math.round(1024f + t * peak)
+            if (v < 364) v = 364
+            if (v > 1684) v = 1684
             return v
         }
         val tilt = axis(pitchDps)

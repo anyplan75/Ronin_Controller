@@ -37,7 +37,7 @@ struct NdiControlPad: View {
     private let stopRed = Color(red: 0.78, green: 0.22, blue: 0.22)
 
     private var speed: Float {
-        // Osmo(카메라 TCP·로컬 BLE): 느림=옛×2(0.2) · 보통=×5(0.5) · 빠름=×10(1.0).
+        // Osmo: Assist 풀편차(Δ660) 안 상대단. 느림0.2·보통0.5·빠름1.0(전패드 선형).
         // 다른 드라이브는 기존 0.35/0.65/1.0.
         let osmo = slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp
         if osmo {

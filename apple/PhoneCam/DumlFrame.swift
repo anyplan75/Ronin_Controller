@@ -61,7 +61,7 @@ enum DumlFrame {
 
     /// 조이스틱 0x04/0x01. tilt·roll·pan LE + 00 00 02. center=1024.
     /// `axis = 1024 + (dps/refDps)*peakDelta`. 기본 Assist ref=27·peak=400.
-    /// OM4 등 peak가 크면 조기포화 없이 전 패드 선형(클램프는 UInt16).
+    /// 축은 Assist 유효 **364…1684**만(바깥은 OM 무시 → 조기포화처럼 보임).
     static func stick(
         seq: UInt16,
         panDps: Float,
@@ -71,11 +71,15 @@ enum DumlFrame {
         peakDelta: Float = 400
     ) -> [UInt8] {
         let ref = refDps == 0 ? 27 : refDps
+        // peak가 Assist 풀편차(660)를 넘으면 조기포화 — 상한 660으로 캡.
+        let peak = min(Double(peakDelta), 660.0)
         func axis(_ dps: Float) -> UInt16 {
-            let t = dps / ref
-            var v = Int((1024.0 + Double(t) * Double(peakDelta)).rounded())
-            if v < 0 { v = 0 }
-            if v > 65535 { v = 65535 }
+            var t = Double(dps) / Double(ref)
+            if t > 1 { t = 1 }
+            if t < -1 { t = -1 }
+            var v = Int((1024.0 + t * peak).rounded())
+            if v < 364 { v = 364 }
+            if v > 1684 { v = 1684 }
             return UInt16(v)
         }
         let tilt = axis(pitchDps)
