@@ -58,6 +58,31 @@ class BleGimbal(private val context: Context) {
     @Volatile var onChange: (() -> Unit)? = null
     @Volatile var seen: List<Seen> = emptyList()
         private set
+    /** 패드 진단 1단 덤프. 축·속도 추측 수정용 아님. */
+    @Volatile var diagLine: String = "dump · idle"
+        private set
+    @Volatile var writeDropCount: Int = 0
+        private set
+    @Volatile var lastWriteKind: String = "-"
+        private set
+    @Volatile var lastDumlHex: String = ""
+        private set
+    @Volatile var lastNotifyHex: String = ""
+        private set
+    @Volatile var lastModeValue: Int? = null
+        private set
+    @Volatile var lastTiltAxis: Int = 1024
+        private set
+    @Volatile var lastRollAxis: Int = 1024
+        private set
+    @Volatile var lastPanAxis: Int = 1024
+        private set
+    @Volatile var lastTcpPan: Float = 0f
+        private set
+    @Volatile var lastTcpTilt: Float = 0f
+        private set
+    @Volatile var lastTcpRoll: Float = 0f
+        private set
 
     private var adapter: GimbalProtocolAdapter = OsmoOtherAdapter()
     private var seq: Int = 0x0100
@@ -343,6 +368,14 @@ class BleGimbal(private val context: Context) {
         notifyUi()
     }
 
+    /** Control TCP 정규화 stick(덤프용). 축 매핑 변경 없음. */
+    fun noteTcpStick(pan: Float, tilt: Float, roll: Float) {
+        lastTcpPan = pan
+        lastTcpTilt = tilt
+        lastTcpRoll = roll
+        publishDiag("tcp")
+    }
+
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
         stick.set(floatArrayOf(pan, tilt, roll))
         if (kotlin.math.abs(pan) > 0.001f || kotlin.math.abs(tilt) > 0.001f || kotlin.math.abs(roll) > 0.001f) {
@@ -441,16 +474,66 @@ class BleGimbal(private val context: Context) {
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 
+    private fun remember(frame: ByteArray) {
+        lastDumlHex = DumlFrame.toHex(frame, 72)
+        when {
+            DumlFrame.isRecenter(frame) -> publishDiag("recenter")
+            DumlFrame.isKeepalive(frame) -> publishDiag("keepalive")
+            else -> {
+                DumlFrame.modeValue(frame)?.let {
+                    lastModeValue = it
+                    publishDiag("mode$it")
+                    return
+                }
+                DumlFrame.stickAxes(frame)?.let { ax ->
+                    lastTiltAxis = ax[0]
+                    lastRollAxis = ax[1]
+                    lastPanAxis = ax[2]
+                    publishDiag("stick")
+                }
+            }
+        }
+    }
+
+    private fun publishDiag(hint: String) {
+        val ka = if (lastKeepaliveMs == 0L) -1
+        else (System.currentTimeMillis() - lastKeepaliveMs).toInt()
+        val credit = if (writeCredit) 1 else 0
+        val mode = lastModeValue?.toString() ?: "-"
+        val hex = lastDumlHex.ifBlank { "-" }.take(36)
+        val rx = lastNotifyHex.ifBlank { "-" }.take(24)
+        diagLine =
+            "${linkedKind.title} · $hint · mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms " +
+                "tcp=%.2f/%.2f/%.2f axis=%d/%d/%d tx=%s rx=%s".format(
+                    lastTcpPan, lastTcpTilt, lastTcpRoll,
+                    lastTiltAxis, lastRollAxis, lastPanAxis,
+                    hex, rx,
+                )
+        notifyUi()
+    }
+
     /** @return false면 크레딧 없음·재시도 대기. */
     private fun writeFrame(frame: ByteArray, requeueOnFail: Boolean): Boolean {
         val ch = writeChar
         val g = gatt
-        if (ch == null || g == null) return loopbackEnabled
+        if (ch == null || g == null) {
+            if (loopbackEnabled) {
+                lastWriteKind = "lb"
+                remember(frame)
+                return true
+            }
+            return false
+        }
         if (!writeCredit) {
+            writeDropCount += 1
+            lastWriteKind = "drop"
+            publishDiag("drop")
             if (requeueOnFail) synchronized(pendingOneShots) { pendingOneShots.addFirst(frame) }
             return false
         }
         writeCredit = false
+        lastWriteKind = "WR"
+        remember(frame)
         return try {
             val ok = if (Build.VERSION.SDK_INT >= 33) {
                 g.writeCharacteristic(ch, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) ==
@@ -464,20 +547,28 @@ class BleGimbal(private val context: Context) {
                 g.writeCharacteristic(ch)
             }
             if (!ok) {
+                writeDropCount += 1
+                lastWriteKind = "drop"
                 writeCredit = true
+                publishDiag("writeFail")
                 if (requeueOnFail) synchronized(pendingOneShots) { pendingOneShots.addFirst(frame) }
             } else {
+                publishDiag("tx")
                 // NO_RESPONSE도 콜백이 안 오는 기기가 있어 짧게 크레딧 회복.
                 writeExec.schedule({
                     if (!writeCredit) {
                         writeCredit = true
+                        publishDiag("credit+")
                         tickWrite()
                     }
                 }, 20, TimeUnit.MILLISECONDS)
             }
             ok
         } catch (_: Exception) {
+            writeDropCount += 1
+            lastWriteKind = "drop"
             writeCredit = true
+            publishDiag("writeEx")
             if (requeueOnFail) synchronized(pendingOneShots) { pendingOneShots.addFirst(frame) }
             false
         }
@@ -644,8 +735,32 @@ class BleGimbal(private val context: Context) {
         ) {
             writeExec.execute {
                 writeCredit = true
+                publishDiag(if (status == BluetoothGatt.GATT_SUCCESS) "wrote" else "writeErr")
                 tickWrite()
             }
+        }
+
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+        ) {
+            if (characteristic.uuid != notifyUuid) return
+            lastNotifyHex = DumlFrame.toHex(value, 48)
+            publishDiag("rx")
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+        ) {
+            if (Build.VERSION.SDK_INT >= 33) return
+            if (characteristic.uuid != notifyUuid) return
+            @Suppress("DEPRECATION")
+            val value = characteristic.value ?: return
+            lastNotifyHex = DumlFrame.toHex(value, 48)
+            publishDiag("rx")
         }
     }
 

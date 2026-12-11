@@ -534,6 +534,12 @@ struct NDIMobileCameraHostScreen: View {
                         Button("끊기", role: .destructive) { session.ble.disconnect() }
                     }
                 }
+                Section("패드 진단(덤프)") {
+                    Text(session.ble.diagLine)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
                 Section("목록") {
                     if session.ble.seen.isEmpty {
                         Text(session.ble.phase == .scanning ? "찾는 중…" : "검색을 누르세요")

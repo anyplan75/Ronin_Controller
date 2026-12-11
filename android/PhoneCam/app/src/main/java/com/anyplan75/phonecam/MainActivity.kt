@@ -758,6 +758,13 @@ class MainActivity : Activity() {
             textSize = 12f
             setPadding(0, 0, 0, dp(10))
         }
+        val dumpView = TextView(this).apply {
+            setTextColor(0xFF9AA3B2.toInt())
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setPadding(0, 0, 0, dp(10))
+            setTextIsSelectable(true)
+        }
         val listBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             // 자식이 탭을 가로채지 않게 — 행 전체가 클릭.
@@ -795,6 +802,7 @@ class MainActivity : Activity() {
                 ble.seen.isEmpty() -> "목록에서 기기를 선택하세요"
                 else -> "아래 목록에서 하나를 탭"
             }
+            dumpView.text = "덤프\n${ble.diagLine}"
         }
         fun pickOsmo(item: BleGimbal.Seen) {
             if (ble.isDriveReady || picking) return
@@ -900,6 +908,7 @@ class MainActivity : Activity() {
         }
         box.addView(status)
         box.addView(statusSub)
+        box.addView(dumpView)
         box.addView(
             LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL

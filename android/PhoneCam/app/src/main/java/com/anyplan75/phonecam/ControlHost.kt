@@ -119,6 +119,7 @@ class ControlHost(
                 val pan = snap.keys["pan"] ?: 0f
                 val tilt = snap.keys["tilt"] ?: 0f
                 val roll = snap.keys["roll"] ?: 0f
+                ble?.noteTcpStick(pan, tilt, roll)
                 ble?.setStick(pan, tilt, roll)
             }
             val zoom = snap.keys["zoom"]

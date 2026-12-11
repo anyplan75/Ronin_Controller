@@ -112,4 +112,37 @@ object DumlFrame {
         val got = (raw[total - 2].toInt() and 0xFF) or ((raw[total - 1].toInt() and 0xFF) shl 8)
         return expect == got
     }
+
+    fun isKeepalive(raw: ByteArray): Boolean =
+        isValid(raw) && raw.size >= 14 &&
+            (raw[9].toInt() and 0xFF) == 0x04 && (raw[10].toInt() and 0xFF) == 0x10
+
+    fun isRecenter(raw: ByteArray): Boolean =
+        isValid(raw) && raw.size >= 15 &&
+            (raw[9].toInt() and 0xFF) == 0x04 && (raw[10].toInt() and 0xFF) == 0x4C &&
+            (raw[11].toInt() and 0xFF) == 0xFE && (raw[12].toInt() and 0xFF) == 0x01
+
+    /** 모드면 0/1/2, recenter·기타는 null. */
+    fun modeValue(raw: ByteArray): Int? {
+        if (!isValid(raw) || raw.size < 15) return null
+        if ((raw[9].toInt() and 0xFF) != 0x04 || (raw[10].toInt() and 0xFF) != 0x4C) return null
+        if ((raw[11].toInt() and 0xFF) == 0xFE) return null
+        val m = raw[11].toInt() and 0xFF
+        return if (m <= 2 && (raw[12].toInt() and 0xFF) == 0) m else null
+    }
+
+    /** stick 축 tilt/roll/pan (center=1024). */
+    fun stickAxes(raw: ByteArray): IntArray? {
+        if (!isValid(raw) || raw.size < 22) return null
+        if ((raw[9].toInt() and 0xFF) != 0x04 || (raw[10].toInt() and 0xFF) != 0x01) return null
+        fun u16(i: Int) = (raw[i].toInt() and 0xFF) or ((raw[i + 1].toInt() and 0xFF) shl 8)
+        return intArrayOf(u16(11), u16(13), u16(15))
+    }
+
+    fun toHex(raw: ByteArray, max: Int = 48): String {
+        val n = minOf(raw.size, max / 2)
+        return buildString(n * 2) {
+            for (i in 0 until n) append("%02x".format(raw[i].toInt() and 0xFF))
+        }
+    }
 }

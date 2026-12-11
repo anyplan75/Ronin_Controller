@@ -37,6 +37,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @Published private(set) var lastPanAxis: UInt16 = 1024
     @Published private(set) var lastWasRecenter = false
     @Published private(set) var lastModeValue: UInt8?
+    /// 패드 진단 1단: TX/RX·크레딧·TCP 입력. 축·속도 추측 수정용 아님.
+    @Published private(set) var diagLine = "dump · idle"
+    @Published private(set) var writeDropCount = 0
+    @Published private(set) var lastWriteKind = "-" // WR | W | drop | lb
+    @Published private(set) var creditOk = true
+    @Published private(set) var lastTcpPan: Float = 0
+    @Published private(set) var lastTcpTilt: Float = 0
+    @Published private(set) var lastTcpRoll: Float = 0
     @Published private(set) var loopbackEnabled = false
     @Published private(set) var handshakeDone = false
     @Published private(set) var lastPanicAt: Date?
@@ -292,6 +300,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         UserDefaults.standard.set(name, forKey: slotLastNameKey)
     }
 
+    /// Control TCP에서 온 정규화 stick(덤프용). 축 매핑 변경 없음.
+    func noteTcpStick(pan: Float, tilt: Float, roll: Float) {
+        lastTcpPan = pan
+        lastTcpTilt = tilt
+        lastTcpRoll = roll
+        publishDiag(txHint: nil)
+    }
+
     /// Latest만 보관. 논제로면 write 루프를 바로 깨워 홈과 같이 FFF5로 나가게 함.
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         stickLock.lock()
@@ -378,11 +394,17 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             lastDumlHex = frame.map { String(format: "%02x", $0) }.joined()
             if DumlFrame.isRecenter(frame) {
                 lastWasRecenter = true
+                publishDiag(txHint: "recenter")
                 return
             }
             if let m = DumlFrame.modeValue(frame) {
                 lastModeValue = m
                 lastWasRecenter = false
+                publishDiag(txHint: "mode\(m)")
+                return
+            }
+            if DumlFrame.isKeepalive(frame) {
+                publishDiag(txHint: "keepalive")
                 return
             }
             if let axes = DumlFrame.stickAxes(frame) {
@@ -390,8 +412,33 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 lastRollAxis = axes.roll
                 lastPanAxis = axes.pan
                 lastWasRecenter = false
+                publishDiag(txHint: "stick")
             }
         }
+    }
+
+    @MainActor
+    private func publishDiag(txHint: String?) {
+        let ka = Int(Date().timeIntervalSince(lastKeepaliveAt) * 1000)
+        let mode = lastModeValue.map(String.init) ?? "-"
+        let credit = creditOk ? 1 : 0
+        let tip = txHint ?? "-"
+        let hex = String(lastDumlHex.prefix(36))
+        let rx = lastNotifyHex.isEmpty ? "-" : String(lastNotifyHex.prefix(24))
+        diagLine = String(
+            format: "%@ · %@ · mode=%@ credit=%d write=%@ drop=%d ka=%dms tcp=%.2f/%.2f/%.2f axis=%u/%u/%u tx=%@ rx=%@",
+            linkedKind.title,
+            tip,
+            mode,
+            credit,
+            lastWriteKind,
+            writeDropCount,
+            ka,
+            lastTcpPan, lastTcpTilt, lastTcpRoll,
+            lastTiltAxis, lastRollAxis, lastPanAxis,
+            hex.isEmpty ? "-" : hex,
+            rx
+        )
     }
 
     /// withoutResponse 콜백이 안 오는 OM(특히 OM6) 대비 — 기본 20ms.
@@ -400,6 +447,10 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             guard let self else { return }
             if !self.bleWriteCredit {
                 self.bleWriteCredit = true
+                Task { @MainActor in
+                    self.creditOk = true
+                    self.publishDiag(txHint: "credit+")
+                }
                 self.tickWriteLocked()
             }
         }
@@ -417,6 +468,10 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                     if ch.properties.contains(.write) {
                         type = .withResponse
                     } else {
+                        self.writeDropCount += 1
+                        self.lastWriteKind = "drop"
+                        self.creditOk = false
+                        self.publishDiag(txHint: "drop")
                         self.bleWriteQueue.async {
                             self.bleWriteCredit = false
                             if requeueOnFail { self.pendingOneShots.insert(frame, at: 0) }
@@ -425,6 +480,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                         return
                     }
                 }
+                self.lastWriteKind = type == .withResponse ? "W" : "WR"
+                self.creditOk = false
                 self.bleWriteQueue.async { self.bleWriteCredit = false }
                 p.writeValue(Data(frame), for: ch, type: type)
                 // didWrite/peripheralIsReady 누락 기기: withResponse는 조금 더 여유.
@@ -432,7 +489,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 self.phase = .writing
             }
         } else if loopbackEnabled {
-            Task { @MainActor in self.phase = .ready }
+            Task { @MainActor in
+                self.lastWriteKind = "lb"
+                self.phase = .ready
+                self.publishDiag(txHint: "loopback")
+            }
         }
     }
 
@@ -661,6 +722,7 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
         let hex = data.map { String(format: "%02x", $0) }.joined()
         Task { @MainActor in
             lastNotifyHex = String(hex.prefix(48))
+            publishDiag(txHint: "rx")
         }
     }
 
@@ -668,6 +730,10 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
         bleWriteQueue.async { [weak self] in
             guard let self else { return }
             self.bleWriteCredit = true
+            Task { @MainActor in
+                self.creditOk = true
+                self.publishDiag(txHint: "ready")
+            }
             self.tickWriteLocked()
         }
     }
@@ -680,6 +746,10 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
         bleWriteQueue.async { [weak self] in
             guard let self else { return }
             self.bleWriteCredit = true
+            Task { @MainActor in
+                self.creditOk = true
+                self.publishDiag(txHint: error == nil ? "wrote" : "writeErr")
+            }
             self.tickWriteLocked()
         }
     }

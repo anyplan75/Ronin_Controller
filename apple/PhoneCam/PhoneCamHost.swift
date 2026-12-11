@@ -171,6 +171,7 @@ final class PhoneCamHost {
         Task { @MainActor in
             // 줌만 온 스냅샷이 stick을 0으로 덮어쓰지 않음(패드 유지).
             if hasStick {
+                self.ble?.noteTcpStick(pan: pan, tilt: tilt, roll: roll)
                 self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
                 self.onCtrlApplied?(pan, tilt, roll, seq)
             }
