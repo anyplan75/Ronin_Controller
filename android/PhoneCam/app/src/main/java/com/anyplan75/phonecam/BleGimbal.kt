@@ -382,20 +382,32 @@ class BleGimbal(private val context: Context) {
 
     @Volatile private var lastPriorityBoostMs = 0L
 
+    @Volatile private var yawFpvEnsured = false
+
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
         stick.set(floatArrayOf(pan, tilt, roll))
-        if (kotlin.math.abs(pan) > 0.001f || kotlin.math.abs(tilt) > 0.001f || kotlin.math.abs(roll) > 0.001f) {
-            // iOS CoreBluetooth 대비 Android 연결간격이 김 → 패드 중 HIGH를 가끔 재요청.
-            val now = System.currentTimeMillis()
-            if (now - lastPriorityBoostMs >= 2000L) {
-                lastPriorityBoostMs = now
-                try {
-                    gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                } catch (_: Exception) {
-                }
-            }
-            writeExec.execute { tickWrite() }
+        val live =
+            kotlin.math.abs(pan) > 0.001f ||
+                kotlin.math.abs(tilt) > 0.001f ||
+                kotlin.math.abs(roll) > 0.001f
+        if (!live) {
+            yawFpvEnsured = false
+            return
         }
+        // 요(roll) 입력 시 FPV 한 번 보장 — Follow면 OM 롤 잠금.
+        if (kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured) {
+            yawFpvEnsured = true
+            enqueueOneShot(DumlFrame.mode(seq++, 2))
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastPriorityBoostMs >= 2000L) {
+            lastPriorityBoostMs = now
+            try {
+                gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+            } catch (_: Exception) {
+            }
+        }
+        writeExec.execute { tickWrite() }
     }
 
     fun deadman() = setStick(0f, 0f, 0f)
@@ -488,13 +500,7 @@ class BleGimbal(private val context: Context) {
             if (writeChar != null) phase = Phase.READY
             return
         }
-        // 조작 중 keepalive는 stick 뒤에 가끔 끼움(권한 유지·대각 끊김 방지).
-        if (now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS * 2) {
-            lastKeepaliveMs = now
-            synchronized(pendingOneShots) {
-                pendingOneShots.addLast(DumlFrame.keepalive(seq++))
-            }
-        }
+        // 조작 중에는 stick만. keepalive를 oneShot 큐에 넣으면 다음 틱이 대각 프레임을 삼킴.
         val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
         phase = Phase.WRITING
         writeFrame(

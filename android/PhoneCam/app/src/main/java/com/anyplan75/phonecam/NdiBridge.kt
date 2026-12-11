@@ -20,7 +20,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.graphics.Matrix
-import android.graphics.RectF
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
@@ -711,9 +710,8 @@ class NdiBridge(
     }
 
     /**
-     * 프리뷰 = 눈 기준(중력) 똑바로 + **원비율 균등 채움**(centerCrop).
-     * Camera2Basic과 같은 RectF+균등 max — 축별 늘리기(찌그러짐) 금지. 잘림 OK.
-     * 송출 가로/세로(`sendPortrait`)와 무관 — 눕힘은 NDI만.
+     * 프리뷰 = 일반 Camera와 같이 **눈(중력) 똑바로** + 원비율 균등 채움.
+     * TF53 RectF FILL 경로 되돌림(장면 각도·늘리기 깨짐). 송출 토글과 무관.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -725,26 +723,16 @@ class NdiBridge(
             val bh = bufH.toFloat()
             val deg =
                 (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
-            val viewRect = RectF(0f, 0f, vw, vh)
-            val cx = viewRect.centerX()
-            val cy = viewRect.centerY()
+            val swap = deg == 90 || deg == 270
+            val effW = if (swap) bh else bw
+            val effH = if (swap) bw else bh
+            // 균등 max만 — 축별 스케일(찌그러짐) 금지.
+            val scale = maxOf(vw / effW, vh / effH)
             val matrix = Matrix()
-            if (deg == 90 || deg == 270) {
-                // 논리 버퍼(회전 후) 크기로 맞춘 뒤 균등 max로 채움.
-                val bufferRect = RectF(0f, 0f, bh, bw)
-                bufferRect.offset(cx - bufferRect.centerX(), cy - bufferRect.centerY())
-                matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-                val scale = maxOf(vh / bh, vw / bw)
-                matrix.postScale(scale, scale, cx, cy)
-                matrix.postRotate(deg.toFloat(), cx, cy)
-            } else {
-                if (deg == 180) {
-                    matrix.postRotate(180f, cx, cy)
-                }
-                // 0/180: TextureView 기본 stretch 보정 × 균등 채움.
-                val fill = maxOf(vw / bw, vh / bh)
-                matrix.postScale(fill * bw / vw, fill * bh / vh, cx, cy)
-            }
+            matrix.postTranslate(-bw / 2f, -bh / 2f)
+            matrix.postRotate(deg.toFloat())
+            matrix.postScale(scale, scale)
+            matrix.postTranslate(vw / 2f, vh / 2f)
             tv.scaleX = 1f
             tv.scaleY = 1f
             tv.setTransform(matrix)

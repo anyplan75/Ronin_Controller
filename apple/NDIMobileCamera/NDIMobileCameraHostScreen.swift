@@ -53,11 +53,22 @@ struct NDIMobileCameraHostScreen: View {
             .onChange(of: landscape) { _ in
                 session.ndi.refreshPreviewOrientationForDevice()
             }
+            #if os(iOS)
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                // 가로↔가로(좌·우)는 landscape bool이 안 바뀌어 Geometry만으로는 놓침.
+                let o = UIDevice.current.orientation
+                guard o.isPortrait || o.isLandscape else { return }
+                session.ndi.refreshPreviewOrientationForDevice()
+            }
+            #endif
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showMore) { moreSheet }
         .sheet(isPresented: $showOsmo) { osmoSheet }
         .onAppear {
+            #if os(iOS)
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            #endif
             PhoneCamMediaPermissions.requestEarlyIfNeeded()
             refreshIp()
             lanProbe.probe()
@@ -82,6 +93,9 @@ struct NDIMobileCameraHostScreen: View {
             }
         }
         .onDisappear {
+            #if os(iOS)
+            UIDevice.current.endGeneratingDeviceOrientationNotifications()
+            #endif
             lanProbe.stop()
             audioMeter.stop()
         }
@@ -165,10 +179,10 @@ struct NDIMobileCameraHostScreen: View {
     // MARK: Landscape — 미리보기 전체화면 + 투명 오버레이(정보·버튼)
 
     private func landscapeBody(width: CGFloat, height: CGFloat, safe: EdgeInsets) -> some View {
-        // 가로(Galaxy 동일): 아래 왼쪽 IP/Osmo · 중앙 REC/PHOTO 세로 · 오른쪽 송출·설정.
-        let leftW = min(280, max(180, width * 0.30))
-        let midW = min(120, max(88, width * 0.16))
-        let rightW = min(140, max(100, width * 0.18))
+        // 가로: 작은 하단 바(눌릴 정도만) · 미리보기 가림 최소.
+        let leftW = min(200, max(140, width * 0.26))
+        let midW = min(72, max(56, width * 0.10))
+        let rightW = min(72, max(56, width * 0.10))
         return ZStack {
             previewPane(
                 fill: true,
@@ -181,48 +195,45 @@ struct NDIMobileCameraHostScreen: View {
 
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                HStack(alignment: .bottom, spacing: 10) {
-                    // 아래 왼쪽: IP·Osmo 플로팅 왼쪽 정렬
+                HStack(alignment: .bottom, spacing: 6) {
                     VStack(alignment: .leading, spacing: 0) {
                         landscapeFloatingStatus
                     }
                     .frame(width: leftW, alignment: .leading)
-                    .background(Color.black.opacity(0.52), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 2)
 
-                    // 중앙: REC / PHOTO 위아래·중앙정렬
-                    VStack(spacing: 8) {
+                    VStack(spacing: 4) {
                         stopButton
-                            .frame(height: 44)
+                            .frame(height: 30)
                         iconTile(title: "PHOTO", systemImage: "camera.aperture", active: false, compact: true) {
                             session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
                         }
-                        .frame(height: 56)
+                        .frame(height: 36)
                     }
                     .frame(width: midW)
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 2)
 
-                    // 오른쪽: 가로/세로송출 · 설정 오른쪽 정렬
-                    VStack(spacing: 8) {
+                    VStack(spacing: 4) {
                         iconTile(
                             title: session.ndi.sendPortrait ? "세로" : "가로",
                             systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
                             active: true,
                             compact: true
                         ) { session.ndi.toggleSendOrientation() }
-                        .frame(height: 56)
+                        .frame(height: 36)
                         iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
                             showMore = true
                         }
-                        .frame(height: 56)
+                        .frame(height: 36)
                     }
                     .frame(width: rightW, alignment: .trailing)
                 }
-                .padding(.leading, max(safe.leading, 10))
-                .padding(.trailing, max(safe.trailing, 10))
-                .padding(.bottom, max(safe.bottom, 10))
+                .padding(.leading, max(safe.leading, 8))
+                .padding(.trailing, max(safe.trailing, 8))
+                .padding(.bottom, max(safe.bottom, 6))
             }
         }
         .frame(width: width, height: height)
@@ -725,6 +736,10 @@ struct NDIMobileCameraHostScreen: View {
                     Button("닫기") { showOsmo = false }
                 }
             }
+            #if os(iOS)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            #endif
             .onAppear {
                 session.ble.seedConnectedOsmoIntoSeen()
                 if session.ble.phase != .scanning, session.ble.phase != .connecting {

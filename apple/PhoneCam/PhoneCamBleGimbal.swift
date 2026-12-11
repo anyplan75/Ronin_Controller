@@ -311,13 +311,21 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     }
 
     /// Latest만 보관. 논제로면 write 루프를 바로 깨워 홈과 같이 FFF5로 나가게 함.
+    private var yawFpvEnsured = false
+
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         stickLock.lock()
         stickPan = pan
         stickTilt = tilt
         stickRoll = roll
         let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
+        let needFpv = abs(roll) > 0.02 && !yawFpvEnsured
+        if !kick { yawFpvEnsured = false }
+        if needFpv { yawFpvEnsured = true }
         stickLock.unlock()
+        if needFpv {
+            enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: 2))
+        }
         if kick {
             bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
         }
@@ -587,12 +595,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             }
             return
         }
-        if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval * 2 {
-            let frame = DumlFrame.keepalive(seq: nextSeq())
-            remember(frame)
-            lastKeepaliveAt = now
-            pendingOneShots.append(frame)
-        }
+        // 조작 중 stick만 — keepalive oneShot이 대각 틱을 가로채지 않게.
         _ = emitStickFrame()
         if writeChar != nil {
             Task { @MainActor in self.phase = .ready }

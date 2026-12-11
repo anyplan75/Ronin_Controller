@@ -441,7 +441,11 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         queue.async { [weak self] in
             guard let self else { return }
             // 송출 방향만 바꿈. 캡처/로컬 프리뷰 각도는 기기 방향 유지(프리뷰≠송출).
+            guard self.sendPortrait != portrait else { return }
             self.sendPortrait = portrait
+            // Control 미리보기 종횡비 즉시 — 쓰로틀 우회.
+            self.lastUIPublish = .distantPast
+            self.lastPublishedPreviewPortrait = nil
             self.publish()
         }
     }
@@ -543,10 +547,22 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         onUI?(snap)
     }
 
+    private var lastPublishedPreviewPortrait: Bool?
+
     private func publishThrottled() {
         let now = Date()
-        guard now.timeIntervalSince(lastUIPublish) >= 0.2 else { return }
+        // 송출 가로↔세로로 프리뷰 종횡비가 바뀌면 인터벌 무시 → Control 즉시.
+        let previewPortrait: Bool? = {
+            guard let img = snap.preview else { return nil }
+            return img.height > img.width
+        }()
+        let aspectChanged =
+            previewPortrait != nil &&
+            lastPublishedPreviewPortrait != nil &&
+            previewPortrait != lastPublishedPreviewPortrait
+        if !aspectChanged, now.timeIntervalSince(lastUIPublish) < 0.2 { return }
         lastUIPublish = now
+        if let previewPortrait { lastPublishedPreviewPortrait = previewPortrait }
         publish()
     }
 
@@ -595,15 +611,16 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         return session.isRunning
     }
 
-    /// 캡처 각도 = **기기/인터페이스 방향**(중력 똑바로). 송출 `sendPortrait`와 분리.
-    /// iOS 17+는 세션 유지한 채 각도만. 구버전만 stop/start.
+    /// 캡처 각도 = 기기 방향(중력 똑바로). 송출 `sendPortrait`와 분리.
+    /// landscapeLeft=180 · landscapeRight=0 — 둘 다 “눈과 같게”(한쪽만 뒤집힘 방지).
     private func applyVideoOrientationLocked() {
         guard let conn = videoConnection else { return }
-        let devicePortrait = interfacePortraitCached
+        let angle = interfaceRotationAngleCached
         if #available(iOS 17.0, *) {
-            let angle: CGFloat = devicePortrait ? 90 : 0
             if conn.isVideoRotationAngleSupported(angle) {
-                conn.videoRotationAngle = angle
+                if abs(conn.videoRotationAngle - angle) > 0.5 {
+                    conn.videoRotationAngle = angle
+                }
                 applyPendingZoomLocked()
                 return
             }
@@ -612,33 +629,75 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         let wasRunning = session?.isRunning == true
         if wasRunning { session?.stopRunning() }
         if conn.isVideoOrientationSupported {
-            conn.videoOrientation = devicePortrait ? .portrait : .landscapeRight
+            conn.videoOrientation = Self.videoOrientation(forAngle: angle)
         }
         if wasRunning { session?.startRunning() }
         applyPendingZoomLocked()
     }
 
-    /// 기기 세로 여부(캐시). 엔진 큐에서 UIKit 직접 읽지 않음.
-    private var interfacePortraitCached = false
+    /// 백 카메라 기준 각도: 세로90 · 오른가로0 · 왼가로180 · 역세로270.
+    private var interfaceRotationAngleCached: CGFloat = 90
+    /// 메인 스레드 미러 — 디바운스 후 L/R 모호할 때 이전 가로 유지용.
+    private var lastSettledUIAngle: CGFloat = 90
+    private var pendingOrientationWorkItem: DispatchWorkItem?
 
-    /// 메인에서만 호출. 창 방향 → 캐시 갱신 후 캡처 각도 재적용.
+    private static func videoOrientation(forAngle angle: CGFloat) -> AVCaptureVideoOrientation {
+        switch Int(angle.rounded()) {
+        case 0: return .landscapeRight
+        case 180: return .landscapeLeft
+        case 270: return .portraitUpsideDown
+        default: return .portrait
+        }
+    }
+
+    private static func rotationAngle(from orient: UIInterfaceOrientation) -> CGFloat {
+        switch orient {
+        case .landscapeRight: return 0
+        case .landscapeLeft: return 180
+        case .portraitUpsideDown: return 270
+        default: return 90
+        }
+    }
+
+    /// 확정된 UI 방향만. unknown·bounds 추측으로 좌/우 가로를 섞지 않음(플리커·뒤집힘 원인).
+    private static func settledInterfaceAngle(keeping previous: CGFloat) -> CGFloat? {
+        #if canImport(UIKit) && !os(macOS)
+        for scene in UIApplication.shared.connectedScenes {
+            guard let win = scene as? UIWindowScene else { continue }
+            let o = win.interfaceOrientation
+            if o != .unknown {
+                return rotationAngle(from: o)
+            }
+        }
+        // scene 없으면 세로/가로만 bounds로. 가로는 좌·우를 모름 → 이전 가로 유지.
+        let portraitByBounds = UIScreen.main.bounds.height >= UIScreen.main.bounds.width
+        if portraitByBounds { return 90 }
+        if abs(previous - 0) < 0.5 || abs(previous - 180) < 0.5 { return previous }
+        return nil
+        #else
+        return nil
+        #endif
+    }
+
+    /// 메인에서만. 회전 중 중간 orientation은 버리고, 안정 후 재측정한 각도만 커밋.
     func refreshInterfaceOrientationFromUI() {
         #if canImport(UIKit) && !os(macOS)
-        var portrait = UIScreen.main.bounds.height >= UIScreen.main.bounds.width
-        for scene in UIApplication.shared.connectedScenes {
-            guard let win = (scene as? UIWindowScene) else { continue }
-            switch win.interfaceOrientation {
-            case .portrait, .portraitUpsideDown: portrait = true
-            case .landscapeLeft, .landscapeRight: portrait = false
-            default: continue
-            }
-            break
-        }
-        queue.async { [weak self] in
+        pendingOrientationWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.interfacePortraitCached = portrait
-            self.applyVideoOrientationLocked()
+            // 디바운스 끝난 뒤 메인에서 다시 읽어 “지금 확정된” 방향만 씀.
+            guard let angle = Self.settledInterfaceAngle(keeping: self.lastSettledUIAngle) else { return }
+            if abs(self.lastSettledUIAngle - angle) < 0.5 { return }
+            self.lastSettledUIAngle = angle
+            self.queue.async {
+                if abs(self.interfaceRotationAngleCached - angle) < 0.5 { return }
+                self.interfaceRotationAngleCached = angle
+                self.applyVideoOrientationLocked()
+            }
         }
+        pendingOrientationWorkItem = work
+        // 회전 애니·센서 흔들림 무시(약 220ms). Geometry/알림이 연속 와도 마지막만 적용.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
         #endif
     }
 
