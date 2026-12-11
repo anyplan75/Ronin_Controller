@@ -206,7 +206,8 @@ struct OM7Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
-    /// OM7 TF30/46: 틸트 −만으로 팬 섞임 → pan+=tilt · pitch=tilt. 속도=Control 3단.
+    /// OM7: 순수 틸트만 팬 섞임 보정(pan≈0일 때 pan+=tilt).
+    /// 팬·틸트 동시(대각)는 의도한 pan 유지 — pan+=tilt 하면 대각이 깨짐.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }
@@ -215,7 +216,10 @@ struct OM7Adapter: GimbalProtocolAdapter {
         }
         let m = maxStickDps
         let t = unit(tilt)
-        return (unit(pan + t) * m, t * m, unit(roll) * m)
+        let p = unit(pan)
+        // |pan|<0.05 = 순수 틸트 → 하드웨어 팬 섞임 상쇄. 그 외(대각·순수팬)=입력 그대로.
+        let panOut = abs(p) < 0.05 ? unit(p + t) : p
+        return (panOut * m, t * m, unit(roll) * m)
     }
 }
 

@@ -161,14 +161,24 @@ final class PhoneCamHost {
         applyTimer = t
     }
 
+    /// 직전 stick. 부분 키(팬만/틸트만)가 오면 빠진 축을 0으로 덮지 않음 → 대각 유지.
+    private var lastStickPan: Float = 0
+    private var lastStickTilt: Float = 0
+    private var lastStickRoll: Float = 0
+
     private func applyLatest() {
         guard let snap = ctrlQueue.take() else { return }
         let hasStick = snap.keys["pan"] != nil || snap.keys["tilt"] != nil || snap.keys["roll"] != nil
-        let pan = Self.floatVal(snap.keys["pan"])
-        let tilt = Self.floatVal(snap.keys["tilt"])
-        let roll = Self.floatVal(snap.keys["roll"])
+        let pan = snap.keys["pan"] != nil ? Self.floatVal(snap.keys["pan"]) : lastStickPan
+        let tilt = snap.keys["tilt"] != nil ? Self.floatVal(snap.keys["tilt"]) : lastStickTilt
+        let roll = snap.keys["roll"] != nil ? Self.floatVal(snap.keys["roll"]) : lastStickRoll
         let zoom = snap.keys["zoom"] != nil ? Self.floatVal(snap.keys["zoom"]) : nil
         let seq = snap.seq
+        if hasStick {
+            lastStickPan = pan
+            lastStickTilt = tilt
+            lastStickRoll = roll
+        }
         Task { @MainActor in
             // 줌만 온 스냅샷이 stick을 0으로 덮어쓰지 않음(패드 유지).
             if hasStick {
@@ -278,6 +288,9 @@ final class PhoneCamHost {
         case "recenter":
             Task { @MainActor in self.ble?.recenter() }
         case "panic":
+            lastStickPan = 0
+            lastStickTilt = 0
+            lastStickRoll = 0
             Task { @MainActor in
                 self.ble?.panicStop()
                 self.onLog?("패닉스톱 적용 · 0×3 + recenter")

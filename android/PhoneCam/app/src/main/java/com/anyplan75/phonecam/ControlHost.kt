@@ -47,6 +47,10 @@ class ControlHost(
     private val clients = ConcurrentHashMap<Int, Client>()
     private val clientSeq = AtomicInteger(0)
     private val ctrlQueue = LatestQueue()
+    /** 직전 stick. 부분 키면 빠진 축을 0으로 덮지 않음 → 대각 유지. */
+    @Volatile private var lastStickPan = 0f
+    @Volatile private var lastStickTilt = 0f
+    @Volatile private var lastStickRoll = 0f
     private var nsdManager: NsdManager? = null
     private var nsdRegistration: NsdManager.RegistrationListener? = null
 
@@ -116,9 +120,12 @@ class ControlHost(
             val snap = ctrlQueue.take() ?: return@scheduleAtFixedRate
             val hasStick = snap.keys.containsKey("pan") || snap.keys.containsKey("tilt") || snap.keys.containsKey("roll")
             if (hasStick) {
-                val pan = snap.keys["pan"] ?: 0f
-                val tilt = snap.keys["tilt"] ?: 0f
-                val roll = snap.keys["roll"] ?: 0f
+                val pan = snap.keys["pan"] ?: lastStickPan
+                val tilt = snap.keys["tilt"] ?: lastStickTilt
+                val roll = snap.keys["roll"] ?: lastStickRoll
+                lastStickPan = pan
+                lastStickTilt = tilt
+                lastStickRoll = roll
                 ble?.noteTcpStick(pan, tilt, roll)
                 ble?.setStick(pan, tilt, roll)
             }
@@ -182,6 +189,9 @@ class ControlHost(
             }
             "recenter" -> ble?.recenter()
             "panic" -> {
+                lastStickPan = 0f
+                lastStickTilt = 0f
+                lastStickRoll = 0f
                 ble?.panicStop()
                 log("패닉스톱 · 0×3 + recenter")
             }

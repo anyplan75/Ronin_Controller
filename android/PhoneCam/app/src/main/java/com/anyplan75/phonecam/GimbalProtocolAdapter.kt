@@ -140,14 +140,16 @@ class OM6Adapter : GimbalProtocolAdapter {
 class OM7Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM7
     /**
-     * OM7 TF30/46: 팬 OK. 틸트만 − 하면 아래→좌상·위→우하(틸트에 팬 섞임).
-     * pan+=tilt 로 대각 상쇄 · pitch=tilt(부호 유지). 속도는 Control 3단 배율.
+     * OM7: 순수 틸트(|pan|<0.05)만 pan+=tilt로 하드웨어 팬 섞임 상쇄.
+     * 팬·틸트 동시(대각)는 의도 pan 유지 — 항상 pan+=tilt면 대각이 깨짐.
      */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
         val t = u(tilt)
-        return Triple(u(pan + t) * m, t * m, u(roll) * m)
+        val p = u(pan)
+        val panOut = if (kotlin.math.abs(p) < 0.05f) u(p + t) else p
+        return Triple(panOut * m, t * m, u(roll) * m)
     }
 }
 
