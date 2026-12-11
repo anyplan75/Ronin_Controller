@@ -55,6 +55,7 @@ struct NDIMobileCameraHostScreen: View {
         .sheet(isPresented: $showMore) { moreSheet }
         .sheet(isPresented: $showOsmo) { osmoSheet }
         .onAppear {
+            PhoneCamMediaPermissions.requestEarlyIfNeeded()
             refreshIp()
             lanProbe.probe()
             session.ndi.setSendPortrait(false)

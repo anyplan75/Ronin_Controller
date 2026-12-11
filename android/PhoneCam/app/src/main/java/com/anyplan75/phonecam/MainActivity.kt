@@ -1150,8 +1150,13 @@ class MainActivity : Activity() {
         }
         if (Build.VERSION.SDK_INT >= 33) {
             need += Manifest.permission.NEARBY_WIFI_DEVICES
+            need += Manifest.permission.READ_MEDIA_IMAGES
+            need += Manifest.permission.READ_MEDIA_VIDEO
         } else {
             need += Manifest.permission.ACCESS_FINE_LOCATION
+            if (Build.VERSION.SDK_INT <= 28) {
+                need += Manifest.permission.WRITE_EXTERNAL_STORAGE
+            }
         }
         val missing = need.filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED

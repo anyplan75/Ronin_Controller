@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Control25 기준: 모드 · 원형 레이더 패드 + 세로 줌 · 하단 속도/(중앙)홈/추적·정지·스틸·REC.
-/// leftover: 위=요. 모서리 위=요 회전 · 아래=팬 화살표(큼).
+/// Control25 기준: 모드 · 원형 레이더 패드 + 세로 줌 · 하단 속도|추적|홈|스틸·REC.
+/// leftover: 위=요. 모서리 위=요 회전 · 아래=팬 화살표(큼). 정지 버튼 없음.
 struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
     @ObservedObject private var ble: PhoneCamBleGimbal
@@ -36,17 +36,22 @@ struct NdiControlPad: View {
     private let accent = Color(red: 0.22, green: 0.48, blue: 0.95)
     private let stopRed = Color(red: 0.78, green: 0.22, blue: 0.22)
 
-    private var speed: Float {
-        // Osmo: iOS=Android 동일 절대단(OsmoStickSpeed). 그 외 0.35/0.65/1.0.
-        let osmo = slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp
-        if osmo {
-            return OsmoStickSpeed.amount(tier: slot.speedTier)
-        }
-        switch slot.speedTier {
+    /// 비-Osmo(PTZ 등) 단 배율.
+    private func nonOsmoAmount(_ tier: Int) -> Float {
+        switch tier {
         case 0: return 0.35
         case 2: return 1.0
         default: return 0.65
         }
+    }
+
+    /// raw 축에 편향 곡선×단 천장 적용. Osmo=OsmoStickSpeed, 그 외=기존 배율.
+    private func scaledAxis(_ raw: Double) -> Float {
+        let osmo = slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp
+        if osmo {
+            return OsmoStickSpeed.scale(tier: slot.speedTier, raw: Float(raw))
+        }
+        return Float(raw) * nonOsmoAmount(slot.speedTier)
     }
 
     private var padReady: Bool {
@@ -214,84 +219,48 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 하단: 속도 | (가운데 홈) | 피사체추적·정지 옆 · 스틸·REC
+    // MARK: - 하단: 속도 | 피사체추적 | 홈(가운데·큼) | 스틸·REC — 정지 없음·겹침 없음
 
     private var bottomBar: some View {
-        ZStack {
-            HStack(spacing: 6) {
-                HStack(spacing: 0) {
-                    ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
-                        Button(title) { slot.setSpeedTier(tier) }
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(slot.speedTier == tier ? Color.white : ink.opacity(0.85))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 12)
-                            .background(slot.speedTier == tier ? accent : Color.clear)
-                    }
-                }
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
-
-                Spacer(minLength: 4)
-
-                // 피사체 추적 = 정지 옆. 홈은 ZStack 정중앙.
-                Button {
-                    slot.toggleSubjectTracking()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "viewfinder")
-                            .font(.system(size: 14, weight: .bold))
-                        Text("피사체 추적")
-                            .font(.system(size: 14, weight: .bold))
-                    }
-                    .foregroundStyle(session.subjectTracking ? Color.white : ink)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(session.subjectTracking
-                                  ? Color(red: 0.18, green: 0.62, blue: 0.38)
-                                  : Color.white.opacity(0.10))
-                    )
-                }
-                .buttonStyle(.plain)
-                .opacity(osmoActionsEnabled ? 1 : 0.4)
-                .disabled(!osmoActionsEnabled)
-
-                Button {
-                    slot.panicStop()
-                } label: {
-                    Text("정지")
+        HStack(spacing: 6) {
+            HStack(spacing: 0) {
+                ForEach([(0, "느림"), (1, "보통"), (2, "빠름")], id: \.0) { tier, title in
+                    Button(title) { slot.setSpeedTier(tier) }
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
+                        .foregroundStyle(slot.speedTier == tier ? Color.white : ink.opacity(0.85))
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(stopRed))
+                        .background(slot.speedTier == tier ? accent : Color.clear)
                 }
-                .buttonStyle(.plain)
-                .disabled(slot.driveKind == .previewOnly)
+            }
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
 
-                Button("스틸") { session.captureStill() }
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 12)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
-                    .buttonStyle(.plain)
+            Spacer(minLength: 4)
 
-                Button(session.remoteRecording ? "STOP" : "REC") {
-                    session.toggleRemoteRecord()
+            // 추적은 홈 왼쪽(옛 정지 자리=오른쪽 아님).
+            Button {
+                slot.toggleSubjectTracking()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "viewfinder")
+                        .font(.system(size: 14, weight: .bold))
+                    Text("피사체 추적")
+                        .font(.system(size: 14, weight: .bold))
                 }
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
+                .foregroundStyle(session.subjectTracking ? Color.white : ink)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 12)
                 .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(session.remoteRecording ? stopRed : accent)
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(session.subjectTracking
+                              ? Color(red: 0.18, green: 0.62, blue: 0.38)
+                              : Color.white.opacity(0.10))
                 )
-                .buttonStyle(.plain)
             }
+            .buttonStyle(.plain)
+            .opacity(osmoActionsEnabled ? 1 : 0.4)
+            .disabled(!osmoActionsEnabled)
 
             Button("홈") { slot.recenter() }
                 .font(.system(size: 18, weight: .bold))
@@ -301,6 +270,29 @@ struct NdiControlPad: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.14)))
                 .buttonStyle(.plain)
                 .disabled(slot.driveKind == .previewOnly)
+
+            Spacer(minLength: 4)
+
+            Button("스틸") { session.captureStill() }
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
+                .buttonStyle(.plain)
+
+            Button(session.remoteRecording ? "STOP" : "REC") {
+                session.toggleRemoteRecord()
+            }
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(session.remoteRecording ? stopRed : accent)
+            )
+            .buttonStyle(.plain)
         }
     }
 
@@ -426,10 +418,10 @@ struct NdiControlPad: View {
 
     private func emitAxes() {
         slot.setAxes(
-            pan: Float(pan) * speed,
-            tilt: Float(tilt) * speed,
-            yaw: Float(yaw) * speed,
-            zoom: Float(zoom) * speed
+            pan: scaledAxis(pan),
+            tilt: scaledAxis(tilt),
+            yaw: scaledAxis(yaw),
+            zoom: scaledAxis(zoom)
         )
     }
 }

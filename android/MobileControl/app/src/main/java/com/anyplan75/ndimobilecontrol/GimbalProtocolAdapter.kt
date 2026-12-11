@@ -75,7 +75,8 @@ interface GimbalProtocolAdapter {
     val kind: OsmoMobileKind
     /** Assist Force 피크와 같은 기본 stick °/s 상한. */
     val maxStickDps: Float get() = 27f
-    val stickAxisPeakDelta: Float get() = 400f
+    /** Assist 풀 Δ660 — 체감 축 스케일(매핑·부호는 각 Adapter). */
+    val stickAxisPeakDelta: Float get() = 660f
     val softPanDeg: Float? get() = null
     val softTiltDeg: Float? get() = null
     val hardPanDeg: Float? get() = null

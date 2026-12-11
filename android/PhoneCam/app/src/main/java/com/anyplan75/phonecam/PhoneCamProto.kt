@@ -7,8 +7,9 @@ object PhoneCamProto {
     const val BONJOUR_TYPE_SHORT = "_ronin-phonecam._tcp"
     const val CONTROL_PORT = 9091
     /** peakΔ 고정 · Android Wide는 iOS보다 BLE 간격이 길어 체감 느림 → 16ms(~62Hz). */
-    const val BLE_WRITE_INTERVAL_MS = 16L
-    const val STICK_FLUSH_INTERVAL_MS = 16L
+    /** 보통·빠름 체감용 — 16→10ms. Assist Δ 천장과 별개(전송 레버). */
+    const val BLE_WRITE_INTERVAL_MS = 10L
+    const val STICK_FLUSH_INTERVAL_MS = 10L
     /** NO_RESPONSE 크레딧 회복(ms). 루프보다 짧아야 드롭 없이 유지. */
     const val BLE_CREDIT_RECOVERY_MS = 10L
     /** 제어권한 keepalive(0x04/0x10). 핸드셰이크만내면 stick이 무시되는 OM 대비. */

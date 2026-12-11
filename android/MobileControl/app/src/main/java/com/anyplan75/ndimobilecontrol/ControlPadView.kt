@@ -15,7 +15,7 @@ import kotlin.math.min
 /**
  * Control25 레이더 원 + leftover.
  * 원 안=팬/틸트 · 위 모서리=요 회전 · 아래 모서리=팬 화살표(큼).
- * 피사체 추적은 하단 바(속도|추적|홈|정지) — 원과 겹치지 않음.
+ * 피사체 추적은 하단 바(속도|추적|홈|스틸·REC) — 원과 겹치지 않음.
  * 세로 줌은 ZoomFaderView.
  */
 class ControlPadView @JvmOverloads constructor(

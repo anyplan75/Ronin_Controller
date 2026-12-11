@@ -107,7 +107,7 @@ protocol GimbalProtocolAdapter {
 }
 
 extension GimbalProtocolAdapter {
-    var stickAxisPeakDelta: Float { 400 }
+    var stickAxisPeakDelta: Float { 660 }
     /// 기본(OM6 기준): 축 그대로 · roll 유지. 기종 보정은 각 Adapter.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
@@ -158,7 +158,8 @@ struct OM4Adapter: GimbalProtocolAdapter {
 struct OM5Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om5
     let maxStickDps: Float = 27
-    let stickAxisPeakDelta: Float = 400
+    /// Assist 풀 Δ660 — OM4와 동일 축 스케일(매핑·부호 유지).
+    let stickAxisPeakDelta: Float = 660
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
@@ -171,7 +172,8 @@ struct OM5Adapter: GimbalProtocolAdapter {
 struct OM6Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om6
     let maxStickDps: Float = 27
-    let stickAxisPeakDelta: Float = 400
+    /// Assist 풀 Δ660 — 체감 축 스케일(매핑·부호 유지).
+    let stickAxisPeakDelta: Float = 660
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
@@ -184,7 +186,8 @@ struct OM6Adapter: GimbalProtocolAdapter {
 struct OM7Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om7
     let maxStickDps: Float = 27
-    let stickAxisPeakDelta: Float = 400
+    /// Assist 풀 Δ660 — 체감 축 스케일(매핑·부호 유지).
+    let stickAxisPeakDelta: Float = 660
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
@@ -208,7 +211,8 @@ struct OM7Adapter: GimbalProtocolAdapter {
 struct OsmoOtherAdapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .osmoOther
     let maxStickDps: Float = 27
-    let stickAxisPeakDelta: Float = 400
+    /// Assist 풀 Δ660 — 체감 축 스케일(매핑·부호 유지).
+    let stickAxisPeakDelta: Float = 660
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil

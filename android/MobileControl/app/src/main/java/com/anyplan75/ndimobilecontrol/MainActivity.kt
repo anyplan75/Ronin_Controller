@@ -282,14 +282,21 @@ class MainActivity : Activity() {
 
     private fun requestRuntimePerms() {
         val need = mutableListOf<String>()
+        // 첫 실행에 카메라·앨범도 선요청 — 이후 LIVE/REC·스틸에서 막히지 않게.
+        need += Manifest.permission.CAMERA
         if (Build.VERSION.SDK_INT >= 31) {
             need += Manifest.permission.BLUETOOTH_SCAN
             need += Manifest.permission.BLUETOOTH_CONNECT
         }
         if (Build.VERSION.SDK_INT >= 33) {
             need += Manifest.permission.NEARBY_WIFI_DEVICES
+            need += Manifest.permission.READ_MEDIA_IMAGES
+            need += Manifest.permission.READ_MEDIA_VIDEO
         } else {
             need += Manifest.permission.ACCESS_FINE_LOCATION
+            if (Build.VERSION.SDK_INT <= 28) {
+                need += Manifest.permission.WRITE_EXTERNAL_STORAGE
+            }
         }
         val missing = need.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 2001)
@@ -471,7 +478,7 @@ class MainActivity : Activity() {
             }
             rebuildPresets()
 
-            // 하단: 속도 | (정중앙 홈) | 피사체추적·정지 옆 · 스틸·REC
+            // 하단: 속도 | 피사체추적 | 홈(큼) | 스틸·REC — 정지 없음·겹침 없음
             val homeBtn = Button(this@MainActivity).apply {
                 text = "홈"
                 textSize = 18f
@@ -480,14 +487,6 @@ class MainActivity : Activity() {
                 minWidth = dp(72)
                 setPadding(dp(20), dp(14), dp(20), dp(14))
                 setOnClickListener { session.recenter() }
-            }
-            val stopBtn = Button(this@MainActivity).apply {
-                text = "정지"
-                textSize = 13f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                minHeight = dp(44)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                setOnClickListener { session.panicStop() }
             }
             trackBtn = Button(this@MainActivity).apply {
                 text = "피사체 추적"
@@ -526,69 +525,48 @@ class MainActivity : Activity() {
                         setTypeface(typeface, android.graphics.Typeface.BOLD)
                         minHeight = dp(44)
                         setPadding(dp(8), dp(10), dp(8), dp(10))
-                        setOnClickListener { session.applySpeedTier(tier); bind() }
+                        setOnClickListener {
+                            session.applySpeedTier(tier)
+                            bind()
+                        }
                     }
                     speedLabel[tier] = b
                     addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 }
             }
             driveStatus.setPadding(dp(6), 0, 0, 0)
-            val rightActions = LinearLayout(this@MainActivity).apply {
+            // 한 줄: 속도 | 추적(홈 왼쪽) | 홈 | 스틸 | REC — Frame 오버레이 없음
+            val bottomBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), dp(6), dp(6), dp(8))
+                addView(speedBar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(trackBtn)
-                addView(stopBtn)
+                addView(homeBtn)
                 addView(stillBtn)
                 addView(recBtn)
             }
-            // FrameLayout: 좌·우 액션 + 홈 바 정중앙.
-            val bottomBar = android.widget.FrameLayout(this@MainActivity).apply {
-                setPadding(dp(6), dp(6), dp(6), dp(8))
-                val row = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(speedBar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    addView(
-                        rightActions,
-                        LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ),
-                    )
-                }
-                addView(
-                    row,
-                    android.widget.FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        Gravity.CENTER_VERTICAL,
-                    ),
-                )
-                addView(
-                    homeBtn,
-                    android.widget.FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        Gravity.CENTER,
-                    ),
-                )
-            }
-            // driveStatus는 모드 줄 등 다른 곳에 쓰이거나 숨김 — 하단은 속도|추적|홈|정지.
             driveStatus.visibility = View.GONE
             pad.onAxes = { p, t, y, z ->
-                // Osmo/TCP: iOS=Android 동일 절대단(OsmoStickSpeed). 그 외 0.35/0.65/1.
+                // Osmo: 편향 곡선×단 천장(OsmoStickSpeed). 그 외 0.35/0.65/1.
                 val osmo = session.driveKind == SlotSession.DriveKind.OSMO ||
                     session.driveKind == SlotSession.DriveKind.TCP
-                val sp = if (osmo) {
-                    OsmoStickSpeed.amount(session.speedTier)
+                if (osmo) {
+                    val tier = session.speedTier
+                    session.setAxes(
+                        OsmoStickSpeed.scale(tier, p),
+                        OsmoStickSpeed.scale(tier, t),
+                        OsmoStickSpeed.scale(tier, y),
+                        OsmoStickSpeed.scale(tier, z),
+                    )
                 } else {
-                    when (session.speedTier) {
+                    val sp = when (session.speedTier) {
                         0 -> 0.35f
                         2 -> 1f
                         else -> 0.65f
                     }
+                    session.setAxes(p * sp, t * sp, y * sp, z * sp)
                 }
-                session.setAxes(p * sp, t * sp, y * sp, z * sp)
             }
             pad.onDeadman = { session.deadman() }
             pad.onTrackTap = null

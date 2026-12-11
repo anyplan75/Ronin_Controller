@@ -19,6 +19,8 @@
 	<string>같은 기기에 Osmo를 직접 붙이거나 미리보기를 확인할 때 카메라가 필요할 수 있습니다. 기본은 폰 카메라 앱 원격 조종입니다.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>미리보기·NDI 미터용 마이크 접근이 필요할 수 있습니다. 기본은 원격 카메라 송출 소리를 듣는 용도입니다.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>원격 스틸·REC 저장을 위해 사진 앨범 접근이 필요할 수 있습니다. 클라우드 업로드는 없습니다.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>스틸 촬영 시 사진을 앨범에 저장합니다.</string>
 	<key>NSBonjourServices</key>

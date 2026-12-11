@@ -75,6 +75,7 @@ struct NdiControlRootView: View {
         .onAppear {
             #if canImport(UIKit) && !os(macOS)
             UIApplication.shared.isIdleTimerDisabled = true
+            PhoneCamMediaPermissions.requestEarlyIfNeeded()
             #endif
             wireSlots()
             places.applyCurrent(to: slots.all)
