@@ -324,6 +324,23 @@ struct NDIMobileCameraHostScreen: View {
             ) {
                 showOsmo = true
             }
+            // 패드 진단: 시트 안만이 아니라 메인에도 — Control 패드 테스트 중 바로 보임.
+            if session.ble.isDriveReady || session.ble.diagLine != "dump · idle" {
+                Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("패드 진단(덤프)")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(blue)
+                    Text(session.ble.diagLine)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(ink)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
         }
         .background(tile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
@@ -534,11 +551,20 @@ struct NDIMobileCameraHostScreen: View {
                         Button("끊기", role: .destructive) { session.ble.disconnect() }
                     }
                 }
-                Section("패드 진단(덤프)") {
+                Section {
                     Text(session.ble.diagLine)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(ink)
                         .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    #if os(iOS)
+                    Button("진단 줄 복사") {
+                        UIPasteboard.general.string = session.ble.diagLine
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    #endif
+                } header: {
+                    Text("패드 진단(덤프) · Control 패드 움직일 때 여기·메인 카드 갱신")
                 }
                 Section("목록") {
                     if session.ble.seen.isEmpty {

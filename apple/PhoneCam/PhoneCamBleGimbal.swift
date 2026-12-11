@@ -79,6 +79,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var pendingOneShots: [[UInt8]] = []
     /// withoutResponse 버퍼가 비었을 때만 다음 프레임(폭주 드롭 방지).
     private var bleWriteCredit = true
+    /// canSend=false 고착 시작 시각. wait→forceWR 전환용(축과 무관).
+    private var canSendBlockedSince: Date?
     private var lastKeepaliveAt: Date = .distantPast
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var stickLock = NSLock()
@@ -460,27 +462,58 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private func writeFrame(_ frame: [UInt8], requeueOnFail: Bool) {
         if let ch = writeChar, let p = peripheral {
             DispatchQueue.main.async {
-                var type: CBCharacteristicWriteType =
-                    ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
-                // OM6: canSend 고착 시 withoutResponse를 버리면 패드·홈 둘 다 무반응.
-                // write(withResponse) 속성이 있으면 그걸로라도 송신.
-                if type == .withoutResponse, !p.canSendWriteWithoutResponse {
-                    if ch.properties.contains(.write) {
-                        type = .withResponse
-                    } else {
-                        self.writeDropCount += 1
-                        self.lastWriteKind = "drop"
+                let hasWR = ch.properties.contains(.writeWithoutResponse)
+                let hasW = ch.properties.contains(.write)
+                let canSend = p.canSendWriteWithoutResponse
+
+                // canSend일 때만 WR. 아니면 W(가능 시). WR-only+!canSend는 wait→120ms 후 forceWR.
+                // (예전: !canSend마다 drop++·20ms 재시도 → drop 수천·미송신 고착)
+                let type: CBCharacteristicWriteType
+                if hasWR, canSend {
+                    self.canSendBlockedSince = nil
+                    type = .withoutResponse
+                } else if hasW {
+                    self.canSendBlockedSince = nil
+                    type = .withResponse
+                } else if hasWR {
+                    let now = Date()
+                    if self.canSendBlockedSince == nil {
+                        self.canSendBlockedSince = now
+                    }
+                    let blockedMs = now.timeIntervalSince(self.canSendBlockedSince ?? now) * 1000
+                    if blockedMs < 120 {
+                        self.lastWriteKind = "wait"
                         self.creditOk = false
-                        self.publishDiag(txHint: "drop")
+                        self.publishDiag(txHint: "wait")
+                        let remain = max(20, Int(120 - blockedMs))
                         self.bleWriteQueue.async {
                             self.bleWriteCredit = false
                             if requeueOnFail { self.pendingOneShots.insert(frame, at: 0) }
-                            self.scheduleCreditRecovery(after: 20)
+                            // ready 콜백 대기. 타임아웃 후에만 크레딧 열어 force 경로로.
+                            self.scheduleCreditRecovery(after: remain)
                         }
                         return
                     }
+                    self.canSendBlockedSince = nil
+                    self.lastWriteKind = "forceWR"
+                    self.publishDiag(txHint: "force")
+                    type = .withoutResponse
+                } else {
+                    self.writeDropCount += 1
+                    self.lastWriteKind = "drop"
+                    self.creditOk = false
+                    self.publishDiag(txHint: "noWriteProp")
+                    self.bleWriteQueue.async {
+                        self.bleWriteCredit = false
+                        if requeueOnFail { self.pendingOneShots.insert(frame, at: 0) }
+                        self.scheduleCreditRecovery(after: 40)
+                    }
+                    return
                 }
-                self.lastWriteKind = type == .withResponse ? "W" : "WR"
+
+                if self.lastWriteKind != "forceWR" {
+                    self.lastWriteKind = type == .withResponse ? "W" : "WR"
+                }
                 self.creditOk = false
                 self.bleWriteQueue.async { self.bleWriteCredit = false }
                 p.writeValue(Data(frame), for: ch, type: type)
@@ -513,6 +546,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         writeTimer?.cancel()
         writeTimer = nil
         bleWriteCredit = true
+        Task { @MainActor in self.canSendBlockedSince = nil }
     }
 
     /// bleWriteQueue 전용. one-shot(홈·모드) 우선 → keepalive → stick. 크레딧 없으면 대기.
@@ -731,6 +765,7 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
             guard let self else { return }
             self.bleWriteCredit = true
             Task { @MainActor in
+                self.canSendBlockedSince = nil
                 self.creditOk = true
                 self.publishDiag(txHint: "ready")
             }

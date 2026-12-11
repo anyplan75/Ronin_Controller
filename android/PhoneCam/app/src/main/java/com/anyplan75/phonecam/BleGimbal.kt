@@ -524,10 +524,10 @@ class BleGimbal(private val context: Context) {
             }
             return false
         }
+        // 크레딧 없음 = 대기(미송신 폭주 drop++ 금지). 실제 write 실패만 drop.
         if (!writeCredit) {
-            writeDropCount += 1
-            lastWriteKind = "drop"
-            publishDiag("drop")
+            lastWriteKind = "wait"
+            publishDiag("wait")
             if (requeueOnFail) synchronized(pendingOneShots) { pendingOneShots.addFirst(frame) }
             return false
         }
