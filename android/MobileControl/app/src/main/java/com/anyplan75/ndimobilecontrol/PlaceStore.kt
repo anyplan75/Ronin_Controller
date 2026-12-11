@@ -36,6 +36,25 @@ class PlaceStore(context: Context) {
             currentPlaceId = places[0].id
             persist()
         }
+        migratePlaceSpeedsIfNeeded()
+    }
+
+    /** 스케일 바뀌면 모든 장소 속도단=보통. iPhone≠Wide 시작점 차이 제거. */
+    private fun migratePlaceSpeedsIfNeeded() {
+        val ver = prefs.getInt(PLACES_SCALE_KEY, 0)
+        if (ver == OsmoStickSpeed.SCALE_VERSION) return
+        for (p in places) {
+            try {
+                val arr = JSONArray(p.slotsJson)
+                for (i in 0 until arr.length()) {
+                    arr.getJSONObject(i).put("speedTier", OsmoStickSpeed.START_TIER)
+                }
+                p.slotsJson = arr.toString()
+            } catch (_: Exception) {
+            }
+        }
+        prefs.edit().putInt(PLACES_SCALE_KEY, OsmoStickSpeed.SCALE_VERSION).apply()
+        persist()
     }
 
     fun saveCurrent(nameOverride: String?, slotsJson: String) {
@@ -117,5 +136,7 @@ class PlaceStore(context: Context) {
         const val PREFS = "ndi_mobile_control_places"
         const val LIST_KEY = "[로닌컨트롤]_ndi_ctrl_places_v1"
         const val CURRENT_KEY = "[로닌컨트롤]_ndi_ctrl_place_current"
+        /** 장소 JSON 속도단 마이그레이션 판(슬롯 prefs와 별도). */
+        const val PLACES_SCALE_KEY = "[로닌컨트롤]_osmo_stick_speed_places_v"
     }
 }

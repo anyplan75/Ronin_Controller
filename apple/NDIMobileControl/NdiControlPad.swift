@@ -37,15 +37,10 @@ struct NdiControlPad: View {
     private let stopRed = Color(red: 0.78, green: 0.22, blue: 0.22)
 
     private var speed: Float {
-        // Osmo: peakΔ 고정. 느림0.5 · 보통0.75 · 빠름1.0(보통≠빠름).
-        // 다른 드라이브는 기존 0.35/0.65/1.0.
+        // Osmo: iOS=Android 동일 절대단(OsmoStickSpeed). 그 외 0.35/0.65/1.0.
         let osmo = slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp
         if osmo {
-            switch slot.speedTier {
-            case 0: return 0.5
-            case 2: return 1.0
-            default: return 0.75
-            }
+            return OsmoStickSpeed.amount(tier: slot.speedTier)
         }
         switch slot.speedTier {
         case 0: return 0.35

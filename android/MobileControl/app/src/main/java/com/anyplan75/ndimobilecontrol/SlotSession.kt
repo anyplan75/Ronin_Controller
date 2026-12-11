@@ -536,7 +536,8 @@ class SlotSession(
         ptzHostDraft = o.optString("ptzHost", "192.168.10.203")
         ptzViscaPort = o.optInt("ptzViscaPort", 1259).takeIf { it > 0 } ?: 1259
         ipDraft = scrubHost(o.optString("ipDraft"))
-        speedTier = o.optInt("speedTier", 1).coerceIn(0, 2)
+        // 장소 스냅 속도단(스케일 마이그레이션은 PlaceStore에서 보통으로 맞춤).
+        speedTier = o.optInt("speedTier", OsmoStickSpeed.START_TIER).coerceIn(0, 2)
         selectedMode = o.optInt("selectedMode", 1).coerceIn(0, 2)
         // 장소 기종 힌트는 페어 표시에 쓰지 않음(잔여 Osmo 교차 방지).
         gimbalName = ""
@@ -702,7 +703,17 @@ class SlotSession(
         ptzHostDraft = prefs.getString(driveKey() + "_host", "192.168.10.203") ?: "192.168.10.203"
         val port = prefs.getInt(driveKey() + "_port", 1259)
         if (port > 0) ptzViscaPort = port
-        speedTier = prefs.getInt(driveKey() + "_speed", 1).coerceIn(0, 2)
+        // 스케일 판 바뀌면 보통으로 리셋(iPhone≠Wide 시작점 통일).
+        val ver = prefs.getInt(OsmoStickSpeed.SCALE_VERSION_KEY, 0)
+        if (ver != OsmoStickSpeed.SCALE_VERSION) {
+            speedTier = OsmoStickSpeed.START_TIER
+            prefs.edit()
+                .putInt(OsmoStickSpeed.SCALE_VERSION_KEY, OsmoStickSpeed.SCALE_VERSION)
+                .putInt(driveKey() + "_speed", speedTier)
+                .apply()
+        } else {
+            speedTier = prefs.getInt(driveKey() + "_speed", OsmoStickSpeed.START_TIER).coerceIn(0, 2)
+        }
         val raw = prefs.getString(presetsKey(), null)
         if (!raw.isNullOrBlank()) {
             try {

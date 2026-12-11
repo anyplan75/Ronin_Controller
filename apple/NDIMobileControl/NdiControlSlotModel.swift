@@ -75,6 +75,17 @@ final class NdiControlSlotModel: ObservableObject {
         }
         let port = UserDefaults.standard.integer(forKey: driveKey + "_port")
         if port > 0 { ptzViscaPort = port }
+        // 속도단: Android와 동일 로드. 스케일 판 바뀌면 보통으로 리셋(시작점 통일).
+        let ver = UserDefaults.standard.integer(forKey: OsmoStickSpeed.scaleVersionKey)
+        if ver != OsmoStickSpeed.scaleVersion {
+            speedTier = OsmoStickSpeed.startTier
+            UserDefaults.standard.set(OsmoStickSpeed.scaleVersion, forKey: OsmoStickSpeed.scaleVersionKey)
+            UserDefaults.standard.set(speedTier, forKey: driveKey + "_speed")
+        } else if UserDefaults.standard.object(forKey: driveKey + "_speed") != nil {
+            speedTier = max(0, min(2, UserDefaults.standard.integer(forKey: driveKey + "_speed")))
+        } else {
+            speedTier = OsmoStickSpeed.startTier
+        }
         // Session/Osmo BLE 변경 → 칸·패드·상태줄 즉시 갱신(재진입 없이).
         session.objectWillChange
             .receive(on: RunLoop.main)
@@ -121,6 +132,7 @@ final class NdiControlSlotModel: ObservableObject {
         driveKind = DriveKind(rawValue: snap.driveKind) ?? .previewOnly
         ptzHostDraft = snap.ptzHost
         ptzViscaPort = snap.ptzViscaPort > 0 ? snap.ptzViscaPort : 1259
+        // 장소 스냅 속도단(스케일 마이그레이션은 NdiPlaceStore에서 보통으로 맞춤).
         speedTier = max(0, min(2, snap.speedTier))
         session.ipDraft = snap.ipDraft
         session.selectedMode = max(0, min(2, snap.selectedMode))

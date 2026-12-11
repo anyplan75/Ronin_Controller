@@ -108,6 +108,9 @@ final class NdiPlaceStore: ObservableObject {
         currentPlace?.name ?? "장소 없음"
     }
 
+    /// 장소 JSON 속도단 마이그레이션 판(슬롯 prefs와 별도 — 기동 순서 무관).
+    private let placesScaleKey = "[로닌컨트롤]_osmo_stick_speed_places_v"
+
     init() {
         load()
         if places.isEmpty {
@@ -119,6 +122,7 @@ final class NdiPlaceStore: ObservableObject {
             currentPlaceId = places[0].id
             persistMeta()
         }
+        migratePlaceSpeedsIfNeeded()
     }
 
     func load() {
@@ -127,6 +131,21 @@ final class NdiPlaceStore: ObservableObject {
             places = decoded
         }
         currentPlaceId = UserDefaults.standard.string(forKey: currentKey) ?? ""
+    }
+
+    /// 스케일 바뀌면 모든 장소 속도단=보통. iPhone≠Wide 시작점 차이 제거.
+    private func migratePlaceSpeedsIfNeeded() {
+        let ver = UserDefaults.standard.integer(forKey: placesScaleKey)
+        guard ver != OsmoStickSpeed.scaleVersion else { return }
+        for i in places.indices {
+            var place = places[i]
+            for j in place.slots.indices {
+                place.slots[j].speedTier = OsmoStickSpeed.startTier
+            }
+            places[i] = place
+        }
+        UserDefaults.standard.set(OsmoStickSpeed.scaleVersion, forKey: placesScaleKey)
+        persistMeta()
     }
 
     private func persistMeta() {
