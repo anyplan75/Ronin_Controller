@@ -16,12 +16,14 @@ enum FormFactor {
 }
 
 enum Honest {
-    static let ronin = "로닌은 별도 ESP32-POE 기판입니다. CAN 송신 GPIO13, 수신 GPIO16, 1Mbps, 웹은 80번입니다. 이 기판은 카메라 블루투스를 하지 않습니다."
-    static let gopro = "HERO 등 액션 5 프로가 아닌 고프로는 이 기기가 카메라 와이파이에 직접 붙습니다. 기본 주소는 10.5.5.9 포트 8080, Open GoPro HTTP 입니다. 중계 컴퓨터가 없습니다."
-    static let action5 = "액션 5 프로는 별도 중계 기판입니다. 앱은 그 기판의 집 와이파이 주소로만 HTTP를 보냅니다. 기판이 Open GoPro 블루투스(서비스 FEA6)를 한 번 붙여 유지합니다. 로닌 PoE가 아니고, 카메라 주소 10.5.5.9 도 아닙니다."
-    static let osmo = "오즈모 액션·360은 이 기기가 카메라 블루투스(R SDK, FFF0)를 한 번 연결해 두고 그 세션으로 보냅니다. 고프로 프로토콜이 아닙니다."
-    static let noAPI = "오즈모 포켓·모바일·나노는 공개된 제어 API가 없습니다. 목록에만 두고 명령은 보내지 않습니다."
-    static let sync = "함께 시작은 로닌 기판의 시계에 CAN 녹화 명령을 맞춥니다. 고프로와 오즈모는 그 시각에 각자 직접 명령을 받습니다. 기판 시계만큼 딱 맞지는 않습니다."
+    static let ronin = "로닌 짐벌은 로닌 제어로 고른 C3 가 움직입니다. 로닌 기판을 따로 고르지 않고, 192.168.100.100 으로 붙지 않습니다."
+    static let gopro = "고프로 HERO입니다. 액션 5는 고프로가 아닙니다. 폰이 카메라 와이파이에 붙고, 기본 주소는 10.5.5.9 포트 8080 입니다."
+    static let action5 = "오즈모 액션 5 프로입니다. 고프로가 아닙니다. 이미 둔 C3 중계 기판이 카메라와 블루투스를 유지하고, 앱은 그 기판으로만 명령을 보냅니다. 카메라 주소 10.5.5.9 가 아닙니다."
+    static let bridge = "이 기판이 고프로와 액션 5 프로를 블루투스로 붙입니다. 기판 주소는 192.168.100.200 입니다. 와이파이와 SoftAP(Olimax-GoPro·C3OLED-RS2 등) 직접 연결은 폰이 기판에 닿는 길이고, 카메라가 붙는 길이 아닙니다. 한 기판에 카메라는 4대까지입니다."
+    static let osmo = "오즈모 액션 4와 6은 폰 블루투스(DJI)입니다. 액션 5 프로는 이 줄이 아니라 C3 중계 줄입니다. 360과도 따로 둡니다."
+    static let osmo360 = "오즈모 360은 폰 블루투스(DJI, 서비스 FFF0)입니다. 액션 카메라와 기기 번호와 모드가 달라 메뉴에서 따로 둡니다."
+    static let noAPI = "오즈모 포켓·모바일·나노는 공개된 제어 API가 없습니다. 장치 추가 메뉴에 넣지 않습니다."
+    static let sync = "모두 녹화는 올리멕스 웹소켓이 열린 뒤에만 나갑니다. 로닌 짐벌은 로닌 제어 C3 가 맡고, 그 연결이 없으면 보내지 않습니다."
 }
 
 struct ExportFile: FileDocument {
@@ -178,6 +180,7 @@ struct GroupBar: View {
 
 struct LogList: View {
     @EnvironmentObject private var studio: Studio
+    @State private var open = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -185,14 +188,24 @@ struct LogList: View {
                 Text("오즈모 프레임 검사가 실패했습니다.")
                     .foregroundStyle(.red)
             }
-            if studio.log.isEmpty {
-                Text("아직 기록이 없습니다.")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(Array(studio.log.enumerated()), id: \.offset) { _, line in
-                Text(line)
+            Button {
+                open.toggle()
+            } label: {
+                Text(studio.log.first ?? "아직 기록이 없습니다.")
                     .font(.caption.monospaced())
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            if open {
+                ForEach(Array(studio.log.dropFirst().enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.caption.monospaced())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else if studio.log.count > 1 {
+                Text("기록을 누르면 이전 줄이 열립니다.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }

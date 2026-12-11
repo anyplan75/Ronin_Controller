@@ -23,8 +23,8 @@ struct GoProDeck: View {
 
     @ViewBuilder private func content(_ device: DeviceRecord) -> some View {
         let relay = device.kind == .goproAction5
-        Section(relay ? "액션 5 프로 중계" : "고프로 직접 연결") {
-            ApiBadge(title: relay ? "중계 기판 HTTP" : "실사용 · 카메라 HTTP", tint: relay ? .blue : .green)
+        Section(relay ? "오즈모 액션 5 프로 · 블루투스" : "고프로 · 와이파이") {
+            ApiBadge(title: relay ? "C3 블루투스 중계" : "와이파이", tint: relay ? .blue : .green)
             Text(studio.goproSession[device.id] ?? "세션을 아직 확인하지 않았습니다.")
             if relay {
                 Text(studio.goproLive[device.id]?.relayBle ?? "")
@@ -84,7 +84,7 @@ struct GoProDeck: View {
         }
         if relay {
             Section("중계 기판 와이파이") {
-                Text("비밀번호는 프로필에 저장하지 않습니다. 중계 기판에만 전달합니다. 처음에는 기판 설정 와이파이 Ronin-Action5 의 192.168.4.1 로 보냅니다.")
+                Text("비밀번호는 프로필에 저장하지 않습니다. 중계 기판에만 전달합니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextField("집 와이파이 이름", text: $relaySSID)
@@ -112,7 +112,16 @@ struct GoProDeck: View {
                     Task { await studio.gopro(device, { try await GoProClient.presetList($0) }, label: "프리셋 목록") }
                 }
                 if let list = studio.goproLive[device.id]?.presetList, !list.isEmpty {
-                    Text(list).font(.caption2)
+                    let items = CameraPresetText.parse(list)
+                    if items.isEmpty {
+                        Text(list).font(.caption2)
+                    } else {
+                        ForEach(items) { item in
+                            Button(item.title) {
+                                Task { await studio.gopro(device, { try await GoProClient.loadPreset($0, id: item.id) }, label: item.title) }
+                            }
+                        }
+                    }
                 }
                 TextField("프리셋 번호", text: $presetId)
                 Button("그 번호 불러오기") {

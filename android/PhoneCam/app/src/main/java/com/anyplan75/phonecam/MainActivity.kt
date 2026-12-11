@@ -1,0 +1,1288 @@
+package com.anyplan75.phonecam
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * NDI Mobile Camera — 미리보기 edge-to-edge 전체화면 + 투명 오버레이.
+ * #0D0F12/#15181E/#262B35/#2F80ED/#E5484D/#22C55E · tabular-nums.
+ * 세로·가로 모두 뷰파인더가 화면을 채우고, HUD·조작은 반투명 오버레이.
+ * ActionBar·불투명 하단/사이드 패널·루트 인셋 패딩 금지(실기 잘림·검정 여백 원인).
+ */
+class MainActivity : Activity() {
+    private lateinit var deviceId: String
+    private lateinit var host: ControlHost
+    private lateinit var ble: BleGimbal
+    private lateinit var wake: WakeLockHelper
+    private lateinit var ndi: NdiBridge
+
+    private lateinit var root: FrameLayout
+    /** 미리보기+격자 고정 호스트. 회전 때 detach 금지(Camera2 Surface 까맴 원인). */
+    private lateinit var viewfinderHost: FrameLayout
+    private lateinit var preview: TextureView
+    private lateinit var overlay: FrameLayout
+    private lateinit var liveLabel: TextView
+    private lateinit var nameLabel: TextView
+    private lateinit var techLabel: TextView
+    private lateinit var liveChip: LinearLayout
+    private lateinit var gearBtn: TextView
+    private lateinit var gridView: GridOverlayView
+    private lateinit var meterView: AudioMeterView
+    private lateinit var controlHost: FrameLayout
+    private lateinit var blackoutLayer: FrameLayout
+
+    private lateinit var ipValue: TextView
+    private lateinit var osmoValue: TextView
+    private lateinit var osmoDot: View
+    private lateinit var ipDot: View
+    private lateinit var orientTile: IconTile
+    private lateinit var stillTile: IconTile
+    private lateinit var sleepTile: IconTile
+    private lateinit var settingsTile: IconTile
+    private lateinit var stopBtn: LinearLayout
+    private lateinit var stopIcon: TextView
+    private lateinit var stopLabel: TextView
+
+    private var ipIndex = 0
+    private var currentIp = "IP 없음"
+    private var showGrid = true
+    private var audioLeft = 0f
+    private var audioRight = 0f
+    private var audioThread: Thread? = null
+    @Volatile private var audioRunning = false
+
+    private val ink = 0xFFEBEEF2.toInt()
+    private val bg = 0xFF0D0F12.toInt()
+    private val panelBg = 0xFF15181E.toInt()
+    private val cardBg = 0xFF262B35.toInt()
+    private val accentBlue = 0xFF2F80ED.toInt()
+    private val stopRed = 0xFFE5484D.toInt()
+    private val green = 0xFF22C55E.toInt()
+    private val muted = 0x8CFFFFFF.toInt()
+    private val ui = Handler(Looper.getMainLooper())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // edge-to-edge. 인셋은 오버레이에만 — 루트/뷰파인더 패딩 금지(검정 여백).
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+        }
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        actionBar?.hide()
+
+        val androidId = android.provider.Settings.Secure.getString(
+            contentResolver,
+            android.provider.Settings.Secure.ANDROID_ID,
+        ) ?: "unknown"
+        deviceId = androidId.takeLast(6)
+        val displayName = "${PhoneCamProto.APP_DISPLAY_NAME}-$deviceId"
+
+        ble = BleGimbal(this)
+        wake = WakeLockHelper(this)
+        ndi = NdiBridge(this, deviceId)
+        host = ControlHost(this, deviceId, displayName)
+        host.attach(ble, wake, ndi)
+
+        preview = TextureView(this)
+        gridView = GridOverlayView(this)
+        meterView = AudioMeterView(this)
+        liveLabel = TextView(this).apply {
+            text = "OFF"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        nameLabel = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setSingleLine()
+        }
+        techLabel = TextView(this).apply {
+            setTextColor(0xB3FFFFFF.toInt())
+            textSize = 11f
+            setSingleLine()
+        }
+        liveChip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            background = roundRect(cardBg, 6)
+            val dot = View(this@MainActivity).apply { background = oval(Color.WHITE) }
+            addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).also { it.rightMargin = dp(5) })
+            addView(liveLabel)
+        }
+        gearBtn = TextView(this).apply {
+            text = "⚙"
+            setTextColor(ink)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            background = roundRect(cardBg, 10)
+            setOnClickListener { showMoreSheet() }
+            visibility = View.GONE
+        }
+
+        ipValue = TextView(this).apply {
+            setTextColor(ink)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setSingleLine()
+        }
+        osmoValue = TextView(this).apply {
+            setTextColor(ink)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setSingleLine()
+        }
+        ipDot = View(this).apply { background = oval(green) }
+        osmoDot = View(this).apply { background = oval(muted) }
+        orientTile = iconTile("▭", "가로 송출", accentBlue) {
+            ndi.toggleSendOrientation()
+            refreshUi()
+        }
+        stillTile = iconTile("◎", "스틸", cardBg) {
+            ndi.captureStillToGallery()
+            Toast.makeText(this, ndi.note, Toast.LENGTH_SHORT).show()
+        }
+        sleepTile = iconTile("☾", "화면 절전", cardBg) {
+            wake.setBlackout(!wake.blackout)
+            refreshUi()
+        }
+        settingsTile = iconTile("⚙", "설정", cardBg) { showMoreSheet() }
+        stopIcon = TextView(this).apply {
+            text = "■"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            gravity = Gravity.CENTER
+        }
+        stopLabel = TextView(this).apply {
+            text = "STOP"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        stopLabel.includeFontPadding = true
+        stopLabel.setPadding(0, 0, 0, dp(2))
+        stopBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = roundRect(stopRed, 12)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            minimumHeight = dp(44)
+            clipChildren = false
+            clipToPadding = false
+            addView(stopIcon, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+                it.rightMargin = dp(8)
+            })
+            addView(stopLabel)
+            setOnClickListener {
+                // REC/STOP = 저장만. 송출 OFF 금지(Control 목록 유지).
+                if (!ndi.sending) ndi.start(preview)
+                ndi.toggleLocalRecording()
+                refreshUi()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        overlay = FrameLayout(this)
+        controlHost = FrameLayout(this)
+        blackoutLayer = FrameLayout(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.BLACK)
+            addView(
+                TextView(this@MainActivity).apply {
+                    text = "화면 절전 · 길게 눌러 해제"
+                    setTextColor(0x8CFFFFFF.toInt())
+                    gravity = Gravity.CENTER
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    Gravity.CENTER,
+                ),
+            )
+            setOnLongClickListener {
+                wake.setBlackout(false)
+                refreshUi()
+                true
+            }
+        }
+
+        // TextureView는 창에서 절대 떼지 않음 — 회전 rebuild 때 Surface 유지.
+        viewfinderHost = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            clipChildren = false
+            clipToPadding = false
+        }
+        viewfinderHost.addView(preview, matchParentFrame())
+        viewfinderHost.addView(gridView, matchParentFrame())
+
+        root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            // 뷰파인더는 인셋 없이 전체 채움. 오버레이만 인셋.
+            fitsSystemWindows = false
+        }
+        setContentView(root)
+        root.addView(viewfinderHost, matchParentFrame())
+        bindViewfinderTransform(viewfinderHost)
+        rebuildChrome()
+
+        ble.onChange = {
+            refreshUi()
+            // Osmo 점유·끊김 즉시 Control TCP에 push(다음 ping 대기 금지).
+            host.broadcastBleStatus()
+        }
+        ndi.onChange = { refreshUi() }
+        host.onLog = { refreshUi() }
+
+        // 기기 방향에 맞춰 송출 기본값(세로 들고 가로로만 나가던 기본 가로 고정 해제).
+        val devicePortrait =
+            resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        ndi.setSendPortrait(devicePortrait)
+        requestRuntimePerms()
+        wake.setWake(true)
+        host.start()
+        ndi.start(preview)
+        refreshIp()
+        startAudioMeter()
+        refreshUi()
+        ui.post(object : Runnable {
+            override fun run() {
+                meterView.setLevels(audioLeft, audioRight)
+                audioLeft *= 0.88f
+                audioRight *= 0.88f
+                ui.postDelayed(this, 50)
+            }
+        })
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // viewfinderHost·TextureView는 창에 고정. 크롬만 갈아끼움(Surface 유지 → 가로 까맴 방지).
+        try {
+            rebuildChrome()
+        } catch (e: Exception) {
+            Toast.makeText(this, "레이아웃 ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
+            android.util.Log.e("PhoneCam", "rebuildChrome on rotate", e)
+        }
+        preview.post {
+            try {
+                ndi.refreshPreviewTransform()
+                refreshUi()
+            } catch (e: Exception) {
+                android.util.Log.e("PhoneCam", "transform on rotate", e)
+            }
+        }
+    }
+
+    private fun rebuildChrome() {
+        // viewfinderHost는 root에 상시 유지. 크롬·절전만 교체.
+        val keep = linkedSetOf<View>(viewfinderHost)
+        val doomed = ArrayList<View>()
+        for (i in 0 until root.childCount) {
+            val c = root.getChildAt(i)
+            if (c !in keep) doomed.add(c)
+        }
+        doomed.forEach { root.removeView(it) }
+
+        overlay.removeAllViews()
+        controlHost.removeAllViews()
+        detach(overlay)
+        detach(controlHost)
+        detach(blackoutLayer)
+        detach(liveChip)
+        detach(nameLabel)
+        detach(techLabel)
+        detach(gearBtn)
+        detach(orientTile.root)
+        detach(stillTile.root)
+        detach(sleepTile.root)
+        detach(settingsTile.root)
+        detach(stopBtn)
+        detach(meterView)
+        // statusCard 재사용 뷰 — parent 잔재 제거.
+        detach(ipValue)
+        detach(osmoValue)
+        detach(ipDot)
+        detach(osmoDot)
+
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        gearBtn.visibility = View.VISIBLE
+        gearBtn.text = "⚙"
+        gearBtn.background = roundRect(cardBg, 10)
+
+        overlay.addView(
+            meterView,
+            FrameLayout.LayoutParams(dp(16), dp(120), Gravity.END or Gravity.CENTER_VERTICAL).also {
+                it.rightMargin = dp(10)
+            },
+        )
+
+        val hudText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(nameLabel)
+            addView(techLabel)
+        }
+        val hudInner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = roundRect(0x6B000000, 12)
+            addView(liveChip)
+            addView(hudText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
+                it.leftMargin = dp(8)
+            })
+            if (!landscape) {
+                addView(gearBtn, LinearLayout.LayoutParams(dp(36), dp(36)).also { it.leftMargin = dp(8) })
+            }
+        }
+        val hudRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            addView(hudInner, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        overlay.addView(
+            hudRow,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ),
+        )
+
+        val controls = if (landscape) buildLandscapePanel() else buildPortraitPanel()
+        controlHost.addView(controls, matchParentFrame())
+        controlHost.setBackgroundColor(Color.TRANSPARENT)
+        controlHost.clipChildren = false
+        controlHost.clipToPadding = false
+
+        // 미리보기 전체화면 + HUD/조작은 투명 오버레이(세로·가로 동일).
+        // 불투명 하단/사이드 슬랩·루트 패딩 금지 → 실기 잘림·검정 여백.
+        overlay.clipChildren = false
+        overlay.clipToPadding = false
+        overlay.setBackgroundColor(Color.TRANSPARENT)
+        applyOverlayInsets(overlay)
+
+        if (landscape) {
+            val side = (resources.displayMetrics.widthPixels * 0.32f).toInt().coerceIn(dp(150), dp(280))
+            overlay.addView(
+                controlHost,
+                FrameLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END),
+            )
+        } else {
+            // WRAP + 최대높이 ScrollView — 버튼 글자 잘림 없이 미리보기 위에 떠 있음.
+            val maxH = (resources.displayMetrics.heightPixels * 0.46f).toInt().coerceIn(dp(220), dp(420))
+            overlay.addView(
+                controlHost,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    maxH,
+                    Gravity.BOTTOM,
+                ),
+            )
+        }
+        root.addView(overlay, matchParentFrame())
+        root.addView(blackoutLayer, matchParentFrame())
+        root.setBackgroundColor(Color.BLACK)
+        overlay.requestApplyInsets()
+        viewfinderHost.post { ndi.refreshPreviewTransform() }
+    }
+
+    private fun matchParentFrame(): FrameLayout.LayoutParams =
+        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+
+    /** 레이아웃 크기 확정 후 TextureView FILL 변환 갱신. */
+    private fun bindViewfinderTransform(host: FrameLayout) {
+        val apply = { ndi.refreshPreviewTransform() }
+        host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> apply() }
+        host.post { apply() }
+    }
+
+    /** 오버레이만 상태바·내비·cutout 패딩. 뷰파인더는 패딩 없음(edge-to-edge). */
+    private fun applyOverlayInsets(target: View) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            target.setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+                )
+                v.setPadding(
+                    bars.left,
+                    max(bars.top, fallbackInset("status_bar_height")),
+                    bars.right,
+                    max(bars.bottom, fallbackInset("navigation_bar_height")),
+                )
+                insets
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            target.setOnApplyWindowInsetsListener { v, insets ->
+                v.setPadding(
+                    insets.systemWindowInsetLeft,
+                    max(insets.systemWindowInsetTop, fallbackInset("status_bar_height")),
+                    insets.systemWindowInsetRight,
+                    max(insets.systemWindowInsetBottom, fallbackInset("navigation_bar_height")),
+                )
+                insets
+            }
+        }
+        target.requestApplyInsets()
+    }
+
+    private fun fallbackInset(name: String): Int {
+        val id = resources.getIdentifier(name, "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
+    }
+
+    private fun detach(v: View) {
+        (v.parent as? ViewGroup)?.removeView(v)
+    }
+
+    private fun buildLandscapePanel(): View {
+        // 투명 오버레이 — 사이드 슬랩/불투명 배경 금지(미리보기 비침).
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        // 가로: 버튼↓ · IP/Osmo는 버튼 아래 · 스크롤로 잘림 방지.
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, 0)
+        }
+        grid.addView(
+            rowOf(orientTile.root, stillTile.root, settingsTile.root),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        box.addView(grid)
+        stopBtn.minimumHeight = dp(40)
+        box.addView(
+            stopBtn,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.topMargin = dp(8) },
+        )
+        box.addView(
+            statusCard(),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.topMargin = dp(8) },
+        )
+        return ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setBackgroundColor(Color.TRANSPARENT)
+            clipToPadding = false
+            clipChildren = false
+            addView(
+                box,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+    }
+
+    private fun buildPortraitPanel(): View {
+        // 반투명 카드만 — 전체 폭 불투명 패널 금지(미리보기 전체화면 유지).
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(12), dp(6), dp(12), dp(10))
+            clipChildren = false
+            clipToPadding = false
+        }
+        // 세로: 미리보기 우선 · IP/Osmo · 버튼↓ · 절전은 설정으로.
+        box.addView(statusCard())
+        box.addView(
+            rowOf(orientTile.root, stillTile.root, settingsTile.root),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.topMargin = dp(6) },
+        )
+        stopBtn.minimumHeight = dp(44)
+        stopBtn.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        box.addView(
+            stopBtn,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.topMargin = dp(6) },
+        )
+        return ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setBackgroundColor(Color.TRANSPARENT)
+            clipToPadding = false
+            clipChildren = false
+            addView(
+                box,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+    }
+
+    private fun statusCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            // 반투명 — 미리보기가 비치도록(불투명 슬랩 금지).
+            background = roundRect(0xCC262B35.toInt(), 14)
+        }
+        card.addView(statusRow("IP", ipValue, ipDot, "↻") { refreshIp() })
+        card.addView(View(this).apply {
+            setBackgroundColor(0x14FFFFFF)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        })
+        card.addView(statusRow(
+            "Osmo",
+            osmoValue,
+            osmoDot,
+            if (ble.isDriveReady) "기종" else "검색",
+        ) {
+            ensureBlePerms()
+            showOsmoSheet()
+        })
+        return card
+    }
+
+    private fun statusRow(
+        title: String,
+        value: TextView,
+        dot: View,
+        action: String,
+        onClick: () -> Unit,
+    ): View {
+        detach(value)
+        detach(dot)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                setTextColor(0xFF888888.toInt())
+                textSize = 10f
+            })
+            val line = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).also { it.rightMargin = dp(5) })
+                addView(value, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            addView(line)
+        }
+        value.textSize = 12f
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(textAction(action, panelBg, onClick))
+        }
+        return row
+    }
+
+    private fun rowOf(vararg views: View): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            for ((i, v) in views.withIndex()) {
+                detach(v)
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                if (i > 0) lp.leftMargin = dp(10)
+                addView(v, lp)
+            }
+        }
+
+    /** iOS iconTile과 동일 — 아이콘 + 라벨. WRAP로 글자 하단 잘림 방지. */
+    private fun iconTile(icon: String, title: String, bgColor: Int, onClick: () -> Unit): IconTile {
+        val iconView = TextView(this).apply {
+            text = icon
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            includeFontPadding = true
+        }
+        val label = TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.BOLD)
+            includeFontPadding = true
+            setPadding(0, 0, 0, dp(1))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundRect(bgColor, 10)
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            minimumHeight = dp(56)
+            clipChildren = false
+            clipToPadding = false
+            addView(iconView)
+            addView(label, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).also { it.topMargin = dp(4) })
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        return IconTile(root, iconView, label)
+    }
+
+    private fun textAction(title: String, bgColor: Int, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = title
+            setTextColor(ink)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.BOLD)
+            background = roundRect(bgColor, 20)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener { onClick() }
+        }
+
+    private fun refreshUi() {
+        runOnUiThread {
+            val portrait = ndi.sendPortrait
+            orientTile.icon.text = if (portrait) "▮" else "▭"
+            orientTile.label.text = if (portrait) "세로 송출" else "가로 송출"
+            orientTile.root.background = roundRect(accentBlue, 14)
+            stopIcon.text = if (ndi.recording) "■" else "●"
+            stopLabel.text = if (ndi.recording) "STOP" else "REC"
+            stopBtn.background = roundRect(if (ndi.recording) stopRed else accentBlue, 12)
+            sleepTile.root.background = roundRect(if (wake.blackout) accentBlue else cardBg, 14)
+
+            liveLabel.text = if (ndi.sending) "LIVE" else "OFF"
+            liveChip.background = roundRect(if (ndi.sending) stopRed else cardBg, 6)
+            nameLabel.text = displayCamName()
+            techLabel.text = techLine()
+
+            ipValue.text = currentIp
+            osmoValue.text = osmoStatusLine()
+            osmoDot.background = oval(if (ble.isDriveReady) accentBlue else muted)
+            gridView.visibility = if (showGrid) View.VISIBLE else View.GONE
+            blackoutLayer.visibility = if (wake.blackout) View.VISIBLE else View.GONE
+        }
+    }
+
+    /** 화면에는 저장 이름만. Ronin·Localhost 광고명은 숨김. */
+    private fun displayCamName(): String {
+        val draft = ndi.customNameDraft.trim()
+        if (draft.isNotEmpty()) return NdiBridge.stripSourcePrefix(draft)
+        return NdiBridge.displayLabel(ndi.sourceName, limit = 16)
+    }
+
+    private fun techLine(): String {
+        val res = prettyRes(ndi.resolutionText)
+        val fps = ndi.fpsText?.let { "${it}fps" } ?: "—fps"
+        return "$res · $fps · NDI"
+    }
+
+    private fun prettyRes(raw: String?): String {
+        val t = raw?.lowercase() ?: return "—"
+        if (t.contains("1920") || t.contains("1080")) return "1080p"
+        if (t.contains("1280") || t.contains("720")) return "720p"
+        if (t.contains("3840") || t.contains("2160")) return "4K"
+        return raw ?: "—"
+    }
+
+    /** 연결되면 기종·이름 명확. 그 전은 검색/연결 중/미연결. */
+    private fun osmoStatusLine(): String {
+        if (ble.isDriveReady) {
+            val kind = ble.linkedKind.title
+            val name = ble.linkedName.ifBlank { "" }
+            return if (name.isEmpty()) "연결됨 · $kind" else "연결됨 · $kind · $name"
+        }
+        return when (ble.phase) {
+            BleGimbal.Phase.SCANNING -> "검색 중…"
+            BleGimbal.Phase.CONNECTING -> "연결 중…"
+            else -> "미연결"
+        }
+    }
+
+    /** 검색 → 목록 탭 → 연결. 선택 행 강조·기종명·연결됨 명확. */
+    private fun showOsmoSheet() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val status = TextView(this).apply {
+            setTextColor(ink)
+            textSize = 17f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(4))
+        }
+        val statusSub = TextView(this).apply {
+            setTextColor(0xFF888888.toInt())
+            textSize = 12f
+            setPadding(0, 0, 0, dp(10))
+        }
+        val dumpView = TextView(this).apply {
+            setTextColor(0xFF9AA3B2.toInt())
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setPadding(0, 0, 0, dp(10))
+            setTextIsSelectable(true)
+        }
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            // 자식이 탭을 가로채지 않게 — 행 전체가 클릭.
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+        // 스캔 RSSI마다 목록을 다시 그리면 탭이 씹힘 → 서명 바뀔 때만 rebuild.
+        var lastListSig = ""
+        var picking = false
+        lateinit var refreshList: (Boolean) -> Unit
+        fun isLinked(item: BleGimbal.Seen): Boolean {
+            if (!ble.isDriveReady) return false
+            val addr = ble.linkedAddress
+            if (!addr.isNullOrBlank() && item.address.equals(addr, ignoreCase = true)) return true
+            return item.name.isNotBlank() && item.name.equals(ble.linkedName, ignoreCase = true)
+        }
+        fun listSignature(): String {
+            val ready = ble.isDriveReady
+            val link = ble.linkedAddress ?: ble.linkedName
+            val addrs = ble.seen.joinToString("|") { "${it.address}:${it.kind.title}:${it.name}" }
+            return "${ble.phase}|$ready|$link|$addrs"
+        }
+        fun refreshHeaderOnly() {
+            val ready = ble.isDriveReady
+            val kindTitle = ble.linkedKind.title
+            val name = ble.linkedName.ifBlank { "Osmo" }
+            status.text = when {
+                ready -> "연결됨 · $kindTitle"
+                ble.phase == BleGimbal.Phase.CONNECTING -> "연결 중…"
+                ble.phase == BleGimbal.Phase.SCANNING -> "검색 중…"
+                else -> "미연결"
+            }
+            statusSub.text = when {
+                ready -> name
+                picking || ble.phase == BleGimbal.Phase.CONNECTING -> "선택함 · 점유 중…"
+                ble.seen.isEmpty() -> "목록에서 기기를 선택하세요"
+                else -> "아래 목록에서 하나를 탭"
+            }
+            dumpView.text = "덤프\n${ble.diagLine}"
+        }
+        fun pickOsmo(item: BleGimbal.Seen) {
+            if (ble.isDriveReady || picking) return
+            picking = true
+            ensureBlePerms()
+            ble.stopScan()
+            ble.connect(item)
+            refreshHeaderOnly()
+            refreshUi()
+            host.broadcastBleStatus()
+            lastListSig = ""
+            refreshList(true)
+        }
+        fun osmoRow(item: BleGimbal.Seen): View {
+            val linked = isLinked(item)
+            val connecting = ble.phase == BleGimbal.Phase.CONNECTING &&
+                (item.address.equals(ble.linkedAddress, true) ||
+                    item.name.equals(ble.linkedName, ignoreCase = true))
+            val kind = item.kind.title
+            val name = item.name.ifBlank { "Osmo" }
+            return Button(this).apply {
+                isAllCaps = false
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(14), dp(12), dp(14))
+                background = roundRect(
+                    when {
+                        linked -> 0xFF1B4332.toInt()
+                        connecting -> 0xFF1E3A5F.toInt()
+                        else -> cardBg
+                    },
+                    12,
+                )
+                setTextColor(if (linked) 0xFF22C55E.toInt() else ink)
+                textSize = 15f
+                text = buildString {
+                    append(kind)
+                    append("\n")
+                    append(name)
+                    append("   ")
+                    append(
+                        when {
+                            linked -> "연결됨"
+                            connecting -> "연결 중"
+                            else -> "선택"
+                        },
+                    )
+                }
+                isEnabled = !ble.isDriveReady || linked
+                alpha = if (ble.isDriveReady && !linked) 0.45f else 1f
+                setOnClickListener {
+                    if (!ble.isDriveReady) pickOsmo(item)
+                }
+            }
+        }
+        refreshList = { force ->
+            ble.seedConnectedOsmoIntoSeen()
+            refreshHeaderOnly()
+            val sig = listSignature()
+            if (force || sig != lastListSig) {
+                lastListSig = sig
+                listBox.removeAllViews()
+                if (ble.seen.isEmpty()) {
+                    listBox.addView(TextView(this).apply {
+                        text = if (ble.phase == BleGimbal.Phase.SCANNING) "찾는 중…" else "검색을 누르세요"
+                        setTextColor(0xFF888888.toInt())
+                        setPadding(0, dp(8), 0, dp(8))
+                    })
+                } else {
+                    val ordered = ble.seen.sortedByDescending { isLinked(it) }
+                    for (item in ordered) {
+                        listBox.addView(
+                            osmoRow(item),
+                            LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ).also { it.bottomMargin = dp(8) },
+                        )
+                    }
+                }
+            }
+            if (ble.isDriveReady) picking = false
+        }
+        val searchBtn = Button(this).apply {
+            text = "검색"
+            setOnClickListener {
+                picking = false
+                ensureBlePerms()
+                ble.startScan()
+                lastListSig = ""
+                refreshUi()
+                refreshList(true)
+            }
+        }
+        val disconnectBtn = Button(this).apply {
+            text = "끊기"
+            setOnClickListener {
+                picking = false
+                ble.disconnect()
+                lastListSig = ""
+                refreshUi()
+                refreshList(true)
+            }
+        }
+        box.addView(status)
+        box.addView(statusSub)
+        box.addView(dumpView)
+        box.addView(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(searchBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(disconnectBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            },
+        )
+        box.addView(TextView(this).apply {
+            text = "목록"
+            setTextColor(ink)
+            setTypeface(typeface, Typeface.BOLD)
+            textSize = 13f
+            setPadding(0, dp(12), 0, dp(6))
+        })
+        box.addView(ScrollView(this).apply {
+            addView(listBox)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(280),
+            )
+        })
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Osmo")
+            .setView(box)
+            .setNegativeButton("닫기", null)
+            .create()
+        val prev = ble.onChange
+        ble.onChange = {
+            runOnUiThread {
+                // 점유 중·스캔 중: 헤더는 매번, 목록은 서명 변경 시에만.
+                refreshList(false)
+                refreshUi()
+                host.broadcastBleStatus()
+            }
+        }
+        dlg.setOnDismissListener {
+            picking = false
+            ble.onChange = prev ?: {
+                refreshUi()
+                host.broadcastBleStatus()
+            }
+        }
+        dlg.show()
+        ensureBlePerms()
+        ble.seedConnectedOsmoIntoSeen()
+        if (ble.phase != BleGimbal.Phase.SCANNING && !ble.isDriveReady) {
+            ble.startScan()
+        }
+        refreshList(true)
+    }
+
+    /** 활성 Wi‑Fi IPv4 하나만. NIC 순환 없음. */
+    private fun refreshIp() {
+        currentIp = LocalAddress.preferredIpv4(this)
+        ipValue.text = currentIp
+        ipIndex = 0
+    }
+
+    private fun showMoreSheet() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        box.addView(section("NDI 이름"))
+        val nameInput = EditText(this).apply {
+            setText(ndi.customNameDraft)
+            hint = "예: 아이폰 조준 / Cam1"
+            setSingleLine()
+        }
+        box.addView(nameInput)
+        box.addView(Button(this).apply {
+            text = "이름 저장·적용"
+            setOnClickListener {
+                ndi.customNameDraft = nameInput.text?.toString().orEmpty()
+                ndi.applyCustomNameFromDraft()
+                nameInput.setText(ndi.customNameDraft)
+                host.refreshNsd()
+                if (ndi.sending) {
+                    ndi.stop()
+                    ndi.start(preview)
+                }
+                refreshUi()
+            }
+        })
+        box.addView(TextView(this).apply {
+            text = "이름 ${displayCamName()}"
+            setTextColor(0xFF888888.toInt())
+            textSize = 12f
+        })
+        box.addView(section("미리보기"))
+        box.addView(Button(this).apply {
+            text = if (showGrid) "격자 끄기" else "격자 켜기"
+            setOnClickListener {
+                showGrid = !showGrid
+                text = if (showGrid) "격자 끄기" else "격자 켜기"
+                refreshUi()
+            }
+        })
+        box.addView(section("저장 품질"))
+        box.addView(Button(this).apply {
+            text = if (ndi.editQuality) "편집용 최고품질 ON(기본)" else "편집용 최고품질 OFF"
+            setOnClickListener {
+                ndi.editQuality = !ndi.editQuality
+                text = if (ndi.editQuality) "편집용 최고품질 ON(기본)" else "편집용 최고품질 OFF"
+            }
+        })
+        box.addView(Button(this).apply {
+            fun label() = if (prefsProResLike()) "ProRes급 ON" else "ProRes급 OFF"
+            text = label()
+            setOnClickListener {
+                val on = !prefsProResLike()
+                setPrefsProResLike(on)
+                if (on) ndi.editQuality = true
+                text = label()
+            }
+        })
+        box.addView(section("화면"))
+        box.addView(Button(this).apply {
+            text = if (wake.blackout) "화면 절전 해제" else "화면 절전"
+            setOnClickListener {
+                wake.setBlackout(!wake.blackout)
+                text = if (wake.blackout) "화면 절전 해제" else "화면 절전"
+                refreshUi()
+            }
+        })
+        box.addView(section("연결"))
+        box.addView(TextView(this).apply {
+            text = "제어 호스트 TCP :${PhoneCamProto.CONTROL_PORT} · 클라 ${host.clientCount}"
+            setTextColor(ink)
+        })
+        box.addView(section("오즈모"))
+        box.addView(Button(this).apply {
+            text = if (ble.isDriveReady) ble.linkedName.ifBlank { "Osmo" } else "Osmo 검색·연결"
+            setOnClickListener { showOsmoSheet() }
+        })
+        box.addView(section("상태"))
+        box.addView(TextView(this).apply {
+            text = "NDI ${if (ndi.sending) "ON" else "OFF"} · ${displayCamName()}"
+            setTextColor(ink)
+        })
+        AlertDialog.Builder(this)
+            .setTitle("설정·연결")
+            .setView(ScrollView(this).apply {
+                addView(box)
+                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(480))
+            })
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun section(title: String): TextView =
+        TextView(this).apply {
+            text = title
+            setTextColor(ink)
+            setTypeface(typeface, Typeface.BOLD)
+            textSize = 13f
+            setPadding(0, dp(12), 0, dp(4))
+        }
+
+    private fun prefsProResLike(): Boolean =
+        getSharedPreferences("phonecam", MODE_PRIVATE)
+            .getBoolean("[로닌컨트롤]_cam_prores_like", false)
+
+    private fun setPrefsProResLike(on: Boolean) {
+        getSharedPreferences("phonecam", MODE_PRIVATE)
+            .edit()
+            .putBoolean("[로닌컨트롤]_cam_prores_like", on)
+            .apply()
+    }
+
+    private fun startAudioMeter() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        audioRunning = false
+        audioThread?.join(200)
+        audioRunning = true
+        audioThread = Thread {
+            val sr = 16000
+            val minBuf = AudioRecord.getMinBufferSize(
+                sr,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            if (minBuf <= 0) return@Thread
+            val record = try {
+                AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sr,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2,
+                )
+            } catch (_: Exception) {
+                return@Thread
+            }
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                record.release()
+                return@Thread
+            }
+            val buf = ShortArray(minBuf)
+            try {
+                record.startRecording()
+                while (audioRunning) {
+                    val n = record.read(buf, 0, buf.size)
+                    if (n > 0) {
+                        var sum = 0.0
+                        for (i in 0 until n) {
+                            val v = buf[i] / 32768.0
+                            sum += v * v
+                        }
+                        val rms = min(1.0, sqrt(sum / n) * 8.0).toFloat()
+                        audioLeft = maxOf(audioLeft * 0.7f, rms)
+                        audioRight = maxOf(audioRight * 0.7f, rms * 0.92f)
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { record.stop() } catch (_: Exception) {}
+                record.release()
+            }
+        }.also { it.start() }
+    }
+
+    private fun requestRuntimePerms() {
+        val need = mutableListOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+        )
+        if (Build.VERSION.SDK_INT >= 31) {
+            need += Manifest.permission.BLUETOOTH_SCAN
+            need += Manifest.permission.BLUETOOTH_CONNECT
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            need += Manifest.permission.NEARBY_WIFI_DEVICES
+            need += Manifest.permission.READ_MEDIA_IMAGES
+            need += Manifest.permission.READ_MEDIA_VIDEO
+        } else {
+            need += Manifest.permission.ACCESS_FINE_LOCATION
+            if (Build.VERSION.SDK_INT <= 28) {
+                need += Manifest.permission.WRITE_EXTERNAL_STORAGE
+            }
+        }
+        val missing = need.filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), 1001)
+        }
+    }
+
+    private fun ensureBlePerms() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val ok = checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+                checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+            if (!ok) {
+                Toast.makeText(this, "블루투스 권한 필요", Toast.LENGTH_SHORT).show()
+                requestRuntimePerms()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1001 && grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+            ndi.start(preview)
+            startAudioMeter()
+            refreshUi()
+        }
+    }
+
+    override fun onDestroy() {
+        audioRunning = false
+        audioThread = null
+        host.stop()
+        ble.disconnect()
+        ndi.stop()
+        wake.release()
+        super.onDestroy()
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun roundRect(color: Int, radiusDp: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radiusDp).toFloat()
+        }
+
+    private fun oval(color: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+        }
+
+    /** iOS iconTile 대응 — 아이콘·라벨을 따로 갱신. */
+    private data class IconTile(
+        val root: LinearLayout,
+        val icon: TextView,
+        val label: TextView,
+    )
+}
+
+/** 3×3 격자(점선). 부모(뷰파인더) bounds 안에서만 그림. */
+private class GridOverlayView(context: android.content.Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x8CFFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f
+        pathEffect = DashPathEffect(floatArrayOf(8f, 8f), 0f)
+    }
+
+    init {
+        // 스트로크가 뷰 밖으로 새지 않게.
+        setWillNotDraw(false)
+        clipToOutline = true
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val save = canvas.save()
+        canvas.clipRect(0f, 0f, w, h)
+        // 가장자리 0.5px 안쪽 — stroke가 인접 패널로 번지지 않게.
+        val inset = 1f
+        canvas.drawLine(w / 3f, inset, w / 3f, h - inset, paint)
+        canvas.drawLine(2f * w / 3f, inset, 2f * w / 3f, h - inset, paint)
+        canvas.drawLine(inset, h / 3f, w - inset, h / 3f, paint)
+        canvas.drawLine(inset, 2f * h / 3f, w - inset, 2f * h / 3f, paint)
+        canvas.restoreToCount(save)
+    }
+}
+
+/** 스테레오 VU. */
+private class AudioMeterView(context: android.content.Context) : View(context) {
+    private var left = 0f
+    private var right = 0f
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    fun setLevels(l: Float, r: Float) {
+        left = l.coerceIn(0f, 1f)
+        right = r.coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val pad = width * 0.15f
+        val barW = (width - pad * 3) / 2f
+        drawBar(canvas, pad, barW, left)
+        drawBar(canvas, pad * 2 + barW, barW, right)
+    }
+
+    private fun drawBar(canvas: Canvas, x: Float, w: Float, level: Float) {
+        val h = height.toFloat()
+        canvas.drawRoundRect(x, 0f, x + w, h, w / 2, w / 2, track)
+        val filled = (h * level).coerceAtLeast(2f)
+        fill.shader = android.graphics.LinearGradient(
+            0f, h, 0f, 0f,
+            intArrayOf(0xFF40D966.toInt(), 0xFFF2D93B.toInt(), 0xFFF23B3B.toInt()),
+            floatArrayOf(0f, 0.7f, 1f),
+            android.graphics.Shader.TileMode.CLAMP,
+        )
+        canvas.drawRoundRect(x, h - filled, x + w, h, w / 2, w / 2, fill)
+    }
+}

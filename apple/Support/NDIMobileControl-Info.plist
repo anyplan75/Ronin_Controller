@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>NDI Mobile Control</string>
+	<key>CFBundleName</key>
+	<string>NDI Mobile Control</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Osmo Mobile(OM4/5/6) 짐벌을 이 기기 블루투스로 찾아 연결·조종합니다.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Osmo Mobile(OM4/5/6) 짐벌을 이 기기 블루투스로 찾아 연결·조종합니다.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>같은 LAN에서 NDI Mobile Camera를 찾아 TCP 9091로 조종합니다.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>지금 연결된 Wi‑Fi 이름(SSID)을 화면에 보여 주기 위해 위치 권한이 필요할 수 있습니다. 위치는 저장·전송하지 않습니다.</string>
+	<!-- PhoneCam/NDI 공유 코드가 AVFoundation 카메라 API를 참조 — 실제 촬영 안 해도 ASC 90683 방지 -->
+	<key>NSCameraUsageDescription</key>
+	<string>같은 기기에 Osmo를 직접 붙이거나 미리보기를 확인할 때 카메라가 필요할 수 있습니다. 기본은 폰 카메라 앱 원격 조종입니다.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>미리보기·NDI 미터용 마이크 접근이 필요할 수 있습니다. 기본은 원격 카메라 송출 소리를 듣는 용도입니다.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>원격 스틸·REC 저장을 위해 사진 앨범 접근이 필요할 수 있습니다. 클라우드 업로드는 없습니다.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>스틸 촬영 시 사진을 앨범에 저장합니다.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ronin-phonecam._tcp</string>
+		<string>_ndi._tcp</string>
+	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+</dict>
+</plist>
