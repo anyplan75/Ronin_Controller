@@ -7,6 +7,17 @@ enum PhoneCamProto {
     static let controlPort = 9091
     static let lastHostKey = "[로닌컨트롤]_phonecam_last_host"
     static let lastPortKey = "[로닌컨트롤]_phonecam_last_port"
+    /// Control·Camera 설정: 스틸 셔터음. 기본 ON. 조용한 행사에서 OFF.
+    static let shutterSoundKey = "[로닌컨트롤]_shutter_sound"
+
+    /// 저장된 셔터음 여부(기본 true).
+    static var shutterSoundEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: shutterSoundKey) == nil { return true }
+            return UserDefaults.standard.bool(forKey: shutterSoundKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: shutterSoundKey) }
+    }
     static let pingInterval: TimeInterval = 1.0
     static let pongTimeout: TimeInterval = 3.0
     static let missLimit = 3
@@ -105,7 +116,9 @@ struct PhoneCamMessage {
         tempC: Double?,
         gimbal: String? = nil,
         ble: String? = nil,
-        ndiName: String? = nil
+        ndiName: String? = nil,
+        blackout: Bool? = nil,
+        sendPortrait: Bool? = nil
     ) -> PhoneCamMessage {
         var f: [String: Any] = [
             "ts": echoTs,
@@ -117,7 +130,17 @@ struct PhoneCamMessage {
         if let gimbal { f["gimbal"] = gimbal }
         if let ble { f["ble"] = ble }
         if let ndiName, !ndiName.isEmpty { f["ndiName"] = ndiName }
+        if let blackout { f["blackout"] = blackout }
+        if let sendPortrait { f["sendPortrait"] = sendPortrait }
         return PhoneCamMessage(op: "pong", fields: f)
+    }
+
+    /// Control → Camera: NDI 송출 가로(false)/세로(true).
+    static func sendPortrait(_ on: Bool) -> PhoneCamMessage {
+        PhoneCamMessage(op: "sendPortrait", fields: [
+            "on": on,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
     }
 
     static func status(

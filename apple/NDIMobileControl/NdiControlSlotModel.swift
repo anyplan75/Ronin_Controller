@@ -106,6 +106,72 @@ final class NdiControlSlotModel: ObservableObject {
                 }
             }
             .store(in: &sessionBag)
+        startRecoveryWatch()
+    }
+
+    // MARK: 폰 재연결 자동 복구 — 카메라 다시 선택과 같은 동작
+
+    private var recoveryTimer: Timer?
+    private var ndiDownSince: Date?
+    private var tcpDownSince: Date?
+    private var osmoDownSince: Date?
+    private var lastRecoveryAt = Date.distantPast
+    private var lastLinkState: PhoneCamLinkState = .offline
+
+    private func startRecoveryWatch() {
+        recoveryTimer?.invalidate()
+        recoveryTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.recoveryTick() }
+        }
+    }
+
+    /// 수동 재선택(`applyNdi`)과 같은 순서: NDI 수신 새로 · 조종 경로 동기 · TCP 바인딩 · Osmo 확인.
+    func reselectCamera(reason: String) {
+        let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        lastRecoveryAt = Date()
+        // 미리보기가 살아 있으면 수신을 다시 만들지 않음(깜빡임 방지).
+        if !session.ndi.receiving { session.ndi.startReceiving(nameHint: name) }
+        syncDriveToConnectedCam()
+        if isPhoneCamConnected {
+            session.bindPhoneCamControl(hintName: name, force: session.linkState != .online)
+        }
+        session.logLine = "칸\(index + 1) 자동 복구 · \(reason)"
+    }
+
+    private func recoveryTick() {
+        let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            ndiDownSince = nil
+            tcpDownSince = nil
+            osmoDownSince = nil
+            return
+        }
+        let now = Date()
+        let link = session.linkState
+        // TCP가 다시 붙은 순간 = 폰 재연결 → 재선택과 같이 바로 복구.
+        if isPhoneCamConnected, link == .online, lastLinkState != .online,
+           now.timeIntervalSince(lastRecoveryAt) > 1.5 {
+            lastLinkState = link
+            reselectCamera(reason: "폰 재연결")
+            return
+        }
+        lastLinkState = link
+
+        ndiDownSince = session.ndi.receiving ? nil : (ndiDownSince ?? now)
+        tcpDownSince = (isPhoneCamConnected && link != .online) ? (tcpDownSince ?? now) : nil
+        let wantOsmo = isPhoneCamConnected && (driveKind == .osmoBle || driveKind == .cameraTcp)
+        osmoDownSince = (wantOsmo && link == .online && !session.remoteBleOnline) ? (osmoDownSince ?? now) : nil
+
+        guard now.timeIntervalSince(lastRecoveryAt) >= 5 else { return }
+        if let t = ndiDownSince, now.timeIntervalSince(t) >= 4 {
+            reselectCamera(reason: "미리보기 끊김")
+        } else if let t = tcpDownSince, now.timeIntervalSince(t) >= 4 {
+            reselectCamera(reason: "조종 끊김")
+        } else if let t = osmoDownSince, now.timeIntervalSince(t) >= 3,
+                  now.timeIntervalSince(lastRecoveryAt) >= 10 {
+            reselectCamera(reason: "Osmo 확인")
+        }
     }
 
     /// 장소용 앱 로컬 스냅샷(칸·연결·프리셋·속도·모드). 기기 memory 아님.

@@ -2,6 +2,9 @@ import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #endif
+#if os(iOS)
+import AVFoundation
+#endif
 
 /// NDI Mobile Camera — 플랫 다크 팔레트.
 /// 가로: 미리보기 전체화면(자르지 않음) + 위·옆 투명 오버레이(정보·버튼)
@@ -50,20 +53,38 @@ struct NDIMobileCameraHostScreen: View {
                         }
                 }
             }
+            .onChange(of: landscape) { _ in
+                session.ndi.refreshPreviewOrientationForDevice()
+            }
+            #if os(iOS)
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                // 가로↔가로(좌·우)는 landscape bool이 안 바뀌어 Geometry만으로는 놓침.
+                let o = UIDevice.current.orientation
+                guard o.isPortrait || o.isLandscape else { return }
+                session.ndi.refreshPreviewOrientationForDevice()
+            }
+            #endif
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showMore) { moreSheet }
         .sheet(isPresented: $showOsmo) { osmoSheet }
         .onAppear {
+            #if os(iOS)
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            #endif
             PhoneCamMediaPermissions.requestEarlyIfNeeded()
             refreshIp()
             lanProbe.probe()
             session.ndi.setSendPortrait(false)
+            session.ndi.refreshPreviewOrientationForDevice()
             ensureSendAlwaysOn()
         }
         .onChange(of: scenePhase) { phase in
             // 백그라운드 복귀 시 송출 재개 — 목록에서 아이폰 사라짐 방지.
-            if phase == .active { ensureSendAlwaysOn() }
+            if phase == .active {
+                session.ndi.refreshPreviewOrientationForDevice()
+                ensureSendAlwaysOn()
+            }
         }
         .onChange(of: session.ndi.sending) { sending in
             // 송출은 항상 ON. 끊기면 짧게 쉬고 재시작(REC와 무관 · 권한거부 루프 완화).
@@ -75,6 +96,9 @@ struct NDIMobileCameraHostScreen: View {
             }
         }
         .onDisappear {
+            #if os(iOS)
+            UIDevice.current.endGeneratingDeviceOrientationNotifications()
+            #endif
             lanProbe.stop()
             audioMeter.stop()
         }
@@ -89,8 +113,14 @@ struct NDIMobileCameraHostScreen: View {
                 .padding(.top, max(safe.top, 8))
                 .padding(.bottom, 10)
 
-            // 남는 세로 공간을 미리보기가 꽉 채움(16:9 레터박스 금지). 격자·영상은 이 안.
-            previewPane(fill: true, showHud: false, showSettingsGear: false, safeTop: 0)
+            // 남는 세로 공간 채움. 영상=원비율 채움(scaledToFill·늘어남 금지).
+            previewPane(
+                fill: true,
+                imageFill: true,
+                showHud: false,
+                showSettingsGear: false,
+                safeTop: 0
+            )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)
 
@@ -103,9 +133,9 @@ struct NDIMobileCameraHostScreen: View {
                         systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
                         active: true,
                         compact: true
-                    ) { session.ndi.toggleSendOrientation() }
+                    ) { toggleSendOrientation() }
                     iconTile(title: "스틸", systemImage: "camera.aperture", active: false, compact: true) {
-                        session.ndi.captureStillToPhotos()
+                        session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
                     }
                     iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
                         showMore = true
@@ -152,69 +182,205 @@ struct NDIMobileCameraHostScreen: View {
     // MARK: Landscape — 미리보기 전체화면 + 투명 오버레이(정보·버튼)
 
     private func landscapeBody(width: CGFloat, height: CGFloat, safe: EdgeInsets) -> some View {
-        // 가로: 버튼↓ · IP/Osmo는 버튼 아래 · 잘림 방지(스크롤) · 폰트↓.
-        let sideW = min(260, max(148, width * 0.30))
+        // 가로: 왼쪽 IP/Osmo · 중앙 REC+PHOTO 가로붙여 중앙 · 오른쪽 송출+설정 가로붙여 우측.
+        let leftW = min(200, max(140, width * 0.26))
+        // 준: 가로 버튼 ~30% 키움(52→68).
+        let sq: CGFloat = 68
         return ZStack {
-            previewPane(fill: true, showHud: true, showSettingsGear: false, safeTop: max(safe.top, 8))
-                .frame(width: width, height: height)
+            previewPane(
+                fill: true,
+                imageFill: true,
+                showHud: true,
+                showSettingsGear: false,
+                safeTop: max(safe.top, 8)
+            )
+            .frame(width: width, height: height)
 
-            HStack(spacing: 0) {
+            VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 8) {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            iconTile(
-                                title: session.ndi.sendPortrait ? "세로" : "가로",
-                                systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
-                                active: true,
-                                compact: true
-                            ) { session.ndi.toggleSendOrientation() }
-                            iconTile(title: "스틸", systemImage: "camera.aperture", active: false, compact: true) {
-                                session.ndi.captureStillToPhotos()
-                            }
-                            iconTile(title: "설정", systemImage: "gearshape.fill", active: false, compact: true) {
-                                showMore = true
+                HStack(alignment: .bottom, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        landscapeFloatingStatus
+                    }
+                    .frame(width: leftW, alignment: .leading)
+                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                    Spacer(minLength: 4)
+
+                    // REC · PHOTO — 둥근 정사각, 가로로 붙여 중앙.
+                    HStack(spacing: 6) {
+                        landscapeSquareTile(
+                            title: session.ndi.recording ? "STOP" : "REC",
+                            systemImage: session.ndi.recording ? "stop.fill" : "record.circle",
+                            bg: session.ndi.recording ? red : blue,
+                            side: sq
+                        ) {
+                            ensureSendAlwaysOn()
+                            session.ndi.toggleLocalRecording()
+                            if session.ndi.recording {
+                                audioMeter.start(requestIfNeeded: true)
                             }
                         }
-                        .frame(minHeight: 100)
-                        stopButton
-                            .frame(height: 40)
-                        statusCards
-                            .background(Color.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        landscapeSquareTile(
+                            title: "PHOTO",
+                            systemImage: "camera.aperture",
+                            bg: tile,
+                            side: sq
+                        ) {
+                            session.ndi.captureStillToPhotos(playSound: PhoneCamProto.shutterSoundEnabled)
+                        }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
+
+                    Spacer(minLength: 4)
+
+                    // 가로/세로송출 · 설정 — 둥근 정사각, 가로로 붙여 오른쪽.
+                    HStack(spacing: 6) {
+                        landscapeSquareTile(
+                            title: session.ndi.sendPortrait ? "세로" : "가로",
+                            systemImage: session.ndi.sendPortrait ? "iphone" : "iphone.landscape",
+                            bg: blue,
+                            side: sq
+                        ) { toggleSendOrientation() }
+                        landscapeSquareTile(
+                            title: "설정",
+                            systemImage: "gearshape.fill",
+                            bg: tile,
+                            side: sq
+                        ) { showMore = true }
+                    }
                 }
-                .frame(width: sideW)
-                .background(Color.black.opacity(0.28))
-                .padding(.top, max(safe.top, 8))
-                .padding(.bottom, max(safe.bottom, 8))
+                .padding(.leading, max(safe.leading, 8))
                 .padding(.trailing, max(safe.trailing, 8))
+                .padding(.bottom, max(safe.bottom, 6))
             }
         }
         .frame(width: width, height: height)
         .background(Color.black)
     }
 
+    /// 송출 가로↔세로 + Osmo 클램프도 같은 방향으로.
+    private func toggleSendOrientation() {
+        session.ndi.toggleSendOrientation()
+        session.ble.setPhonePortrait(session.ndi.sendPortrait)
+    }
+
+    /// 가로 하단용 둥근 정사각(아이콘+라벨). Galaxy와 동일 규격.
+    private func landscapeSquareTile(
+        title: String,
+        systemImage: String,
+        bg: Color,
+        side: CGFloat,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(.white)
+            .frame(width: side, height: side)
+            .background(bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 가로 왼쪽 플로팅 IP/Osmo — 넓게·세로 나열·글자 전체 표시.
+    private var landscapeFloatingStatus: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            landscapeStatusBlock(
+                title: "IP",
+                value: currentIp.isEmpty ? "—" : currentIp,
+                dot: green,
+                actionTitle: "↻",
+                actionImage: "arrow.clockwise"
+            ) { refreshIp() }
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            landscapeStatusBlock(
+                title: "Osmo",
+                value: osmoStatusLine,
+                dot: session.ble.isDriveReady ? blue : muted,
+                actionTitle: session.ble.isDriveReady ? "기종" : "검색",
+                actionImage: "antenna.radiowaves.left.and.right"
+            ) { showOsmo = true }
+        }
+    }
+
+    private func landscapeStatusBlock(
+        title: String,
+        value: String,
+        dot: Color,
+        actionTitle: String,
+        actionImage: String,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
+                Spacer(minLength: 0)
+                Button(action: onTap) {
+                    HStack(spacing: 3) {
+                        Image(systemName: actionImage).font(.system(size: 11, weight: .semibold))
+                        Text(actionTitle).font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(panel, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            HStack(alignment: .top, spacing: 6) {
+                Circle().fill(dot).frame(width: 7, height: 7).padding(.top, 4)
+                Text(value)
+                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(ink)
+                    .lineLimit(4)
+                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
     // MARK: Viewfinder + HUD (목업)
 
-    /// 미리보기 패널. fill=남는 공간을 꽉 채움 · 격자는 이 바운드 안에서만.
-    private func previewPane(fill: Bool, showHud: Bool, showSettingsGear: Bool, safeTop: CGFloat) -> some View {
+    /// 미리보기 패널. fill=레이아웃 채움 · imageFill=영상 scaledToFill(격자 맞춤).
+    private func previewPane(
+        fill: Bool,
+        imageFill: Bool = false,
+        showHud: Bool,
+        showSettingsGear: Bool,
+        safeTop: CGFloat
+    ) -> some View {
         GeometryReader { geo in
             ZStack {
                 Color.black
-                if let img = session.ndi.previewImage {
-                    // scaledToFit — 비율 유지·자르지 않음(여백 OK).
-                    Image(decorative: img, scale: 1.0)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .frame(width: geo.size.width, height: geo.size.height)
+                #if os(iOS)
+                if let capture = session.ndi.captureSession {
+                    // 로컬 라이브뷰 = 시스템 카메라 미리보기 레이어(방향은 AVFoundation이 화면 기준으로 맞춤).
+                    PhoneCamCapturePreview(
+                        session: capture,
+                        fill: imageFill,
+                        interfaceAngle: session.ndi.interfaceAngle
+                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
                 } else {
                     Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
                         .font(.subheadline)
                         .foregroundStyle(muted)
                 }
+                #else
+                Text("미리보기는 iOS만")
+                    .font(.subheadline)
+                    .foregroundStyle(muted)
+                #endif
                 if showGrid {
                     PreviewRuleGrid()
                         .frame(width: geo.size.width, height: geo.size.height)
@@ -444,6 +610,15 @@ struct NDIMobileCameraHostScreen: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
+                Section("소리") {
+                    Toggle("셔터음", isOn: Binding(
+                        get: { PhoneCamProto.shutterSoundEnabled },
+                        set: { PhoneCamProto.shutterSoundEnabled = $0 }
+                    ))
+                    Text("끄면 이 폰에서 스틸 찍을 때 무음. 조용한 행사에 사용. Control도 설정에서 끌 수 있습니다.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 Section("화면") {
                     Toggle("화면 절전", isOn: Binding(
                         get: { session.wake.blackout },
@@ -617,6 +792,10 @@ struct NDIMobileCameraHostScreen: View {
                     Button("닫기") { showOsmo = false }
                 }
             }
+            #if os(iOS)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            #endif
             .onAppear {
                 session.ble.seedConnectedOsmoIntoSeen()
                 if session.ble.phase != .scanning, session.ble.phase != .connecting {
@@ -735,3 +914,167 @@ private struct AudioMeterBars: View {
         .frame(width: 5)
     }
 }
+
+#if os(iOS)
+/// 로컬 라이브뷰: `AVCaptureVideoPreviewLayer`. 세로·가로·반대 가로 모두 눈에 보이는 장면 그대로.
+/// iOS 17+는 RotationCoordinator가 화면 기준 각도를 줌. 그 전은 화면 방향 → 각도 표.
+struct PhoneCamCapturePreview: UIViewRepresentable {
+    let session: AVCaptureSession
+    let fill: Bool
+    /// 값이 바뀌면 updateUIView가 불려 각도를 다시 맞춤(가로↔반대 가로는 크기 변화가 없음).
+    let interfaceAngle: CGFloat
+
+    func makeUIView(context: Context) -> Container {
+        let c = Container()
+        c.backgroundColor = .black
+        c.adopt(session: session, fill: fill)
+        return c
+    }
+
+    func updateUIView(_ c: Container, context: Context) {
+        c.adopt(session: session, fill: fill)
+    }
+
+    /// 세로·가로 레이아웃이 서로 다른 뷰 트리라 회전마다 컨테이너가 새로 생김.
+    /// 미리보기 레이어를 새로 만들면 세션 그래프가 재구성되어 멈춤·검정이 남 →
+    /// 레이어(PreviewView)는 하나만 두고 가장 최근 컨테이너로 옮겨 붙임.
+    final class Container: UIView {
+        private static var latestId = 0
+        private let id: Int
+
+        override init(frame: CGRect) {
+            Container.latestId += 1
+            id = Container.latestId
+            super.init(frame: frame)
+            clipsToBounds = true
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
+
+        func adopt(session: AVCaptureSession, fill: Bool) {
+            let v = PreviewView.shared
+            v.attach(session)
+            v.setFill(fill)
+            guard id == Container.latestId else { return }
+            if v.superview !== self {
+                v.frame = bounds
+                v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                addSubview(v)
+            }
+            v.applyRotation()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, id == Container.latestId else { return }
+            let v = PreviewView.shared
+            if v.superview !== self {
+                v.frame = bounds
+                v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                addSubview(v)
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let v = PreviewView.shared
+            if v.superview === self, v.frame != bounds { v.frame = bounds }
+        }
+    }
+
+    final class PreviewView: UIView {
+        static let shared: PreviewView = {
+            let v = PreviewView()
+            v.backgroundColor = .black
+            return v
+        }()
+
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        private var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        private var rotationCoordinator: AnyObject?
+        private var rotationObservation: NSKeyValueObservation?
+
+        func attach(_ session: AVCaptureSession) {
+            guard previewLayer.session !== session else { return }
+            previewLayer.session = session
+            rotationCoordinator = nil
+            rotationObservation = nil
+            setNeedsLayout()
+        }
+
+        func setFill(_ fill: Bool) {
+            let g: AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
+            if previewLayer.videoGravity != g { previewLayer.videoGravity = g }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            applyRotation()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyRotation()
+        }
+
+        func applyRotation() {
+            guard let conn = previewLayer.connection else { return }
+            if #available(iOS 17.0, *) {
+                if rotationCoordinator == nil, window != nil, let device = captureDevice() {
+                    let rc = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
+                    rotationCoordinator = rc
+                    rotationObservation = rc.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] rc, _ in
+                        let angle = rc.videoRotationAngleForHorizonLevelPreview
+                        DispatchQueue.main.async {
+                            guard let self else { return }
+                            self.setAngle(angle, on: self.previewLayer.connection)
+                        }
+                    }
+                }
+                if let rc = rotationCoordinator as? AVCaptureDevice.RotationCoordinator {
+                    setAngle(rc.videoRotationAngleForHorizonLevelPreview, on: conn)
+                    return
+                }
+            }
+            setAngle(Self.angle(for: window?.windowScene?.interfaceOrientation), on: conn)
+        }
+
+        private func captureDevice() -> AVCaptureDevice? {
+            previewLayer.session?.inputs
+                .compactMap { ($0 as? AVCaptureDeviceInput)?.device }
+                .first { $0.hasMediaType(.video) }
+        }
+
+        private func setAngle(_ angle: CGFloat, on conn: AVCaptureConnection?) {
+            guard let conn else { return }
+            if #available(iOS 17.0, *) {
+                if conn.isVideoRotationAngleSupported(angle), abs(conn.videoRotationAngle - angle) > 0.5 {
+                    conn.videoRotationAngle = angle
+                }
+                return
+            }
+            if conn.isVideoOrientationSupported {
+                conn.videoOrientation = Self.orientation(forAngle: angle)
+            }
+        }
+
+        private static func angle(for o: UIInterfaceOrientation?) -> CGFloat {
+            switch o {
+            case .landscapeRight: return 0
+            case .landscapeLeft: return 180
+            case .portraitUpsideDown: return 270
+            default: return 90
+            }
+        }
+
+        private static func orientation(forAngle angle: CGFloat) -> AVCaptureVideoOrientation {
+            switch Int(angle.rounded()) {
+            case 0: return .landscapeRight
+            case 180: return .landscapeLeft
+            case 270: return .portraitUpsideDown
+            default: return .portrait
+            }
+        }
+    }
+}
+#endif

@@ -107,11 +107,96 @@ class SlotSession(
 
     var onSettingsChanged: (() -> Unit)? = null
 
+    /** 마지막 NDI 프레임 수신 시각(ms). 0이면 아직 없음. */
+    @Volatile private var lastFrameAtMs = 0L
+    private var ndiDownSince = 0L
+    private var tcpDownSince = 0L
+    private var osmoDownSince = 0L
+    private var lastRecoveryAt = 0L
+    private var lastOsmoRecoveryAt = 0L
+    private var wasOnline = false
+    private var recoveryStopped = false
+    private val recoveryTick = object : Runnable {
+        override fun run() {
+            if (recoveryStopped) return
+            recoveryStep()
+            main.postDelayed(this, 1000L)
+        }
+    }
+
     init {
         load()
         scrubJunk()
         ensurePresetCount(9)
         syncDriveToConnectedCam()
+        main.postDelayed(recoveryTick, 3000L)
+    }
+
+    /** 손으로 카메라 다시 고른 것과 같은 복구(미리보기 + Osmo 경유). */
+    fun reselectCamera(reason: String) {
+        val name = ndiName.trim()
+        if (name.isEmpty()) return
+        lastRecoveryAt = System.currentTimeMillis()
+        if (!recvRunning.get() || System.currentTimeMillis() - lastFrameAtMs > 4000L) {
+            startReceiving(name)
+        }
+        syncDriveToConnectedCam()
+        if (isPhoneCamNdi(name)) bindPhoneCamControl(name, force = !client.online)
+        linkNote = "자동 복구 · $reason"
+        bump()
+        onUi()
+    }
+
+    private fun recoveryStep() {
+        val name = ndiName.trim()
+        if (name.isEmpty()) {
+            ndiDownSince = 0L; tcpDownSince = 0L; osmoDownSince = 0L
+            wasOnline = false
+            return
+        }
+        val now = System.currentTimeMillis()
+        val phone = isPhoneCamNdi(name)
+        val online = client.online
+        if (phone && online && !wasOnline && now - lastRecoveryAt > 1500L) {
+            wasOnline = true
+            reselectCamera("Camera 재연결")
+            return
+        }
+        wasOnline = online
+        val ndiDown = lastFrameAtMs == 0L || now - lastFrameAtMs > 3000L
+        ndiDownSince = if (ndiDown) (if (ndiDownSince == 0L) now else ndiDownSince) else 0L
+        tcpDownSince = if (phone && !online) (if (tcpDownSince == 0L) now else tcpDownSince) else 0L
+        val osmoDown = phone && online && !client.remoteBleOnline
+        osmoDownSince = if (osmoDown) (if (osmoDownSince == 0L) now else osmoDownSince) else 0L
+        if (now - lastRecoveryAt < 5000L) return
+        when {
+            ndiDownSince != 0L && now - ndiDownSince >= 4000L -> reselectCamera("미리보기 끊김")
+            tcpDownSince != 0L && now - tcpDownSince >= 4000L -> reselectCamera("경유 끊김")
+            osmoDownSince != 0L && now - osmoDownSince >= 3000L &&
+                now - lastOsmoRecoveryAt >= 10000L -> {
+                lastOsmoRecoveryAt = now
+                reselectCamera("Osmo 끊김")
+            }
+        }
+    }
+
+    /** Camera 화면절전 상태(모르면 false). */
+    val remoteBlackout: Boolean get() = client.remoteBlackout == true
+
+    /** Camera 세로 송출 상태. 모르면 미리보기 비율로 추정. */
+    val remoteSendPortrait: Boolean
+        get() = client.remoteSendPortrait ?: preview?.let { it.height > it.width } ?: false
+
+    fun toggleRemoteBlackout() {
+        client.sendBlackout(!remoteBlackout)
+        bump()
+        onUi()
+    }
+
+    fun toggleRemoteSendPortrait() {
+        client.sendSendPortrait(!remoteSendPortrait)
+        bump()
+        onUi()
     }
 
     fun tabTitle(): String {
@@ -370,9 +455,26 @@ class SlotSession(
     @Volatile var remoteRecording: Boolean = false
 
     fun captureStill() {
-        if (client.online) client.sendCtrlKeys(JSONObject().put("still", 1))
-        linkNote = "스틸 요청 · 폰 카메라"
+        val sound = shutterSoundEnabled()
+        if (client.online) {
+            client.sendCtrlKeys(
+                JSONObject()
+                    .put("still", 1)
+                    .put("shutterSound", if (sound) 1 else 0),
+            )
+        }
+        linkNote = if (sound) "스틸 요청 · 폰 카메라" else "스틸 요청 · 무음"
         onUi()
+    }
+
+    /** Control 설정: 스틸 셔터음. 기본 ON. */
+    fun shutterSoundEnabled(): Boolean {
+        return if (!prefs.contains(SHUTTER_SOUND_KEY)) true
+        else prefs.getBoolean(SHUTTER_SOUND_KEY, true)
+    }
+
+    fun setShutterSoundEnabled(on: Boolean) {
+        prefs.edit().putBoolean(SHUTTER_SOUND_KEY, on).apply()
     }
 
     /** Camera 앨범 REC. 송출은 끄지 않음. */
@@ -650,6 +752,7 @@ class SlotSession(
                     continue
                 }
                 lastFrameMs = System.currentTimeMillis()
+                lastFrameAtMs = lastFrameMs
                 frameSkip++
                 if (frameSkip % 2 != 0) {
                     bmp.recycle()
@@ -694,6 +797,8 @@ class SlotSession(
     }
 
     fun dispose() {
+        recoveryStopped = true
+        main.removeCallbacks(recoveryTick)
         stopReceiving()
         client.disconnect()
         ble.disconnect()
@@ -780,6 +885,8 @@ class SlotSession(
 
     companion object {
         const val PREFS = "ndi_mobile_control"
+        /** 스틸 셔터음. 기본 ON. Control 설정에서 OFF. */
+        const val SHUTTER_SOUND_KEY = "[로닌컨트롤]_shutter_sound"
 
         fun defaultPresets(count: Int): MutableList<PosePreset> =
             (1..count).map { PosePreset("p$it", "P$it", "빈 자리") }.toMutableList()

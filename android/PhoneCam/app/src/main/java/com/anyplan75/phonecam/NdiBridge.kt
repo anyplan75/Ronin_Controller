@@ -351,8 +351,8 @@ class NdiBridge(
         startSession(cam, w, h)
     }
 
-    /** 미리보기 프레임 → 갤러리. BLE 셔터 아님. */
-    fun captureStillToGallery() {
+    /** 미리보기 프레임 → 갤러리. BLE 셔터 아님. playSound=false면 조용한 행사. */
+    fun captureStillToGallery(playSound: Boolean = true) {
         val tv = textureViewRef ?: run {
             note = "스틸 · 미리보기 없음"
             notifyUi()
@@ -379,10 +379,12 @@ class NdiBridge(
                 values,
             )
             if (uri != null) {
-                // 셔터음: 기존 무음 → 시스템 셔터 클릭.
-                try {
-                    android.media.MediaActionSound().play(android.media.MediaActionSound.SHUTTER_CLICK)
-                } catch (_: Exception) {
+                // 셔터음: 설정·Control 플래그. 기본 ON.
+                if (playSound) {
+                    try {
+                        android.media.MediaActionSound().play(android.media.MediaActionSound.SHUTTER_CLICK)
+                    } catch (_: Exception) {
+                    }
                 }
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     // 기본=최고품질(편집용). ProRes급 옵션은 설정 토글.
@@ -708,9 +710,15 @@ class NdiBridge(
     }
 
     /**
-     * 프리뷰 = **눈 기준(중력) 똑바로** + 균등 FILL(찌그러짐 없음).
-     * 「카메라 고정」≠ 가로로 눕힌 채 유지 — 폰을 가로로 돌려도 옆으로 누우면 안 됨.
-     * 송출 가로/세로(`sendPortrait`)와 **무관** — 눕힘은 NDI(`orientI420ForSend`)만.
+     * 프리뷰 = 일반 카메라 앱(CameraX PreviewView TextureView 모드와 같은 식).
+     *
+     * Camera2가 SurfaceTexture에 붙이는 변환이 이미 센서 각도를 보정해
+     * TextureView에는 「기기 기본 방향(세로) 기준으로 똑바로 선 영상」이 뷰 크기로 늘어나 그려진다.
+     * 그래서 여기서 할 일은 세 가지뿐:
+     *  1) 뷰 크기로 늘어난 것을 원래 비율(기본 방향 기준 W×H)로 되돌림
+     *  2) 화면 회전(displayRotation)만큼 반대로 돌림 — 센서 각도는 다시 넣지 않음(넣으면 눕는다)
+     *  3) 균등 배율로 화면을 채움(FILL · 축별 배율 금지)
+     * 송출(sendPortrait)과 무관.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -718,22 +726,10 @@ class NdiBridge(
             val vw = tv.width.toFloat()
             val vh = tv.height.toFloat()
             if (vw <= 1f || vh <= 1f) return@post
-            val bw = bufW.toFloat()
-            val bh = bufH.toFloat()
-            // 센서 − 디스플레이 회전 = 중력 upright(송출 토글 반영 금지)
-            val deg =
-                (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
-            val swap = deg == 90 || deg == 270
-            val effW = if (swap) bh else bw
-            val effH = if (swap) bw else bh
-            val scale = maxOf(vw / effW, vh / effH)
-            val matrix = Matrix()
-            // 버퍼 중심 → 중력 회전 → 균등 스케일 → 뷰 중심 (축별 스케일 금지)
-            matrix.postTranslate(-bw / 2f, -bh / 2f)
-            matrix.postRotate(deg.toFloat())
-            matrix.postScale(scale, scale)
-            matrix.postTranslate(vw / 2f, vh / 2f)
-            tv.setTransform(matrix)
+            val m = previewMatrix(vw, vh, bufW, bufH, sensorOrientation, rotationToDegrees(displayRotation()))
+            tv.scaleX = 1f
+            tv.scaleY = 1f
+            tv.setTransform(m)
         }
     }
 
@@ -1151,6 +1147,34 @@ class NdiBridge(
         /** iOS와 동일 키 — 커스텀 NDI 이름 유지. */
         const val CUSTOM_NAME_KEY = "[로닌컨트롤]_ndi_cam_custom_name"
         const val SOURCE_PREFIX = "RoninPhoneCam"
+
+        /**
+         * TextureView용 미리보기 Matrix. [sensorDeg]는 기본 방향 기준 영상 크기를 정할 때만 쓴다.
+         * [displayDeg] = 화면 회전(0/90/180/270).
+         */
+        fun previewMatrix(
+            vw: Float,
+            vh: Float,
+            bufW: Int,
+            bufH: Int,
+            sensorDeg: Int,
+            displayDeg: Int,
+        ): Matrix {
+            val sensorSwap = sensorDeg % 180 != 0
+            val natW = if (sensorSwap) bufH.toFloat() else bufW.toFloat()
+            val natH = if (sensorSwap) bufW.toFloat() else bufH.toFloat()
+            val displaySwap = displayDeg % 180 != 0
+            val shownW = if (displaySwap) natH else natW
+            val shownH = if (displaySwap) natW else natH
+            val fill = maxOf(vw / shownW, vh / shownH)
+            return Matrix().apply {
+                postScale(natW / vw, natH / vh)
+                postTranslate(-natW / 2f, -natH / 2f)
+                postRotate(-displayDeg.toFloat())
+                postScale(fill, fill)
+                postTranslate(vw / 2f, vh / 2f)
+            }
+        }
 
         /**
          * NDI 광고 이름.

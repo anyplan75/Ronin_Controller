@@ -46,6 +46,13 @@ class ControlClient(
         private set
     @Volatile var remoteNdi: String = ""
         private set
+    /** Camera pong의 화면절전 상태. 모르면 null. */
+    @Volatile var remoteBlackout: Boolean? = null
+    /** Camera pong의 세로 송출 상태. 모르면 null. */
+    @Volatile var remoteSendPortrait: Boolean? = null
+    /** 마지막 pong 수신 시각(ms) — 재연결 자동복구 판단용. */
+    @Volatile var lastPongMs: Long = 0L
+        private set
 
     val remoteBleOnline: Boolean
         get() {
@@ -140,6 +147,9 @@ class ControlClient(
                     if (obj.has("gimbal")) remoteGimbal = g
                     if (obj.has("ble")) remoteBle = b
                     if (n.isNotEmpty()) remoteNdi = n
+                    if (obj.has("blackout")) remoteBlackout = obj.optBoolean("blackout")
+                    if (obj.has("sendPortrait")) remoteSendPortrait = obj.optBoolean("sendPortrait")
+                    lastPongMs = System.currentTimeMillis()
                     if (obj.has("gimbal") || obj.has("ble") || n.isNotEmpty()) {
                         onHello?.invoke(remoteGimbal, remoteBle, remoteNdi)
                     }
@@ -156,6 +166,8 @@ class ControlClient(
         remoteBle = ""
         remoteGimbal = ""
         remoteNdi = ""
+        remoteBlackout = null
+        remoteSendPortrait = null
         stickPump?.shutdownNow()
         stickPump = null
         closeQuiet()
@@ -237,6 +249,30 @@ class ControlClient(
                     .put("op", "mode")
                     .put("v", VERSION)
                     .put("mode", mode)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    /** Camera 화면절전 켜기/끄기. */
+    fun sendBlackout(on: Boolean) {
+        remoteBlackout = on
+        sendOnOff("blackout", on)
+    }
+
+    /** Camera 송출 세로(true)/가로(false). Camera가 Osmo 방향도 같이 바꿈. */
+    fun sendSendPortrait(on: Boolean) {
+        remoteSendPortrait = on
+        sendOnOff("sendPortrait", on)
+    }
+
+    private fun sendOnOff(op: String, on: Boolean) {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", op)
+                    .put("v", VERSION)
+                    .put("on", on)
                     .put("ts", System.currentTimeMillis()),
             )
         }

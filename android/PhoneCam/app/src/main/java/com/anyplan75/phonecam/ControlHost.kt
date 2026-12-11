@@ -47,6 +47,10 @@ class ControlHost(
     private val clients = ConcurrentHashMap<Int, Client>()
     private val clientSeq = AtomicInteger(0)
     private val ctrlQueue = LatestQueue()
+    /** 직전 stick. 부분 키면 빠진 축을 0으로 덮지 않음 → 대각 유지. */
+    @Volatile private var lastStickPan = 0f
+    @Volatile private var lastStickTilt = 0f
+    @Volatile private var lastStickRoll = 0f
     private var nsdManager: NsdManager? = null
     private var nsdRegistration: NsdManager.RegistrationListener? = null
 
@@ -116,9 +120,12 @@ class ControlHost(
             val snap = ctrlQueue.take() ?: return@scheduleAtFixedRate
             val hasStick = snap.keys.containsKey("pan") || snap.keys.containsKey("tilt") || snap.keys.containsKey("roll")
             if (hasStick) {
-                val pan = snap.keys["pan"] ?: 0f
-                val tilt = snap.keys["tilt"] ?: 0f
-                val roll = snap.keys["roll"] ?: 0f
+                val pan = snap.keys["pan"] ?: lastStickPan
+                val tilt = snap.keys["tilt"] ?: lastStickTilt
+                val roll = snap.keys["roll"] ?: lastStickRoll
+                lastStickPan = pan
+                lastStickTilt = tilt
+                lastStickRoll = roll
                 ble?.noteTcpStick(pan, tilt, roll)
                 ble?.setStick(pan, tilt, roll)
             }
@@ -149,14 +156,24 @@ class ControlHost(
                 val map = HashMap<String, Any?>()
                 for (k in keys.keys()) map[k] = keys.get(k)
                 ctrlQueue.merge(map, msg.optInt("seq", 0))
+                // 줌은 stick 타이머와 분리 — 즉시 적용(축 수정에 묶이지 않음).
+                if (keys.has("zoom")) {
+                    val z = keys.optDouble("zoom", 1.0).toFloat()
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        ndi?.setDigitalZoom(z)
+                        log("줌 ×%.2f · TCP즉시".format(z))
+                    }
+                }
                 if (keys.optInt("track", 0) != 0) {
                     ble?.setMode(1)
                     log("피사체추적 · Follow")
                 }
                 if (keys.has("still")) {
+                    // shutterSound 생략=구버전 Control → ON. 0이면 무음.
+                    val playSound = !keys.has("shutterSound") || keys.optInt("shutterSound", 1) != 0
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        ndi?.captureStillToGallery()
-                        log("스틸(폰 카메라 프레임) · BLE 촬영 아님")
+                        ndi?.captureStillToGallery(playSound)
+                        log(if (playSound) "스틸(폰 카메라 프레임) · BLE 촬영 아님" else "스틸 무음 · BLE 촬영 아님")
                     }
                 }
                 if (keys.has("ndiSend")) {
@@ -180,6 +197,9 @@ class ControlHost(
             }
             "recenter" -> ble?.recenter()
             "panic" -> {
+                lastStickPan = 0f
+                lastStickTilt = 0f
+                lastStickRoll = 0f
                 ble?.panicStop()
                 log("패닉스톱 · 0×3 + recenter")
             }
@@ -197,7 +217,21 @@ class ControlHost(
                     }
                 }
             }
-            "blackout" -> wake?.setBlackout(msg.optBoolean("on", false))
+            "blackout" -> {
+                val on = msg.optBoolean("on", false)
+                wake?.setBlackout(on)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    log(if (on) "Control → 화면 절전" else "Control → 화면 절전 해제")
+                }
+            }
+            "sendPortrait" -> {
+                val on = msg.optBoolean("on", false)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    ndi?.setSendPortrait(on)
+                    ble?.setPhonePortrait(on)
+                    log(if (on) "Control → 세로 송출" else "Control → 가로 송출")
+                }
+            }
             "wake" -> wake?.setWake(msg.optBoolean("on", true))
         }
     }
@@ -207,7 +241,12 @@ class ControlHost(
         val (gimbal, bleSt) = bleSnapshot()
         val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
         val line = statusJson(gimbal, bleSt, ndiName)
-        clients.values.forEach { it.send(line) }
+        // 메인 스레드 소켓 쓰기는 NetworkOnMainThread로 조용히 실패 → 작업 스레드에서.
+        if (!running) return
+        try {
+            hostExec.execute { clients.values.forEach { it.send(line) } }
+        } catch (_: Exception) {
+        }
     }
 
     /** Control 표시용 — 점유 시 기종명 우선(이름만 비어도 기종은 보임). */
@@ -238,7 +277,9 @@ class ControlHost(
         val g = ""","gimbal":${JSONObject.quote(gimbal)}"""
         val bl = ""","ble":${JSONObject.quote(ble)}"""
         val n = if (ndiName.isNotBlank()) ""","ndiName":${JSONObject.quote(ndiName)}""" else ""
-        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl$n}"""
+        // Control 칸 상단 「절전」「가로/세로」 버튼 상태.
+        val st = ""","blackout":${wake?.blackout == true},"sendPortrait":${ndi?.sendPortrait == true}"""
+        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl$n$st}"""
     }
 
     fun statusJson(gimbal: String, ble: String, ndiName: String): String {

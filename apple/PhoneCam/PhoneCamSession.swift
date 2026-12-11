@@ -53,6 +53,8 @@ final class PhoneCamSession: ObservableObject {
     private let shortId: String
     private var smokeTask: Task<Void, Never>?
     private var bleForward: AnyCancellable?
+    /// NDI @Published(송출방향 등) → Session UI 즉시 갱신. 중첩 Observable 미전파 방지.
+    private var ndiForward: AnyCancellable?
     /// hello로 받은 원격 Camera NDI 이름 — 칸 바인딩 검증용.
     @Published private(set) var remoteNdiName = ""
     /// Camera NDI 송출 추정(표시용 · 송출은 항상 ON).
@@ -94,10 +96,21 @@ final class PhoneCamSession: ObservableObject {
                     self.host?.broadcastBleStatus()
                 }
             }
+        // 가로/세로 송출 토글 등 ndi @Published가 화면에 바로 안 보이던 원인.
+        ndiForward = ndi.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
         socket.onState = { [weak self] st in
             Task { @MainActor in
                 self?.linkState = st
                 self?.refreshLinkWarn()
+            }
+        }
+        socket.onSendPortrait = { [weak self] p in
+            Task { @MainActor in
+                if self?.remoteSendPortrait != p { self?.remoteSendPortrait = p }
             }
         }
         socket.onReconnectCount = { [weak self] n in
@@ -374,8 +387,10 @@ final class PhoneCamSession: ObservableObject {
     /// 조이스틱. 이 칸 TCP가 칸 NDI와 맞을 때만 전송(다른 폰 교차 조작 금지).
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         if !ndiName.isEmpty, linkState == .online, !tcpMatchesHint(ndiName) {
-            lastCommandNote = "스틱 차단 · 다른 Camera → 재바인딩"
+            lastCommandNote = "스틱 재바인딩+전송 · 칸\(slotIndex + 1)"
             bindPhoneCamControl(hintName: ndiName, force: true)
+            // 줌과 동일: 재바인딩만 하고 return 하면 이번 입력이 버려짐.
+            socket.setControl(["pan": pan, "tilt": tilt, "roll": roll])
             return
         }
         socket.setControl(["pan": pan, "tilt": tilt, "roll": roll])
@@ -388,8 +403,10 @@ final class PhoneCamSession: ObservableObject {
     func setZoom(_ factor: Float) {
         let z = max(1, factor)
         if !ndiName.isEmpty, linkState == .online, !tcpMatchesHint(ndiName) {
-            lastCommandNote = "줌 차단 · 다른 Camera에 붙음 → 재바인딩"
+            lastCommandNote = String(format: "줌 재바인딩+전송 ×%.1f · 칸%d", z, slotIndex + 1)
             bindPhoneCamControl(hintName: ndiName, force: true)
+            // 예전: return만 해서 이번 줌이 버려짐 → 재바인딩 후에도 반드시 전송.
+            socket.setControl(["zoom": z])
             return
         }
         socket.setControl(["zoom": z])
@@ -399,13 +416,14 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = String(format: "줌 ×%.1f · 칸%d", z, slotIndex + 1)
     }
 
-    /// 미리보기 스틸 → 앨범. BLE 셔터 아님.
+    /// 미리보기 스틸 → 앨범. BLE 셔터 아님. 셔터음은 Control 설정 저장값.
     func captureStill() {
-        socket.setControl(["still": 1])
+        let sound = PhoneCamProto.shutterSoundEnabled
+        socket.setControl(["still": 1, "shutterSound": sound ? 1 : 0])
         if hostMode || ble.loopbackEnabled {
-            ndi.captureStillToPhotos()
+            ndi.captureStillToPhotos(playSound: sound)
         }
-        lastCommandNote = "스틸 요청 · 폰 카메라"
+        lastCommandNote = sound ? "스틸 요청 · 폰 카메라" : "스틸 요청 · 무음"
     }
 
     /// Camera 앨범 REC ON/OFF(원격). 송출은 끄지 않음.
@@ -488,8 +506,18 @@ final class PhoneCamSession: ObservableObject {
         return (trimmed, PhoneCamProto.controlPort)
     }
 
+    /// Control: 원격 Camera 송출 방향(세로=true). 모르면 수신 프레임 비율로 추정.
+    @Published var remoteSendPortrait: Bool?
+
+    func setRemoteSendPortrait(_ on: Bool) {
+        socket.sendSendPortrait(on)
+        remoteSendPortrait = on
+        lastCommandNote = on ? "Camera 세로 송출 요청" : "Camera 가로 송출 요청"
+    }
+
     func setBlackout(_ on: Bool) {
         socket.sendBlackout(on)
+        if !hostMode { blackout = on }
         // 호스트(이 기기=폰)면 로컬 딤도 즉시. NDI 자리는 유지.
         if hostMode {
             wake.setBlackout(on)

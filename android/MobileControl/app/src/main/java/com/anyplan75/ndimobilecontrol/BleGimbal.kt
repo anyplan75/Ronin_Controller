@@ -356,9 +356,17 @@ class BleGimbal(
         writeCredit = true
     }
 
+    /** iOS `tickWriteLocked`와 같은 순서: one-shot → (조작 없을 때만) keepalive → stick. */
     private fun tickWrite() {
         if (writeChar == null && !loopbackEnabled) return
         if (writeChar != null && !writeCredit) return
+        val s = stick.get()
+        val stickLive = kotlin.math.abs(s[0]) > 0.001f ||
+            kotlin.math.abs(s[1]) > 0.001f ||
+            kotlin.math.abs(s[2]) > 0.001f
+        if (stickLive) {
+            synchronized(pendingOneShots) { pendingOneShots.removeAll { DumlFrame.isKeepalive(it) } }
+        }
         val one = synchronized(pendingOneShots) {
             if (pendingOneShots.isNotEmpty()) pendingOneShots.removeFirst() else null
         }
@@ -366,15 +374,14 @@ class BleGimbal(
             writeFrame(one, requeueOnFail = true)
             return
         }
-        val now = System.currentTimeMillis()
-        if (now - lastKeepaliveMs >= ControlProto.BLE_KEEPALIVE_INTERVAL_MS) {
-            lastKeepaliveMs = now
-            writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = true)
-            return
-        }
-        val s = stick.get()
-        if (kotlin.math.abs(s[0]) < 0.001f && kotlin.math.abs(s[1]) < 0.001f && kotlin.math.abs(s[2]) < 0.001f) {
-            if (writeChar != null) phase = Phase.READY
+        if (!stickLive) {
+            val now = System.currentTimeMillis()
+            if (now - lastKeepaliveMs >= ControlProto.BLE_KEEPALIVE_INTERVAL_MS) {
+                lastKeepaliveMs = now
+                writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = true)
+            } else if (writeChar != null) {
+                phase = Phase.READY
+            }
             return
         }
         val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])

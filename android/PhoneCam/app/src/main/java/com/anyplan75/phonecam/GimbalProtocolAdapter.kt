@@ -93,11 +93,12 @@ interface GimbalProtocolAdapter {
     /** 상태→깨우기→keepalive→Follow(1)=잠금 해제. Lock만내면 모터·본체 조작 정지. */
     fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
         var seq = startSeq
+        // FPV(2): Follow(1)는 OM 롤(요) 잠금 → Assist roll 무반응. 팬 합산 금지·요=roll.
         val frames = listOf(
             DumlFrame.statusQuery(seq++),
             DumlFrame.wake(seq++),
             DumlFrame.keepalive(seq++),
-            DumlFrame.mode(seq++, 1),
+            DumlFrame.mode(seq++, 2),
         )
         return frames to seq
     }
@@ -115,7 +116,10 @@ class OM4Adapter : GimbalProtocolAdapter {
     override val maxStickDps: Float get() = 27f
     /** TF39 6600=조기포화 → Assist Δ660 전 패드 선형. */
     override val stickAxisPeakDelta: Float get() = 660f
-    /** pan/tilt 분리·틸트− · 요=roll. */
+    /**
+     * Assist `04/01` = tilt|roll|pan. 요=roll · 팬=pan 분리.
+     * 요→팬 합산은 요가 팬처럼만 움직임=실패. 틸트− 유지.
+     */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
@@ -125,6 +129,12 @@ class OM4Adapter : GimbalProtocolAdapter {
 
 class OM5Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM5
+    /** Assist 요=roll 분리. 틸트 기본(미반전). */
+    override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        val m = maxStickDps
+        return Triple(u(pan) * m, u(tilt) * m, u(roll) * m)
+    }
 }
 
 class OM6Adapter : GimbalProtocolAdapter {
@@ -134,14 +144,16 @@ class OM6Adapter : GimbalProtocolAdapter {
 class OM7Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM7
     /**
-     * OM7 TF30/46: 팬 OK. 틸트만 − 하면 아래→좌상·위→우하(틸트에 팬 섞임).
-     * pan+=tilt 로 대각 상쇄 · pitch=tilt(부호 유지). 속도는 Control 3단 배율.
+     * OM7: 순수 틸트(|pan|<0.05)만 pan+=tilt로 하드웨어 팬 섞임 상쇄.
+     * 팬·틸트 동시(대각)는 의도 pan 유지 — 항상 pan+=tilt면 대각이 깨짐.
      */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
         val t = u(tilt)
-        return Triple(u(pan + t) * m, t * m, u(roll) * m)
+        val p = u(pan)
+        val panOut = if (kotlin.math.abs(p) < 0.05f) u(p + t) else p
+        return Triple(panOut * m, t * m, u(roll) * m)
     }
 }
 

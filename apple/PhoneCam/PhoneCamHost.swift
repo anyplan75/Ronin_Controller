@@ -161,14 +161,24 @@ final class PhoneCamHost {
         applyTimer = t
     }
 
+    /// 직전 stick. 부분 키(팬만/틸트만)가 오면 빠진 축을 0으로 덮지 않음 → 대각 유지.
+    private var lastStickPan: Float = 0
+    private var lastStickTilt: Float = 0
+    private var lastStickRoll: Float = 0
+
     private func applyLatest() {
         guard let snap = ctrlQueue.take() else { return }
         let hasStick = snap.keys["pan"] != nil || snap.keys["tilt"] != nil || snap.keys["roll"] != nil
-        let pan = Self.floatVal(snap.keys["pan"])
-        let tilt = Self.floatVal(snap.keys["tilt"])
-        let roll = Self.floatVal(snap.keys["roll"])
+        let pan = snap.keys["pan"] != nil ? Self.floatVal(snap.keys["pan"]) : lastStickPan
+        let tilt = snap.keys["tilt"] != nil ? Self.floatVal(snap.keys["tilt"]) : lastStickTilt
+        let roll = snap.keys["roll"] != nil ? Self.floatVal(snap.keys["roll"]) : lastStickRoll
         let zoom = snap.keys["zoom"] != nil ? Self.floatVal(snap.keys["zoom"]) : nil
         let seq = snap.seq
+        if hasStick {
+            lastStickPan = pan
+            lastStickTilt = tilt
+            lastStickRoll = roll
+        }
         Task { @MainActor in
             // 줌만 온 스냅샷이 stick을 0으로 덮어쓰지 않음(패드 유지).
             if hasStick {
@@ -228,12 +238,22 @@ final class PhoneCamHost {
                     tempC: nil,
                     gimbal: gimbal,
                     ble: bleSt,
-                    ndiName: ndiName
+                    ndiName: ndiName,
+                    blackout: self.wake?.blackout == true,
+                    sendPortrait: self.ndi?.sendPortrait == true
                 ))
             }
         case "ctrl":
             if let keys = msg.fields["keys"] as? [String: Any] {
                 ctrlQueue.merge(keys)
+                // 줌은 stick 타이머와 분리 — still처럼 즉시 적용(축 수정에 묶이지 않음).
+                if keys["zoom"] != nil {
+                    let z = Self.floatVal(keys["zoom"])
+                    Task { @MainActor in
+                        self.ndi?.setZoom(CGFloat(z))
+                        self.onLog?(String(format: "줌 ×%.2f · TCP즉시", z))
+                    }
+                }
                 if let track = keys["track"] as? Int, track != 0 {
                     Task { @MainActor in
                         self.ble?.setMode(1)
@@ -241,9 +261,17 @@ final class PhoneCamHost {
                     }
                 }
                 if keys["still"] != nil {
+                    // shutterSound 생략=구버전 Control → ON. 0이면 무음.
+                    let playSound: Bool = {
+                        if let v = keys["shutterSound"] as? Int { return v != 0 }
+                        if let v = keys["shutterSound"] as? Bool { return v }
+                        return true
+                    }()
                     Task { @MainActor in
-                        self.ndi?.captureStillToPhotos()
-                        self.onLog?("스틸(폰 카메라 프레임) · BLE 촬영 아님")
+                        self.ndi?.captureStillToPhotos(playSound: playSound)
+                        self.onLog?(playSound
+                            ? "스틸(폰 카메라 프레임) · BLE 촬영 아님"
+                            : "스틸 무음 · BLE 촬영 아님")
                     }
                 }
                 if let send = keys["ndiSend"] as? Int {
@@ -270,6 +298,9 @@ final class PhoneCamHost {
         case "recenter":
             Task { @MainActor in self.ble?.recenter() }
         case "panic":
+            lastStickPan = 0
+            lastStickTilt = 0
+            lastStickRoll = 0
             Task { @MainActor in
                 self.ble?.panicStop()
                 self.onLog?("패닉스톱 적용 · 0×3 + recenter")
@@ -297,6 +328,13 @@ final class PhoneCamHost {
         case "wake":
             let on = msg.fields["on"] as? Bool ?? true
             Task { @MainActor in self.wake?.setWake(on) }
+        case "sendPortrait":
+            let on = msg.fields["on"] as? Bool ?? false
+            Task { @MainActor in
+                self.ndi?.setSendPortrait(on)
+                self.ble?.setPhonePortrait(on)
+                self.onLog?(on ? "Control → 세로 송출" : "Control → 가로 송출")
+            }
         default:
             break
         }

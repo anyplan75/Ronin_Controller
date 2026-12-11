@@ -23,6 +23,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -90,6 +91,7 @@ class MainActivity : Activity() {
             applyCurrentPlace()
         }
         val ndiBtn = smallBtn("NDI") { browser.start() }
+        val settingsBtn = smallBtn("설정") { showAppSettings() }
         wifiSsidLabel = TextView(this).apply {
             setTextColor(ink)
             textSize = 11f
@@ -113,6 +115,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).also { it.rightMargin = dp(8) })
             addView(ndiBtn)
+            addView(settingsBtn)
         }
 
         phoneTabs = LinearLayout(this).apply {
@@ -186,10 +189,9 @@ class MainActivity : Activity() {
         target.requestApplyInsets()
     }
 
+    /** 큰 화면(sw≥600, 태블릿)=3칸. 폰=항상 1칸+탭(가로여도). */
     private fun isWide(): Boolean {
-        val sw = resources.configuration.smallestScreenWidthDp
-        val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        return sw >= 600 || land
+        return resources.configuration.smallestScreenWidthDp >= 600
     }
 
     private fun rebuildSlotLayout() {
@@ -263,6 +265,21 @@ class MainActivity : Activity() {
                 applyCurrentPlace()
             }
             .setNegativeButton("취소", null)
+            .show()
+    }
+
+    /** Control 설정. 셔터음 기본 ON · 저장(조용한 행사 OFF). */
+    private fun showAppSettings() {
+        val session = slots.firstOrNull() ?: return
+        val soundOn = session.shutterSoundEnabled()
+        val label = if (soundOn) "셔터음 ON(기본) → OFF" else "셔터음 OFF → ON(기본)"
+        AlertDialog.Builder(this)
+            .setTitle("설정")
+            .setMessage("소리\n끄면 스틸 촬영 시 카메라 폰도 조용합니다. 조용한 행사에 사용.")
+            .setItems(arrayOf(label)) { _, _ ->
+                session.setShutterSoundEnabled(!session.shutterSoundEnabled())
+            }
+            .setNegativeButton("닫기", null)
             .show()
     }
 
@@ -381,6 +398,36 @@ class MainActivity : Activity() {
         private lateinit var osmoRow: LinearLayout
         private lateinit var trackBtn: Button
         private lateinit var recBtn: Button
+        /** 카메라 이름 줄 오른쪽 끝 — Camera 송출 가로/세로(Osmo도 같이). */
+        private val orientBtn = camBarToggle { session.toggleRemoteSendPortrait() }
+        /** 카메라 이름 줄 오른쪽 끝 — Camera 화면절전. */
+        private val blackoutBtn = camBarToggle { session.toggleRemoteBlackout() }
+
+        private fun camBarToggle(click: () -> Unit): Button =
+            Button(this@MainActivity).apply {
+                textSize = 11f
+                isAllCaps = false
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = 0
+                minimumHeight = 0
+                setPadding(dp(10), 0, dp(10), 0)
+                setTextColor(Color.WHITE)
+                visibility = View.GONE
+                setOnClickListener { click() }
+            }
+
+        private fun bindCamBarToggles() {
+            val phone = session.isPhoneCamNdi() && session.client.online
+            orientBtn.visibility = if (phone) View.VISIBLE else View.GONE
+            blackoutBtn.visibility = if (phone) View.VISIBLE else View.GONE
+            if (!phone) return
+            orientBtn.text = if (session.remoteSendPortrait) "세로 송출" else "가로 송출"
+            orientBtn.setBackgroundColor(0x33FFFFFF)
+            val dark = session.remoteBlackout
+            blackoutBtn.text = if (dark) "절전 켜짐" else "절전"
+            blackoutBtn.setBackgroundColor(if (dark) 0xFFFF9800.toInt() else 0x33FFFFFF)
+        }
 
         init {
             root.orientation = LinearLayout.VERTICAL
@@ -410,6 +457,12 @@ class MainActivity : Activity() {
                     setTextColor(0xFFAAAAAA.toInt())
                 })
                 addView(heldLabel)
+                addView(orientBtn, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(30),
+                ).also { it.leftMargin = dp(6) })
+                addView(blackoutBtn, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(30),
+                ).also { it.leftMargin = dp(6) })
             }
 
             osmoChip = chip("Osmo") {
@@ -478,7 +531,7 @@ class MainActivity : Activity() {
             }
             rebuildPresets()
 
-            // 하단: 속도 | 피사체추적 | 홈(큼) | 스틸·REC — 정지 없음·겹침 없음
+            // 하단: 속도 | 피사체추적 | 홈(큼) | REC·PHOTO — 정지 없음·겹침 없음
             val homeBtn = Button(this@MainActivity).apply {
                 text = "홈"
                 textSize = 18f
@@ -499,21 +552,42 @@ class MainActivity : Activity() {
                     bind()
                 }
             }
-            val stillBtn = Button(this@MainActivity).apply {
-                text = "스틸"
-                textSize = 12f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                minHeight = dp(44)
-                setPadding(dp(10), dp(10), dp(10), dp(10))
-                setOnClickListener { session.captureStill(); bind() }
+            // 버튼 글자는 한 줄 고정(「느림」「PHOTO」가 두 줄·잘림 금지). 기본 Button minWidth 88dp 해제.
+            fun oneLine(b: Button) {
+                b.isAllCaps = false
+                b.isSingleLine = true
+                b.minWidth = 0
+                b.minimumWidth = 0
             }
+            oneLine(homeBtn)
+            oneLine(trackBtn)
             recBtn = Button(this@MainActivity).apply {
                 text = if (session.remoteRecording) "STOP" else "REC"
                 textSize = 12f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 minHeight = dp(44)
-                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setPadding(dp(12), dp(10), dp(12), dp(10))
                 setOnClickListener { session.toggleRemoteRecord(); bind() }
+            }
+            oneLine(recBtn)
+            val stillBtn = Button(this@MainActivity).apply {
+                text = "PHOTO"
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = dp(44)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener { session.captureStill(); bind() }
+            }
+            oneLine(stillBtn)
+            // REC|PHOTO 한 묶음(Camera와 같은 순서).
+            val recPhoto = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(recBtn)
+                addView(stillBtn, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).also { it.leftMargin = dp(2) })
             }
             val speedBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -524,27 +598,95 @@ class MainActivity : Activity() {
                         textSize = 13f
                         setTypeface(typeface, android.graphics.Typeface.BOLD)
                         minHeight = dp(44)
-                        setPadding(dp(8), dp(10), dp(8), dp(10))
+                        setPadding(dp(10), dp(10), dp(10), dp(10))
                         setOnClickListener {
                             session.applySpeedTier(tier)
                             bind()
                         }
                     }
+                    oneLine(b)
                     speedLabel[tier] = b
                     addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 }
             }
             driveStatus.setPadding(dp(6), 0, 0, 0)
-            // 한 줄: 속도 | 추적(홈 왼쪽) | 홈 | 스틸 | REC — Frame 오버레이 없음
+            // 한 줄 고정: 속도(왼) | 피사체추적·홈(가운데) | REC|PHOTO(오른).
+            // 자리가 모자라면 두 줄이 아니라 글자·여백을 줄인 한 줄(단계 0→1→2). 줄바꿈·잘림 없음.
+            val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+            val gap = dp(6)
+            val leftBox = FrameLayout(this@MainActivity).apply {
+                addView(speedBar, FrameLayout.LayoutParams(wrap, wrap, Gravity.START or Gravity.CENTER_VERTICAL))
+            }
+            val centerBox = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(trackBtn, LinearLayout.LayoutParams(wrap, wrap))
+                addView(homeBtn, LinearLayout.LayoutParams(wrap, wrap).also { it.leftMargin = gap })
+            }
+            val rightBox = FrameLayout(this@MainActivity).apply {
+                addView(recPhoto, FrameLayout.LayoutParams(wrap, wrap, Gravity.END or Gravity.CENTER_VERTICAL))
+            }
             val bottomBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(6), dp(6), dp(6), dp(8))
-                addView(speedBar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(trackBtn)
-                addView(homeBtn)
-                addView(stillBtn)
-                addView(recBtn)
+                addView(leftBox, LinearLayout.LayoutParams(0, wrap, 1f))
+                addView(centerBox, LinearLayout.LayoutParams(wrap, wrap).also {
+                    it.leftMargin = gap
+                    it.rightMargin = gap
+                })
+                addView(rightBox, LinearLayout.LayoutParams(0, wrap, 1f))
+            }
+            val speedBtns = (0..2).mapNotNull { speedLabel[it] }
+            fun applyLevel(level: Int) {
+                val sp = intArrayOf(10, 7, 5)[level]
+                speedBtns.forEach {
+                    it.textSize = if (level == 0) 13f else 12f
+                    it.setPadding(dp(sp), dp(10), dp(sp), dp(10))
+                }
+                trackBtn.text = if (level == 2) "추적" else "피사체 추적"
+                trackBtn.textSize = if (level == 0) 14f else 12f
+                val tp = intArrayOf(14, 9, 6)[level]
+                trackBtn.setPadding(dp(tp), dp(12), dp(tp), dp(12))
+                homeBtn.textSize = if (level == 0) 18f else 16f
+                val hp = intArrayOf(20, 12, 8)[level]
+                homeBtn.setPadding(dp(hp), dp(14), dp(hp), dp(14))
+                val rp = intArrayOf(12, 8, 6)[level]
+                listOf(recBtn, stillBtn).forEach {
+                    it.textSize = if (level == 0) 12f else 11f
+                    it.setPadding(dp(rp), dp(10), dp(rp), dp(10))
+                }
+            }
+            // 가운데를 화면 정중앙에 두려면 양옆 칸이 같은 폭 → 필요 폭 = 2×큰 옆칸 + 가운데.
+            fun needWidth(): Int {
+                val free = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                speedBar.measure(free, free)
+                centerBox.measure(free, free)
+                recPhoto.measure(free, free)
+                return 2 * max(speedBar.measuredWidth, recPhoto.measuredWidth) + centerBox.measuredWidth + gap * 2
+            }
+            var level = 0
+            var lastAvail = -1
+            applyLevel(0)
+            bottomBar.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
+                val avail = (r - l) - v.paddingLeft - v.paddingRight
+                if (avail <= 0 || avail == lastAvail) return@addOnLayoutChangeListener
+                lastAvail = avail
+                v.post {
+                    var pick = 2
+                    for (lv in 0..2) {
+                        applyLevel(lv)
+                        if (needWidth() <= avail) {
+                            pick = lv
+                            break
+                        }
+                    }
+                    applyLevel(pick)
+                    if (pick != level) {
+                        level = pick
+                        v.requestLayout()
+                    }
+                }
             }
             driveStatus.visibility = View.GONE
             pad.onAxes = { p, t, y, z ->
@@ -697,6 +839,7 @@ class MainActivity : Activity() {
 
         fun bind() {
             camTitle.text = session.tabTitle()
+            bindCamBarToggles()
             driveStatus.text = session.driveStatusTitle
             driveStatus.setTextColor(
                 if (session.driveStatusReady) 0xFF59D173.toInt() else 0xFF888888.toInt(),

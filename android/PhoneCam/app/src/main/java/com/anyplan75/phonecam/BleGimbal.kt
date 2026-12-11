@@ -97,6 +97,8 @@ class BleGimbal(private val context: Context) {
     private var writeFuture: ScheduledFuture<*>? = null
     private val pendingOneShots = ArrayDeque<ByteArray>()
     @Volatile private var writeCredit = true
+    @Volatile private var mtu = 23
+    private val mtuPending = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var lastKeepaliveMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -382,20 +384,32 @@ class BleGimbal(private val context: Context) {
 
     @Volatile private var lastPriorityBoostMs = 0L
 
+    @Volatile private var yawFpvEnsured = false
+
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
         stick.set(floatArrayOf(pan, tilt, roll))
-        if (kotlin.math.abs(pan) > 0.001f || kotlin.math.abs(tilt) > 0.001f || kotlin.math.abs(roll) > 0.001f) {
-            // iOS CoreBluetooth 대비 Android 연결간격이 김 → 패드 중 HIGH를 가끔 재요청.
-            val now = System.currentTimeMillis()
-            if (now - lastPriorityBoostMs >= 2000L) {
-                lastPriorityBoostMs = now
-                try {
-                    gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                } catch (_: Exception) {
-                }
-            }
-            writeExec.execute { tickWrite() }
+        val live =
+            kotlin.math.abs(pan) > 0.001f ||
+                kotlin.math.abs(tilt) > 0.001f ||
+                kotlin.math.abs(roll) > 0.001f
+        if (!live) {
+            yawFpvEnsured = false
+            return
         }
+        // 요(roll) 입력 시 FPV 한 번 보장 — Follow면 OM 롤 잠금.
+        if (kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured) {
+            yawFpvEnsured = true
+            enqueueOneShot(DumlFrame.mode(seq++, 2))
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastPriorityBoostMs >= 2000L) {
+            lastPriorityBoostMs = now
+            try {
+                gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+            } catch (_: Exception) {
+            }
+        }
+        writeExec.execute { tickWrite() }
     }
 
     fun deadman() = setStick(0f, 0f, 0f)
@@ -411,6 +425,20 @@ class BleGimbal(private val context: Context) {
 
     fun recenter() {
         enqueueOneShot(DumlFrame.recenter(seq++))
+    }
+
+    /** 앱이 아는 Osmo 클램프 방향. 연결 때 가로로 시작(전원 켠 기본). M 버튼으로 바꾸면 어긋날 수 있음. */
+    @Volatile var osmoPortrait = false
+        private set
+
+    /** 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 같은 방향이면 안 보냄(토글 명령이라). */
+    fun setPhonePortrait(portrait: Boolean) {
+        if (!handshakeDone || writeChar == null) return
+        if (osmoPortrait == portrait) return
+        osmoPortrait = portrait
+        enqueueOneShot(DumlFrame.rotatePortraitToggle(seq++))
+        note = if (portrait) "Osmo 세로 전환 요청(04/3A)" else "Osmo 가로 전환 요청(04/3A)"
+        notifyUi()
     }
 
     fun setMode(mode: Int) {
@@ -462,9 +490,25 @@ class BleGimbal(private val context: Context) {
         writeCredit = true
     }
 
+    /**
+     * iOS `tickWriteLocked`와 동일 순서:
+     * 1) one-shot(홈·모드) 우선(단 stick 중 keepalive는 큐에서 제거)
+     * 2) 조작 없으면 keepalive
+     * 3) 조작 중 stick만(keepalive가 대각 틱 가로채지 않음)
+     */
     private fun tickWrite() {
         if (writeChar == null && !loopbackEnabled) return
         if (writeChar != null && !writeCredit) return
+        val s = stick.get()
+        val stickLive =
+            kotlin.math.abs(s[0]) > 0.001f ||
+                kotlin.math.abs(s[1]) > 0.001f ||
+                kotlin.math.abs(s[2]) > 0.001f
+        if (stickLive) {
+            synchronized(pendingOneShots) {
+                pendingOneShots.removeAll { DumlFrame.isKeepalive(it) }
+            }
+        }
         val one = synchronized(pendingOneShots) {
             if (pendingOneShots.isNotEmpty()) pendingOneShots.removeFirst() else null
         }
@@ -472,15 +516,15 @@ class BleGimbal(private val context: Context) {
             if (!writeFrame(one, requeueOnFail = true)) return
             return
         }
-        val now = System.currentTimeMillis()
-        if (now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS) {
-            lastKeepaliveMs = now
-            writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = true)
-            return
-        }
-        val s = stick.get()
-        if (kotlin.math.abs(s[0]) < 0.001f && kotlin.math.abs(s[1]) < 0.001f && kotlin.math.abs(s[2]) < 0.001f) {
-            if (writeChar != null) phase = Phase.READY
+        if (!stickLive) {
+            val now = System.currentTimeMillis()
+            if (now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS) {
+                lastKeepaliveMs = now
+                // iOS와 동일 requeueOnFail=true. stickLive 진입 시 위에서 keepalive 제거.
+                writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = true)
+            } else if (writeChar != null) {
+                phase = Phase.READY
+            }
             return
         }
         val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
@@ -525,7 +569,7 @@ class BleGimbal(private val context: Context) {
         val dRoll = kotlin.math.abs(lastRollAxis - 1024)
         val dPan = kotlin.math.abs(lastPanAxis - 1024)
         diagLine =
-            "${linkedKind.title} · $hint · mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms " +
+            "${linkedKind.title} · $hint · mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms " +
                 "tcp=%.2f/%.2f/%.2f axis=%d/%d/%d Δ=%d/%d/%d tx=%s rx=%s".format(
                     lastTcpPan, lastTcpTilt, lastTcpRoll,
                     lastTiltAxis, lastRollAxis, lastPanAxis,
@@ -606,9 +650,10 @@ class BleGimbal(private val context: Context) {
             tickWrite()
             mainHandler.post {
                 handshakeDone = true
+                osmoPortrait = false
                 connectFailCount = 0
                 phase = Phase.READY
-                note = "${linkedKind.title} 준비 · Follow 잠금해제 · FFF5"
+                note = "${linkedKind.title} 준비 · FPV(요=roll) · FFF5"
                 val addr = gatt?.device?.address
                 if (!addr.isNullOrBlank()) persistLast(addr, linkedName)
                 startWriteLoop()
@@ -675,7 +720,18 @@ class BleGimbal(private val context: Context) {
                     g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
                 } catch (_: Exception) {
                 }
-                g.discoverServices()
+                // stick 프레임 22바이트 > 기본 MTU(23)의 Write 20바이트 → 잘리면 CRC 깨짐.
+                // iOS는 자동 협상. 실패·무응답이면 1초 뒤 그냥 서비스 검색.
+                mtu = 23
+                mtuPending.set(true)
+                val asked = try { g.requestMtu(185) } catch (_: Exception) { false }
+                if (asked) {
+                    mainHandler.postDelayed({
+                        if (gatt === g && mtuPending.compareAndSet(true, false)) g.discoverServices()
+                    }, 1000L)
+                } else if (mtuPending.compareAndSet(true, false)) {
+                    g.discoverServices()
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 stopWriteLoop()
                 writeChar = null
@@ -701,6 +757,12 @@ class BleGimbal(private val context: Context) {
                 note = if (status == BluetoothGatt.GATT_SUCCESS) "BLE 끊김" else "BLE 오류 $status"
                 notifyUi()
             }
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS) mtu = newMtu
+            publishDiag("mtu")
+            if (mtuPending.compareAndSet(true, false)) g.discoverServices()
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
@@ -787,8 +849,15 @@ class BleGimbal(private val context: Context) {
         }
     }
 
+    private val uiPending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** stick 10ms마다 덤프가 바뀌어도 UI 갱신은 최대 20Hz로 묶음(메인 스레드 폭주 방지). */
     private fun notifyUi() {
-        mainHandler.post { onChange?.invoke() }
+        if (!uiPending.compareAndSet(false, true)) return
+        mainHandler.postDelayed({
+            uiPending.set(false)
+            onChange?.invoke()
+        }, 50L)
     }
 
     private fun uuid16(short: String): UUID {

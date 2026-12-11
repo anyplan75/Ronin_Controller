@@ -89,7 +89,7 @@ interface GimbalProtocolAdapter {
             DumlFrame.statusQuery(seq++),
             DumlFrame.wake(seq++),
             DumlFrame.keepalive(seq++),
-            DumlFrame.mode(seq++, 1),
+            DumlFrame.mode(seq++, 2), // FPV — Follow면 OM 요(roll) 잠금
         )
         return frames to seq
     }
@@ -124,12 +124,14 @@ class OM6Adapter : GimbalProtocolAdapter {
 
 class OM7Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM7
-    /** OM7 TF30/46: 틸트 −만으로 팬 섞임 → pan+=tilt · pitch=tilt. */
+    /** OM7: 순수 틸트만 pan+=tilt 보정. 대각(팬+틸트)은 의도 pan 유지. */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
         val t = u(tilt)
-        return Triple(u(pan + t) * m, t * m, u(roll) * m)
+        val p = u(pan)
+        val panOut = if (kotlin.math.abs(p) < 0.05f) u(p + t) else p
+        return Triple(panOut * m, t * m, u(roll) * m)
     }
 }
 

@@ -101,6 +101,13 @@ object DumlFrame {
     fun mode(seq: Int, mode: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x4C, byteArrayOf(mode.toByte(), 0x00))
 
+    /**
+     * 0x04/0x3A Gimbal Rotate Camera X Axis(빈 페이로드) — 가로↔세로 토글(M 두 번 누름과 같은 동작 후보).
+     * DJI DUML 명령표 이름 기준 · OM 실기 미확인.
+     */
+    fun rotatePortraitToggle(seq: Int): ByteArray =
+        build(seq, 0x40, 0x04, 0x3A, byteArrayOf())
+
     fun wake(seq: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x0F, byteArrayOf(0x23, 0x01, 0x00))
 

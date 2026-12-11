@@ -8,16 +8,16 @@ import kotlin.math.sign
  * Osmo(TCP·BLE) 패드 절대 속도단. iOS·Android 동일 수치.
  *
  * 곡선: 중앙에 가까울수록 느림, 멀어질수록 빠름(편향량).
- * 3단 = 배율·천장 + 감도(gain). peakΔ≤660.
- * TF45 무변화 원인: 천장 직전과 동일·감도≈1. 보통·빠름은 gain으로 체감↑.
- * 느림 Δ·감도 유지.
+ * 3단 = 배율·천장 + 감도(gain). peakΔ≤660 · 하드웨어 Max Control 120°/s 안 배분.
+ * 느림 Δ·감도 유지. 보통/빠름은 천장 간격 · 빠름=Assist 풀로 120에 빨리 도달.
  */
 object OsmoStickSpeed {
     const val PEAK_DELTA = 660f
     /** 느림: 지금 값 그대로. */
     const val SLOW_DELTA = 480f
-    const val NORMAL_DELTA = 600f
-    /** 빠름: Assist 풀. */
+    /** 보통: 빠름(660)과 풀스틱 간격 확보. */
+    const val NORMAL_DELTA = 520f
+    /** 빠름: Assist 풀(=120°/s 목표 천장). */
     const val FAST_DELTA = 660f
 
     val SLOW: Float get() = SLOW_DELTA / PEAK_DELTA
@@ -25,15 +25,15 @@ object OsmoStickSpeed {
     val FAST: Float get() = FAST_DELTA / PEAK_DELTA
 
     const val SLOW_GAIN = 1.0f
-    const val NORMAL_GAIN = 2.5f
-    const val FAST_GAIN = 5.0f
+    const val NORMAL_GAIN = 1.8f
+    const val FAST_GAIN = 4.0f
 
     const val SLOW_EXPO = 1.2f
     const val NORMAL_EXPO = 1.0f
     const val FAST_EXPO = 1.0f
 
     const val START_TIER = 1
-    const val SCALE_VERSION = 7
+    const val SCALE_VERSION = 8
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun amount(tier: Int): Float = when (tier) {

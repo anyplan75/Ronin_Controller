@@ -6,6 +6,8 @@ import Network
 final class PhoneCamControlSocket {
     var onState: ((PhoneCamLinkState) -> Void)?
     var onStatus: ((_ batt: Int?, _ tempC: Double?, _ rttMs: Int?, _ blackout: Bool, _ detail: String) -> Void)?
+    /// Camera pong의 송출 방향(세로=true). 구버전 Camera는 안 보냄.
+    var onSendPortrait: ((Bool) -> Void)?
     var onHello: ((_ deviceId: String, _ name: String, _ ndiName: String, _ gimbal: String, _ ble: String) -> Void)?
     var onLog: ((String) -> Void)?
     /// 재연결 시도 횟수(워치독·실패). 수동 connect 시 0으로 리셋.
@@ -66,13 +68,24 @@ final class PhoneCamControlSocket {
     }
 
     /// 제어 키를 최신값으로 덮어씁니다. 즉시 flush 타이머가 보냅니다.
+    /// 줌만 온 경우 타이머를 기다리지 않고 바로 한 줄 보냄(아이폰 줌 무반응 방지).
     func setControl(_ keys: [String: Any]) {
         ctrlQueue.merge(keys)
+        if keys["zoom"] != nil, keys["pan"] == nil, keys["tilt"] == nil, keys["roll"] == nil {
+            queue.async { [weak self] in self?.flushControl() }
+        }
     }
 
     func sendBlackout(_ on: Bool) {
         queue.async {
+            self.blackout = on
             self.send(PhoneCamMessage.blackout(on))
+        }
+    }
+
+    func sendSendPortrait(_ on: Bool) {
+        queue.async {
+            self.send(PhoneCamMessage.sendPortrait(on))
         }
     }
 
@@ -227,6 +240,10 @@ final class PhoneCamControlSocket {
                 DispatchQueue.main.async {
                     self.onHello?("", "", ndi, gimbal, ble)
                 }
+            }
+            if let b = msg.fields["blackout"] as? Bool { blackout = b }
+            if let p = msg.fields["sendPortrait"] as? Bool {
+                DispatchQueue.main.async { self.onSendPortrait?(p) }
             }
             publishStatus(batt: batt, tempC: temp, rttMs: rtt)
         case "status":

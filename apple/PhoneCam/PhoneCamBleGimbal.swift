@@ -311,13 +311,21 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     }
 
     /// Latest만 보관. 논제로면 write 루프를 바로 깨워 홈과 같이 FFF5로 나가게 함.
+    private var yawFpvEnsured = false
+
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         stickLock.lock()
         stickPan = pan
         stickTilt = tilt
         stickRoll = roll
         let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
+        let needFpv = abs(roll) > 0.02 && !yawFpvEnsured
+        if !kick { yawFpvEnsured = false }
+        if needFpv { yawFpvEnsured = true }
         stickLock.unlock()
+        if needFpv {
+            enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: 2))
+        }
         if kick {
             bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
         }
@@ -342,6 +350,18 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     func recenter() {
         enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+    }
+
+    /// 앱이 아는 Osmo 클램프 방향. 연결 때 가로로 시작. M 버튼으로 바꾸면 어긋날 수 있음.
+    private(set) var osmoPortrait = false
+
+    /// 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 같은 방향이면 안 보냄(토글 명령이라).
+    func setPhonePortrait(_ portrait: Bool) {
+        guard handshakeDone, writeChar != nil, osmoPortrait != portrait else { return }
+        osmoPortrait = portrait
+        enqueueOneShot(DumlFrame.rotatePortraitToggle(seq: nextSeq()))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+        note = portrait ? "Osmo 세로 전환 요청(04/3A)" : "Osmo 가로 전환 요청(04/3A)"
     }
 
     func setMode(_ mode: UInt8) {
@@ -561,7 +581,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         Task { @MainActor in self.canSendBlockedSince = nil }
     }
 
-    /// bleWriteQueue 전용. one-shot(홈·모드) 우선 → keepalive → stick. 크레딧 없으면 대기.
+    /// bleWriteQueue 전용. one-shot(홈·모드) 우선 → stick(조작 중) → keepalive. 크레딧 없으면 대기.
     private func tickWriteLocked() {
         guard writeChar != nil || loopbackEnabled else { return }
         if writeChar != nil, !bleWriteCredit { return }
@@ -570,24 +590,24 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             writeFrame(one, requeueOnFail: true)
             return
         }
-        let now = Date()
-        if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval {
-            let frame = DumlFrame.keepalive(seq: nextSeq())
-            remember(frame)
-            lastKeepaliveAt = now
-            writeFrame(frame, requeueOnFail: true)
-            return
-        }
         stickLock.lock()
         let pan = stickPan, tilt = stickTilt, roll = stickRoll
         stickLock.unlock()
-        // 유휴(0,0,0)는 keepalive만. 논제로 stick만 연속 송신(홈과 같은 FFF5 경로).
-        if abs(pan) < 0.001, abs(tilt) < 0.001, abs(roll) < 0.001 {
-            if writeChar != nil {
+        let stickLive = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
+        let now = Date()
+        // 조작 중 stick 우선 — keepalive가 대각 프레임을 삼키지 않게.
+        if !stickLive {
+            if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval {
+                let frame = DumlFrame.keepalive(seq: nextSeq())
+                remember(frame)
+                lastKeepaliveAt = now
+                writeFrame(frame, requeueOnFail: true)
+            } else if writeChar != nil {
                 Task { @MainActor in self.phase = .ready }
             }
             return
         }
+        // 조작 중 stick만 — keepalive oneShot이 대각 틱을 가로채지 않게.
         _ = emitStickFrame()
         if writeChar != nil {
             Task { @MainActor in self.phase = .ready }
@@ -607,9 +627,10 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             self.tickWriteLocked()
             DispatchQueue.main.async {
                 self.handshakeDone = true
+                self.osmoPortrait = false
                 self.connectFailCount = 0
                 self.phase = .ready
-                self.note = "\(self.linkedKind.title) 준비 · Follow 잠금해제 · FFF5"
+                self.note = "\(self.linkedKind.title) 준비 · FPV(요=roll) · FFF5"
                 if let id = self.peripheral?.identifier {
                     self.persistLastDevice(id: id, name: self.linkedName)
                 }
