@@ -408,13 +408,13 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams(side, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END),
             )
         } else {
-            // WRAP + 최대높이 ScrollView — 버튼 글자 잘림 없이 미리보기 위에 떠 있음.
-            val maxH = (resources.displayMetrics.heightPixels * 0.46f).toInt().coerceIn(dp(220), dp(420))
+            // WRAP — 예전 고정 maxH(화면 46%)가 아래 큰 여백 원인.
+            // 미리보기는 풀스크린 FILL, 조작은 버튼 높이만큼만 하단에.
             overlay.addView(
                 controlHost,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    maxH,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM,
                 ),
             )
@@ -532,7 +532,7 @@ class MainActivity : Activity() {
             clipChildren = false
             clipToPadding = false
         }
-        // 세로: 미리보기 우선 · IP/Osmo · 버튼↓ · 절전은 설정으로.
+        // 세로: IP/Osmo + 기본 버튼만(WRAP). Scroll 제거 — 여백·지연 탭 방지.
         box.addView(statusCard())
         box.addView(
             rowOf(orientTile.root, stillTile.root, settingsTile.root),
@@ -542,10 +542,6 @@ class MainActivity : Activity() {
             ).also { it.topMargin = dp(6) },
         )
         stopBtn.minimumHeight = dp(44)
-        stopBtn.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        )
         box.addView(
             stopBtn,
             LinearLayout.LayoutParams(
@@ -553,20 +549,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).also { it.topMargin = dp(6) },
         )
-        return ScrollView(this).apply {
-            isFillViewport = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            setBackgroundColor(Color.TRANSPARENT)
-            clipToPadding = false
-            clipChildren = false
-            addView(
-                box,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        }
+        return box
     }
 
     private fun statusCard(): View {

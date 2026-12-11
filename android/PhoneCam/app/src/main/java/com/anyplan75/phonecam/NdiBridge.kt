@@ -710,9 +710,9 @@ class NdiBridge(
     }
 
     /**
-     * 프리뷰 = **눈 기준(중력) 똑바로** + 균등 FILL(찌그러짐 없음).
-     * 「카메라 고정」≠ 가로로 눕힌 채 유지 — 폰을 가로로 돌려도 옆으로 누우면 안 됨.
-     * 송출 가로/세로(`sendPortrait`)와 **무관** — 눕힘은 NDI(`orientI420ForSend`)만.
+     * 프리뷰 = 눈 기준(중력) 똑바로 + **원비율 균등 FILL**(center-crop).
+     * 가로·세로 모두 축별 스케일 금지 → letterbox·찌그러짐(늘어남) 없음.
+     * 송출 가로/세로(`sendPortrait`)와 무관 — 눕힘은 NDI만.
      */
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
@@ -728,13 +728,16 @@ class NdiBridge(
             val swap = deg == 90 || deg == 270
             val effW = if (swap) bh else bw
             val effH = if (swap) bw else bh
+            // FILL = max(균등). min이면 letterbox. 축별(vw/effW, vh/effH)이면 늘어남.
             val scale = maxOf(vw / effW, vh / effH)
             val matrix = Matrix()
-            // 버퍼 중심 → 중력 회전 → 균등 스케일 → 뷰 중심 (축별 스케일 금지)
             matrix.postTranslate(-bw / 2f, -bh / 2f)
             matrix.postRotate(deg.toFloat())
             matrix.postScale(scale, scale)
             matrix.postTranslate(vw / 2f, vh / 2f)
+            // TextureView 기본 stretch 잔여 제거.
+            tv.scaleX = 1f
+            tv.scaleY = 1f
             tv.setTransform(matrix)
         }
     }
