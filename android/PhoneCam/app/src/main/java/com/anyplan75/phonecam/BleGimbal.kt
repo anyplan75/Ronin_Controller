@@ -427,18 +427,106 @@ class BleGimbal(private val context: Context) {
         enqueueOneShot(DumlFrame.recenter(seq++))
     }
 
-    /** 앱이 아는 Osmo 클램프 방향. 연결 때 가로로 시작(전원 켠 기본). M 버튼으로 바꾸면 어긋날 수 있음. */
-    @Volatile var osmoPortrait = false
+    /** 짐벌이 알려 준 실제 클램프 방향(04/27 세로 비트). 연결마다 null에서 시작. */
+    @Volatile var osmoPortrait: Boolean? = null
         private set
 
-    /** 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 같은 방향이면 안 보냄(토글 명령이라). */
+    // 아래 방향 맞춤 상태는 메인 스레드에서만 다룸.
+    /** 송출 방향(마지막 요청). 재연결 뒤에도 남아 있어 다시 맞춤. */
+    private var wantPortrait: Boolean? = null
+    private var alignPending = false
+    private var alignRequestedMs = 0L
+    private var rotateTries = 0
+    private var lastRotateMs = 0L
+    private var reconcileScheduled = false
+
+    /** 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 실제 방향(04/27)이 이미 같으면 안 보냄. */
     fun setPhonePortrait(portrait: Boolean) {
-        if (!handshakeDone || writeChar == null) return
-        if (osmoPortrait == portrait) return
-        osmoPortrait = portrait
-        enqueueOneShot(DumlFrame.rotatePortraitToggle(seq++))
-        note = if (portrait) "Osmo 세로 전환 요청(04/3A)" else "Osmo 가로 전환 요청(04/3A)"
+        wantPortrait = portrait
+        alignPending = true
+        alignRequestedMs = System.currentTimeMillis()
+        rotateTries = 0
+        lastRotateMs = 0L
+        reconcilePortrait()
+    }
+
+    /** 세로 = Mimo와 같은 +90°. 가로 복귀 값은 미확보라 0°(절대각) → -90°(상대각) 순서로 시도하고 04/27로 확인. */
+    private fun reconcilePortrait() {
+        val want = wantPortrait ?: return
+        if (!alignPending || !handshakeDone || writeChar == null) return
+        val now = System.currentTimeMillis()
+        val label = if (want) "세로" else "가로"
+        val cur = osmoPortrait
+        if (cur == want) {
+            alignPending = false
+            if (rotateTries > 0) {
+                note = "Osmo $label 맞춤 완료(04/27)"
+                notifyUi()
+            }
+            return
+        }
+        if (now - lastRotateMs < ROTATE_SETTLE_MS) {
+            scheduleReconcilePortrait()
+            return
+        }
+        if (cur == null) {
+            if (rotateTries == 0 && now - alignRequestedMs < ROTATE_SETTLE_MS) {
+                note = "Osmo 방향 확인 중(04/27)"
+                notifyUi()
+                scheduleReconcilePortrait()
+                return
+            }
+            if (rotateTries > 0) {
+                alignPending = false
+                note = "Osmo $label 전환 보냄 · 방향 알림(04/27) 없음 · 확인 불가"
+                notifyUi()
+                return
+            }
+        }
+        val deg = DumlFrame.PORTRAIT_DECI_DEG
+        val plan = if (want) intArrayOf(deg, -deg) else intArrayOf(0, -deg)
+        if (rotateTries >= plan.size) {
+            alignPending = false
+            note = "Osmo $label 전환 반응 없음 · M 두 번으로 맞춰 주세요"
+            notifyUi()
+            return
+        }
+        val deci = plan[rotateTries]
+        rotateTries += 1
+        lastRotateMs = now
+        enqueueOneShot(DumlFrame.rotateCameraX(seq++, deci))
+        note = "Osmo $label 전환 요청(04/3A ${deci / 10}°)"
         notifyUi()
+        scheduleReconcilePortrait()
+    }
+
+    private fun scheduleReconcilePortrait() {
+        if (reconcileScheduled) return
+        reconcileScheduled = true
+        mainHandler.postDelayed({
+            reconcileScheduled = false
+            reconcilePortrait()
+        }, ROTATE_SETTLE_MS + 100L)
+    }
+
+    private fun handleNotify(value: ByteArray) {
+        val frames = DumlFrame.frames(value)
+        if (frames.isEmpty()) return
+        mainHandler.post {
+            for (f in frames) {
+                val p = DumlFrame.portraitFromStatus(f)
+                if (p != null) {
+                    osmoPortrait = p
+                    reconcilePortrait()
+                    continue
+                }
+                val r = DumlFrame.rotateAckResult(f)
+                if (r != null && r != 0) {
+                    note = "Osmo 04/3A 거부(코드 %02x)".format(r)
+                    notifyUi()
+                }
+            }
+        }
     }
 
     fun setMode(mode: Int) {
@@ -569,7 +657,7 @@ class BleGimbal(private val context: Context) {
         val dRoll = kotlin.math.abs(lastRollAxis - 1024)
         val dPan = kotlin.math.abs(lastPanAxis - 1024)
         diagLine =
-            "${linkedKind.title} · $hint · mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms " +
+            "${linkedKind.title} · $hint · ori=${osmoPortrait?.let { if (it) "세로" else "가로" } ?: "-"} mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms " +
                 "tcp=%.2f/%.2f/%.2f axis=%d/%d/%d Δ=%d/%d/%d tx=%s rx=%s".format(
                     lastTcpPan, lastTcpTilt, lastTcpRoll,
                     lastTiltAxis, lastRollAxis, lastPanAxis,
@@ -650,13 +738,14 @@ class BleGimbal(private val context: Context) {
             tickWrite()
             mainHandler.post {
                 handshakeDone = true
-                osmoPortrait = false
+                osmoPortrait = null
                 connectFailCount = 0
                 phase = Phase.READY
                 note = "${linkedKind.title} 준비 · FPV(요=roll) · FFF5"
                 val addr = gatt?.device?.address
                 if (!addr.isNullOrBlank()) persistLast(addr, linkedName)
                 startWriteLoop()
+                wantPortrait?.let { setPhonePortrait(it) }
                 notifyUi()
             }
         }
@@ -666,6 +755,8 @@ class BleGimbal(private val context: Context) {
         private const val PREFS = "[로닌컨트롤]_phonecam_osmo"
         private const val KEY_LAST_ADDR = "last_addr"
         private const val KEY_LAST_NAME = "last_name"
+        /** 회전 명령 뒤 04/27에 결과가 보일 때까지 기다리는 시간(실기 로그 약 0.9초). */
+        private const val ROTATE_SETTLE_MS = 2500L
     }
 
     private val scanCallback = object : ScanCallback() {
@@ -832,6 +923,7 @@ class BleGimbal(private val context: Context) {
         ) {
             if (characteristic.uuid != notifyUuid) return
             lastNotifyHex = DumlFrame.toHex(value, 48)
+            handleNotify(value)
             publishDiag("rx")
         }
 
@@ -845,6 +937,7 @@ class BleGimbal(private val context: Context) {
             @Suppress("DEPRECATION")
             val value = characteristic.value ?: return
             lastNotifyHex = DumlFrame.toHex(value, 48)
+            handleNotify(value)
             publishDiag("rx")
         }
     }

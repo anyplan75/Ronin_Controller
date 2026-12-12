@@ -104,10 +104,49 @@ enum DumlFrame {
         build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x4C, payload: [0xFE, 0x01])
     }
 
-    /// 0x04/0x3A Gimbal Rotate Camera X Axis(빈 페이로드) — 가로↔세로 토글(M 두 번 누름과 같은 동작 후보).
-    /// DJI DUML 명령표 이름 기준 · OM 실기 미확인.
-    static func rotatePortraitToggle(seq: UInt16) -> [UInt8] {
-        build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x3A, payload: [])
+    /// 0x04/0x3A 클램프 가로↔세로 회전. 페이로드 = 각도 int16 LE(0.1° 단위).
+    /// Mimo HCI(2026-12-11)에서 세로 전환 = `84 03`(+90.0°), 짐벌 응답 00(성공). 가로 복귀 값은 아직 미확보.
+    static let portraitDeciDeg: Int16 = 900
+
+    static func rotateCameraX(seq: UInt16, deciDeg: Int16) -> [UInt8] {
+        let v = UInt16(bitPattern: deciDeg)
+        return build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x3A,
+                     payload: [UInt8(v & 0xFF), UInt8(v >> 8)])
+    }
+
+    /// 짐벌 상태 알림 0x04/0x27의 세로 비트(페이로드 2번째 바이트 0x10). 다른 프레임이면 nil.
+    static func portraitFromStatus(_ raw: [UInt8]) -> Bool? {
+        guard isValid(raw), raw.count >= 16, raw[9] == 0x04, raw[10] == 0x27,
+              raw[8] & 0x80 == 0 else { return nil }
+        return raw[13] & 0x10 != 0
+    }
+
+    /// 0x04/0x3A 응답이면 결과 코드(00=성공), 아니면 nil.
+    static func rotateAckResult(_ raw: [UInt8]) -> UInt8? {
+        guard isValid(raw), raw.count >= 14, raw[9] == 0x04, raw[10] == 0x3A,
+              raw[8] & 0x80 != 0 else { return nil }
+        return raw[11]
+    }
+
+    /// 알림 한 덩어리 안의 완전한 DUML 프레임들(잘린 조각은 버림).
+    static func frames(in bytes: [UInt8]) -> [[UInt8]] {
+        var out: [[UInt8]] = []
+        var i = 0
+        while i + 13 <= bytes.count {
+            if bytes[i] == 0x55 {
+                let total = Int(bytes[i + 1]) | (Int(bytes[i + 2] & 0x03) << 8)
+                if total >= 13, i + total <= bytes.count {
+                    let f = Array(bytes[i..<(i + total)])
+                    if isValid(f) {
+                        out.append(f)
+                        i += total
+                        continue
+                    }
+                }
+            }
+            i += 1
+        }
+        return out
     }
 
     /// 모드 0x04/0x4C {mode,0}. 0=lock 1=follow 2=fpv.

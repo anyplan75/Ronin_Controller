@@ -102,11 +102,50 @@ object DumlFrame {
         build(seq, 0x40, 0x04, 0x4C, byteArrayOf(mode.toByte(), 0x00))
 
     /**
-     * 0x04/0x3A Gimbal Rotate Camera X Axis(빈 페이로드) — 가로↔세로 토글(M 두 번 누름과 같은 동작 후보).
-     * DJI DUML 명령표 이름 기준 · OM 실기 미확인.
+     * 0x04/0x3A 클램프 가로↔세로 회전. 페이로드 = 각도 int16 LE(0.1° 단위).
+     * Mimo HCI(2026-12-11)에서 세로 전환 = `84 03`(+90.0°), 짐벌 응답 00(성공). 가로 복귀 값은 아직 미확보.
      */
-    fun rotatePortraitToggle(seq: Int): ByteArray =
-        build(seq, 0x40, 0x04, 0x3A, byteArrayOf())
+    const val PORTRAIT_DECI_DEG: Int = 900
+
+    fun rotateCameraX(seq: Int, deciDeg: Int): ByteArray =
+        build(seq, 0x40, 0x04, 0x3A, byteArrayOf((deciDeg and 0xFF).toByte(), ((deciDeg shr 8) and 0xFF).toByte()))
+
+    /** 짐벌 상태 알림 0x04/0x27의 세로 비트(페이로드 2번째 바이트 0x10). 다른 프레임이면 null. */
+    fun portraitFromStatus(raw: ByteArray): Boolean? {
+        if (!isValid(raw) || raw.size < 16) return null
+        if ((raw[9].toInt() and 0xFF) != 0x04 || (raw[10].toInt() and 0xFF) != 0x27) return null
+        if ((raw[8].toInt() and 0x80) != 0) return null
+        return (raw[13].toInt() and 0x10) != 0
+    }
+
+    /** 0x04/0x3A 응답이면 결과 코드(0=성공), 아니면 null. */
+    fun rotateAckResult(raw: ByteArray): Int? {
+        if (!isValid(raw) || raw.size < 14) return null
+        if ((raw[9].toInt() and 0xFF) != 0x04 || (raw[10].toInt() and 0xFF) != 0x3A) return null
+        if ((raw[8].toInt() and 0x80) == 0) return null
+        return raw[11].toInt() and 0xFF
+    }
+
+    /** 알림 한 덩어리 안의 완전한 DUML 프레임들(잘린 조각은 버림). */
+    fun frames(bytes: ByteArray): List<ByteArray> {
+        val out = ArrayList<ByteArray>()
+        var i = 0
+        while (i + 13 <= bytes.size) {
+            if (bytes[i] == 0x55.toByte()) {
+                val total = (bytes[i + 1].toInt() and 0xFF) or ((bytes[i + 2].toInt() and 0x03) shl 8)
+                if (total >= 13 && i + total <= bytes.size) {
+                    val f = bytes.copyOfRange(i, i + total)
+                    if (isValid(f)) {
+                        out.add(f)
+                        i += total
+                        continue
+                    }
+                }
+            }
+            i += 1
+        }
+        return out
+    }
 
     fun wake(seq: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x0F, byteArrayOf(0x23, 0x01, 0x00))

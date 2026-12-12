@@ -352,16 +352,88 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
 
-    /// 앱이 아는 Osmo 클램프 방향. 연결 때 가로로 시작. M 버튼으로 바꾸면 어긋날 수 있음.
-    private(set) var osmoPortrait = false
+    /// 짐벌이 알려 준 실제 클램프 방향(04/27 세로 비트). 연결마다 nil에서 시작.
+    @Published private(set) var osmoPortrait: Bool?
+    /// 송출 방향(마지막 요청). 재연결 뒤에도 남아 있어 다시 맞춤.
+    private var wantPortrait: Bool?
+    private var alignPending = false
+    private var alignRequestedAt = Date.distantPast
+    private var rotateTries = 0
+    private var lastRotateAt = Date.distantPast
+    /// 회전 명령 뒤 04/27에 결과가 보일 때까지 기다리는 시간(실기 로그 약 0.9초).
+    private static let rotateSettle: TimeInterval = 2.5
 
-    /// 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 같은 방향이면 안 보냄(토글 명령이라).
+    /// 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 실제 방향(04/27)이 이미 같으면 안 보냄.
     func setPhonePortrait(_ portrait: Bool) {
-        guard handshakeDone, writeChar != nil, osmoPortrait != portrait else { return }
-        osmoPortrait = portrait
-        enqueueOneShot(DumlFrame.rotatePortraitToggle(seq: nextSeq()))
-        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
-        note = portrait ? "Osmo 세로 전환 요청(04/3A)" : "Osmo 가로 전환 요청(04/3A)"
+        wantPortrait = portrait
+        alignPending = true
+        alignRequestedAt = Date()
+        rotateTries = 0
+        lastRotateAt = .distantPast
+        reconcilePortrait()
+    }
+
+    /// 세로 = Mimo와 같은 +90°. 가로 복귀 값은 미확보라 0°(절대각) → -90°(상대각) 순서로 시도하고 04/27로 확인.
+    private func reconcilePortrait() {
+        guard alignPending, let want = wantPortrait, handshakeDone, writeChar != nil else { return }
+        let now = Date()
+        let label = want ? "세로" : "가로"
+        if osmoPortrait == want {
+            alignPending = false
+            if rotateTries > 0 { note = "Osmo \(label) 맞춤 완료(04/27)" }
+            return
+        }
+        if now.timeIntervalSince(lastRotateAt) < Self.rotateSettle {
+            scheduleReconcilePortrait()
+            return
+        }
+        if osmoPortrait == nil {
+            if rotateTries == 0, now.timeIntervalSince(alignRequestedAt) < Self.rotateSettle {
+                note = "Osmo 방향 확인 중(04/27)"
+                scheduleReconcilePortrait()
+                return
+            }
+            if rotateTries > 0 {
+                alignPending = false
+                note = "Osmo \(label) 전환 보냄 · 방향 알림(04/27) 없음 · 확인 불가"
+                return
+            }
+        }
+        let plan: [Int16] = want ? [DumlFrame.portraitDeciDeg, -DumlFrame.portraitDeciDeg]
+                                 : [0, -DumlFrame.portraitDeciDeg]
+        guard rotateTries < plan.count else {
+            alignPending = false
+            note = "Osmo \(label) 전환 반응 없음 · M 두 번으로 맞춰 주세요"
+            return
+        }
+        let deci = plan[rotateTries]
+        rotateTries += 1
+        lastRotateAt = now
+        enqueueOneShot(DumlFrame.rotateCameraX(seq: nextSeq(), deciDeg: deci))
+        note = "Osmo \(label) 전환 요청(04/3A \(Int(deci) / 10)°)"
+        scheduleReconcilePortrait()
+    }
+
+    private var reconcileScheduled = false
+
+    private func scheduleReconcilePortrait() {
+        guard !reconcileScheduled else { return }
+        reconcileScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rotateSettle + 0.1) { [weak self] in
+            self?.reconcileScheduled = false
+            self?.reconcilePortrait()
+        }
+    }
+
+    private func handleNotify(_ bytes: [UInt8]) {
+        for f in DumlFrame.frames(in: bytes) {
+            if let p = DumlFrame.portraitFromStatus(f) {
+                if osmoPortrait != p { osmoPortrait = p }
+                reconcilePortrait()
+            } else if let r = DumlFrame.rotateAckResult(f), r != 0 {
+                note = String(format: "Osmo 04/3A 거부(코드 %02x)", r)
+            }
+        }
     }
 
     func setMode(_ mode: UInt8) {
@@ -458,10 +530,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let dTilt = abs(Int(lastTiltAxis) - 1024)
         let dRoll = abs(Int(lastRollAxis) - 1024)
         let dPan = abs(Int(lastPanAxis) - 1024)
+        let ori = osmoPortrait.map { $0 ? "세로" : "가로" } ?? "-"
         diagLine = String(
-            format: "%@ · %@ · mode=%@ credit=%d write=%@ drop=%d ka=%dms tcp=%.2f/%.2f/%.2f axis=%u/%u/%u Δ=%d/%d/%d tx=%@ rx=%@",
+            format: "%@ · %@ · ori=%@ mode=%@ credit=%d write=%@ drop=%d ka=%dms tcp=%.2f/%.2f/%.2f axis=%u/%u/%u Δ=%d/%d/%d tx=%@ rx=%@",
             linkedKind.title,
             tip,
+            ori,
             mode,
             credit,
             lastWriteKind,
@@ -627,12 +701,15 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             self.tickWriteLocked()
             DispatchQueue.main.async {
                 self.handshakeDone = true
-                self.osmoPortrait = false
+                self.osmoPortrait = nil
                 self.connectFailCount = 0
                 self.phase = .ready
                 self.note = "\(self.linkedKind.title) 준비 · FPV(요=roll) · FFF5"
                 if let id = self.peripheral?.identifier {
                     self.persistLastDevice(id: id, name: self.linkedName)
+                }
+                if let want = self.wantPortrait {
+                    self.setPhonePortrait(want)
                 }
             }
         }
@@ -787,8 +864,10 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic.uuid == CBUUID(string: "FFF4"), let data = characteristic.value else { return }
         let hex = data.map { String(format: "%02x", $0) }.joined()
+        let bytes = [UInt8](data)
         Task { @MainActor in
             lastNotifyHex = String(hex.prefix(48))
+            handleNotify(bytes)
             publishDiag(txHint: "rx")
         }
     }
