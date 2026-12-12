@@ -88,6 +88,12 @@ enum OsmoMobileKind: String, Equatable {
     }
 }
 
+/// 앱→짐벌 이동 명령 종류. joystick = 04/01 축값 · speed = 04/0C °/s.
+enum OsmoStickCommand: Equatable {
+    case joystick
+    case speed
+}
+
 /// 기종별 한계·핸드셰이크·축 매핑. 프레임 조립은 `DumlFrame` 공통.
 /// soft/hard ° 한계는 **미실측**이라 nil. 지어낸 숫자를 넣지 않음.
 /// 줌은 Osmo BLE가 아니라 **Camera 디지털 줌**(TCP `zoom` 키).
@@ -106,11 +112,38 @@ protocol GimbalProtocolAdapter {
     /// 연결 중 약 1초마다 보낼 추가 프레임. 기본 없음(OM4 기준 그대로).
     func heartbeatFrames(seq: inout UInt16) -> [[UInt8]]
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float)
+    /// 앱 이동 명령. 기본 04/01(OM4 기준).
+    var stickCommand: OsmoStickCommand { get }
+    /// stick 프레임 최소 간격(초). 0 = 공통 BLE 간격.
+    var stickMinInterval: TimeInterval { get }
 }
 
 extension GimbalProtocolAdapter {
     var stickAxisPeakDelta: Float { 660 }
+    var stickCommand: OsmoStickCommand { .joystick }
+    var stickMinInterval: TimeInterval { 0 }
+    /// speed에서 입력 1.0의 °/s(OM 공개 상한 120).
+    var speedPeakDps: Float { 120 }
     func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] { [] }
+
+    /// 정규화 입력 → 이 기종이 받는 이동 프레임 한 장.
+    func stickFrame(seq: UInt16, pan: Float, tilt: Float, roll: Float) -> [UInt8] {
+        let dps = clampStick(pan: pan, tilt: tilt, roll: roll)
+        switch stickCommand {
+        case .joystick:
+            return DumlFrame.stick(seq: seq, panDps: dps.panDps, pitchDps: dps.pitchDps, rollDps: dps.rollDps,
+                                   refDps: maxStickDps, peakDelta: stickAxisPeakDelta)
+        case .speed:
+            let k = speedPeakDps / maxStickDps
+            return DumlFrame.speed(seq: seq, panDps: dps.panDps * k, pitchDps: dps.pitchDps * k,
+                                   rollDps: dps.rollDps * k)
+        }
+    }
+
+    /// 손을 뗄 때 한 번 보낼 정지 프레임. 04/01 기종은 짐벌 쪽 시간 초과로 멈춰 nil.
+    func stopFrame(seq: UInt16) -> [UInt8]? {
+        stickCommand == .speed ? DumlFrame.speed(seq: seq, panDps: 0, pitchDps: 0, holdDeci: 1) : nil
+    }
     /// 기본(OM6 기준): 축 그대로 · roll 유지. 기종 보정은 각 Adapter.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
@@ -160,6 +193,8 @@ struct OM4Adapter: GimbalProtocolAdapter {
     }
 }
 
+/// OM5 자리(실기 전). 광고명 OM5·HG211로 감지 · 핸드셰이크·04/01은 공통 그대로.
+/// 실기에서 ACK 00인데 안 움직이면 OM6처럼 `stickCommand = .speed`로 바꿔 시험.
 struct OM5Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om5
     let maxStickDps: Float = 27
@@ -193,12 +228,21 @@ struct OM6Adapter: GimbalProtocolAdapter {
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
     let hardTiltDeg: Float? = nil
-    /// OM6는 04/01을 ACK 00으로 받고도 안 움직임(2026-12-12 실측). Mimo 준비 순서를 공통 핸드셰이크 앞에 둠.
+    /// OM6는 04/01을 ACK 00으로 받고도 안 움직임(2026-12-12 Galaxy·iPhone 둘 다) → 속도 04/0C.
+    let stickCommand: OsmoStickCommand = .speed
+    let stickMinInterval: TimeInterval = 0.040
+    /// Mimo 준비 순서를 공통 핸드셰이크 앞에 둠.
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         DumlFrame.Mimo.setup(seq: &startingSeq) + commonHandshake(startingSeq: &startingSeq)
     }
     func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] {
         DumlFrame.Mimo.heartbeat(seq: &seq)
+    }
+    /// 04/0C 두 번째 칸은 진짜 롤(수평) — 요 입력은 팬에 더하고 롤은 0.
+    func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
+        func unit(_ v: Float) -> Float { max(-1, min(1, v)) }
+        let m = maxStickDps
+        return (unit(pan + roll) * m, unit(tilt) * m, 0)
     }
 }
 

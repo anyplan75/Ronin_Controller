@@ -74,6 +74,9 @@ enum class OsmoMobileKind(val title: String) {
     }
 }
 
+/** 앱→짐벌 이동 명령 종류. JOYSTICK = 04/01 축값 · SPEED = 04/0C °/s. */
+enum class OsmoStickCommand { JOYSTICK, SPEED }
+
 /**
  * 기종별 한계·핸드셰이크·축 매핑. 프레임은 DumlFrame 공통.
  * softPanDeg / softTiltDeg / hard* 는 실측 전 null — 추측 숫자 금지.
@@ -89,6 +92,28 @@ interface GimbalProtocolAdapter {
     val softTiltDeg: Float? get() = null
     val hardPanDeg: Float? get() = null
     val hardTiltDeg: Float? get() = null
+    /** 앱 이동 명령. 기본 04/01(OM4 기준). */
+    val stickCommand: OsmoStickCommand get() = OsmoStickCommand.JOYSTICK
+    /** SPEED에서 입력 1.0의 °/s(OM 공개 상한 120). */
+    val speedPeakDps: Float get() = 120f
+    /** stick 프레임 최소 간격(ms). 0 = 공통 BLE 간격. */
+    val stickMinIntervalMs: Long get() = 0L
+
+    /** 정규화 입력 → 이 기종이 받는 이동 프레임 한 장. */
+    fun stickFrame(seq: Int, pan: Float, tilt: Float, roll: Float): ByteArray {
+        val (p, t, r) = clampStick(pan, tilt, roll)
+        return when (stickCommand) {
+            OsmoStickCommand.JOYSTICK -> DumlFrame.stick(seq, p, t, r, maxStickDps, stickAxisPeakDelta)
+            OsmoStickCommand.SPEED -> {
+                val k = speedPeakDps / maxStickDps
+                DumlFrame.speed(seq, p * k, t * k, r * k)
+            }
+        }
+    }
+
+    /** 손을 뗄 때 한 번 보낼 정지 프레임. 04/01 기종은 짐벌 쪽 시간 초과로 멈춰 null. */
+    fun stopFrame(seq: Int): ByteArray? =
+        if (stickCommand == OsmoStickCommand.SPEED) DumlFrame.speed(seq, 0f, 0f, 0f, 1) else null
 
     /** 상태→깨우기→keepalive→Follow(1)=잠금 해제. Lock만내면 모터·본체 조작 정지. */
     fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
@@ -130,6 +155,10 @@ class OM4Adapter : GimbalProtocolAdapter {
     }
 }
 
+/**
+ * OM5 자리(실기 전). 광고명 OM5·HG211로 감지 · 핸드셰이크·04/01은 공통 그대로.
+ * 실기에서 ACK 00인데 안 움직이면 OM6처럼 `stickCommand = SPEED`로 바꿔 시험.
+ */
 class OM5Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM5
     /** Assist 요=roll 분리. 틸트 기본(미반전). */
@@ -142,6 +171,17 @@ class OM5Adapter : GimbalProtocolAdapter {
 
 class OM6Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM6
+
+    /** OM6는 04/01을 ACK 00으로 받고도 안 움직임(2026-12-12 Galaxy·iPhone 둘 다). 속도 04/0C로 보냄. */
+    override val stickCommand get() = OsmoStickCommand.SPEED
+    override val stickMinIntervalMs get() = 40L
+
+    /** 04/0C 두 번째 칸은 진짜 롤(수평) — 요 입력은 팬에 더하고 롤은 0. */
+    override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        val m = maxStickDps
+        return Triple(u(pan + roll) * m, u(tilt) * m, 0f)
+    }
 
     /** OM6는 04/01을 ACK 00으로 받고도 안 움직임(2026-12-12 실측). Mimo 준비 순서를 공통 핸드셰이크 앞에 둠. */
     override fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {

@@ -53,6 +53,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @Published private(set) var lastPanAxis: UInt16 = 1024
     private var lastStickSentSeq: UInt16?
     private var lastStickAckSeq: UInt16?
+    private var lastStickAckCode: UInt8?
+    /// 마지막 04/0C (팬, 틸트, 롤) 0.1°/s.
+    private var lastSpeedDeci: (pan: Int, tilt: Int, roll: Int) = (0, 0, 0)
     @Published private(set) var lastWasRecenter = false
     @Published private(set) var lastModeValue: UInt8?
     /// 패드 진단 1단: TX/RX·크레딧·TCP 입력. 축·속도 추측 수정용 아님.
@@ -316,6 +319,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         note = "끊음 · 점유 해제"
         stickLock.lock()
         stickPan = 0; stickTilt = 0; stickRoll = 0
+        stickWasLive = false
         stickLock.unlock()
     }
 
@@ -335,6 +339,10 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     /// Latest만 보관. 논제로면 write 루프를 바로 깨워 홈과 같이 FFF5로 나가게 함.
     private var yawFpvEnsured = false
+    /// stickLock 안에서만. 손 뗌 순간(04/0C 정지 프레임) 감지용.
+    private var stickWasLive = false
+    /// bleWriteQueue 전용. 기종별 stick 최소 간격 확인용.
+    private var lastStickEmitAt = Date.distantPast
 
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         stickLock.lock()
@@ -345,9 +353,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let needFpv = abs(roll) > 0.02 && !yawFpvEnsured
         if !kick { yawFpvEnsured = false }
         if needFpv { yawFpvEnsured = true }
+        let released = !kick && stickWasLive
+        stickWasLive = kick
         stickLock.unlock()
         if needFpv {
             enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: 2))
+        }
+        if released, let stop = adapter.stopFrame(seq: nextSeq()) {
+            enqueueOneShot(stop)
         }
         if kick {
             bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
@@ -360,7 +373,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     func panicStop() {
         deadman()
-        enqueueOneShot(DumlFrame.deadman(seq: nextSeq()))
+        enqueueOneShot(adapter.stopFrame(seq: nextSeq()) ?? DumlFrame.deadman(seq: nextSeq()))
         enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
         lastPanicAt = Date()
         note = "패닉스톱 · 0×3 + recenter"
@@ -473,6 +486,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 if calibration != next { calibration = next }
             } else if let a = DumlFrame.stickAckSeq(f) {
                 lastStickAckSeq = a
+                if let c = DumlFrame.stickAckCode(f) { lastStickAckCode = c }
             } else if let r = DumlFrame.rotateAckResult(f), r != 0 {
                 note = String(format: "Osmo 04/3A 거부(코드 %02x)", r)
             }
@@ -489,15 +503,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         stickLock.lock()
         let pan = stickPan, tilt = stickTilt, roll = stickRoll
         stickLock.unlock()
-        let dps = adapter.clampStick(pan: pan, tilt: tilt, roll: roll)
-        let frame = DumlFrame.stick(
-            seq: nextSeq(),
-            panDps: dps.panDps,
-            pitchDps: dps.pitchDps,
-            rollDps: dps.rollDps,
-            refDps: adapter.maxStickDps,
-            peakDelta: adapter.stickAxisPeakDelta
-        )
+        let frame = adapter.stickFrame(seq: nextSeq(), pan: pan, tilt: tilt, roll: roll)
         remember(frame)
         writeFrame(frame, requeueOnFail: false)
         return frame
@@ -558,6 +564,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 lastStickSentSeq = DumlFrame.seq(frame)
                 lastWasRecenter = false
                 publishDiag(txHint: "stick")
+            } else if let v = DumlFrame.speedValues(frame) {
+                lastSpeedDeci = v
+                lastStickSentSeq = DumlFrame.seq(frame)
+                lastWasRecenter = false
+                publishDiag(txHint: "speed")
             }
         }
     }
@@ -579,8 +590,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             guard let s = lastStickSentSeq, let a = lastStickAckSeq else { return "-" }
             return String(Int(s &- a))
         }()
+        let ack = lastStickAckCode.map { String(format: "%02x", $0) } ?? "-"
+        // 04/0C 기종은 축값 대신 보낸 속도(0.1°/s 팬/틸트/롤)를 보여 줌.
+        let motion = adapter.stickCommand == .speed
+            ? "cmd=0C spd=\(lastSpeedDeci.pan)/\(lastSpeedDeci.tilt)/\(lastSpeedDeci.roll)"
+            : String(format: "axis=%u/%u/%u Δ=%d/%d/%d",
+                     lastTiltAxis, lastRollAxis, lastPanAxis, dTilt, dRoll, dPan)
         diagLine = String(
-            format: "%@ · %@ · ori=%@ mode=%@ credit=%d write=%@ drop=%d ka=%dms lag=%@ tcp=%.2f/%.2f/%.2f axis=%u/%u/%u Δ=%d/%d/%d tx=%@ rx=%@",
+            format: "%@ · %@ · ori=%@ mode=%@ credit=%d write=%@ drop=%d ka=%dms lag=%@ ack=%@ tcp=%.2f/%.2f/%.2f %@ tx=%@ rx=%@",
             linkedKind.title,
             tip,
             ori,
@@ -590,9 +607,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             writeDropCount,
             ka,
             lag,
+            ack,
             lastTcpPan, lastTcpTilt, lastTcpRoll,
-            lastTiltAxis, lastRollAxis, lastPanAxis,
-            dTilt, dRoll, dPan,
+            motion,
             hex.isEmpty ? "-" : hex,
             rx
         )
@@ -751,6 +768,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             return
         }
         // 조작 중 stick만 — keepalive oneShot이 대각 틱을 가로채지 않게.
+        if adapter.stickMinInterval > 0, now.timeIntervalSince(lastStickEmitAt) < adapter.stickMinInterval { return }
+        lastStickEmitAt = now
         _ = emitStickFrame()
         if writeChar != nil {
             Task { @MainActor in self.phase = .ready }

@@ -459,11 +459,10 @@ final class NdiControlSlotModel: ObservableObject {
         presets[i].fromHome = poseFromHome
         selectedPresetId = id
         savePresets()
-        let secs = poseLog.reduce(0) { $0 + $1.d }
         if poseLog.isEmpty {
             driveNote = "앱 프리셋 \(presets[i].title) 저장 · 이동 기록 없음(호출=홈만) · 홈 → 패드로 움직인 뒤 저장"
         } else if poseFromHome {
-            driveNote = String(format: "앱 프리셋 %@ 저장 · 홈에서 %.1f초 이동", presets[i].title, secs)
+            driveNote = "앱 프리셋 \(presets[i].title) 저장 · 홈에서 \(Self.pathSummary(poseLog))"
         } else {
             driveNote = "앱 프리셋 \(presets[i].title) 저장 · 홈 기준 아님(가운데 홈 누른 뒤 움직이고 저장하면 정확)"
         }
@@ -491,7 +490,12 @@ final class NdiControlSlotModel: ObservableObject {
     func recallPreset(_ id: String) {
         guard let p = presets.first(where: { $0.id == id }) else { return }
         selectedPresetId = id
-        recenter()
+        cancelReplay()
+        // 홈 직후 그대로면 recenter를 또 보내지 않음(연속 recenter가 짐벌 버튼 연타처럼 처리될 여지 제거).
+        let sinceHome = Date().timeIntervalSince(lastRecenterAt)
+        let atHome = poseFromHome && poseLog.isEmpty && poseCam == session.ndiName
+            && (liveSeg.map { max(abs($0.p), abs($0.t), abs($0.r), abs($0.z)) <= 0.01 } ?? true)
+        if !atHome { recenter() }
         if let z = p.zoom, driveKind == .osmoBle || driveKind == .cameraTcp {
             zoomFactor = max(1, min(6, z))
             session.setZoom(zoomFactor)
@@ -506,10 +510,11 @@ final class NdiControlSlotModel: ObservableObject {
             return
         }
         poseFromHome = p.fromHome ?? false
-        driveNote = String(format: "앱 프리셋 %@ · 홈 → %.1f초 재생 중…", p.title, path.reduce(0) { $0 + $1.d })
+        driveNote = "앱 프리셋 \(p.title) · \(atHome ? "홈에서 바로" : "홈 →") \(Self.pathSummary(path)) 재생 중…"
         session.lastCommandNote = driveNote
         presetToast = driveNote
-        let settle = driveKind == .viscaPtz ? 3.0 : 2.5
+        let fullSettle = driveKind == .viscaPtz ? 3.0 : 2.5
+        let settle = atHome ? max(0.2, fullSettle - sinceHome) : fullSettle
         replayTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
             for seg in path {
@@ -543,6 +548,16 @@ final class NdiControlSlotModel: ObservableObject {
     private var replaySegStart = Date()
     /// UserDefaults·장소 JSON 크기 상한. 넘치면 이웃 구간을 가중평균으로 합침(이동량 합은 유지).
     private static let maxPoseSegs = 300
+
+    private var lastRecenterAt = Date.distantPast
+
+    /// 「3.2초 · 팬 +1.4 틸트 −0.6」 — 값×초 합. + = 오른쪽/위. 실기에서 방향이 맞는지 보는 용도.
+    static func pathSummary(_ path: [PoseSeg]) -> String {
+        let secs = path.reduce(0) { $0 + $1.d }
+        let pan = path.reduce(0) { $0 + Double($1.p) * $1.d }
+        let tilt = path.reduce(0) { $0 + Double($1.t) * $1.d }
+        return String(format: "%.1f초 · 팬 %+.1f 틸트 %+.1f", secs, pan, tilt)
+    }
 
     private func resetPoseLog(fromHome: Bool) {
         liveSeg = nil
@@ -723,7 +738,10 @@ final class NdiControlSlotModel: ObservableObject {
     func panicStop() {
         cancelReplay()
         closeLiveSeg(now: Date())
-        if driveKind == .osmoBle || driveKind == .cameraTcp { resetPoseLog(fromHome: true) }
+        if driveKind == .osmoBle || driveKind == .cameraTcp {
+            resetPoseLog(fromHome: true)
+            lastRecenterAt = Date()
+        }
         switch driveKind {
         case .previewOnly:
             driveNote = "미리보기만 · 정지할 조종 없음"
@@ -763,7 +781,10 @@ final class NdiControlSlotModel: ObservableObject {
 
     func recenter() {
         cancelReplay()
-        if driveKind != .previewOnly { resetPoseLog(fromHome: true) }
+        if driveKind != .previewOnly {
+            resetPoseLog(fromHome: true)
+            lastRecenterAt = Date()
+        }
         switch driveKind {
         case .previewOnly:
             driveNote = "미리보기만 · 홈 없음"

@@ -94,6 +94,33 @@ enum DumlFrame {
         return build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x01, payload: payload)
     }
 
+    /// 속도 프레임 한 장이 유지되는 시간(0.1초 단위). 손을 떼면 정지 프레임도 따로 보냄.
+    static let speedHoldDeci: UInt8 = 3
+
+    /// 속도 0x04/0x0C. 팬(yaw)·롤·틸트 int16 LE(0.1°/s, ±1800) + 0x80(속도 모드) + 지속(0.1초).
+    /// 순서·모드 바이트는 om-research(OM2~OM4 실기 회전) · esp32 `dumlSpeed`와 같음.
+    static func speed(seq: UInt16, panDps: Float, pitchDps: Float, rollDps: Float = 0,
+                      holdDeci: UInt8 = speedHoldDeci) -> [UInt8] {
+        func d(_ v: Float) -> UInt16 {
+            UInt16(bitPattern: Int16(max(-1800, min(1800, (v * 10).rounded()))))
+        }
+        let p = d(panDps), r = d(rollDps), t = d(pitchDps)
+        let payload: [UInt8] = [
+            UInt8(p & 0xFF), UInt8(p >> 8),
+            UInt8(r & 0xFF), UInt8(r >> 8),
+            UInt8(t & 0xFF), UInt8(t >> 8),
+            0x80, max(1, holdDeci)
+        ]
+        return build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x0C, payload: payload)
+    }
+
+    /// 0x04/0x0C 요청이면 (팬, 틸트, 롤) 0.1°/s.
+    static func speedValues(_ raw: [UInt8]) -> (pan: Int, tilt: Int, roll: Int)? {
+        guard raw.count >= 21, isValid(raw), raw[9] == 0x04, raw[10] == 0x0C, raw[8] & 0x80 == 0 else { return nil }
+        func s16(_ i: Int) -> Int { Int(Int16(bitPattern: UInt16(raw[i]) | (UInt16(raw[i + 1]) << 8))) }
+        return (s16(11), s16(15), s16(13))
+    }
+
     /// deadman: 세 축 0°/s (center×3).
     static func deadman(seq: UInt16) -> [UInt8] {
         stick(seq: seq, panDps: 0, pitchDps: 0, rollDps: 0)
@@ -269,11 +296,17 @@ enum DumlFrame {
         return UInt16(raw[6]) | (UInt16(raw[7]) << 8)
     }
 
-    /// 짐벌이 처리한 04/01 stick의 응답 seq. 보낸 seq와의 차 = 짐벌 쪽 적체.
+    /// 짐벌이 처리한 이동(04/01 stick · 04/0C 속도)의 응답 seq. 보낸 seq와의 차 = 짐벌 쪽 적체.
     static func stickAckSeq(_ raw: [UInt8]) -> UInt16? {
-        guard isValid(raw), raw.count >= 13, raw[9] == 0x04, raw[10] == 0x01,
+        guard isValid(raw), raw.count >= 13, raw[9] == 0x04, raw[10] == 0x01 || raw[10] == 0x0C,
               raw[8] & 0x80 != 0 else { return nil }
         return seq(raw)
+    }
+
+    /// 이동 응답의 결과 코드(00=성공). 페이로드 없으면 nil.
+    static func stickAckCode(_ raw: [UInt8]) -> UInt8? {
+        guard stickAckSeq(raw) != nil, raw.count >= 14 else { return nil }
+        return raw[11]
     }
 
     static func stickAxes(_ raw: [UInt8]) -> (tilt: UInt16, roll: UInt16, pan: UInt16)? {

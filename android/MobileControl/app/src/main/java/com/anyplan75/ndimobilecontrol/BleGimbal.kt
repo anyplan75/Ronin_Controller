@@ -61,6 +61,8 @@ class BleGimbal(
     private var adapter: GimbalProtocolAdapter = OsmoOtherAdapter()
     private var seq: Int = 0x0100
     private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
+    @Volatile private var stickWasLive = false
+    @Volatile private var lastStickWriteMs = 0L
     private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, ControlProto.BLE_WRITE_QUEUE).apply {
             isDaemon = true
@@ -288,7 +290,11 @@ class BleGimbal(
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
         stick.set(floatArrayOf(pan, tilt, roll))
         if (kotlin.math.abs(pan) > 0.001f || kotlin.math.abs(tilt) > 0.001f || kotlin.math.abs(roll) > 0.001f) {
+            stickWasLive = true
             writeExec.execute { tickWrite() }
+        } else if (stickWasLive) {
+            stickWasLive = false
+            adapter.stopFrame(seq++)?.let { enqueueOneShot(it) }
         }
     }
 
@@ -296,7 +302,7 @@ class BleGimbal(
 
     fun panicStop() {
         deadman()
-        enqueueOneShot(DumlFrame.deadman(seq++))
+        enqueueOneShot(adapter.stopFrame(seq++) ?: DumlFrame.deadman(seq++))
         enqueueOneShot(DumlFrame.recenter(seq++))
         lastPanicAtMs = System.currentTimeMillis()
         note = "패닉스톱 · 0×3 + recenter"
@@ -394,12 +400,11 @@ class BleGimbal(
             }
             return
         }
-        val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
+        val now = System.currentTimeMillis()
+        if (adapter.stickMinIntervalMs > 0L && now - lastStickWriteMs < adapter.stickMinIntervalMs) return
+        lastStickWriteMs = now
         phase = Phase.WRITING
-        writeFrame(
-            DumlFrame.stick(seq++, p, t, r, adapter.maxStickDps, adapter.stickAxisPeakDelta),
-            requeueOnFail = false,
-        )
+        writeFrame(adapter.stickFrame(seq++, s[0], s[1], s[2]), requeueOnFail = false)
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 

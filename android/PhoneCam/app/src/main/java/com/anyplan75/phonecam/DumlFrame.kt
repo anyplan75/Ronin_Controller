@@ -91,6 +91,36 @@ object DumlFrame {
         return build(seq, 0x40, 0x04, 0x01, payload)
     }
 
+    /** 속도 프레임 한 장이 유지되는 시간(0.1초 단위). 손을 떼면 정지 프레임도 따로 보냄. */
+    const val SPEED_HOLD_DECI: Int = 3
+
+    /**
+     * 속도 0x04/0x0C. 팬(yaw)·롤·틸트 int16 LE(0.1°/s, ±1800) + 0x80(속도 모드) + 지속(0.1초).
+     * 순서·모드 바이트는 om-research(OM2~OM4 실기 회전) · esp32 `dumlSpeed`와 같음.
+     */
+    fun speed(seq: Int, panDps: Float, pitchDps: Float, rollDps: Float = 0f, holdDeci: Int = SPEED_HOLD_DECI): ByteArray {
+        fun d(v: Float) = Math.round(v * 10f).coerceIn(-1800, 1800)
+        val p = d(panDps)
+        val r = d(rollDps)
+        val t = d(pitchDps)
+        val payload = byteArrayOf(
+            (p and 0xFF).toByte(), (p shr 8).toByte(),
+            (r and 0xFF).toByte(), (r shr 8).toByte(),
+            (t and 0xFF).toByte(), (t shr 8).toByte(),
+            0x80.toByte(), holdDeci.coerceIn(1, 255).toByte(),
+        )
+        return build(seq, 0x40, 0x04, 0x0C, payload)
+    }
+
+    /** 0x04/0x0C 요청이면 [팬, 틸트, 롤] 0.1°/s. */
+    fun speedValues(raw: ByteArray): IntArray? {
+        if (!isValid(raw) || raw.size < 21) return null
+        if ((raw[9].toInt() and 0xFF) != 0x04 || (raw[10].toInt() and 0xFF) != 0x0C) return null
+        if ((raw[8].toInt() and 0x80) != 0) return null
+        fun s16(i: Int) = ((raw[i].toInt() and 0xFF) or (raw[i + 1].toInt() shl 8)).toShort().toInt()
+        return intArrayOf(s16(11), s16(15), s16(13))
+    }
+
     /** deadman: 세 축 0°/s. */
     fun deadman(seq: Int): ByteArray = stick(seq, 0f, 0f, 0f)
 
@@ -223,13 +253,18 @@ object DumlFrame {
     fun seq(raw: ByteArray): Int? =
         if (raw.size < 8) null else (raw[6].toInt() and 0xFF) or ((raw[7].toInt() and 0xFF) shl 8)
 
-    /** 짐벌이 처리한 04/01 stick의 응답 seq. 보낸 seq와의 차 = 짐벌 쪽 적체. */
+    /** 짐벌이 처리한 이동(04/01 stick · 04/0C 속도)의 응답 seq. 보낸 seq와의 차 = 짐벌 쪽 적체. */
     fun stickAckSeq(raw: ByteArray): Int? {
         if (!isValid(raw) || raw.size < 13) return null
-        if ((raw[9].toInt() and 0xFF) != 0x04 || (raw[10].toInt() and 0xFF) != 0x01) return null
+        val id = raw[10].toInt() and 0xFF
+        if ((raw[9].toInt() and 0xFF) != 0x04 || (id != 0x01 && id != 0x0C)) return null
         if ((raw[8].toInt() and 0x80) == 0) return null
         return seq(raw)
     }
+
+    /** 이동 응답의 결과 코드(00=성공). 페이로드 없으면 null. */
+    fun stickAckCode(raw: ByteArray): Int? =
+        if (stickAckSeq(raw) == null || raw.size < 14) null else raw[11].toInt() and 0xFF
 
     fun isValid(raw: ByteArray): Boolean {
         if (raw.size < 13 || raw[0] != 0x55.toByte()) return false

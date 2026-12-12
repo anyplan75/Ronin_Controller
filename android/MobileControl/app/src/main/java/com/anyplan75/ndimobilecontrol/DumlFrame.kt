@@ -91,6 +91,24 @@ object DumlFrame {
         return build(seq, 0x40, 0x04, 0x01, payload)
     }
 
+    /** 속도 프레임 한 장이 유지되는 시간(0.1초 단위). Camera `DumlFrame`과 같음. */
+    const val SPEED_HOLD_DECI: Int = 3
+
+    /** 속도 0x04/0x0C. 팬·롤·틸트 int16 LE(0.1°/s) + 0x80 + 지속(0.1초). Camera와 같은 바이트. */
+    fun speed(seq: Int, panDps: Float, pitchDps: Float, rollDps: Float = 0f, holdDeci: Int = SPEED_HOLD_DECI): ByteArray {
+        fun d(v: Float) = Math.round(v * 10f).coerceIn(-1800, 1800)
+        val p = d(panDps)
+        val r = d(rollDps)
+        val t = d(pitchDps)
+        val payload = byteArrayOf(
+            (p and 0xFF).toByte(), (p shr 8).toByte(),
+            (r and 0xFF).toByte(), (r shr 8).toByte(),
+            (t and 0xFF).toByte(), (t shr 8).toByte(),
+            0x80.toByte(), holdDeci.coerceIn(1, 255).toByte(),
+        )
+        return build(seq, 0x40, 0x04, 0x0C, payload)
+    }
+
     /** deadman: 세 축 0°/s. */
     fun deadman(seq: Int): ByteArray = stick(seq, 0f, 0f, 0f)
 

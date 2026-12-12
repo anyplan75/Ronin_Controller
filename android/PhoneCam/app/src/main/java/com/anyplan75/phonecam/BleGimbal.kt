@@ -109,6 +109,10 @@ class BleGimbal(private val context: Context) {
     @Volatile private var heartbeatAtMs = 0L
     @Volatile private var lastStickSentSeq = -1
     @Volatile private var lastStickAckSeq = -1
+    @Volatile private var lastStickAckCode = -1
+    /** 마지막 04/0C [팬, 틸트, 롤] 0.1°/s. */
+    @Volatile private var lastSpeedDeci = intArrayOf(0, 0, 0)
+    @Volatile private var stickWasLive = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var autoConnectLast = false
@@ -379,6 +383,7 @@ class BleGimbal(private val context: Context) {
         handshakeDone = false
         loopbackEnabled = false
         stick.set(floatArrayOf(0f, 0f, 0f))
+        stickWasLive = false
         note = "끊음 · 점유 해제"
         notifyUi()
     }
@@ -403,8 +408,13 @@ class BleGimbal(private val context: Context) {
                 kotlin.math.abs(roll) > 0.001f
         if (!live) {
             yawFpvEnsured = false
+            if (stickWasLive) {
+                stickWasLive = false
+                adapter.stopFrame(nextSeq())?.let { enqueueOneShot(it) }
+            }
             return
         }
+        stickWasLive = true
         // 요(roll) 입력 시 FPV 한 번 보장 — Follow면 OM 롤 잠금.
         if (kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured) {
             yawFpvEnsured = true
@@ -425,7 +435,7 @@ class BleGimbal(private val context: Context) {
 
     fun panicStop() {
         deadman()
-        enqueueOneShot(DumlFrame.deadman(nextSeq()))
+        enqueueOneShot(adapter.stopFrame(nextSeq()) ?: DumlFrame.deadman(nextSeq()))
         enqueueOneShot(DumlFrame.recenter(nextSeq()))
         lastPanicAtMs = System.currentTimeMillis()
         note = "패닉스톱 · 0×3 + recenter"
@@ -565,6 +575,7 @@ class BleGimbal(private val context: Context) {
                 val a = DumlFrame.stickAckSeq(f)
                 if (a != null) {
                     lastStickAckSeq = a
+                    DumlFrame.stickAckCode(f)?.let { lastStickAckCode = it }
                     continue
                 }
                 val r = DumlFrame.rotateAckResult(f)
@@ -670,14 +681,10 @@ class BleGimbal(private val context: Context) {
             return
         }
         val now = System.currentTimeMillis()
-        if (now - lastStickWriteMs < PhoneCamProto.BLE_WRITE_INTERVAL_MS) return
+        if (now - lastStickWriteMs < maxOf(PhoneCamProto.BLE_WRITE_INTERVAL_MS, adapter.stickMinIntervalMs)) return
         lastStickWriteMs = now
-        val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
         phase = Phase.WRITING
-        writeFrame(
-            DumlFrame.stick(nextSeq(), p, t, r, adapter.maxStickDps, adapter.stickAxisPeakDelta),
-            requeueOnFail = false,
-        )
+        writeFrame(adapter.stickFrame(nextSeq(), s[0], s[1], s[2]), requeueOnFail = false)
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 
@@ -698,6 +705,12 @@ class BleGimbal(private val context: Context) {
                     lastPanAxis = ax[2]
                     lastStickSentSeq = DumlFrame.seq(frame) ?: -1
                     publishDiag("stick")
+                    return
+                }
+                DumlFrame.speedValues(frame)?.let { v ->
+                    lastSpeedDeci = v
+                    lastStickSentSeq = DumlFrame.seq(frame) ?: -1
+                    publishDiag("speed")
                 }
             }
         }
@@ -717,12 +730,18 @@ class BleGimbal(private val context: Context) {
         val sent = lastStickSentSeq
         val acked = lastStickAckSeq
         val lag = if (sent < 0 || acked < 0) "-" else ((sent - acked) and 0xFFFF).toString()
+        val ack = if (lastStickAckCode < 0) "-" else "%02x".format(lastStickAckCode)
+        // 04/0C 기종은 축값 대신 보낸 속도(0.1°/s 팬/틸트/롤)를 보여 줌.
+        val motion = if (adapter.stickCommand == OsmoStickCommand.SPEED) {
+            "cmd=0C spd=%d/%d/%d".format(lastSpeedDeci[0], lastSpeedDeci[1], lastSpeedDeci[2])
+        } else {
+            "axis=%d/%d/%d Δ=%d/%d/%d".format(lastTiltAxis, lastRollAxis, lastPanAxis, dTilt, dRoll, dPan)
+        }
         diagLine =
-            "${linkedKind.title} · $hint · ori=${osmoPortrait?.let { if (it) "세로" else "가로" } ?: "-"} mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms lag=$lag " +
-                "tcp=%.2f/%.2f/%.2f axis=%d/%d/%d Δ=%d/%d/%d tx=%s rx=%s".format(
+            "${linkedKind.title} · $hint · ori=${osmoPortrait?.let { if (it) "세로" else "가로" } ?: "-"} mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms lag=$lag ack=$ack " +
+                "tcp=%.2f/%.2f/%.2f %s tx=%s rx=%s".format(
                     lastTcpPan, lastTcpTilt, lastTcpRoll,
-                    lastTiltAxis, lastRollAxis, lastPanAxis,
-                    dTilt, dRoll, dPan,
+                    motion,
                     hex, rx,
                 )
         notifyUi()

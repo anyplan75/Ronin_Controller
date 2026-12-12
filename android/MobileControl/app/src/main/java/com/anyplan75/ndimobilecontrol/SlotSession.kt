@@ -504,7 +504,10 @@ class SlotSession(
     fun panicStop() {
         cancelReplay()
         closeLiveSeg(System.currentTimeMillis())
-        if (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP) resetPoseLog(fromHome = true)
+        if (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP) {
+            resetPoseLog(fromHome = true)
+            lastRecenterAtMs = System.currentTimeMillis()
+        }
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO, DriveKind.TCP -> {
@@ -558,7 +561,10 @@ class SlotSession(
 
     fun recenter() {
         cancelReplay()
-        if (driveKind != DriveKind.PREVIEW) resetPoseLog(fromHome = true)
+        if (driveKind != DriveKind.PREVIEW) {
+            resetPoseLog(fromHome = true)
+            lastRecenterAtMs = System.currentTimeMillis()
+        }
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO, DriveKind.TCP -> {
@@ -626,11 +632,10 @@ class SlotSession(
         presets[i].fromHome = poseFromHome
         selectedPresetId = id
         savePresets()
-        val secs = poseLog.sumOf { it.d }
         linkNote = if (poseLog.isEmpty()) {
             "앱 프리셋 ${presets[i].title} 저장 · 이동 기록 없음(호출=홈만) · 홈 → 패드로 움직인 뒤 저장"
         } else if (poseFromHome) {
-            "앱 프리셋 ${presets[i].title} 저장 · 홈에서 %.1f초 이동".format(secs)
+            "앱 프리셋 ${presets[i].title} 저장 · 홈에서 ${pathSummary(poseLog)}"
         } else {
             "앱 프리셋 ${presets[i].title} 저장 · 홈 기준 아님(가운데 홈 누른 뒤 움직이고 저장하면 정확)"
         }
@@ -657,7 +662,12 @@ class SlotSession(
     fun recallPreset(id: String) {
         val p = presets.firstOrNull { it.id == id } ?: return
         selectedPresetId = id
-        recenter()
+        cancelReplay()
+        // 홈 직후 그대로면 recenter를 또 보내지 않음(연속 recenter가 짐벌 버튼 연타처럼 처리될 여지 제거).
+        val sinceHomeMs = System.currentTimeMillis() - lastRecenterAtMs
+        val held = liveSeg?.let { maxOf(abs(it.p), abs(it.t), abs(it.r), abs(it.z)) > 0.01f } ?: false
+        val atHome = poseFromHome && poseLog.isEmpty() && poseCam == ndiName && !held
+        if (!atHome) recenter()
         val z = p.zoom
         if (z != null && (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP)) applyZoom(z)
         val path = if (isPresetSaved(id)) p.path else emptyList()
@@ -672,12 +682,13 @@ class SlotSession(
             return
         }
         poseFromHome = p.fromHome
-        linkNote = "앱 프리셋 ${p.title} · 홈 → %.1f초 재생 중…".format(path.sumOf { it.d })
+        linkNote = "앱 프리셋 ${p.title} · ${if (atHome) "홈에서 바로" else "홈 →"} ${pathSummary(path)} 재생 중…"
         presetToast(linkNote)
         replayPath = path
         replayIdx = -1
         val token = ++replayToken
-        val settleMs = if (driveKind == DriveKind.PTZ) 3000L else 2500L
+        val fullSettleMs = if (driveKind == DriveKind.PTZ) 3000L else 2500L
+        val settleMs = if (atHome) (fullSettleMs - sinceHomeMs).coerceAtLeast(200L) else fullSettleMs
         main.postDelayed({ replayStep(token, p.title) }, settleMs)
         onUi()
     }
@@ -728,6 +739,16 @@ class SlotSession(
         }
         replayPath = emptyList()
         replayIdx = -1
+    }
+
+    private var lastRecenterAtMs = 0L
+
+    /** 「3.2초 · 팬 +1.4 틸트 −0.6」 — 값×초 합. + = 오른쪽/위. 실기에서 방향이 맞는지 보는 용도. */
+    private fun pathSummary(path: List<PoseSeg>): String {
+        val secs = path.sumOf { it.d }
+        val pan = path.sumOf { it.p * it.d }
+        val tilt = path.sumOf { it.t * it.d }
+        return "%.1f초 · 팬 %+.1f 틸트 %+.1f".format(secs, pan, tilt)
     }
 
     private fun resetPoseLog(fromHome: Boolean) {
