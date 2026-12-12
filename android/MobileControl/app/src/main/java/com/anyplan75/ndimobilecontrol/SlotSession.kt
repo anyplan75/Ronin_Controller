@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
  * 한 칸: NDI 미리보기 + 조종 백엔드(Osmo·TCP·Visca) + 앱 로컬 프리셋.
@@ -32,7 +33,21 @@ class SlotSession(
         }
     }
 
-    data class PosePreset(val id: String, var title: String, var note: String)
+    /**
+     * path = 홈(제자리)부터 보낸 스틱 기록. 호출 = 홈 → 같은 기록 재생(짐벌이 각도를 알려 주지 않아 기록 재생 방식).
+     * zoom = 폰 카메라 줌(Osmo·Camera 경유만). fromHome=false면 홈 없이 움직인 기록이라 어긋날 수 있음.
+     */
+    data class PosePreset(
+        val id: String,
+        var title: String,
+        var note: String,
+        var path: List<PoseSeg> = emptyList(),
+        var zoom: Float? = null,
+        var fromHome: Boolean = false,
+    )
+
+    /** 스틱 한 구간: 값(속도단 반영)을 d초 동안 보냄. */
+    data class PoseSeg(val p: Float, val t: Float, val r: Float, val z: Float, val d: Double)
 
     private val main = Handler(Looper.getMainLooper())
     private val recvExec = Executors.newSingleThreadExecutor { r ->
@@ -246,6 +261,7 @@ class SlotSession(
     }
 
     fun clearNdi() {
+        cancelReplay()
         stopReceiving()
         ndiName = ""
         prefs.edit().remove(nameKey()).apply()
@@ -436,6 +452,13 @@ class SlotSession(
     }
 
     fun setAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
+        if (driveKind == DriveKind.PREVIEW) return
+        cancelReplay()
+        logAxes(pan, tilt, yaw, zoom)
+        sendAxes(pan, tilt, yaw, zoom)
+    }
+
+    private fun sendAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             // Control→WiFi→폰→BLE→Osmo. 로컬 GATT 금지.
@@ -461,6 +484,13 @@ class SlotSession(
     }
 
     fun deadman() {
+        if (driveKind == DriveKind.PREVIEW) return
+        cancelReplay()
+        logAxes(0f, 0f, 0f, 0f)
+        sendDeadman()
+    }
+
+    private fun sendDeadman() {
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO, DriveKind.TCP -> {
@@ -471,6 +501,9 @@ class SlotSession(
     }
 
     fun panicStop() {
+        cancelReplay()
+        closeLiveSeg(System.currentTimeMillis())
+        if (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP) resetPoseLog(fromHome = true)
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO, DriveKind.TCP -> {
@@ -523,6 +556,8 @@ class SlotSession(
     }
 
     fun recenter() {
+        cancelReplay()
+        if (driveKind != DriveKind.PREVIEW) resetPoseLog(fromHome = true)
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO, DriveKind.TCP -> {
@@ -584,8 +619,18 @@ class SlotSession(
             DriveKind.PREVIEW -> if (ndiName.isEmpty()) "미리보기" else ndiName
         }
         presets[i].note = "앱저장 $host · ${if (ndiName.isEmpty()) "NDI—" else ndiName}"
+        snapPoseLog()
+        presets[i].path = poseLog.toList()
+        presets[i].zoom = if (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP) zoomFactor else null
+        presets[i].fromHome = poseFromHome
         selectedPresetId = id
         savePresets()
+        val secs = poseLog.sumOf { it.d }
+        linkNote = if (poseFromHome) {
+            "앱 프리셋 ${presets[i].title} 저장 · 홈에서 %.1f초 이동".format(secs)
+        } else {
+            "앱 프리셋 ${presets[i].title} 저장 · 홈 기준 아님(가운데 홈 누른 뒤 움직이고 저장하면 정확)"
+        }
         bump()
         onUi()
     }
@@ -595,16 +640,172 @@ class SlotSession(
         if (i < 0) return
         presets[i].note = "빈 자리"
         presets[i].title = "P${i + 1}"
+        presets[i].path = emptyList()
+        presets[i].zoom = null
+        presets[i].fromHome = false
         if (selectedPresetId == id) selectedPresetId = null
         savePresets()
         bump()
         onUi()
     }
 
+    /** 홈 → 저장된 스틱 기록 재생. 기기 memory recall 금지. 재생 중 패드를 만지면 재생 멈춤. */
     fun recallPreset(id: String) {
+        val p = presets.firstOrNull { it.id == id } ?: return
         selectedPresetId = id
         recenter()
+        val z = p.zoom
+        if (z != null && (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP)) applyZoom(z)
+        val path = if (isPresetSaved(id)) p.path else emptyList()
+        if (path.isEmpty() || driveKind == DriveKind.PREVIEW) {
+            linkNote = "앱 프리셋 ${p.title} · 홈"
+            onUi()
+            return
+        }
+        poseFromHome = p.fromHome
+        linkNote = "앱 프리셋 ${p.title} 이동 중…"
+        replayPath = path
+        replayIdx = -1
+        val token = ++replayToken
+        val settleMs = if (driveKind == DriveKind.PTZ) 3000L else 1800L
+        main.postDelayed({ replayStep(token, p.title) }, settleMs)
         onUi()
+    }
+
+    // ---- 프리셋 기록(홈부터 보낸 스틱) ----
+
+    private val poseLog = mutableListOf<PoseSeg>()
+    private var poseFromHome = false
+    private var poseCam = ""
+    private var liveSeg: PoseSeg? = null
+    private var liveSinceMs = 0L
+    private var replayPath: List<PoseSeg> = emptyList()
+    private var replayIdx = -1
+    private var replaySegStartMs = 0L
+    private var replayToken = 0
+
+    private fun replayStep(token: Int, title: String) {
+        if (token != replayToken) return
+        if (replayIdx in replayPath.indices) poseLog.add(replayPath[replayIdx])
+        replayIdx++
+        if (replayIdx >= replayPath.size) {
+            sendDeadman()
+            replayPath = emptyList()
+            replayIdx = -1
+            linkNote = "앱 프리셋 $title 도착"
+            onUi()
+            return
+        }
+        val s = replayPath[replayIdx]
+        replaySegStartMs = System.currentTimeMillis()
+        sendAxes(s.p, s.t, s.r, s.z)
+        main.postDelayed({ replayStep(token, title) }, (s.d * 1000).toLong().coerceAtLeast(0L))
+    }
+
+    /** 재생을 멈추고, 실제로 간 만큼만 기록에 남김. */
+    private fun cancelReplay() {
+        if (replayPath.isEmpty()) return
+        replayToken++
+        if (replayIdx in replayPath.indices) {
+            val s = replayPath[replayIdx]
+            appendPose(s.copy(d = (System.currentTimeMillis() - replaySegStartMs) / 1000.0))
+        }
+        replayPath = emptyList()
+        replayIdx = -1
+    }
+
+    private fun resetPoseLog(fromHome: Boolean) {
+        liveSeg = null
+        poseLog.clear()
+        poseFromHome = fromHome
+        poseCam = ndiName
+    }
+
+    private fun logAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
+        if (ndiName != poseCam) resetPoseLog(fromHome = false)
+        val now = System.currentTimeMillis()
+        closeLiveSeg(now)
+        liveSeg = PoseSeg(pan, tilt, yaw, zoom, 0.0)
+        liveSinceMs = now
+    }
+
+    private fun closeLiveSeg(now: Long) {
+        val s = liveSeg ?: return
+        liveSeg = null
+        appendPose(s.copy(d = (now - liveSinceMs) / 1000.0))
+    }
+
+    /** 저장 직전: 누르고 있는 구간도 지금까지만큼 넣고 이어서 기록. */
+    private fun snapPoseLog() {
+        val held = liveSeg ?: return
+        val now = System.currentTimeMillis()
+        closeLiveSeg(now)
+        liveSeg = held
+        liveSinceMs = now
+    }
+
+    private fun appendPose(s: PoseSeg) {
+        val mag = maxOf(abs(s.p), abs(s.t), abs(s.r), abs(s.z))
+        if (s.d <= 0.005 || mag <= 0.01f) return
+        val last = poseLog.lastOrNull()
+        if (last != null && abs(last.p - s.p) < 0.02f && abs(last.t - s.t) < 0.02f &&
+            abs(last.r - s.r) < 0.02f && abs(last.z - s.z) < 0.02f
+        ) {
+            poseLog[poseLog.lastIndex] = mergeSeg(last, s)
+        } else {
+            poseLog.add(s)
+        }
+        // UserDefaults·장소 JSON 크기 상한. 넘치면 이웃 구간을 가중평균으로 합침(이동량 합은 유지).
+        if (poseLog.size > MAX_POSE_SEGS) {
+            val merged = (poseLog.indices step 2).map { i ->
+                if (i + 1 < poseLog.size) mergeSeg(poseLog[i], poseLog[i + 1]) else poseLog[i]
+            }
+            poseLog.clear()
+            poseLog.addAll(merged)
+        }
+    }
+
+    private fun mergeSeg(a: PoseSeg, b: PoseSeg): PoseSeg {
+        val d = a.d + b.d
+        val wa = (a.d / d).toFloat()
+        val wb = (b.d / d).toFloat()
+        return PoseSeg(a.p * wa + b.p * wb, a.t * wa + b.t * wb, a.r * wa + b.r * wb, a.z * wa + b.z * wb, d)
+    }
+
+    private fun presetJson(p: PosePreset): JSONObject {
+        val o = JSONObject().put("id", p.id).put("title", p.title).put("note", p.note).put("fromHome", p.fromHome)
+        p.zoom?.let { o.put("zoom", it.toDouble()) }
+        if (p.path.isNotEmpty()) {
+            val arr = JSONArray()
+            for (s in p.path) {
+                arr.put(JSONArray().put(s.p.toDouble()).put(s.t.toDouble()).put(s.r.toDouble()).put(s.z.toDouble()).put(s.d))
+            }
+            o.put("path", arr)
+        }
+        return o
+    }
+
+    private fun presetFromJson(o: JSONObject, i: Int): PosePreset {
+        val path = mutableListOf<PoseSeg>()
+        o.optJSONArray("path")?.let { arr ->
+            for (k in 0 until arr.length()) {
+                val s = arr.optJSONArray(k) ?: continue
+                path.add(
+                    PoseSeg(
+                        s.optDouble(0).toFloat(), s.optDouble(1).toFloat(),
+                        s.optDouble(2).toFloat(), s.optDouble(3).toFloat(), s.optDouble(4),
+                    ),
+                )
+            }
+        }
+        return PosePreset(
+            o.optString("id", "p${i + 1}"),
+            o.optString("title", "P${i + 1}"),
+            o.optString("note", "빈 자리"),
+            path,
+            if (o.has("zoom")) o.optDouble("zoom").toFloat() else null,
+            o.optBoolean("fromHome", false),
+        )
     }
 
     fun ensurePresetCount(count: Int) {
@@ -691,7 +892,7 @@ class SlotSession(
     fun snapshotJson(): JSONObject {
         val arr = JSONArray()
         for (p in presets) {
-            arr.put(JSONObject().put("id", p.id).put("title", p.title).put("note", p.note))
+            arr.put(presetJson(p))
         }
         return JSONObject()
             .put("ndiName", ndiName)
@@ -725,13 +926,7 @@ class SlotSession(
             presets = mutableListOf()
             for (i in 0 until arr.length()) {
                 val p = arr.getJSONObject(i)
-                presets.add(
-                    PosePreset(
-                        p.optString("id", "p${i + 1}"),
-                        p.optString("title", "P${i + 1}"),
-                        p.optString("note", "빈 자리"),
-                    ),
-                )
+                presets.add(presetFromJson(p, i))
             }
         }
         ensurePresetCount(9)
@@ -880,7 +1075,7 @@ class SlotSession(
     private fun savePresets() {
         val arr = JSONArray()
         for (p in presets) {
-            arr.put(JSONObject().put("id", p.id).put("title", p.title).put("note", p.note))
+            arr.put(presetJson(p))
         }
         prefs.edit().putString(presetsKey(), arr.toString()).apply()
     }
@@ -915,13 +1110,7 @@ class SlotSession(
                     presets = mutableListOf()
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i)
-                        presets.add(
-                            PosePreset(
-                                o.optString("id", "p${i + 1}"),
-                                o.optString("title", "P${i + 1}"),
-                                o.optString("note", "빈 자리"),
-                            ),
-                        )
+                        presets.add(presetFromJson(o, i))
                     }
                 }
             } catch (_: Exception) {
@@ -948,6 +1137,7 @@ class SlotSession(
 
     companion object {
         const val PREFS = "ndi_mobile_control"
+        private const val MAX_POSE_SEGS = 300
         /** 스틸 셔터음. 기본 ON. Control 설정에서 OFF. */
         const val SHUTTER_SOUND_KEY = "[로닌컨트롤]_shutter_sound"
 

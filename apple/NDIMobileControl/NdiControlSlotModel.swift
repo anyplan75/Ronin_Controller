@@ -28,8 +28,22 @@ final class NdiControlSlotModel: ObservableObject {
     struct PosePreset: Identifiable, Codable, Equatable {
         var id: String
         var title: String
-        /// 자리: 수신 측 자세 복원 키. soft/hard 실측 전 라벨만.
         var note: String
+        /// 홈(제자리)부터 보낸 스틱 기록. 호출 = 홈 → 같은 기록 재생(짐벌이 각도를 알려 주지 않아 기록 재생 방식).
+        var path: [PoseSeg]? = nil
+        /// 폰 카메라 줌 배율(Osmo·Camera 경유만).
+        var zoom: Float? = nil
+        /// false면 홈을 누르지 않은 채 움직인 기록이라 위치가 어긋날 수 있음.
+        var fromHome: Bool? = nil
+    }
+
+    /// 스틱 한 구간: 값(pan·tilt·roll·zoom, 속도단 반영된 값)을 d초 동안 보냄.
+    struct PoseSeg: Codable, Equatable {
+        var p: Float
+        var t: Float
+        var r: Float
+        var z: Float
+        var d: Double
     }
 
     @Published var presets: [PosePreset]
@@ -143,6 +157,7 @@ final class NdiControlSlotModel: ObservableObject {
     @Published private(set) var lostNdiName = ""
 
     private func releaseLostCamera(name: String) {
+        cancelReplay()
         lostNdiName = name
         session.ndi.stop()
         session.ndi.clearReceivedPreview(note: "카메라 끊김 · 칸 비움")
@@ -436,9 +451,16 @@ final class NdiControlSlotModel: ObservableObject {
             ? "NDI—"
             : PhoneCamNdiBridge.displayLabel(fromNdiName: session.ndiName, limit: 16)
         presets[i].note = "앱저장 \(host) · \(cam)"
+        snapPoseLog()
+        presets[i].path = poseLog
+        presets[i].zoom = (driveKind == .osmoBle || driveKind == .cameraTcp) ? zoomFactor : nil
+        presets[i].fromHome = poseFromHome
         selectedPresetId = id
         savePresets()
-        driveNote = "앱 프리셋 \(presets[i].title) 저장(기기 미기록)"
+        let secs = poseLog.reduce(0) { $0 + $1.d }
+        driveNote = poseFromHome
+            ? String(format: "앱 프리셋 %@ 저장 · 홈에서 %.1f초 이동", presets[i].title, secs)
+            : "앱 프리셋 \(presets[i].title) 저장 · 홈 기준 아님(가운데 홈 누른 뒤 움직이고 저장하면 정확)"
         session.lastCommandNote = driveNote
         bumpPlace()
     }
@@ -448,6 +470,9 @@ final class NdiControlSlotModel: ObservableObject {
         guard let i = presets.firstIndex(where: { $0.id == id }) else { return }
         presets[i].note = "빈 자리"
         presets[i].title = "P\(i + 1)"
+        presets[i].path = nil
+        presets[i].zoom = nil
+        presets[i].fromHome = nil
         if selectedPresetId == id { selectedPresetId = nil }
         savePresets()
         driveNote = "앱 프리셋 칸 삭제(기기 미터치)"
@@ -455,14 +480,122 @@ final class NdiControlSlotModel: ObservableObject {
         bumpPlace()
     }
 
-    /// 앱에 적어 둔 이름·메모만 고름. 기기 memory recall 금지. 호출 시 홈(제자리)만(자리).
+    /// 홈 → 저장된 스틱 기록 재생. 기기 memory recall 금지. 재생 중 패드를 만지면 재생 멈춤.
     func recallPreset(_ id: String) {
+        guard let p = presets.first(where: { $0.id == id }) else { return }
         selectedPresetId = id
         recenter()
-        if let p = presets.first(where: { $0.id == id }) {
-            driveNote = "앱 프리셋 \(p.title) 호출(기기 프리셋 안 씀)"
-            session.lastCommandNote = driveNote
+        if let z = p.zoom, driveKind == .osmoBle || driveKind == .cameraTcp {
+            zoomFactor = max(1, min(6, z))
+            session.setZoom(zoomFactor)
         }
+        let path = isPresetSaved(id) ? (p.path ?? []) : []
+        guard !path.isEmpty, driveKind != .previewOnly else {
+            driveNote = "앱 프리셋 \(p.title) · 홈"
+            session.lastCommandNote = driveNote
+            return
+        }
+        poseFromHome = p.fromHome ?? false
+        driveNote = "앱 프리셋 \(p.title) 이동 중…"
+        session.lastCommandNote = driveNote
+        let settle = driveKind == .viscaPtz ? 3.0 : 1.8
+        replayTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+            for seg in path {
+                guard let self, !Task.isCancelled else { return }
+                self.replaySeg = seg
+                self.replaySegStart = Date()
+                self.sendAxes(pan: seg.p, tilt: seg.t, yaw: seg.r, zoom: seg.z)
+                try? await Task.sleep(nanoseconds: UInt64(max(0, seg.d) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self.poseLog.append(seg)
+                self.replaySeg = nil
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.sendDeadman()
+            self.replayTask = nil
+            self.driveNote = "앱 프리셋 \(p.title) 도착"
+            self.session.lastCommandNote = self.driveNote
+        }
+    }
+
+    // MARK: - 프리셋 기록(홈부터 보낸 스틱)
+
+    private var poseLog: [PoseSeg] = []
+    private var poseFromHome = false
+    private var poseCam = ""
+    private var liveSeg: PoseSeg?
+    private var liveSince = Date()
+    private var replayTask: Task<Void, Never>?
+    private var replaySeg: PoseSeg?
+    private var replaySegStart = Date()
+    /// UserDefaults·장소 JSON 크기 상한. 넘치면 이웃 구간을 가중평균으로 합침(이동량 합은 유지).
+    private static let maxPoseSegs = 300
+
+    private func resetPoseLog(fromHome: Bool) {
+        liveSeg = nil
+        poseLog = []
+        poseFromHome = fromHome
+        poseCam = session.ndiName
+    }
+
+    /// 재생을 멈추고, 실제로 간 만큼만 기록에 남김.
+    private func cancelReplay() {
+        guard let task = replayTask else { return }
+        task.cancel()
+        replayTask = nil
+        if var seg = replaySeg {
+            seg.d = Date().timeIntervalSince(replaySegStart)
+            appendPose(seg)
+            replaySeg = nil
+        }
+    }
+
+    private func logAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
+        if session.ndiName != poseCam { resetPoseLog(fromHome: false) }
+        let now = Date()
+        closeLiveSeg(now: now)
+        liveSeg = PoseSeg(p: pan, t: tilt, r: yaw, z: zoom, d: 0)
+        liveSince = now
+    }
+
+    private func closeLiveSeg(now: Date) {
+        guard var seg = liveSeg else { return }
+        liveSeg = nil
+        seg.d = now.timeIntervalSince(liveSince)
+        appendPose(seg)
+    }
+
+    /// 저장 직전: 누르고 있는 구간도 지금까지만큼 넣고 이어서 기록.
+    private func snapPoseLog() {
+        guard let held = liveSeg else { return }
+        let now = Date()
+        closeLiveSeg(now: now)
+        liveSeg = held
+        liveSince = now
+    }
+
+    private func appendPose(_ seg: PoseSeg) {
+        guard seg.d > 0.005, max(abs(seg.p), abs(seg.t), abs(seg.r), abs(seg.z)) > 0.01 else { return }
+        if let last = poseLog.last,
+           abs(last.p - seg.p) < 0.02, abs(last.t - seg.t) < 0.02,
+           abs(last.r - seg.r) < 0.02, abs(last.z - seg.z) < 0.02 {
+            poseLog[poseLog.count - 1] = Self.merge(last, seg)
+        } else {
+            poseLog.append(seg)
+        }
+        if poseLog.count > Self.maxPoseSegs {
+            poseLog = stride(from: 0, to: poseLog.count, by: 2).map { i in
+                i + 1 < poseLog.count ? Self.merge(poseLog[i], poseLog[i + 1]) : poseLog[i]
+            }
+        }
+    }
+
+    private static func merge(_ a: PoseSeg, _ b: PoseSeg) -> PoseSeg {
+        let d = a.d + b.d
+        let wa = Float(a.d / d), wb = Float(b.d / d)
+        return PoseSeg(p: a.p * wa + b.p * wb, t: a.t * wa + b.t * wb,
+                       r: a.r * wa + b.r * wb, z: a.z * wa + b.z * wb, d: d)
     }
 
     // MARK: - 공통 패드 → 백엔드 라우팅
@@ -523,6 +656,13 @@ final class NdiControlSlotModel: ObservableObject {
 
     /// 원형=팬/틸트. 모서리 요=Osmo roll. 모서리 줌=PTZ Visca zoom.
     func setAxes(pan: Float, tilt: Float, yaw: Float = 0, zoom: Float = 0) {
+        guard driveKind != .previewOnly else { return }
+        cancelReplay()
+        logAxes(pan: pan, tilt: tilt, yaw: yaw, zoom: zoom)
+        sendAxes(pan: pan, tilt: tilt, yaw: yaw, zoom: zoom)
+    }
+
+    private func sendAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
         switch driveKind {
         case .previewOnly:
             return
@@ -548,6 +688,13 @@ final class NdiControlSlotModel: ObservableObject {
     }
 
     func deadman() {
+        guard driveKind != .previewOnly else { return }
+        cancelReplay()
+        logAxes(pan: 0, tilt: 0, yaw: 0, zoom: 0)
+        sendDeadman()
+    }
+
+    private func sendDeadman() {
         switch driveKind {
         case .previewOnly:
             return
@@ -562,6 +709,9 @@ final class NdiControlSlotModel: ObservableObject {
     }
 
     func panicStop() {
+        cancelReplay()
+        closeLiveSeg(now: Date())
+        if driveKind == .osmoBle || driveKind == .cameraTcp { resetPoseLog(fromHome: true) }
         switch driveKind {
         case .previewOnly:
             driveNote = "미리보기만 · 정지할 조종 없음"
@@ -600,6 +750,8 @@ final class NdiControlSlotModel: ObservableObject {
     }
 
     func recenter() {
+        cancelReplay()
+        if driveKind != .previewOnly { resetPoseLog(fromHome: true) }
         switch driveKind {
         case .previewOnly:
             driveNote = "미리보기만 · 홈 없음"
