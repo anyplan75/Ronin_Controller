@@ -223,8 +223,10 @@ struct OM7Adapter: GimbalProtocolAdapter {
             return v
         }
         let m = maxStickDps
-        let t = unit(tilt)
-        let p = unit(pan)
+        // OM7은 같은 Δ에서 체감 속도가 느림(준 2026-12-12) — √ 곡선으로 느림·보통을 올림(빠름=1은 그대로·축 상한 660).
+        func boost(_ v: Float) -> Float { v < 0 ? -(-v).squareRoot() : v.squareRoot() }
+        let t = boost(unit(tilt))
+        let p = boost(unit(pan))
         // |pan|<0.05 = 순수 틸트 → 하드웨어 팬 섞임 상쇄. 그 외(대각·순수팬)=입력 그대로.
         let panOut = abs(p) < 0.05 ? unit(p + t) : p
         return (panOut * m, t * m, unit(roll) * m)

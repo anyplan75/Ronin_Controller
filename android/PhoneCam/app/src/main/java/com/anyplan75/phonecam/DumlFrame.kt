@@ -185,6 +185,52 @@ object DumlFrame {
     fun keepalive(seq: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x10, byteArrayOf(0x12))
 
+    /** Mimo↔OM6 HCI(2026-12-12)에서 그대로 옮긴 프레임. 의미는 미확정 — 바이트만 같게. iOS `DumlFrame.Mimo`와 동일. */
+    object Mimo {
+        const val HANDLE = 0x27
+
+        private fun b(vararg v: Int) = ByteArray(v.size) { v[it].toByte() }
+
+        /** 연결 직후·조이스틱 조작 전 Mimo 순서: 04/65 → 04/1e → 04/0f 85·22 → 04/6d. */
+        fun setup(startSeq: Int): Pair<List<ByteArray>, Int> {
+            var seq = startSeq
+            val items = listOf(
+                0x65 to b(0x01, 0x01, 0x00),
+                0x1E to b(0x71, 0xFF, 0x04, 0x00),
+                0x0F to b(0x85, 0x01, 0x00),
+                0x0F to b(0x22, 0x01, 0x00),
+                0x6D to b(0x03, 0x04, 0xC0, 0x00, 0x00, 0x00),
+            )
+            val out = items.map { (cmd, payload) -> build(seq++ and 0xFFFF, 0x40, 0x04, cmd, payload) }
+            return out to seq
+        }
+
+        /** Mimo가 연결 내내 약 1초마다 보내는 묶음. */
+        fun heartbeat(startSeq: Int): Pair<List<ByteArray>, Int> {
+            var seq = startSeq
+            val out = mutableListOf<ByteArray>()
+            for (p in intArrayOf(0x22, 0x69, 0x85)) out += build(seq++ and 0xFFFF, 0x40, 0x04, 0x10, b(p))
+            out += build(seq++ and 0xFFFF, 0x40, 0x04, 0x68, b(0x32, 0x08, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00))
+            out += build(seq++ and 0xFFFF, 0x40, 0x04, 0x50, b(0x01, 0x04, 0x05))
+            val ee = b(0x25, 0x42, 0x00, 0x00, 0x80, 0x3F, 0x04)
+            out += build(seq++ and 0xFFFF, 0x00, 0xEE, 0x02, ee)
+            out += build(seq++ and 0xFFFF, 0x00, 0xEE, 0x02, ee, receiver = HANDLE)
+            out += build(seq++ and 0xFFFF, 0x00, 0x00, 0x00, b(0x02, 0x00), receiver = HANDLE)
+            return out to seq
+        }
+    }
+
+    fun seq(raw: ByteArray): Int? =
+        if (raw.size < 8) null else (raw[6].toInt() and 0xFF) or ((raw[7].toInt() and 0xFF) shl 8)
+
+    /** 짐벌이 처리한 04/01 stick의 응답 seq. 보낸 seq와의 차 = 짐벌 쪽 적체. */
+    fun stickAckSeq(raw: ByteArray): Int? {
+        if (!isValid(raw) || raw.size < 13) return null
+        if ((raw[9].toInt() and 0xFF) != 0x04 || (raw[10].toInt() and 0xFF) != 0x01) return null
+        if ((raw[8].toInt() and 0x80) == 0) return null
+        return seq(raw)
+    }
+
     fun isValid(raw: ByteArray): Boolean {
         if (raw.size < 13 || raw[0] != 0x55.toByte()) return false
         val total = (raw[1].toInt() and 0xFF) or ((raw[2].toInt() and 0x03) shl 8)

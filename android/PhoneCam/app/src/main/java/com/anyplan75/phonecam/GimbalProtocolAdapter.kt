@@ -103,6 +103,9 @@ interface GimbalProtocolAdapter {
         return frames to seq
     }
 
+    /** 연결 중 약 1초마다 보낼 추가 프레임. 기본 없음(OM4 기준 그대로). */
+    fun heartbeatFrames(startSeq: Int): Pair<List<ByteArray>, Int> = emptyList<ByteArray>() to startSeq
+
     /** 기본(OM6 기준): 축 그대로. 기종 보정은 각 Adapter. */
     fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
@@ -139,6 +142,15 @@ class OM5Adapter : GimbalProtocolAdapter {
 
 class OM6Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM6
+
+    /** OM6는 04/01을 ACK 00으로 받고도 안 움직임(2026-12-12 실측). Mimo 준비 순서를 공통 핸드셰이크 앞에 둠. */
+    override fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
+        val (setup, next) = DumlFrame.Mimo.setup(startSeq)
+        val (common, end) = super.handshakeFrames(next)
+        return (setup + common) to end
+    }
+
+    override fun heartbeatFrames(startSeq: Int): Pair<List<ByteArray>, Int> = DumlFrame.Mimo.heartbeat(startSeq)
 }
 
 class OM7Adapter : GimbalProtocolAdapter {
@@ -150,8 +162,10 @@ class OM7Adapter : GimbalProtocolAdapter {
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
-        val t = u(tilt)
-        val p = u(pan)
+        // OM7은 같은 Δ에서 체감 속도가 느림(준 2026-12-12) — √ 곡선으로 느림·보통을 올림(빠름=1은 그대로·축 상한 660).
+        fun boost(v: Float) = if (v < 0) -kotlin.math.sqrt(-v) else kotlin.math.sqrt(v)
+        val t = boost(u(tilt))
+        val p = boost(u(pan))
         val panOut = if (kotlin.math.abs(p) < 0.05f) u(p + t) else p
         return Triple(panOut * m, t * m, u(roll) * m)
     }

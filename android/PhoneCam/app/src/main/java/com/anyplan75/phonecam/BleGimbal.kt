@@ -105,6 +105,10 @@ class BleGimbal(private val context: Context) {
     @Volatile private var mtu = 23
     private val mtuPending = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var lastKeepaliveMs = 0L
+    /** 기종별 1초 하트비트(OM6=Mimo 묶음 · OM4 등은 빈 목록). 0이면 꺼짐. */
+    @Volatile private var heartbeatAtMs = 0L
+    @Volatile private var lastStickSentSeq = -1
+    @Volatile private var lastStickAckSeq = -1
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var autoConnectLast = false
@@ -558,6 +562,11 @@ class BleGimbal(private val context: Context) {
                     }
                     continue
                 }
+                val a = DumlFrame.stickAckSeq(f)
+                if (a != null) {
+                    lastStickAckSeq = a
+                    continue
+                }
                 val r = DumlFrame.rotateAckResult(f)
                 if (r != null && r != 0) {
                     note = "Osmo 04/3A 거부(코드 %02x)".format(r)
@@ -614,6 +623,7 @@ class BleGimbal(private val context: Context) {
         writeFuture?.cancel(false)
         writeFuture = null
         writeCredit = true
+        heartbeatAtMs = 0L
     }
 
     /**
@@ -625,6 +635,12 @@ class BleGimbal(private val context: Context) {
     private fun tickWrite() {
         if (writeChar == null && !loopbackEnabled) return
         if (writeChar != null && !writeCredit) return
+        val nowBeat = System.currentTimeMillis()
+        if (writeChar != null && heartbeatAtMs > 0L && nowBeat - heartbeatAtMs >= 1000L) {
+            heartbeatAtMs = nowBeat
+            val (beat, _) = adapter.heartbeatFrames(seqGen.getAndAdd(8) and 0xFFFF)
+            if (beat.isNotEmpty()) synchronized(pendingOneShots) { beat.forEach { pendingOneShots.addLast(it) } }
+        }
         val s = stick.get()
         val stickLive =
             kotlin.math.abs(s[0]) > 0.001f ||
@@ -680,6 +696,7 @@ class BleGimbal(private val context: Context) {
                     lastTiltAxis = ax[0]
                     lastRollAxis = ax[1]
                     lastPanAxis = ax[2]
+                    lastStickSentSeq = DumlFrame.seq(frame) ?: -1
                     publishDiag("stick")
                 }
             }
@@ -697,8 +714,11 @@ class BleGimbal(private val context: Context) {
         val dTilt = kotlin.math.abs(lastTiltAxis - 1024)
         val dRoll = kotlin.math.abs(lastRollAxis - 1024)
         val dPan = kotlin.math.abs(lastPanAxis - 1024)
+        val sent = lastStickSentSeq
+        val acked = lastStickAckSeq
+        val lag = if (sent < 0 || acked < 0) "-" else ((sent - acked) and 0xFFFF).toString()
         diagLine =
-            "${linkedKind.title} · $hint · ori=${osmoPortrait?.let { if (it) "세로" else "가로" } ?: "-"} mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms " +
+            "${linkedKind.title} · $hint · ori=${osmoPortrait?.let { if (it) "세로" else "가로" } ?: "-"} mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms lag=$lag " +
                 "tcp=%.2f/%.2f/%.2f axis=%d/%d/%d Δ=%d/%d/%d tx=%s rx=%s".format(
                     lastTcpPan, lastTcpTilt, lastTcpRoll,
                     lastTiltAxis, lastRollAxis, lastPanAxis,
@@ -774,6 +794,7 @@ class BleGimbal(private val context: Context) {
         val (frames, _) = adapter.handshakeFrames(seqGen.getAndAdd(8) and 0xFFFF)
         writeExec.execute {
             synchronized(pendingOneShots) { frames.forEach { pendingOneShots.addLast(it) } }
+            heartbeatAtMs = System.currentTimeMillis()
             writeCredit = true
             tickWrite()
             mainHandler.post {

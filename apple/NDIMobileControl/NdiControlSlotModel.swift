@@ -139,6 +139,28 @@ final class NdiControlSlotModel: ObservableObject {
         session.logLine = "칸\(index + 1) 자동 복구 · \(reason)"
     }
 
+    /// 끊긴 카메라 이름. 칸은 비우고(「해제」와 같음) 같은 이름이 NDI 목록에 다시 뜨면 루트가 다시 붙임.
+    @Published private(set) var lostNdiName = ""
+
+    private func releaseLostCamera(name: String) {
+        lostNdiName = name
+        session.ndi.stop()
+        session.ndi.clearReceivedPreview(note: "카메라 끊김 · 칸 비움")
+        session.ndiName = ""
+        session.gimbalName = ""
+        session.disconnect()
+        syncDriveToConnectedCam()
+        ndiDownSince = nil
+        tcpDownSince = nil
+        osmoDownSince = nil
+        session.logLine = "칸\(index + 1) 카메라 끊김 · 비움(\(name))"
+    }
+
+    func takeLostNdiName() -> String {
+        defer { lostNdiName = "" }
+        return lostNdiName
+    }
+
     private func recoveryTick() {
         let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {
@@ -157,7 +179,9 @@ final class NdiControlSlotModel: ObservableObject {
             return
         }
         if isPhoneCamConnected, lastLinkState == .online, link != .online {
-            session.ndi.clearReceivedPreview(note: "카메라 끊김 · 오프라인")
+            lastLinkState = link
+            releaseLostCamera(name: name)
+            return
         }
         lastLinkState = link
 

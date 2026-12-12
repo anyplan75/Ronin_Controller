@@ -70,6 +70,7 @@ class MainActivity : Activity() {
         slots = (0 until 3).map { i ->
             SlotSession(this, i) { refreshSlot(i) }.also { s ->
                 s.onSettingsChanged = { persistPlaceQuiet() }
+                s.sourceListed = { n -> ::browser.isInitialized && browser.items.any { it.name == n } }
             }
         }
         slotViews = slots.map { SlotUi(it) }

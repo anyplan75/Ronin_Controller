@@ -152,6 +152,7 @@ class SlotSession(
         if (name.isEmpty()) {
             ndiDownSince = 0L; tcpDownSince = 0L; osmoDownSince = 0L
             wasOnline = false
+            restoreIfReturned()
             return
         }
         val now = System.currentTimeMillis()
@@ -162,7 +163,15 @@ class SlotSession(
             reselectCamera("Camera 재연결")
             return
         }
-        if (phone && wasOnline && !online) clearPreview("카메라 끊김 · 오프라인")
+        if (phone && wasOnline && !online) {
+            wasOnline = false
+            lostNdiName = name
+            lostGone = false
+            clearPreview("카메라 끊김 · 칸 비움")
+            clearNdi()
+            linkNote = "카메라 끊김 · 비움($name)"
+            return
+        }
         wasOnline = online
         val ndiDown = lastFrameAtMs == 0L || now - lastFrameAtMs > 3000L
         ndiDownSince = if (ndiDown) (if (ndiDownSince == 0L) now else ndiDownSince) else 0L
@@ -206,8 +215,27 @@ class SlotSession(
         return displayCamName(raw)
     }
 
+    /** NDI 목록에 이 이름이 있는지(MainActivity가 브라우저로 채움). */
+    @Volatile var sourceListed: ((String) -> Boolean)? = null
+    /** 끊겨 비운 칸의 카메라 이름. 목록에서 사라졌다가 다시 뜨면 자동으로 다시 붙임. */
+    @Volatile private var lostNdiName = ""
+    @Volatile private var lostGone = false
+
+    private fun restoreIfReturned() {
+        val lost = lostNdiName
+        val listed = sourceListed ?: return
+        if (lost.isEmpty()) return
+        if (!listed(lost)) {
+            lostGone = true
+        } else if (lostGone) {
+            selectNdi(lost)
+        }
+    }
+
     fun selectNdi(name: String) {
         if (isLoopback(name)) return
+        lostNdiName = ""
+        lostGone = false
         ndiName = name
         prefs.edit().putString(nameKey(), name).apply()
         startReceiving(name)

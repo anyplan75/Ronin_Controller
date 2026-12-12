@@ -34,6 +34,22 @@ class Om4BaselineTest {
     }
 
     @Test
+    fun noExtraHeartbeat() {
+        assertEquals(0, om4.heartbeatFrames(0x200).first.size)
+    }
+
+    @Test
+    fun om6AddsMimoSetupBeforeCommonHandshake() {
+        val (frames, next) = GimbalProtocolAdapters.make(OsmoMobileKind.OM6).handshakeFrames(0x100)
+        assertEquals(9, frames.size)
+        assertEquals(0x109, next)
+        assertEquals("04/65 04/1e 04/0f 04/0f 04/6d", frames.take(5).joinToString(" ") {
+            "%02x/%02x".format(it[9].toInt() and 0xFF, it[10].toInt() and 0xFF)
+        })
+        assertEquals(om4.handshakeFrames(0x105).first.map { hex(it) }, frames.drop(5).map { hex(it) })
+    }
+
+    @Test
     fun scaleIsAssistFullDelta() {
         assertEquals(27f, om4.maxStickDps, 0f)
         assertEquals(660f, om4.stickAxisPeakDelta, 0f)
