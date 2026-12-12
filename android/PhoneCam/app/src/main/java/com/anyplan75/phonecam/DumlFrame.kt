@@ -111,6 +111,24 @@ object DumlFrame {
     fun rotateCameraX(seq: Int, deciDeg: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x3A, byteArrayOf((deciDeg and 0xFF).toByte(), ((deciDeg shr 8) and 0xFF).toByte()))
 
+    /**
+     * 짐벌 알림 0x04/0x30 = 자동 캘리브레이션 진행. 페이로드 [퍼센트, 상태].
+     * Mimo HCI(2026-12-12): 상태 01 = 진행 중(0→5→…→90) · 00 = 완료(100) · 03 = 중간에 멈춤(40에서). 다른 프레임이면 null.
+     */
+    fun calibrationProgress(raw: ByteArray): Pair<Int, Int>? {
+        if (raw.size < 15 || !isValid(raw)) return null
+        if ((raw[9].toInt() and 0xFF) != 0x04 || (raw[10].toInt() and 0xFF) != 0x30) return null
+        if ((raw[8].toInt() and 0x80) != 0) return null
+        return Pair(raw[11].toInt() and 0xFF, raw[12].toInt() and 0xFF)
+    }
+
+    /** 04/30 진행을 화면 문구로. state 01 = 진행 중 · 00 = 완료 · 그 밖 = 멈춤. */
+    fun calibrationText(percent: Int, state: Int): String = when (state) {
+        1 -> "캘리브레이션 진행 중 $percent%"
+        0 -> "캘리브레이션 완료"
+        else -> "캘리브레이션 멈춤(코드 %02x) · 평평하게 두고 다시".format(state)
+    }
+
     /** 0x04/0x08 자동 캘리브레이션. 페이로드 없음. Mimo HCI(2026-12-12), 짐벌 응답 00(성공). */
     fun autoCalibrate(seq: Int): ByteArray = build(seq, 0x40, 0x04, 0x08, byteArrayOf())
 

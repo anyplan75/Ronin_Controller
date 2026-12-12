@@ -508,6 +508,10 @@ class SlotSession(
     val canCalibrateOsmo: Boolean
         get() = (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP) && client.online && isPhoneCamNdi()
 
+    val calibState: Int get() = client.remoteCalibState
+    val calibrationText: String?
+        get() = client.remoteCalibState.takeIf { it >= 0 }?.let { DumlFrame.calibrationText(client.remoteCalibPct, it) }
+
     fun autoCalibrate(): Boolean {
         if (!canCalibrateOsmo) return false
         client.calibrate()

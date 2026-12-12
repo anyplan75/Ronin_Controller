@@ -221,21 +221,6 @@ struct NdiControlRootView: View {
                 } header: {
                     Text("소리")
                 }
-                Section {
-                    let targets = calibrationTargets
-                    if targets.isEmpty {
-                        Text("Osmo가 붙은 Camera에 연결된 칸이 없습니다. 칸에서 Camera를 고른 뒤 다시 여세요.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(targets, id: \.self) { i in
-                        OsmoCalibrationRow(slot: slots.slot(i), title: slotTabTitle(i))
-                    }
-                } header: {
-                    Text("Osmo 캘리브레이션")
-                } footer: {
-                    Text("자동 캘리브레이션은 Osmo를 평평한 곳에 내려놓고, 끝날 때까지 손대지 마세요.")
-                }
             }
             .navigationTitle("설정")
             #if os(iOS)
@@ -248,18 +233,8 @@ struct NdiControlRootView: View {
             }
         }
         #if os(iOS)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium])
         #endif
-    }
-
-    /// iPhone은 지금 탭 칸만, iPad는 경유가 붙은 칸 모두.
-    private var calibrationTargets: [Int] {
-        #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            return slots.slot(phoneSlot).canCalibrateOsmo ? [phoneSlot] : []
-        }
-        #endif
-        return (0..<3).filter { slots.slot($0).canCalibrateOsmo }
     }
 
     private func savePlace() {
@@ -347,43 +322,6 @@ struct NdiControlRootView: View {
         claims.publishClaims(from: slots.all, forceTake: forceTake)
         places.saveCurrent(from: slots.all)
         tabEpoch &+= 1
-    }
-}
-
-/// 설정 › Osmo 캘리브레이션 한 칸(Camera 경유).
-private struct OsmoCalibrationRow: View {
-    @ObservedObject var slot: NdiControlSlotModel
-    let title: String
-    @State private var confirm = false
-    @State private var note = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.subheadline.weight(.semibold))
-            HStack {
-                Button("◀ 수평") { report(slot.adjustOsmoRoll(step: -1), "수평 조정 ◀") }
-                    .frame(maxWidth: .infinity)
-                Button("수평 ▶") { report(slot.adjustOsmoRoll(step: 1), "수평 조정 ▶") }
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            Button("자동 캘리브레이션") { confirm = true }
-                .buttonStyle(.bordered)
-                .frame(maxWidth: .infinity)
-            Text(note.isEmpty ? "수평 조정은 누를 때마다 한 칸" : note)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .alert("자동 캘리브레이션", isPresented: $confirm) {
-            Button("시작") { report(slot.autoCalibrateOsmo(), "자동 캘리브레이션") }
-            Button("취소", role: .cancel) {}
-        } message: {
-            Text("Osmo를 평평한 곳에 내려놓았나요? 끝날 때까지 손대지 마세요.")
-        }
-    }
-
-    private func report(_ ok: Bool, _ what: String) {
-        note = ok ? "\(what) 보냄" : "Camera 연결이 끊겨 못 보냄"
     }
 }
 

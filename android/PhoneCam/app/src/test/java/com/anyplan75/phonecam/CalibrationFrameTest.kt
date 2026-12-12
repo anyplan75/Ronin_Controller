@@ -21,6 +21,21 @@ class CalibrationFrameTest {
         assertEquals("550f04a202041af440040701009f23", DumlFrame.toHex(DumlFrame.rollFinetune(0xf41a, 1), 64))
     }
 
+    private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
+    @Test
+    fun progressPushFromMimo() {
+        assertEquals(Pair(90, 1), DumlFrame.calibrationProgress(hex("550f04a204029d010004305a014fe2")))
+        assertEquals(Pair(100, 0), DumlFrame.calibrationProgress(hex("550f04a20402a30100043064001f8f")))
+        assertEquals(Pair(40, 3), DumlFrame.calibrationProgress(hex("550f04a20402ab0000043028038588")))
+    }
+
+    @Test
+    fun progressIgnoresOtherFrames() {
+        assertEquals(null, DumlFrame.calibrationProgress(DumlFrame.autoCalibrate(1)))
+        assertEquals(null, DumlFrame.calibrationProgress(hex("550e046604026bee80040800e410")))
+    }
+
     @Test
     fun rollStepIsClampedToOne() {
         assertEquals(DumlFrame.toHex(DumlFrame.rollFinetune(1, 1), 64), DumlFrame.toHex(DumlFrame.rollFinetune(1, 5), 64))

@@ -113,6 +113,11 @@ final class PhoneCamSession: ObservableObject {
                 if self?.remoteSendPortrait != p { self?.remoteSendPortrait = p }
             }
         }
+        socket.onCalibration = { [weak self] c in
+            Task { @MainActor in
+                if self?.remoteCalibration != c { self?.remoteCalibration = c }
+            }
+        }
         socket.onReconnectCount = { [weak self] n in
             Task { @MainActor in self?.reconnectCount = n }
         }
@@ -524,6 +529,8 @@ final class PhoneCamSession: ObservableObject {
 
     /// Control: 원격 Camera 송출 방향(세로=true). 모르면 수신 프레임 비율로 추정.
     @Published var remoteSendPortrait: Bool?
+    /// Camera가 pong으로 알려 준 Osmo 자동 캘리브레이션 진행.
+    @Published var remoteCalibration: OsmoCalibration?
 
     func setRemoteSendPortrait(_ on: Bool) {
         socket.sendSendPortrait(on)

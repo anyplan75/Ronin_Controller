@@ -97,6 +97,13 @@ object DumlFrame {
     fun recenter(seq: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x4C, byteArrayOf(0xFE.toByte(), 0x01))
 
+    /** Camera pong의 calibPct/calibState를 화면 문구로. state 01 = 진행 중 · 00 = 완료 · 그 밖 = 멈춤. */
+    fun calibrationText(percent: Int, state: Int): String = when (state) {
+        1 -> "캘리브레이션 진행 중 $percent%"
+        0 -> "캘리브레이션 완료"
+        else -> "캘리브레이션 멈춤(코드 %02x) · 평평하게 두고 다시".format(state)
+    }
+
     /** 0x04/0x08 자동 캘리브레이션. 페이로드 없음. Mimo HCI(2026-12-12), 짐벌 응답 00(성공). */
     fun autoCalibrate(seq: Int): ByteArray = build(seq, 0x40, 0x04, 0x08, byteArrayOf())
 

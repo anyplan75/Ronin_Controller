@@ -287,7 +287,10 @@ class ControlHost(
         val n = if (ndiName.isNotBlank()) ""","ndiName":${JSONObject.quote(ndiName)}""" else ""
         // Control 칸 상단 「절전」「가로/세로」 버튼 상태.
         val st = ""","blackout":${wake?.blackout == true},"sendPortrait":${ndi?.sendPortrait == true}"""
-        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl$n$st}"""
+        // Osmo 자동 캘리브레이션 진행(04/30) — Control Osmo 시트에 「진행 중 n% / 완료」.
+        val g2 = this.ble
+        val cal = if (g2 != null && g2.calibState >= 0) ""","calibPct":${g2.calibPercent},"calibState":${g2.calibState}""" else ""
+        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl$n$st$cal}"""
     }
 
     fun statusJson(gimbal: String, ble: String, ndiName: String): String {

@@ -118,7 +118,8 @@ struct PhoneCamMessage {
         ble: String? = nil,
         ndiName: String? = nil,
         blackout: Bool? = nil,
-        sendPortrait: Bool? = nil
+        sendPortrait: Bool? = nil,
+        calibration: OsmoCalibration? = nil
     ) -> PhoneCamMessage {
         var f: [String: Any] = [
             "ts": echoTs,
@@ -132,6 +133,10 @@ struct PhoneCamMessage {
         if let ndiName, !ndiName.isEmpty { f["ndiName"] = ndiName }
         if let blackout { f["blackout"] = blackout }
         if let sendPortrait { f["sendPortrait"] = sendPortrait }
+        if let calibration {
+            f["calibPct"] = calibration.percent
+            f["calibState"] = calibration.state
+        }
         return PhoneCamMessage(op: "pong", fields: f)
     }
 

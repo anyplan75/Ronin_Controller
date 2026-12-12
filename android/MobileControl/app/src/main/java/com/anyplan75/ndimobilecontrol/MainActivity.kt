@@ -273,88 +273,12 @@ class MainActivity : Activity() {
         val session = slots.firstOrNull() ?: return
         val soundOn = session.shutterSoundEnabled()
         // AlertDialog는 setMessage가 있으면 목록을 숨김 → 설명은 항목 이름에.
-        val items = arrayOf(
-            if (soundOn) "셔터음 ON(기본) → OFF · 조용한 행사용" else "셔터음 OFF → ON(기본)",
-            "Osmo 캘리브레이션 · 수평 조정",
-        )
+        val label = if (soundOn) "셔터음 ON(기본) → OFF · 조용한 행사용" else "셔터음 OFF → ON(기본)"
         AlertDialog.Builder(this)
             .setTitle("설정")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> session.setShutterSoundEnabled(!session.shutterSoundEnabled())
-                    1 -> pickCalibrationSlot()
-                }
+            .setItems(arrayOf(label)) { _, _ ->
+                session.setShutterSoundEnabled(!session.shutterSoundEnabled())
             }
-            .setNegativeButton("닫기", null)
-            .show()
-    }
-
-    /** 세로(탭) 화면이면 지금 탭 칸, 아니면 Camera 경유가 붙은 칸 중에서. */
-    private fun pickCalibrationSlot() {
-        val ready = slots.filter { it.canCalibrateOsmo }
-        val current = slots.getOrNull(phoneSlot)?.takeIf { !isWide() && it.canCalibrateOsmo }
-        when {
-            current != null -> showCalibration(current)
-            ready.isEmpty() -> AlertDialog.Builder(this)
-                .setTitle("Osmo 캘리브레이션")
-                .setMessage("Osmo가 붙은 Camera에 연결된 칸이 없습니다. 칸에서 Camera를 고른 뒤 다시 여세요.")
-                .setPositiveButton("확인", null)
-                .show()
-            ready.size == 1 -> showCalibration(ready[0])
-            else -> AlertDialog.Builder(this)
-                .setTitle("어느 카메라?")
-                .setItems(ready.map { it.tabTitle() }.toTypedArray()) { _, w -> showCalibration(ready[w]) }
-                .setNegativeButton("취소", null)
-                .show()
-        }
-    }
-
-    private fun showCalibration(session: SlotSession) {
-        val status = TextView(this).apply {
-            textSize = 13f
-            setPadding(0, dp(10), 0, 0)
-        }
-        fun report(ok: Boolean, what: String) {
-            status.text = if (ok) "$what 보냄" else "Camera 연결이 끊겨 못 보냄"
-        }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-        }
-        box.addView(TextView(this).apply {
-            text = "수평 조정 — 누를 때마다 한 칸씩 기울기를 바로잡습니다."
-            textSize = 13f
-        })
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(Button(this).apply {
-            text = "◀ 왼쪽"
-            setOnClickListener { report(session.adjustRoll(-1), "수평 조정 ◀") }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(Button(this).apply {
-            text = "오른쪽 ▶"
-            setOnClickListener { report(session.adjustRoll(1), "수평 조정 ▶") }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        box.addView(row)
-        box.addView(TextView(this).apply {
-            text = "자동 캘리브레이션 — Osmo를 평평한 곳에 내려놓고, 끝날 때까지 손대지 마세요."
-            textSize = 13f
-            setPadding(0, dp(14), 0, 0)
-        })
-        box.addView(Button(this).apply {
-            text = "자동 캘리브레이션 시작"
-            setOnClickListener {
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("자동 캘리브레이션")
-                    .setMessage("Osmo를 평평한 곳에 내려놓았나요? 진행 중에는 움직이지 마세요.")
-                    .setPositiveButton("시작") { _, _ -> report(session.autoCalibrate(), "자동 캘리브레이션") }
-                    .setNegativeButton("취소", null)
-                    .show()
-            }
-        })
-        box.addView(status)
-        AlertDialog.Builder(this)
-            .setTitle("Osmo 캘리브레이션 · ${session.tabTitle()}")
-            .setView(ScrollView(this).apply { addView(box) })
             .setNegativeButton("닫기", null)
             .show()
     }
@@ -1121,7 +1045,8 @@ class MainActivity : Activity() {
             session.ble.disconnect()
             session.applyDriveKind(SlotSession.DriveKind.OSMO)
             bind()
-            if (session.isRelayDriveReady) return
+            // 이미 연결된 채로 열면 캘리브레이션 쓰려고 연 것 → 자동으로 닫지 않음.
+            val openedReady = session.isRelayDriveReady
             val dlg = Dialog(this@MainActivity)
             dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val box = LinearLayout(this@MainActivity).apply {
@@ -1150,6 +1075,63 @@ class MainActivity : Activity() {
                 },
             ) {}
             val closeBtn = smallBtn("닫기") { dlg.dismiss() }
+            val calibStatus = TextView(this@MainActivity).apply {
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, dp(4), 0, 0)
+            }
+            var calibNote = ""
+            fun calibSent(ok: Boolean, what: String) {
+                calibNote = if (ok) "$what 보냄" else "Camera 연결이 끊겨 못 보냄"
+                if (session.calibrationText == null) calibStatus.text = calibNote
+            }
+            val calibAutoBtn = Button(this@MainActivity).apply {
+                text = "자동 캘리브레이션"
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("자동 캘리브레이션")
+                        .setMessage("Osmo를 평평한 곳에 내려놓았나요? 끝날 때까지 손대지 마세요.")
+                        .setPositiveButton("시작") { _, _ -> calibSent(session.autoCalibrate(), "자동 캘리브레이션") }
+                        .setNegativeButton("취소", null)
+                        .show()
+                }
+            }
+            val calibBox = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(10), 0, 0)
+                addView(TextView(this@MainActivity).apply {
+                    text = "캘리브레이션"
+                    setTextColor(ink)
+                    textSize = 13f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                })
+                val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(Button(this@MainActivity).apply {
+                    text = "◀ 수평"
+                    setOnClickListener { calibSent(session.adjustRoll(-1), "수평 조정 ◀") }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(Button(this@MainActivity).apply {
+                    text = "수평 ▶"
+                    setOnClickListener { calibSent(session.adjustRoll(1), "수평 조정 ▶") }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(row)
+                addView(calibAutoBtn)
+                addView(calibStatus)
+            }
+            fun refreshCalibration() {
+                calibBox.visibility = if (session.isRelayDriveReady) View.VISIBLE else View.GONE
+                val text = session.calibrationText
+                calibStatus.text = text ?: calibNote.ifEmpty { "수평 조정은 누를 때마다 한 칸" }
+                calibStatus.setTextColor(
+                    when {
+                        text == null -> 0xFF888888.toInt()
+                        session.calibState == 0 -> 0xFF22C55E.toInt()
+                        session.calibState == 1 -> 0xFF22D3EE.toInt()
+                        else -> 0xFFF59E0B.toInt()
+                    },
+                )
+                calibAutoBtn.isEnabled = session.calibState != 1
+            }
             fun refreshSheet() {
                 status.text = session.osmoPairLine
                 primaryBtn.text = when {
@@ -1158,8 +1140,22 @@ class MainActivity : Activity() {
                     else -> "다시 확인"
                 }
                 hint.visibility = if (session.isRelayDriveReady) View.GONE else View.VISIBLE
+                refreshCalibration()
                 bind()
-                if (session.isRelayDriveReady) dlg.dismiss()
+                if (!openedReady && session.isRelayDriveReady) dlg.dismiss()
+            }
+            var lastReady = session.isRelayDriveReady
+            val ticker = object : Runnable {
+                override fun run() {
+                    if (!dlg.isShowing) return
+                    if (session.isRelayDriveReady != lastReady) {
+                        lastReady = session.isRelayDriveReady
+                        refreshSheet()
+                    } else {
+                        refreshCalibration()
+                    }
+                    box.postDelayed(this, 500L)
+                }
             }
             primaryBtn.setOnClickListener {
                 if (!phoneCam) {
@@ -1178,6 +1174,7 @@ class MainActivity : Activity() {
                     addView(closeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 },
             )
+            box.addView(calibBox)
             dlg.setContentView(
                 box,
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -1191,6 +1188,7 @@ class MainActivity : Activity() {
             dlg.show()
             if (phoneCam) session.bindPhoneCamControl()
             refreshSheet()
+            box.postDelayed(ticker, 500L)
         }
 
         private fun systemNavBottom(): Int {

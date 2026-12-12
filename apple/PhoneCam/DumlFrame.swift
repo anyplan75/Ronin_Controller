@@ -109,6 +109,13 @@ enum DumlFrame {
     static let portraitDeciDeg: Int16 = 900
     static let landscapeDeciDeg: Int16 = 0
 
+    /// 짐벌 알림 0x04/0x30 = 자동 캘리브레이션 진행. 페이로드 [퍼센트, 상태].
+    /// Mimo HCI(2026-12-12): 상태 01 = 진행 중(0→5→…→90) · 00 = 완료(100) · 03 = 중간에 멈춤(40에서). 다른 프레임이면 nil.
+    static func calibrationProgress(_ raw: [UInt8]) -> (percent: Int, state: Int)? {
+        guard raw.count >= 15, isValid(raw), raw[9] == 0x04, raw[10] == 0x30, raw[8] & 0x80 == 0 else { return nil }
+        return (Int(raw[11]), Int(raw[12]))
+    }
+
     /// 0x04/0x08 자동 캘리브레이션. 페이로드 없음. Mimo HCI(2026-12-12), 짐벌 응답 00(성공).
     static func autoCalibrate(seq: UInt16) -> [UInt8] {
         build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x08, payload: [])
@@ -220,6 +227,18 @@ enum DumlFrame {
     }
 
     /// stick(0x04/0x01) 페이로드 tilt·roll·pan (center=1024).
+    static func seq(_ raw: [UInt8]) -> UInt16? {
+        guard raw.count >= 8 else { return nil }
+        return UInt16(raw[6]) | (UInt16(raw[7]) << 8)
+    }
+
+    /// 짐벌이 처리한 04/01 stick의 응답 seq. 보낸 seq와의 차 = 짐벌 쪽 적체.
+    static func stickAckSeq(_ raw: [UInt8]) -> UInt16? {
+        guard isValid(raw), raw.count >= 13, raw[9] == 0x04, raw[10] == 0x01,
+              raw[8] & 0x80 != 0 else { return nil }
+        return seq(raw)
+    }
+
     static func stickAxes(_ raw: [UInt8]) -> (tilt: UInt16, roll: UInt16, pan: UInt16)? {
         guard isValid(raw), raw.count >= 22, raw[9] == 0x04, raw[10] == 0x01 else { return nil }
         let tilt = UInt16(raw[11]) | (UInt16(raw[12]) << 8)

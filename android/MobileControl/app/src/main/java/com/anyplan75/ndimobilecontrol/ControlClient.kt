@@ -50,6 +50,9 @@ class ControlClient(
     @Volatile var remoteBlackout: Boolean? = null
     /** Camera pong의 세로 송출 상태. 모르면 null. */
     @Volatile var remoteSendPortrait: Boolean? = null
+    /** Camera pong의 Osmo 자동 캘리브레이션 진행(04/30). 상태 -1 = 없음. */
+    @Volatile var remoteCalibPct: Int = -1
+    @Volatile var remoteCalibState: Int = -1
     /** 마지막 pong 수신 시각(ms) — 재연결 자동복구 판단용. */
     @Volatile var lastPongMs: Long = 0L
         private set
@@ -149,6 +152,10 @@ class ControlClient(
                     if (n.isNotEmpty()) remoteNdi = n
                     if (obj.has("blackout")) remoteBlackout = obj.optBoolean("blackout")
                     if (obj.has("sendPortrait")) remoteSendPortrait = obj.optBoolean("sendPortrait")
+                    if (obj.optString("op") == "pong") {
+                        remoteCalibState = if (obj.has("calibState")) obj.optInt("calibState", -1) else -1
+                        remoteCalibPct = obj.optInt("calibPct", -1)
+                    }
                     lastPongMs = System.currentTimeMillis()
                     if (obj.has("gimbal") || obj.has("ble") || n.isNotEmpty()) {
                         onHello?.invoke(remoteGimbal, remoteBle, remoteNdi)

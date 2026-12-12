@@ -240,7 +240,8 @@ final class PhoneCamHost {
                     ble: bleSt,
                     ndiName: ndiName,
                     blackout: self.wake?.blackout == true,
-                    sendPortrait: self.ndi?.sendPortrait == true
+                    sendPortrait: self.ndi?.sendPortrait == true,
+                    calibration: self.ble?.calibration
                 ))
             }
         case "ctrl":

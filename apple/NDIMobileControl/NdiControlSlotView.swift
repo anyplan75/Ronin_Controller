@@ -12,6 +12,9 @@ struct NdiControlSlotView: View {
     @State private var showNdiSheet = false
     @State private var showTcpAdvanced = false
     @State private var showDriveMenu = false
+    @State private var openedReady = false
+    @State private var confirmCalibrate = false
+    @State private var calibNote = ""
     @State private var presetLongId: String?
     @State private var showPresetSave = false
     @State private var showPresetSavedMenu = false
@@ -434,8 +437,39 @@ struct NdiControlSlotView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                if slot.isRelayDriveReady {
+                    Section {
+                        HStack {
+                            Button("◀ 수평") { calibSent(slot.adjustOsmoRoll(step: -1), "수평 조정 ◀") }
+                                .frame(maxWidth: .infinity)
+                            Divider()
+                            Button("수평 ▶") { calibSent(slot.adjustOsmoRoll(step: 1), "수평 조정 ▶") }
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderless)
+                        Button("자동 캘리브레이션") { confirmCalibrate = true }
+                            .disabled(slot.session.remoteCalibration?.running == true)
+                        if let c = slot.session.remoteCalibration {
+                            Text(c.text)
+                                .font(.body.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(c.state == 0 ? .green : (c.running ? .cyan : .orange))
+                        } else {
+                            Text(calibNote.isEmpty ? "수평 조정은 누를 때마다 한 칸" : calibNote)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        Text("캘리브레이션")
+                    }
+                }
             }
             .listStyle(.insetGrouped)
+            .alert("자동 캘리브레이션", isPresented: $confirmCalibrate) {
+                Button("시작") { calibSent(slot.autoCalibrateOsmo(), "자동 캘리브레이션") }
+                Button("취소", role: .cancel) {}
+            } message: {
+                Text("Osmo를 평평한 곳에 내려놓았나요? 끝날 때까지 손대지 마세요.")
+            }
             .navigationTitle("Osmo")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -446,23 +480,29 @@ struct NdiControlSlotView: View {
                 }
             }
             .onAppear {
+                calibNote = ""
+                // 이미 연결된 채로 열면 캘리브레이션 쓰려고 연 것 → 자동으로 닫지 않음.
+                openedReady = slot.isPhoneCamConnected && slot.isRelayDriveReady
                 slot.session.ble.disconnect()
                 slot.setDriveKind(.osmoBle)
                 guard slot.isPhoneCamConnected else { return }
                 slot.session.bindPhoneCamControl()
-                if slot.isRelayDriveReady { showDriveMenu = false }
             }
             .onChange(of: slot.session.linkState) { st in
-                if slot.isPhoneCamConnected, st == .online, slot.isRelayDriveReady {
+                if !openedReady, slot.isPhoneCamConnected, st == .online, slot.isRelayDriveReady {
                     showDriveMenu = false
                 }
             }
             .onChange(of: slot.session.bleStatus) { _ in
-                if slot.isPhoneCamConnected, slot.isRelayDriveReady {
+                if !openedReady, slot.isPhoneCamConnected, slot.isRelayDriveReady {
                     showDriveMenu = false
                 }
             }
         }
+    }
+
+    private func calibSent(_ ok: Bool, _ what: String) {
+        calibNote = ok ? "\(what) 보냄" : "Camera 연결이 끊겨 못 보냄"
     }
 
     private var ptzHostBar: some View {

@@ -1,0 +1,49 @@
+package com.anyplan75.phonecam
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/**
+ * OM4 기준(실기 성공 2대, 2026-12-12 · git 태그 `om4-baseline-2026-12-12`) 고정.
+ * 기대 바이트는 DUML 규격(CRC8 0x77 · CRC16 0x3692)으로 따로 계산한 값.
+ * 이 시험이 깨지면 OM4 회귀 — 다른 기종은 각 Adapter에서만 바꾼다.
+ */
+class Om4BaselineTest {
+    private val om4 = GimbalProtocolAdapters.make(OsmoMobileKind.OM4)
+
+    private fun hex(b: ByteArray) = DumlFrame.toHex(b, 64)
+
+    private fun stick(pan: Float, tilt: Float, roll: Float): String {
+        val (p, t, r) = om4.clampStick(pan, tilt, roll)
+        return hex(DumlFrame.stick(7, p, t, r, om4.maxStickDps, om4.stickAxisPeakDelta))
+    }
+
+    @Test
+    fun handshakeIsStatusWakeKeepaliveFpv() {
+        val (frames, next) = om4.handshakeFrames(0x100)
+        assertEquals(
+            listOf(
+                "550d043302040001000001c7ee",
+                "551004560204010140040f2301004740",
+                "550e046602040201400410125be5",
+                "550f04a20204030140044c0200f306",
+            ),
+            frames.map { hex(it) },
+        )
+        assertEquals(0x104, next)
+    }
+
+    @Test
+    fun scaleIsAssistFullDelta() {
+        assertEquals(27f, om4.maxStickDps, 0f)
+        assertEquals(660f, om4.stickAxisPeakDelta, 0f)
+    }
+
+    @Test
+    fun stickFramesTiltInvertedRollSeparate() {
+        assertEquals("551604fc020407004004010004000494060000024e0d", stick(1f, 0f, 0f))
+        assertEquals("551604fc020407004004016c010004000400000229e1", stick(0f, 1f, 0f))
+        assertEquals("551604fc02040700400401000494060004000002c973", stick(0f, 0f, 1f))
+        assertEquals("551604fc02040700400401740200048c05000002790a", stick(0.6f, 0.6f, 0f))
+    }
+}

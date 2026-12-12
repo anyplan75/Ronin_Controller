@@ -432,8 +432,22 @@ class BleGimbal(private val context: Context) {
         enqueueOneShot(DumlFrame.recenter(nextSeq()))
     }
 
+    /** 짐벌 알림 04/30 진행률(%). -1 = 이번 연결에서 아직 없음. 메인 스레드에서만 씀. */
+    @Volatile var calibPercent: Int = -1
+        private set
+    /** 04/30 상태. 01 = 진행 중 · 00 = 완료 · 그 밖 = 멈춤. -1 = 없음. */
+    @Volatile var calibState: Int = -1
+        private set
+    val calibrationText: String?
+        get() = if (calibState < 0) null else DumlFrame.calibrationText(calibPercent, calibState)
+
     /** 자동 캘리브레이션(04/08). 짐벌을 평평한 곳에 내려놓고 손대지 않은 상태에서만. */
     fun autoCalibrate() {
+        mainHandler.post {
+            calibPercent = 0
+            calibState = 1
+            notifyUi()
+        }
         enqueueOneShot(DumlFrame.autoCalibrate(nextSeq()))
     }
 
@@ -533,6 +547,15 @@ class BleGimbal(private val context: Context) {
                 if (p != null) {
                     osmoPortrait = p
                     reconcilePortrait()
+                    continue
+                }
+                val c = DumlFrame.calibrationProgress(f)
+                if (c != null) {
+                    if (c.first != calibPercent || c.second != calibState) {
+                        calibPercent = c.first
+                        calibState = c.second
+                        notifyUi()
+                    }
                     continue
                 }
                 val r = DumlFrame.rotateAckResult(f)
@@ -756,6 +779,8 @@ class BleGimbal(private val context: Context) {
             mainHandler.post {
                 handshakeDone = true
                 osmoPortrait = null
+                calibPercent = -1
+                calibState = -1
                 connectFailCount = 0
                 phase = Phase.READY
                 note = "${linkedKind.title} 준비 · FPV(요=roll) · FFF5"
