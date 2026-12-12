@@ -5,61 +5,48 @@ import kotlin.math.pow
 import kotlin.math.sign
 
 /**
- * Osmo(TCP·BLE) 패드 절대 속도단. iOS·Android 동일 수치.
+ * Osmo(TCP·BLE) 패드 속도 3단. iOS·Android 동일 수치.
  *
- * 곡선: 중앙에 가까울수록 느림, 멀어질수록 빠름(편향량).
- * 3단 = 배율·천장 + 감도(gain). peakΔ≤660 · 하드웨어 Max Control 120°/s 안 배분.
- * 느림 Δ·감도 유지. 보통/빠름은 천장 간격 · 빠름=Assist 풀로 120에 빨리 도달.
+ * 곡선: raw(-1…1) → gain 진입 → expo(중앙 미세) → 단 천장. 축 부호 유지.
+ * 기종별 표:
+ * - 기본(v8) = OM4 기준(golden) · OM5·미확인. 천장 Δ480/520/660 · gain 1.0/1.8/4.0.
+ * - 넓힘 = OM6·OM7. 짐벌 조이스틱 속도를 Mimo에서 「빠름」(천장 120°/s)으로 둔 전제.
+ *   그 상태에서 v8은 세 단 모두 천장 근처라 전부 빠름처럼 보였음(준 2026-12-12 실기).
  */
 object OsmoStickSpeed {
+    data class Tier(val ceiling: Float, val gain: Float, val expo: Float)
+
     const val PEAK_DELTA = 660f
-    /** 느림: 지금 값 그대로. */
-    const val SLOW_DELTA = 480f
-    /** 보통: 빠름(660)과 풀스틱 간격 확보. */
-    const val NORMAL_DELTA = 520f
-    /** 빠름: Assist 풀(=120°/s 목표 천장). */
-    const val FAST_DELTA = 660f
 
-    val SLOW: Float get() = SLOW_DELTA / PEAK_DELTA
-    val NORMAL: Float get() = NORMAL_DELTA / PEAK_DELTA
-    val FAST: Float get() = FAST_DELTA / PEAK_DELTA
+    /** v8 그대로(OM4 실사용 기준). 느림 Δ480 · 보통 Δ520 · 빠름 Δ660. */
+    val BASE_TIERS = listOf(
+        Tier(480f / 660f, 1.0f, 1.2f),
+        Tier(520f / 660f, 1.8f, 1.0f),
+        Tier(1.0f, 4.0f, 1.0f),
+    )
 
-    const val SLOW_GAIN = 1.0f
-    const val NORMAL_GAIN = 1.8f
-    const val FAST_GAIN = 4.0f
+    /** 짐벌 조이스틱 「빠름」 전제. 풀스틱 ≈ 26 · 60 · 120°/s(OM6 04/0C 기준), 반 스틱 ≈ 8 · 28 · 80°/s. */
+    val WIDE_TIERS = listOf(
+        Tier(0.22f, 1.0f, 1.3f),
+        Tier(0.50f, 1.0f, 1.1f),
+        Tier(1.0f, 1.3f, 1.0f),
+    )
 
-    const val SLOW_EXPO = 1.2f
-    const val NORMAL_EXPO = 1.0f
-    const val FAST_EXPO = 1.0f
+    fun tiers(kind: OsmoMobileKind): List<Tier> = when (kind) {
+        OsmoMobileKind.OM6, OsmoMobileKind.OM7 -> WIDE_TIERS
+        else -> BASE_TIERS
+    }
 
     const val START_TIER = 1
-    const val SCALE_VERSION = 8
+    const val SCALE_VERSION = 9
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
-    fun amount(tier: Int): Float = when (tier) {
-        0 -> SLOW
-        2 -> FAST
-        else -> NORMAL
-    }
-
-    fun gain(tier: Int): Float = when (tier) {
-        0 -> SLOW_GAIN
-        2 -> FAST_GAIN
-        else -> NORMAL_GAIN
-    }
-
-    fun expo(tier: Int): Float = when (tier) {
-        0 -> SLOW_EXPO
-        2 -> FAST_EXPO
-        else -> NORMAL_EXPO
-    }
-
-    /** raw(-1…1) → gain 진입 → expo → 단 천장. 축 부호 유지. */
-    fun scale(tier: Int, raw: Float): Float {
+    fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float {
         val a = abs(raw)
         if (a < 0.0001f) return 0f
-        val entered = (a * gain(tier)).coerceAtMost(1f)
-        val curved = entered.toDouble().pow(expo(tier).toDouble()).toFloat()
-        return sign(raw) * curved * amount(tier)
+        val t = tiers(kind)[tier.coerceIn(0, 2)]
+        val entered = (a * t.gain).coerceAtMost(1f)
+        val curved = entered.toDouble().pow(t.expo.toDouble()).toFloat()
+        return sign(raw) * curved * t.ceiling
     }
 }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.anyplan75.ndimobilecontrol"
         minSdk = 26
         targetSdk = 35
-        versionCode = 61
-        versionName = "3.40"
+        versionCode = 62
+        versionName = "3.41"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -61,4 +61,5 @@ android {
 
 dependencies {
     // NDI Find/Recv JNI · TCP 클라이언트. 카메라·BLE는 PhoneCam.
+    testImplementation("junit:junit:4.13.2")
 }

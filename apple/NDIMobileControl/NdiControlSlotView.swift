@@ -15,10 +15,6 @@ struct NdiControlSlotView: View {
     @State private var openedReady = false
     @State private var confirmCalibrate = false
     @State private var calibNote = ""
-    @State private var presetLongId: String?
-    @State private var showPresetSave = false
-    @State private var showPresetSavedMenu = false
-    @State private var presetNameDraft = ""
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let board = Color(red: 0.12, green: 0.13, blue: 0.15)
@@ -87,43 +83,8 @@ struct NdiControlSlotView: View {
         )
         .sheet(isPresented: $showNdiSheet) { ndiPickSheet }
         .sheet(isPresented: $showDriveMenu) { drivePickSheet }
-        // 길게→저장: 반드시 이름 입력 후 저장(앱 로컬만).
-        .alert("이름 입력 후 저장", isPresented: $showPresetSave) {
-            TextField("프리셋 이름", text: $presetNameDraft)
-            Button("저장") {
-                let name = presetNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let id = presetLongId, !name.isEmpty else {
-                    presetLongId = nil
-                    return
-                }
-                slot.capturePreset(id, titleOverride: name)
-                presetLongId = nil
-            }
-            Button("취소", role: .cancel) { presetLongId = nil }
-        } message: {
-            Text("이름을 넣고 저장. 기기 본체 프리셋은 안 건드림.")
-        }
-        .confirmationDialog("프리셋", isPresented: $showPresetSavedMenu, titleVisibility: .visible) {
-            Button("저장(이름 입력)") {
-                if let id = presetLongId {
-                    presetNameDraft = slot.presets.first(where: { $0.id == id })?.title ?? ""
-                    // 다음 런루프에 alert — dialog 닫힌 뒤
-                    DispatchQueue.main.async { showPresetSave = true }
-                }
-            }
-            Button("삭제", role: .destructive) {
-                if let id = presetLongId { slot.clearPreset(id) }
-                presetLongId = nil
-            }
-            Button("취소", role: .cancel) { presetLongId = nil }
-        } message: {
-            if let id = presetLongId, let t = slot.presets.first(where: { $0.id == id })?.title {
-                Text(t)
-            }
-        }
         .onAppear {
             scrubJunkHostFields()
-            slot.ensurePresetCount(9)
         }
     }
 
@@ -538,48 +499,21 @@ struct NdiControlSlotView: View {
         .font(.caption)
     }
 
-    /// Control25 비율 유지 · 공간 좁아 **3×3=9**. 탭=실행·길게=저장.
+    /// 뮤뱅 프리셋 3×3. 탭 한 번 = 칸 강조만 · 같은 칸 다시 탭(3초 안) = 실행.
     private var presetsBlock: some View {
         LazyVGrid(
             columns: Array(repeating: GridItem(.flexible(minimum: 40), spacing: 4), count: 3),
             spacing: 4
         ) {
-            ForEach(slot.presets.prefix(9)) { preset in
+            ForEach(MusicBankCombo.all) { combo in
                 NdiPresetCell(
-                    title: preset.title,
-                    selected: slot.selectedPresetId == preset.id,
-                    saved: slot.isPresetSaved(preset.id),
+                    title: combo.title,
+                    armed: slot.armedComboId == combo.id,
+                    running: slot.runningComboId == combo.id,
                     ink: ink,
-                    onTap: { slot.recallPreset(preset.id) },
-                    onLong: { beginPresetLongPress(preset) }
+                    onTap: { slot.tapCombo(combo.id) }
                 )
             }
-        }
-        .overlay(alignment: .top) {
-            if !slot.presetToast.isEmpty {
-                Text(slot.presetToast)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(6)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.85)))
-                    .allowsHitTesting(false)
-                    .task(id: slot.presetToast) {
-                        try? await Task.sleep(nanoseconds: 4_000_000_000)
-                        guard !Task.isCancelled else { return }
-                        slot.presetToast = ""
-                    }
-            }
-        }
-    }
-
-    private func beginPresetLongPress(_ preset: NdiControlSlotModel.PosePreset) {
-        presetLongId = preset.id
-        if slot.isPresetSaved(preset.id) {
-            showPresetSavedMenu = true
-        } else {
-            presetNameDraft = preset.title
-            showPresetSave = true
         }
     }
 
@@ -652,25 +586,24 @@ struct NdiControlSlotView: View {
     }
 }
 
-/// 프리셋 칸 UI 분리(컴파일 부담↓). 탭=실행 · 길게=저장 UI.
+/// 프리셋 칸 UI 분리(컴파일 부담↓). 강조(armed) = 한 번 더 누르면 실행.
 private struct NdiPresetCell: View {
     let title: String
-    let selected: Bool
-    let saved: Bool
+    let armed: Bool
+    let running: Bool
     let ink: Color
     let onTap: () -> Void
-    let onLong: () -> Void
 
     private var fill: Color {
-        if selected { return Color.white.opacity(0.22) }
-        if saved { return Color.white.opacity(0.12) }
-        return Color.white.opacity(0.06)
+        if armed { return Color.white.opacity(0.30) }
+        if running { return Color.white.opacity(0.18) }
+        return Color.white.opacity(0.10)
     }
 
     private var stroke: Color {
-        if selected { return Color.cyan.opacity(0.75) }
-        if saved { return Color.white.opacity(0.25) }
-        return Color.clear
+        if armed { return Color.cyan.opacity(0.9) }
+        if running { return Color.cyan.opacity(0.45) }
+        return Color.white.opacity(0.18)
     }
 
     var body: some View {
@@ -679,13 +612,13 @@ private struct NdiPresetCell: View {
             .multilineTextAlignment(.center)
             .foregroundStyle(ink)
             .lineLimit(1)
+            .minimumScaleFactor(0.8)
             .padding(.horizontal, 4)
             .padding(.vertical, 8) // Control25 비율 · 3×3=9
             .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: 6).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(stroke, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(stroke, lineWidth: armed ? 2 : 1))
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
-            .onLongPressGesture(minimumDuration: 0.45, perform: onLong)
     }
 }

@@ -25,31 +25,10 @@ final class NdiControlSlotModel: ObservableObject {
     let index: Int
     let session: PhoneCamSession
 
-    struct PosePreset: Identifiable, Codable, Equatable {
-        var id: String
-        var title: String
-        var note: String
-        /// 홈(제자리)부터 보낸 스틱 기록. 호출 = 홈 → 같은 기록 재생(짐벌이 각도를 알려 주지 않아 기록 재생 방식).
-        var path: [PoseSeg]? = nil
-        /// 폰 카메라 줌 배율(Osmo·Camera 경유만).
-        var zoom: Float? = nil
-        /// false면 홈을 누르지 않은 채 움직인 기록이라 위치가 어긋날 수 있음.
-        var fromHome: Bool? = nil
-    }
-
-    /// 스틱 한 구간: 값(pan·tilt·roll·zoom, 속도단 반영된 값)을 d초 동안 보냄.
-    struct PoseSeg: Codable, Equatable {
-        var p: Float
-        var t: Float
-        var r: Float
-        var z: Float
-        var d: Double
-    }
-
-    @Published var presets: [PosePreset]
-    @Published var selectedPresetId: String?
-    /// 프리셋 저장·호출 결과를 프리셋 칸 위에 잠깐 보여 줌(상태줄에 안 나오는 driveNote 대신).
-    @Published var presetToast = ""
+    /// 뮤뱅 프리셋: 첫 탭으로 강조만 된 칸(3초 안에 같은 칸 다시 탭 = 실행). 저장 안 함.
+    @Published private(set) var armedComboId: String?
+    /// 지금 재생 중인 뮤뱅 콤보.
+    @Published private(set) var runningComboId: String?
     @Published var driveKind: DriveKind = .previewOnly
     @Published var ptzHostDraft: String = "192.168.10.203"
     @Published var ptzViscaPort: Int = 1259
@@ -59,8 +38,6 @@ final class NdiControlSlotModel: ObservableObject {
     /// Control25 세로 줌 페이더 표시값.
     @Published var zoomFactor: Float = 1.0
 
-    /// 레거시 단독 키(장소 도입 전). 장소 저장이 우선.
-    private let presetsKey: String
     private let driveKey: String
     private var lastPtzSent = Date.distantPast
     /// 장소 저장 콜백(루트에서 붙임).
@@ -73,15 +50,9 @@ final class NdiControlSlotModel: ObservableObject {
         self.session.relayOnly = true
         // Control은 직접 BLE 안 씀 — 혹시 붙어 있으면 끊음.
         self.session.ble.disconnect()
-        self.presetsKey = "[로닌컨트롤]_ndi_ctrl_presets_\(index)"
         self.driveKey = "[로닌컨트롤]_ndi_ctrl_drive_\(index)"
-        if let data = UserDefaults.standard.data(forKey: presetsKey),
-           let decoded = try? JSONDecoder().decode([PosePreset].self, from: data),
-           !decoded.isEmpty {
-            presets = decoded
-        } else {
-            presets = Self.makePresets(count: 9)
-        }
+        // 예전 기록형 프리셋(뮤뱅 프리셋으로 교체됨) 저장분 정리.
+        UserDefaults.standard.removeObject(forKey: "[로닌컨트롤]_ndi_ctrl_presets_\(index)")
         if let raw = UserDefaults.standard.string(forKey: driveKey),
            let kind = DriveKind(rawValue: raw) {
             driveKind = kind
@@ -159,7 +130,7 @@ final class NdiControlSlotModel: ObservableObject {
     @Published private(set) var lostNdiName = ""
 
     private func releaseLostCamera(name: String) {
-        cancelReplay()
+        cancelCombo()
         lostNdiName = name
         session.ndi.stop()
         session.ndi.clearReceivedPreview(note: "카메라 끊김 · 칸 비움")
@@ -228,17 +199,12 @@ final class NdiControlSlotModel: ObservableObject {
             ipDraft: session.ipDraft,
             speedTier: speedTier,
             selectedMode: session.selectedMode,
-            gimbalNameHint: session.gimbalName,
-            presets: presets,
-            selectedPresetId: selectedPresetId
+            gimbalNameHint: session.gimbalName
         )
     }
 
     /// 장소에서 불러오기. NDI 수신만 다시 붙임. Visca memory/Osmo 기기 프리셋 안 씀.
     func applySnapshot(_ snap: NdiSlotSnapshot) {
-        presets = snap.presets.isEmpty ? Self.makePresets(count: 9) : snap.presets
-        ensurePresetCount(9)
-        selectedPresetId = snap.selectedPresetId
         driveKind = DriveKind(rawValue: snap.driveKind) ?? .previewOnly
         ptzHostDraft = snap.ptzHost
         ptzViscaPort = snap.ptzViscaPort > 0 ? snap.ptzViscaPort : 1259
@@ -268,7 +234,6 @@ final class NdiControlSlotModel: ObservableObject {
             session.bindPhoneCamControl(hintName: snap.ndiName, force: true)
         }
         saveDrive()
-        savePresets()
         driveNote = "장소 세팅 적용 · \(driveKind.shortTitle)"
     }
 
@@ -343,31 +308,6 @@ final class NdiControlSlotModel: ObservableObject {
         onAppSettingsChanged?()
     }
 
-    private static func makePresets(count: Int) -> [PosePreset] {
-        (1...count).map { PosePreset(id: "p\($0)", title: "P\($0)", note: "빈 자리") }
-    }
-
-    func ensurePresetCount(_ count: Int) {
-        if presets.count < count {
-            let start = presets.count + 1
-            for i in start...count {
-                presets.append(PosePreset(id: "p\(i)", title: "P\(i)", note: "빈 자리"))
-            }
-        } else if presets.count > count {
-            while presets.count > count {
-                guard let last = presets.last, !isPresetSaved(last.id) else { break }
-                presets.removeLast()
-            }
-            if presets.count > count {
-                presets = Array(presets.prefix(count))
-            }
-        } else {
-            return
-        }
-        savePresets()
-        bumpPlace()
-    }
-
     /// Control25 세로 줌 페이더.
     func nudgeZoom(delta: Float) {
         switch driveKind {
@@ -387,20 +327,6 @@ final class NdiControlSlotModel: ObservableObject {
         case 0: return 0.25
         case 2: return 0.9
         default: return 0.5
-        }
-    }
-
-    func renamePreset(_ id: String, title: String) {
-        guard let i = presets.firstIndex(where: { $0.id == id }) else { return }
-        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        presets[i].title = t.isEmpty ? "P\(i + 1)" : String(t.prefix(16))
-        savePresets()
-        bumpPlace()
-    }
-
-    func savePresets() {
-        if let data = try? JSONEncoder().encode(presets) {
-            UserDefaults.standard.set(data, forKey: presetsKey)
         }
     }
 
@@ -424,206 +350,100 @@ final class NdiControlSlotModel: ObservableObject {
         bumpPlace()
     }
 
-    /// 앱에만 저장된 칸인지(기기 본체 프리셋과 무관).
-    func isPresetSaved(_ id: String) -> Bool {
-        guard let p = presets.first(where: { $0.id == id }) else { return false }
-        let n = p.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !n.isEmpty && n != "빈 자리"
-    }
+    // MARK: - 뮤직뱅크 프리셋(홈 → 콤보 → 홈)
 
-    /// Control 앱 UserDefaults에만 저장. PTZ/Osmo/로닌 기기 프리셋(Visca memory 등)은 절대 안 씀.
-    func capturePreset(_ id: String, titleOverride: String? = nil) {
-        guard let i = presets.firstIndex(where: { $0.id == id }) else { return }
-        if let titleOverride {
-            let t = titleOverride.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !t.isEmpty { presets[i].title = String(t.prefix(16)) }
-        }
-        let host: String = {
-            switch driveKind {
-            case .viscaPtz: return ptzHostDraft
-            case .cameraTcp: return session.deviceName.isEmpty ? session.detail : session.deviceName
-            case .osmoBle: return session.ble.linkedName.isEmpty ? "Osmo" : session.ble.linkedName
-            case .previewOnly:
-                return session.ndiName.isEmpty
-                    ? "미리보기"
-                    : PhoneCamNdiBridge.displayLabel(fromNdiName: session.ndiName, limit: 16)
-            }
-        }()
-        let cam = session.ndiName.isEmpty
-            ? "NDI—"
-            : PhoneCamNdiBridge.displayLabel(fromNdiName: session.ndiName, limit: 16)
-        presets[i].note = "앱저장 \(host) · \(cam)"
-        snapPoseLog()
-        presets[i].path = poseLog
-        presets[i].zoom = (driveKind == .osmoBle || driveKind == .cameraTcp) ? zoomFactor : nil
-        presets[i].fromHome = poseFromHome
-        selectedPresetId = id
-        savePresets()
-        if poseLog.isEmpty {
-            driveNote = "앱 프리셋 \(presets[i].title) 저장 · 이동 기록 없음(호출=홈만) · 홈 → 패드로 움직인 뒤 저장"
-        } else if poseFromHome {
-            driveNote = "앱 프리셋 \(presets[i].title) 저장 · 홈에서 \(Self.pathSummary(poseLog))"
-        } else {
-            driveNote = "앱 프리셋 \(presets[i].title) 저장 · 홈 기준 아님(가운데 홈 누른 뒤 움직이고 저장하면 정확)"
-        }
-        session.lastCommandNote = driveNote
-        presetToast = driveNote
-        bumpPlace()
-    }
+    private static let armWindow: TimeInterval = 3
+    private static let comboZoomTick: TimeInterval = 0.04
 
-    /// 앱 칸만 비움. 기기 본체 프리셋은 안 건드림.
-    func clearPreset(_ id: String) {
-        guard let i = presets.firstIndex(where: { $0.id == id }) else { return }
-        presets[i].note = "빈 자리"
-        presets[i].title = "P\(i + 1)"
-        presets[i].path = nil
-        presets[i].zoom = nil
-        presets[i].fromHome = nil
-        if selectedPresetId == id { selectedPresetId = nil }
-        savePresets()
-        driveNote = "앱 프리셋 칸 삭제(기기 미터치)"
-        session.lastCommandNote = driveNote
-        bumpPlace()
-    }
-
-    /// 홈 → 저장된 스틱 기록 재생. 기기 memory recall 금지. 재생 중 패드를 만지면 재생 멈춤.
-    func recallPreset(_ id: String) {
-        guard let p = presets.first(where: { $0.id == id }) else { return }
-        selectedPresetId = id
-        cancelReplay()
-        // 홈 직후 그대로면 recenter를 또 보내지 않음(연속 recenter가 짐벌 버튼 연타처럼 처리될 여지 제거).
-        let sinceHome = Date().timeIntervalSince(lastRecenterAt)
-        let atHome = poseFromHome && poseLog.isEmpty && poseCam == session.ndiName
-            && (liveSeg.map { max(abs($0.p), abs($0.t), abs($0.r), abs($0.z)) <= 0.01 } ?? true)
-        if !atHome { recenter() }
-        if let z = p.zoom, driveKind == .osmoBle || driveKind == .cameraTcp {
-            zoomFactor = max(1, min(6, z))
-            session.setZoom(zoomFactor)
-        }
-        let path = isPresetSaved(id) ? (p.path ?? []) : []
-        guard !path.isEmpty, driveKind != .previewOnly else {
-            driveNote = isPresetSaved(id)
-                ? "\(p.title) 위치 기록 없음 → 홈만 · 홈 누르고 패드로 움직인 뒤 길게 눌러 다시 저장"
-                : "앱 프리셋 \(p.title) · 홈"
-            session.lastCommandNote = driveNote
-            presetToast = driveNote
+    /// 같은 칸을 3초 안에 두 번 눌러야 실행. 첫 탭은 칸 강조만(안내 문구 없음).
+    func tapCombo(_ id: String) {
+        let now = Date()
+        if armedComboId == id, now.timeIntervalSince(armedAt) <= Self.armWindow {
+            armedComboId = nil
+            runCombo(id)
             return
         }
-        poseFromHome = p.fromHome ?? false
-        driveNote = "앱 프리셋 \(p.title) · \(atHome ? "홈에서 바로" : "홈 →") \(Self.pathSummary(path)) 재생 중…"
-        session.lastCommandNote = driveNote
-        presetToast = driveNote
+        armedComboId = id
+        armedAt = now
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.armWindow) { [weak self] in
+            guard let self, self.armedComboId == id, self.armedAt == now else { return }
+            self.armedComboId = nil
+        }
+    }
+
+    private func runCombo(_ id: String) {
+        guard let combo = MusicBankCombo.byId(id), driveKind != .previewOnly else { return }
+        cancelCombo()
+        // 홈 직후 그대로면 recenter를 또 보내지 않음(연속 recenter가 짐벌 버튼 연타처럼 처리될 여지 제거).
+        let sinceHome = Date().timeIntervalSince(lastRecenterAt)
+        let atHome = lastRecenterAt != .distantPast && !movedSinceHome && homeCam == session.ndiName
+        if !atHome { recenter() }
         let fullSettle = driveKind == .viscaPtz ? 3.0 : 2.5
         let settle = atHome ? max(0.2, fullSettle - sinceHome) : fullSettle
-        replayTask = Task { @MainActor [weak self] in
+        comboZoomStart = zoomFactor
+        runningComboId = id
+        comboTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
-            for seg in path {
+            var zFrom: Float = 1
+            for step in combo.steps {
                 guard let self, !Task.isCancelled else { return }
-                self.replaySeg = seg
-                self.replaySegStart = Date()
-                self.sendAxes(pan: seg.p, tilt: seg.t, yaw: seg.r, zoom: seg.z)
-                try? await Task.sleep(nanoseconds: UInt64(max(0, seg.d) * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                self.poseLog.append(seg)
-                self.replaySeg = nil
+                let zooming = abs(step.z - zFrom) > 0.001
+                let ptzZoom: Float = self.driveKind == .viscaPtz && zooming ? (step.z > zFrom ? 0.7 : -0.7) : 0
+                self.movedSinceHome = true
+                self.sendAxes(pan: step.p, tilt: step.t, yaw: step.r, zoom: ptzZoom)
+                let start = Date()
+                if zooming, self.driveKind == .osmoBle || self.driveKind == .cameraTcp {
+                    while !Task.isCancelled {
+                        let f = Float(min(1, Date().timeIntervalSince(start) / max(0.001, step.d)))
+                        self.sendComboZoom(zFrom + (step.z - zFrom) * f)
+                        if f >= 1 { break }
+                        try? await Task.sleep(nanoseconds: UInt64(Self.comboZoomTick * 1_000_000_000))
+                    }
+                }
+                let left = step.d - Date().timeIntervalSince(start)
+                if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
+                zFrom = step.z
             }
             guard let self, !Task.isCancelled else { return }
+            // 끝: 정지 → 줌을 시작 배율로 → 홈(남은 오차 제거). 그 사이 패드를 만지면 홈은 생략.
             self.sendDeadman()
-            self.replayTask = nil
-            self.driveNote = "앱 프리셋 \(p.title) 도착"
-            self.session.lastCommandNote = self.driveNote
-            self.presetToast = self.driveNote
+            self.runningComboId = nil
+            self.sendComboZoom(1)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled else { return }
+            self.comboTask = nil
+            self.recenter()
         }
     }
 
-    // MARK: - 프리셋 기록(홈부터 보낸 스틱)
+    /// 줌 배율 = 콤보 시작 배율 × mul.
+    private func sendComboZoom(_ mul: Float) {
+        guard driveKind == .osmoBle || driveKind == .cameraTcp else { return }
+        zoomFactor = max(1, min(6, comboZoomStart * mul))
+        session.setZoom(zoomFactor)
+    }
 
-    private var poseLog: [PoseSeg] = []
-    private var poseFromHome = false
-    private var poseCam = ""
-    private var liveSeg: PoseSeg?
-    private var liveSince = Date()
-    private var replayTask: Task<Void, Never>?
-    private var replaySeg: PoseSeg?
-    private var replaySegStart = Date()
-    /// UserDefaults·장소 JSON 크기 상한. 넘치면 이웃 구간을 가중평균으로 합침(이동량 합은 유지).
-    private static let maxPoseSegs = 300
+    /// 재생 중이면 멈추고 줌만 시작 배율로 되돌림(이동은 손으로 이어서 하므로 홈 안 보냄).
+    private func cancelCombo() {
+        comboTask?.cancel()
+        comboTask = nil
+        guard runningComboId != nil else { return }
+        runningComboId = nil
+        sendComboZoom(1)
+    }
 
+    private func markHome() {
+        lastRecenterAt = Date()
+        movedSinceHome = false
+        homeCam = session.ndiName
+    }
+
+    private var armedAt = Date.distantPast
+    private var comboTask: Task<Void, Never>?
+    private var comboZoomStart: Float = 1
     private var lastRecenterAt = Date.distantPast
-
-    /// 「3.2초 · 팬 +1.4 틸트 −0.6」 — 값×초 합. + = 오른쪽/위. 실기에서 방향이 맞는지 보는 용도.
-    static func pathSummary(_ path: [PoseSeg]) -> String {
-        let secs = path.reduce(0) { $0 + $1.d }
-        let pan = path.reduce(0) { $0 + Double($1.p) * $1.d }
-        let tilt = path.reduce(0) { $0 + Double($1.t) * $1.d }
-        return String(format: "%.1f초 · 팬 %+.1f 틸트 %+.1f", secs, pan, tilt)
-    }
-
-    private func resetPoseLog(fromHome: Bool) {
-        liveSeg = nil
-        poseLog = []
-        poseFromHome = fromHome
-        poseCam = session.ndiName
-    }
-
-    /// 재생을 멈추고, 실제로 간 만큼만 기록에 남김.
-    private func cancelReplay() {
-        guard let task = replayTask else { return }
-        task.cancel()
-        replayTask = nil
-        if var seg = replaySeg {
-            seg.d = Date().timeIntervalSince(replaySegStart)
-            appendPose(seg)
-            replaySeg = nil
-        }
-    }
-
-    private func logAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
-        if session.ndiName != poseCam { resetPoseLog(fromHome: false) }
-        let now = Date()
-        closeLiveSeg(now: now)
-        liveSeg = PoseSeg(p: pan, t: tilt, r: yaw, z: zoom, d: 0)
-        liveSince = now
-    }
-
-    private func closeLiveSeg(now: Date) {
-        guard var seg = liveSeg else { return }
-        liveSeg = nil
-        seg.d = now.timeIntervalSince(liveSince)
-        appendPose(seg)
-    }
-
-    /// 저장 직전: 누르고 있는 구간도 지금까지만큼 넣고 이어서 기록.
-    private func snapPoseLog() {
-        guard let held = liveSeg else { return }
-        let now = Date()
-        closeLiveSeg(now: now)
-        liveSeg = held
-        liveSince = now
-    }
-
-    private func appendPose(_ seg: PoseSeg) {
-        guard seg.d > 0.005, max(abs(seg.p), abs(seg.t), abs(seg.r), abs(seg.z)) > 0.01 else { return }
-        if let last = poseLog.last,
-           abs(last.p - seg.p) < 0.02, abs(last.t - seg.t) < 0.02,
-           abs(last.r - seg.r) < 0.02, abs(last.z - seg.z) < 0.02 {
-            poseLog[poseLog.count - 1] = Self.merge(last, seg)
-        } else {
-            poseLog.append(seg)
-        }
-        if poseLog.count > Self.maxPoseSegs {
-            poseLog = stride(from: 0, to: poseLog.count, by: 2).map { i in
-                i + 1 < poseLog.count ? Self.merge(poseLog[i], poseLog[i + 1]) : poseLog[i]
-            }
-        }
-    }
-
-    private static func merge(_ a: PoseSeg, _ b: PoseSeg) -> PoseSeg {
-        let d = a.d + b.d
-        let wa = Float(a.d / d), wb = Float(b.d / d)
-        return PoseSeg(p: a.p * wa + b.p * wb, t: a.t * wa + b.t * wb,
-                       r: a.r * wa + b.r * wb, z: a.z * wa + b.z * wb, d: d)
-    }
+    private var movedSinceHome = true
+    private var homeCam = ""
 
     // MARK: - 공통 패드 → 백엔드 라우팅
 
@@ -644,6 +464,12 @@ final class NdiControlSlotModel: ObservableObject {
     /// 폰캠 경유: TCP 온라인이고 Camera Osmo가 쓰기 가능.
     var isRelayDriveReady: Bool {
         isPhoneCamConnected && session.linkState == .online && session.remoteBleOnline
+    }
+
+    /// 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 Camera가 알려 준 이름으로 감지.
+    var osmoKind: OsmoMobileKind {
+        if driveKind == .osmoBle { return session.ble.linkedKind }
+        return OsmoMobileKind.detect(name: session.gimbalName) ?? .unknown
     }
 
     /// 점유(ready)면 기종명. TCP 온라인일 때만 — 끊긴 ble/gimbal 잔여 캐시 무시.
@@ -684,8 +510,8 @@ final class NdiControlSlotModel: ObservableObject {
     /// 원형=팬/틸트. 모서리 요=Osmo roll. 모서리 줌=PTZ Visca zoom.
     func setAxes(pan: Float, tilt: Float, yaw: Float = 0, zoom: Float = 0) {
         guard driveKind != .previewOnly else { return }
-        cancelReplay()
-        logAxes(pan: pan, tilt: tilt, yaw: yaw, zoom: zoom)
+        cancelCombo()
+        if max(abs(pan), abs(tilt), abs(yaw), abs(zoom)) > 0.01 { movedSinceHome = true }
         sendAxes(pan: pan, tilt: tilt, yaw: yaw, zoom: zoom)
     }
 
@@ -716,8 +542,7 @@ final class NdiControlSlotModel: ObservableObject {
 
     func deadman() {
         guard driveKind != .previewOnly else { return }
-        cancelReplay()
-        logAxes(pan: 0, tilt: 0, yaw: 0, zoom: 0)
+        cancelCombo()
         sendDeadman()
     }
 
@@ -736,12 +561,8 @@ final class NdiControlSlotModel: ObservableObject {
     }
 
     func panicStop() {
-        cancelReplay()
-        closeLiveSeg(now: Date())
-        if driveKind == .osmoBle || driveKind == .cameraTcp {
-            resetPoseLog(fromHome: true)
-            lastRecenterAt = Date()
-        }
+        cancelCombo()
+        if driveKind == .osmoBle || driveKind == .cameraTcp { markHome() }
         switch driveKind {
         case .previewOnly:
             driveNote = "미리보기만 · 정지할 조종 없음"
@@ -780,11 +601,8 @@ final class NdiControlSlotModel: ObservableObject {
     }
 
     func recenter() {
-        cancelReplay()
-        if driveKind != .previewOnly {
-            resetPoseLog(fromHome: true)
-            lastRecenterAt = Date()
-        }
+        cancelCombo()
+        if driveKind != .previewOnly { markHome() }
         switch driveKind {
         case .previewOnly:
             driveNote = "미리보기만 · 홈 없음"

@@ -202,10 +202,9 @@ class OM7Adapter : GimbalProtocolAdapter {
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
-        // OM7은 같은 Δ에서 체감 속도가 느림(준 2026-12-12) — √ 곡선으로 느림·보통을 올림(빠름=1은 그대로·축 상한 660).
-        fun boost(v: Float) = if (v < 0) -kotlin.math.sqrt(-v) else kotlin.math.sqrt(v)
-        val t = boost(u(tilt))
-        val p = boost(u(pan))
+        // 속도 3단은 Control `OsmoStickSpeed` 넓힘 표(짐벌 조이스틱 「빠름」 전제). 여기서 √ 등 곡선을 더하면 단 차이가 다시 줄어듦.
+        val t = u(tilt)
+        val p = u(pan)
         val panOut = if (kotlin.math.abs(p) < 0.05f) u(p + t) else p
         return Triple(panOut * m, t * m, u(roll) * m)
     }

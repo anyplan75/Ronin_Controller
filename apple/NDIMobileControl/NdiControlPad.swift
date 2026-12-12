@@ -46,10 +46,11 @@ struct NdiControlPad: View {
     }
 
     /// raw 축에 편향 곡선×단 천장 적용. Osmo=OsmoStickSpeed, 그 외=기존 배율.
-    private func scaledAxis(_ raw: Double) -> Float {
+    /// 줌(motion=false)은 기종 무관 기본 표 — 짐벌 조이스틱 속도와 상관없는 Camera 디지털 줌.
+    private func scaledAxis(_ raw: Double, motion: Bool = true) -> Float {
         let osmo = slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp
         if osmo {
-            return OsmoStickSpeed.scale(tier: slot.speedTier, raw: Float(raw))
+            return OsmoStickSpeed.scale(tier: slot.speedTier, raw: Float(raw), kind: motion ? slot.osmoKind : .unknown)
         }
         return Float(raw) * nonOsmoAmount(slot.speedTier)
     }
@@ -466,7 +467,7 @@ struct NdiControlPad: View {
             pan: scaledAxis(pan),
             tilt: scaledAxis(tilt),
             yaw: scaledAxis(yaw),
-            zoom: scaledAxis(zoom)
+            zoom: scaledAxis(zoom, motion: false)
         )
     }
 }

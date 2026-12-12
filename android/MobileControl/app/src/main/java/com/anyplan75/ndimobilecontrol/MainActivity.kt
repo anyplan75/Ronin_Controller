@@ -704,10 +704,12 @@ class MainActivity : Activity() {
                     session.driveKind == SlotSession.DriveKind.TCP
                 if (osmo) {
                     val tier = session.speedTier
+                    val kind = session.osmoKind()
+                    // 줌은 Camera 디지털 — 기종 무관 기본 표.
                     session.setAxes(
-                        OsmoStickSpeed.scale(tier, p),
-                        OsmoStickSpeed.scale(tier, t),
-                        OsmoStickSpeed.scale(tier, y),
+                        OsmoStickSpeed.scale(tier, p, kind),
+                        OsmoStickSpeed.scale(tier, t, kind),
+                        OsmoStickSpeed.scale(tier, y, kind),
                         OsmoStickSpeed.scale(tier, z),
                     )
                 } else {
@@ -912,31 +914,27 @@ class MainActivity : Activity() {
             zoomFader.invalidate()
         }
 
+        /** 뮤뱅 프리셋 9칸. 탭 한 번 = 칸 강조만 · 같은 칸 다시 탭(3초 안) = 실행. */
         private fun rebuildPresets() {
             presetsGrid.removeAllViews()
-            session.ensurePresetCount(9)
-            for (preset in session.presets.take(9)) {
-                val saved = session.isPresetSaved(preset.id)
-                val selected = session.selectedPresetId == preset.id
+            for (combo in MusicBankCombo.all) {
+                val armed = session.armedComboId == combo.id
+                val running = session.runningComboId == combo.id
                 val cell = TextView(this@MainActivity).apply {
-                    text = preset.title
+                    text = combo.title
                     gravity = Gravity.CENTER
                     setTextColor(ink)
                     textSize = 12f
-                    // 컴팩트 3×4 — 가로 3칸에서 미리보기·패드를 안 먹음.
+                    // 컴팩트 3×3 — 가로 3칸에서 미리보기·패드를 안 먹음.
                     setPadding(dp(4), dp(7), dp(4), dp(7))
                     setBackgroundColor(
                         when {
-                            selected -> 0x38FFFFFF
-                            saved -> 0x1FFFFFFF
-                            else -> 0x0FFFFFFF
+                            armed -> 0x66FFFFFF
+                            running -> 0x38FFFFFF
+                            else -> 0x1FFFFFFF
                         },
                     )
-                    setOnClickListener { session.recallPreset(preset.id); bind() }
-                    setOnLongClickListener {
-                        beginPresetLong(preset)
-                        true
-                    }
+                    setOnClickListener { session.tapCombo(combo.id); bind() }
                 }
                 val lp = GridLayout.LayoutParams().apply {
                     width = 0
@@ -946,45 +944,6 @@ class MainActivity : Activity() {
                 }
                 presetsGrid.addView(cell, lp)
             }
-        }
-
-        private fun beginPresetLong(preset: SlotSession.PosePreset) {
-            if (session.isPresetSaved(preset.id)) {
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(preset.title)
-                    .setItems(arrayOf("저장(이름 입력)", "삭제")) { _, which ->
-                        if (which == 0) promptPresetName(preset)
-                        else {
-                            session.clearPreset(preset.id)
-                            bind()
-                        }
-                    }
-                    .setNegativeButton("취소", null)
-                    .show()
-            } else {
-                promptPresetName(preset)
-            }
-        }
-
-        private fun promptPresetName(preset: SlotSession.PosePreset) {
-            val input = EditText(this@MainActivity).apply {
-                setText(preset.title)
-                setSingleLine()
-                hint = "프리셋 이름"
-            }
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("이름 입력 후 저장")
-                .setMessage("이름을 넣고 저장. 기기 본체 프리셋은 안 건드림.")
-                .setView(input)
-                .setPositiveButton("저장") { _, _ ->
-                    val name = input.text?.toString()?.trim().orEmpty()
-                    if (name.isNotEmpty()) {
-                        session.capturePreset(preset.id, name)
-                        bind()
-                    }
-                }
-                .setNegativeButton("취소", null)
-                .show()
         }
 
         private fun showNdiSheet() {
