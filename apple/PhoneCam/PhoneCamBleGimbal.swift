@@ -373,7 +373,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         reconcilePortrait()
     }
 
-    /// 세로 = Mimo와 같은 +90°. 가로 복귀 값은 미확보라 0°(절대각) → -90°(상대각) 순서로 시도하고 04/27로 확인.
+    /// 절대각: 세로 = +90°(Mimo와 같은 바이트) · 가로 = 0°. 04/27로 확인하고 안 바뀌면 같은 값을 한 번 더.
     private func reconcilePortrait() {
         guard alignPending, let want = wantPortrait, handshakeDone, writeChar != nil else { return }
         let now = Date()
@@ -399,8 +399,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 return
             }
         }
-        let plan: [Int16] = want ? [DumlFrame.portraitDeciDeg, -DumlFrame.portraitDeciDeg]
-                                 : [0, -DumlFrame.portraitDeciDeg]
+        let target = want ? DumlFrame.portraitDeciDeg : DumlFrame.landscapeDeciDeg
+        let plan: [Int16] = [target, target]
         guard rotateTries < plan.count else {
             alignPending = false
             note = "Osmo \(label) 전환 반응 없음 · M 두 번으로 맞춰 주세요"

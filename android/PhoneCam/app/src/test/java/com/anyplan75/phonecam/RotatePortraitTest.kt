@@ -15,6 +15,14 @@ class RotatePortraitTest {
     }
 
     @Test
+    fun landscapeIsAbsoluteZero() {
+        val f = DumlFrame.rotateCameraX(1, DumlFrame.LANDSCAPE_DECI_DEG)
+        assertEquals(0, f[11].toInt())
+        assertEquals(0, f[12].toInt())
+        assertEquals(true, DumlFrame.isValid(f))
+    }
+
+    @Test
     fun negativeAngleIsLittleEndianInt16() {
         val f = DumlFrame.rotateCameraX(1, -900)
         assertEquals(0x7C, f[11].toInt() and 0xFF)

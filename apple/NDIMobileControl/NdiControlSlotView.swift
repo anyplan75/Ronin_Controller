@@ -286,6 +286,14 @@ struct NdiControlSlotView: View {
                             width: previewDrawSize(img: img, box: geo.size).width,
                             height: previewDrawSize(img: img, box: geo.size).height
                         )
+                } else if !slot.session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    VStack(spacing: 4) {
+                        Image(systemName: "video.slash")
+                            .font(.title3)
+                        Text("오프라인 · 카메라 신호 없음")
+                            .font(.caption)
+                    }
+                    .foregroundColor(Color.white.opacity(0.55))
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)

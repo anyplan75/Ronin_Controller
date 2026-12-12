@@ -372,7 +372,15 @@ class MainActivity : Activity() {
             override fun onDraw(canvas: Canvas) {
                 canvas.drawColor(Color.BLACK)
                 val bmp = session.preview
-                if (bmp == null || bmp.isRecycled) return
+                if (bmp == null || bmp.isRecycled) {
+                    if (session.ndiName.isNotBlank()) {
+                        paint.color = 0x8CFFFFFF.toInt()
+                        paint.textAlign = Paint.Align.CENTER
+                        paint.textSize = 13f * resources.displayMetrics.density
+                        canvas.drawText("오프라인 · 카메라 신호 없음", width / 2f, height / 2f, paint)
+                    }
+                    return
+                }
                 val aspect = bmp.width.toFloat() / max(bmp.height, 1).toFloat()
                 val byW = width / max(aspect, 0.01f)
                 val drawH = if (byW <= height) byW else height.toFloat()

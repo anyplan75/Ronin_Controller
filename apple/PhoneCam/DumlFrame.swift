@@ -104,9 +104,10 @@ enum DumlFrame {
         build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x4C, payload: [0xFE, 0x01])
     }
 
-    /// 0x04/0x3A 클램프 가로↔세로 회전. 페이로드 = 각도 int16 LE(0.1° 단위).
-    /// Mimo HCI(2026-12-11)에서 세로 전환 = `84 03`(+90.0°), 짐벌 응답 00(성공). 가로 복귀 값은 아직 미확보.
+    /// 0x04/0x3A 클램프 방향. 페이로드 = 절대 각도 int16 LE(0.1° 단위) — 토글 아님.
+    /// Mimo HCI(2026-12-11)에서 세로 = `84 03`(+90.0°), 짐벌 응답 00(성공). 가로 = 0°.
     static let portraitDeciDeg: Int16 = 900
+    static let landscapeDeciDeg: Int16 = 0
 
     static func rotateCameraX(seq: UInt16, deciDeg: Int16) -> [UInt8] {
         let v = UInt16(bitPattern: deciDeg)

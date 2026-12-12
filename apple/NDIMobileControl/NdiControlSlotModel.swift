@@ -156,6 +156,9 @@ final class NdiControlSlotModel: ObservableObject {
             reselectCamera(reason: "폰 재연결")
             return
         }
+        if isPhoneCamConnected, lastLinkState == .online, link != .online {
+            session.ndi.clearReceivedPreview(note: "카메라 끊김 · 오프라인")
+        }
         lastLinkState = link
 
         ndiDownSince = session.ndi.receiving ? nil : (ndiDownSince ?? now)

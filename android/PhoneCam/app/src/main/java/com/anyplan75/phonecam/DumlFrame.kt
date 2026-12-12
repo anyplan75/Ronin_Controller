@@ -102,10 +102,11 @@ object DumlFrame {
         build(seq, 0x40, 0x04, 0x4C, byteArrayOf(mode.toByte(), 0x00))
 
     /**
-     * 0x04/0x3A 클램프 가로↔세로 회전. 페이로드 = 각도 int16 LE(0.1° 단위).
-     * Mimo HCI(2026-12-11)에서 세로 전환 = `84 03`(+90.0°), 짐벌 응답 00(성공). 가로 복귀 값은 아직 미확보.
+     * 0x04/0x3A 클램프 방향. 페이로드 = 절대 각도 int16 LE(0.1° 단위) — 토글 아님.
+     * Mimo HCI(2026-12-11)에서 세로 = `84 03`(+90.0°), 짐벌 응답 00(성공). 가로 = 0°.
      */
     const val PORTRAIT_DECI_DEG: Int = 900
+    const val LANDSCAPE_DECI_DEG: Int = 0
 
     fun rotateCameraX(seq: Int, deciDeg: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x3A, byteArrayOf((deciDeg and 0xFF).toByte(), ((deciDeg shr 8) and 0xFF).toByte()))

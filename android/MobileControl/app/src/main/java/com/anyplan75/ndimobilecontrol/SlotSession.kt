@@ -162,6 +162,7 @@ class SlotSession(
             reselectCamera("Camera 재연결")
             return
         }
+        if (phone && wasOnline && !online) clearPreview("카메라 끊김 · 오프라인")
         wasOnline = online
         val ndiDown = lastFrameAtMs == 0L || now - lastFrameAtMs > 3000L
         ndiDownSince = if (ndiDown) (if (ndiDownSince == 0L) now else ndiDownSince) else 0L
@@ -734,6 +735,10 @@ class SlotSession(
                 }
                 if (bmp == null) {
                     val now = System.currentTimeMillis()
+                    // 1초 무프레임 → 마지막 프레임을 남기지 않음(카메라 해제·끊김 잔상 방지).
+                    if (now - lastFrameMs >= 1000L && preview != null) {
+                        main.post { clearPreview("NDI 신호 없음") }
+                    }
                     // 2초 무프레임 → 같은 이름으로 재연결(미리보기 끊김 방지).
                     if (now - lastFrameMs >= 2000L && now - lastReconnectMs >= 2000L) {
                         lastReconnectMs = now
@@ -774,6 +779,15 @@ class SlotSession(
             if (handle != 0L) NdiNative.nativeRecvDestroy(handle)
             if (recvHandle == handle) recvHandle = 0
         }
+    }
+
+    /** 메인 스레드. 프레임이 다시 오면 수신 루프가 다시 채움. */
+    private fun clearPreview(note: String) {
+        val old = preview ?: return
+        preview = null
+        old.recycle()
+        linkNote = note
+        onUi()
     }
 
     fun stopReceiving() {

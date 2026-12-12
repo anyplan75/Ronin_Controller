@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -85,7 +86,11 @@ class BleGimbal(private val context: Context) {
         private set
 
     private var adapter: GimbalProtocolAdapter = OsmoOtherAdapter()
-    private var seq: Int = 0x0100
+    /** 메인·쓰기·BLE 콜백 스레드가 같이 씀 → 원자적으로(같은 seq 두 번 방지). */
+    private val seqGen = AtomicInteger(0x0100)
+    private fun nextSeq(): Int = seqGen.getAndIncrement() and 0xFFFF
+    /** 마지막 stick 프레임 쓴 시각. iOS처럼 쓰기 간격 이상으로만 보냄(쓰기 완료 콜백마다 연사 금지). */
+    @Volatile private var lastStickWriteMs = 0L
     private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
     private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, PhoneCamProto.BLE_WRITE_QUEUE).apply {
@@ -350,7 +355,7 @@ class BleGimbal(private val context: Context) {
         // 점유 해제: Follow(1)로 잠금 풀고 루프 중단 후 GATT 끊기.
         if (writeChar != null && gatt != null) {
             try {
-                writeFrame(DumlFrame.mode(seq++, 1), requeueOnFail = false)
+                writeFrame(DumlFrame.mode(nextSeq(), 1), requeueOnFail = false)
             } catch (_: Exception) {
             }
         }
@@ -399,7 +404,7 @@ class BleGimbal(private val context: Context) {
         // 요(roll) 입력 시 FPV 한 번 보장 — Follow면 OM 롤 잠금.
         if (kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured) {
             yawFpvEnsured = true
-            enqueueOneShot(DumlFrame.mode(seq++, 2))
+            enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
         }
         val now = System.currentTimeMillis()
         if (now - lastPriorityBoostMs >= 2000L) {
@@ -416,15 +421,15 @@ class BleGimbal(private val context: Context) {
 
     fun panicStop() {
         deadman()
-        enqueueOneShot(DumlFrame.deadman(seq++))
-        enqueueOneShot(DumlFrame.recenter(seq++))
+        enqueueOneShot(DumlFrame.deadman(nextSeq()))
+        enqueueOneShot(DumlFrame.recenter(nextSeq()))
         lastPanicAtMs = System.currentTimeMillis()
         note = "패닉스톱 · 0×3 + recenter"
         notifyUi()
     }
 
     fun recenter() {
-        enqueueOneShot(DumlFrame.recenter(seq++))
+        enqueueOneShot(DumlFrame.recenter(nextSeq()))
     }
 
     /** 짐벌이 알려 준 실제 클램프 방향(04/27 세로 비트). 연결마다 null에서 시작. */
@@ -450,7 +455,7 @@ class BleGimbal(private val context: Context) {
         reconcilePortrait()
     }
 
-    /** 세로 = Mimo와 같은 +90°. 가로 복귀 값은 미확보라 0°(절대각) → -90°(상대각) 순서로 시도하고 04/27로 확인. */
+    /** 절대각: 세로 = +90°(Mimo와 같은 바이트) · 가로 = 0°. 04/27로 확인하고 안 바뀌면 같은 값을 한 번 더. */
     private fun reconcilePortrait() {
         val want = wantPortrait ?: return
         if (!alignPending || !handshakeDone || writeChar == null) return
@@ -483,8 +488,8 @@ class BleGimbal(private val context: Context) {
                 return
             }
         }
-        val deg = DumlFrame.PORTRAIT_DECI_DEG
-        val plan = if (want) intArrayOf(deg, -deg) else intArrayOf(0, -deg)
+        val target = if (want) DumlFrame.PORTRAIT_DECI_DEG else DumlFrame.LANDSCAPE_DECI_DEG
+        val plan = intArrayOf(target, target)
         if (rotateTries >= plan.size) {
             alignPending = false
             note = "Osmo $label 전환 반응 없음 · M 두 번으로 맞춰 주세요"
@@ -494,7 +499,7 @@ class BleGimbal(private val context: Context) {
         val deci = plan[rotateTries]
         rotateTries += 1
         lastRotateMs = now
-        enqueueOneShot(DumlFrame.rotateCameraX(seq++, deci))
+        enqueueOneShot(DumlFrame.rotateCameraX(nextSeq(), deci))
         note = "Osmo $label 전환 요청(04/3A ${deci / 10}°)"
         notifyUi()
         scheduleReconcilePortrait()
@@ -530,7 +535,7 @@ class BleGimbal(private val context: Context) {
     }
 
     fun setMode(mode: Int) {
-        enqueueOneShot(DumlFrame.mode(seq++, mode))
+        enqueueOneShot(DumlFrame.mode(nextSeq(), mode))
     }
 
     fun registerConnectFail(reason: String) {
@@ -609,16 +614,19 @@ class BleGimbal(private val context: Context) {
             if (now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS) {
                 lastKeepaliveMs = now
                 // iOS와 동일 requeueOnFail=true. stickLive 진입 시 위에서 keepalive 제거.
-                writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = true)
+                writeFrame(DumlFrame.keepalive(nextSeq()), requeueOnFail = true)
             } else if (writeChar != null) {
                 phase = Phase.READY
             }
             return
         }
+        val now = System.currentTimeMillis()
+        if (now - lastStickWriteMs < PhoneCamProto.BLE_WRITE_INTERVAL_MS) return
+        lastStickWriteMs = now
         val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
         phase = Phase.WRITING
         writeFrame(
-            DumlFrame.stick(seq++, p, t, r, adapter.maxStickDps, adapter.stickAxisPeakDelta),
+            DumlFrame.stick(nextSeq(), p, t, r, adapter.maxStickDps, adapter.stickAxisPeakDelta),
             requeueOnFail = false,
         )
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
@@ -730,8 +738,7 @@ class BleGimbal(private val context: Context) {
     }
 
     private fun finishReady() {
-        val (frames, next) = adapter.handshakeFrames(seq)
-        seq = next
+        val (frames, _) = adapter.handshakeFrames(seqGen.getAndAdd(8) and 0xFFFF)
         writeExec.execute {
             synchronized(pendingOneShots) { frames.forEach { pendingOneShots.addLast(it) } }
             writeCredit = true
