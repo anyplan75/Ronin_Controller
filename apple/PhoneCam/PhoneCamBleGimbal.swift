@@ -103,6 +103,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     /// canSend=false 고착 시작 시각. wait→forceWR 전환용(축과 무관).
     private var canSendBlockedSince: Date?
     private var lastKeepaliveAt: Date = .distantPast
+    /// bleWriteQueue 전용. 기종별 1초 하트비트(OM6=Mimo 묶음 · OM4 등은 빈 목록).
+    private var lastHeartbeatAt: Date = .distantFuture
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var stickLock = NSLock()
     /// 저장 기기 보이면 바로 붙임(스마트 연결).
@@ -709,6 +711,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         writeTimer?.cancel()
         writeTimer = nil
         bleWriteCredit = true
+        lastHeartbeatAt = .distantFuture
         Task { @MainActor in self.canSendBlockedSince = nil }
     }
 
@@ -716,6 +719,16 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private func tickWriteLocked() {
         guard writeChar != nil || loopbackEnabled else { return }
         if writeChar != nil, !bleWriteCredit { return }
+        let now = Date()
+        if writeChar != nil, now.timeIntervalSince(lastHeartbeatAt) >= 1.0 {
+            lastHeartbeatAt = now
+            stickLock.lock()
+            var s = seq
+            let beat = adapter.heartbeatFrames(seq: &s)
+            seq = s
+            stickLock.unlock()
+            pendingOneShots.append(contentsOf: beat)
+        }
         if !pendingOneShots.isEmpty {
             let one = pendingOneShots.removeFirst()
             writeFrame(one, requeueOnFail: true)
@@ -725,7 +738,6 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let pan = stickPan, tilt = stickTilt, roll = stickRoll
         stickLock.unlock()
         let stickLive = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
-        let now = Date()
         // 조작 중 stick 우선 — keepalive가 대각 프레임을 삼키지 않게.
         if !stickLive {
             if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval {
@@ -754,6 +766,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             guard let self else { return }
             self.pendingOneShots.append(contentsOf: frames)
             for f in frames { self.remember(f) }
+            self.lastHeartbeatAt = Date()
             self.bleWriteCredit = true
             self.tickWriteLocked()
             DispatchQueue.main.async {

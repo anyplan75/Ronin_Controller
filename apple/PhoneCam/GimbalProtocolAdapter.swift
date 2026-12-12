@@ -103,11 +103,14 @@ protocol GimbalProtocolAdapter {
     var hardPanDeg: Float? { get }
     var hardTiltDeg: Float? { get }
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]]
+    /// 연결 중 약 1초마다 보낼 추가 프레임. 기본 없음(OM4 기준 그대로).
+    func heartbeatFrames(seq: inout UInt16) -> [[UInt8]]
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float)
 }
 
 extension GimbalProtocolAdapter {
     var stickAxisPeakDelta: Float { 660 }
+    func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] { [] }
     /// 기본(OM6 기준): 축 그대로 · roll 유지. 기종 보정은 각 Adapter.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
@@ -190,8 +193,12 @@ struct OM6Adapter: GimbalProtocolAdapter {
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
     let hardTiltDeg: Float? = nil
+    /// OM6는 04/01을 ACK 00으로 받고도 안 움직임(2026-12-12 실측). Mimo 준비 순서를 공통 핸드셰이크 앞에 둠.
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
-        commonHandshake(startingSeq: &startingSeq)
+        DumlFrame.Mimo.setup(seq: &startingSeq) + commonHandshake(startingSeq: &startingSeq)
+    }
+    func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] {
+        DumlFrame.Mimo.heartbeat(seq: &seq)
     }
 }
 

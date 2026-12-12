@@ -189,6 +189,43 @@ enum DumlFrame {
         build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x10, payload: [0x12])
     }
 
+    /// Mimo↔OM6 HCI(2026-12-12)에서 그대로 옮긴 프레임. 의미는 미확정 — 바이트만 같게.
+    enum Mimo {
+        static let handle: UInt8 = 0x27
+
+        /// 연결 직후·조이스틱 조작 전 Mimo 순서: 04/65 → 04/1e → 04/0f 85·22 → 04/6d.
+        static func setup(seq: inout UInt16) -> [[UInt8]] {
+            let items: [(UInt8, [UInt8])] = [
+                (0x65, [0x01, 0x01, 0x00]),
+                (0x1E, [0x71, 0xFF, 0x04, 0x00]),
+                (0x0F, [0x85, 0x01, 0x00]),
+                (0x0F, [0x22, 0x01, 0x00]),
+                (0x6D, [0x03, 0x04, 0xC0, 0x00, 0x00, 0x00]),
+            ]
+            return items.map { cmd, payload in
+                defer { seq &+= 1 }
+                return build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: cmd, payload: payload)
+            }
+        }
+
+        /// Mimo가 연결 내내 약 1초마다 보내는 묶음.
+        static func heartbeat(seq: inout UInt16) -> [[UInt8]] {
+            var out: [[UInt8]] = []
+            func add(_ f: [UInt8]) { out.append(f); seq &+= 1 }
+            for p: UInt8 in [0x22, 0x69, 0x85] {
+                add(build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x10, payload: [p]))
+            }
+            add(build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x68,
+                      payload: [0x32, 0x08, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00]))
+            add(build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x50, payload: [0x01, 0x04, 0x05]))
+            let ee: [UInt8] = [0x25, 0x42, 0x00, 0x00, 0x80, 0x3F, 0x04]
+            add(build(seq: seq, flags: 0x00, cmdSet: 0xEE, cmdId: 0x02, payload: ee))
+            add(build(receiver: handle, seq: seq, flags: 0x00, cmdSet: 0xEE, cmdId: 0x02, payload: ee))
+            add(build(receiver: handle, seq: seq, flags: 0x00, cmdSet: 0x00, cmdId: 0x00, payload: [0x02, 0x00]))
+            return out
+        }
+    }
+
     static func isStatusQuery(_ raw: [UInt8]) -> Bool {
         guard isValid(raw), raw.count >= 13, raw[9] == 0x00, raw[10] == 0x01 else { return false }
         return raw.count == 13
