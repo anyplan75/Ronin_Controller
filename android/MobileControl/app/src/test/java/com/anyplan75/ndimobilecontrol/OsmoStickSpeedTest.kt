@@ -24,7 +24,7 @@ class OsmoStickSpeedTest {
     fun om6Om7TiersAreFarApart() {
         for (k in listOf(OsmoMobileKind.OM6, OsmoMobileKind.OM7)) {
             val (s, n, f) = full(k)
-            assertTrue("$k 보통≥느림×2", n >= s * 2f)
+            assertTrue("$k 보통≥느림×3", n >= s * 3f)
             assertTrue("$k 빠름≥보통×2", f >= n * 2f)
             val half = (0..2).map { OsmoStickSpeed.scale(it, 0.5f, k) }
             assertTrue("$k 반 스틱도 단마다 커짐", half[0] < half[1] && half[1] < half[2])

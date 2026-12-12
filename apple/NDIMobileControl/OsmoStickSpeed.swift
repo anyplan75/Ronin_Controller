@@ -24,11 +24,12 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 4.0, expo: 1.0),
     ]
 
-    /// 짐벌 조이스틱 「빠름」 전제. 풀스틱 ≈ 26 · 60 · 120°/s(OM6 04/0C 기준), 반 스틱 ≈ 8 · 28 · 80°/s.
+    /// 짐벌 조이스틱 「빠름」 전제. 풀스틱 ≈ 14 · 48 · 120°/s(OM6 04/0C 기준), 반 스틱 ≈ 6 · 22 · 90°/s.
+    /// 0.22/0.50(TF72)도 준 체감으로 구분이 약해 더 벌림(2026-12-12).
     static let wideTiers: [Tier] = [
-        Tier(ceiling: 0.22, gain: 1.0, expo: 1.3),
-        Tier(ceiling: 0.50, gain: 1.0, expo: 1.1),
-        Tier(ceiling: 1.0, gain: 1.3, expo: 1.0),
+        Tier(ceiling: 0.12, gain: 1.0, expo: 1.3),
+        Tier(ceiling: 0.40, gain: 1.0, expo: 1.1),
+        Tier(ceiling: 1.0, gain: 1.5, expo: 1.0),
     ]
 
     static func tiers(for kind: OsmoMobileKind) -> [Tier] {
@@ -39,7 +40,7 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    static let scaleVersion = 9
+    static let scaleVersion = 10
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

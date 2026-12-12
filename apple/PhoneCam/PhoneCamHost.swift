@@ -55,14 +55,22 @@ final class PhoneCamHost {
         self.ndi = ndi
     }
 
+    /// Control에 보내는 기종 표시 「OM7 · 이름」(Android Camera와 같은 모양).
+    /// Control은 이 글자에서 기종을 읽어 속도 3단 표를 고름 — 이름만 보내면 바꾼 이름(DJI-xxxx)일 때 기종을 놓침.
+    @MainActor static func gimbalLabel(_ g: PhoneCamBleGimbal?) -> String {
+        guard let g else { return "" }
+        let kind = g.linkedKind == .unknown ? "" : g.linkedKind.title
+        let name = g.linkedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !kind.isEmpty, !name.isEmpty, name.caseInsensitiveCompare(kind) != .orderedSame { return "\(kind) · \(name)" }
+        if !name.isEmpty { return name }
+        return kind.isEmpty ? "Osmo" : kind
+    }
+
     /// 앱 GATT 점유·끊김 직후 Control에 즉시 status push(다음 ping 대기 금지).
     @MainActor
     func broadcastBleStatus() {
         let ready = ble?.isDriveReady == true
-        let gimbal: String = {
-            guard ready, let g = ble else { return "" }
-            return g.linkedName.isEmpty ? g.linkedKind.title : g.linkedName
-        }()
+        let gimbal = ready ? Self.gimbalLabel(ble) : ""
         let bleSt = ready ? (ble?.bleStatusText ?? "online") : "idle"
         let ndiName = ndi?.sourceName ?? "RoninPhoneCam-\(deviceId)"
         let msg = PhoneCamMessage.status(
@@ -206,10 +214,7 @@ final class PhoneCamHost {
             Task { @MainActor in
                 // 앱 GATT 점유 후에만 기종·online. 시스템 BLE만이면 idle.
                 let ready = self.ble?.isDriveReady == true
-                let gimbal: String = {
-                    guard ready, let g = self.ble else { return "" }
-                    return g.linkedName.isEmpty ? g.linkedKind.title : g.linkedName
-                }()
+                let gimbal = ready ? Self.gimbalLabel(self.ble) : ""
                 let bleSt = ready ? (self.ble?.bleStatusText ?? "online") : "idle"
                 let ndiName = self.ndi?.sourceName ?? "RoninPhoneCam-\(self.deviceId)"
                 self.advertisedName = ndiName
@@ -226,10 +231,7 @@ final class PhoneCamHost {
             let echo = msg.fields["ts"] as? Int ?? 0
             Task { @MainActor in
                 let ready = self.ble?.isDriveReady == true
-                let gimbal: String = {
-                    guard ready, let g = self.ble else { return "" }
-                    return g.linkedName.isEmpty ? g.linkedKind.title : g.linkedName
-                }()
+                let gimbal = ready ? Self.gimbalLabel(self.ble) : ""
                 let bleSt = ready ? (self.ble?.bleStatusText ?? "online") : "idle"
                 let ndiName = self.ndi?.sourceName ?? "RoninPhoneCam-\(self.deviceId)"
                 client.send(PhoneCamMessage.pong(

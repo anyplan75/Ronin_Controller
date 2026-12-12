@@ -25,11 +25,14 @@ object OsmoStickSpeed {
         Tier(1.0f, 4.0f, 1.0f),
     )
 
-    /** 짐벌 조이스틱 「빠름」 전제. 풀스틱 ≈ 26 · 60 · 120°/s(OM6 04/0C 기준), 반 스틱 ≈ 8 · 28 · 80°/s. */
+    /**
+     * 짐벌 조이스틱 「빠름」 전제. 풀스틱 ≈ 14 · 48 · 120°/s(OM6 04/0C 기준), 반 스틱 ≈ 6 · 22 · 90°/s.
+     * 0.22/0.50(APK 3.41)도 준 체감으로 구분이 약해 더 벌림(2026-12-12).
+     */
     val WIDE_TIERS = listOf(
-        Tier(0.22f, 1.0f, 1.3f),
-        Tier(0.50f, 1.0f, 1.1f),
-        Tier(1.0f, 1.3f, 1.0f),
+        Tier(0.12f, 1.0f, 1.3f),
+        Tier(0.40f, 1.0f, 1.1f),
+        Tier(1.0f, 1.5f, 1.0f),
     )
 
     fun tiers(kind: OsmoMobileKind): List<Tier> = when (kind) {
@@ -38,7 +41,7 @@ object OsmoStickSpeed {
     }
 
     const val START_TIER = 1
-    const val SCALE_VERSION = 9
+    const val SCALE_VERSION = 10
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float {
