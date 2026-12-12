@@ -384,6 +384,7 @@ class BleGimbal(private val context: Context) {
         loopbackEnabled = false
         stick.set(floatArrayOf(0f, 0f, 0f))
         stickWasLive = false
+        stopFramesLeft = 0
         note = "끊음 · 점유 해제"
         notifyUi()
     }
@@ -399,6 +400,8 @@ class BleGimbal(private val context: Context) {
     @Volatile private var lastPriorityBoostMs = 0L
 
     @Volatile private var yawFpvEnsured = false
+    /** 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종). */
+    @Volatile private var stopFramesLeft = 0
 
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
         stick.set(floatArrayOf(pan, tilt, roll))
@@ -410,13 +413,15 @@ class BleGimbal(private val context: Context) {
             yawFpvEnsured = false
             if (stickWasLive) {
                 stickWasLive = false
-                adapter.stopFrame(nextSeq())?.let { enqueueOneShot(it) }
+                stopFramesLeft = adapter.stopBurstCount
+                writeExec.execute { tickWrite() }
             }
             return
         }
         stickWasLive = true
-        // 요(roll) 입력 시 FPV 한 번 보장 — Follow면 OM 롤 잠금.
-        if (kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured) {
+        stopFramesLeft = 0
+        // 요(roll) 입력 시 FPV 한 번 보장 — Follow면 OM 롤 잠금. (Follow로 도는 기종은 제외)
+        if (kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured && adapter.driveMode == 2) {
             yawFpvEnsured = true
             enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
         }
@@ -436,6 +441,7 @@ class BleGimbal(private val context: Context) {
     fun panicStop() {
         deadman()
         enqueueOneShot(adapter.stopFrame(nextSeq()) ?: DumlFrame.deadman(nextSeq()))
+        stopFramesLeft = adapter.stopBurstCount
         enqueueOneShot(DumlFrame.recenter(nextSeq()))
         lastPanicAtMs = System.currentTimeMillis()
         note = "패닉스톱 · 0×3 + recenter"
@@ -668,6 +674,19 @@ class BleGimbal(private val context: Context) {
         if (one != null) {
             if (!writeFrame(one, requeueOnFail = true)) return
             return
+        }
+        if (!stickLive && stopFramesLeft > 0) {
+            val now = System.currentTimeMillis()
+            if (now - lastStickWriteMs < maxOf(PhoneCamProto.BLE_WRITE_INTERVAL_MS, adapter.stickMinIntervalMs)) return
+            val stop = adapter.stopFrame(nextSeq())
+            if (stop == null) {
+                stopFramesLeft = 0
+            } else {
+                lastStickWriteMs = now
+                stopFramesLeft--
+                writeFrame(stop, requeueOnFail = false)
+                return
+            }
         }
         if (!stickLive) {
             val now = System.currentTimeMillis()

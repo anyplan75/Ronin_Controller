@@ -62,6 +62,8 @@ class BleGimbal(
     private var seq: Int = 0x0100
     private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
     @Volatile private var stickWasLive = false
+    /** 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종). */
+    @Volatile private var stopFramesLeft = 0
     @Volatile private var lastStickWriteMs = 0L
     private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, ControlProto.BLE_WRITE_QUEUE).apply {
@@ -291,10 +293,12 @@ class BleGimbal(
         stick.set(floatArrayOf(pan, tilt, roll))
         if (kotlin.math.abs(pan) > 0.001f || kotlin.math.abs(tilt) > 0.001f || kotlin.math.abs(roll) > 0.001f) {
             stickWasLive = true
+            stopFramesLeft = 0
             writeExec.execute { tickWrite() }
         } else if (stickWasLive) {
             stickWasLive = false
-            adapter.stopFrame(seq++)?.let { enqueueOneShot(it) }
+            stopFramesLeft = adapter.stopBurstCount
+            writeExec.execute { tickWrite() }
         }
     }
 
@@ -303,6 +307,7 @@ class BleGimbal(
     fun panicStop() {
         deadman()
         enqueueOneShot(adapter.stopFrame(seq++) ?: DumlFrame.deadman(seq++))
+        stopFramesLeft = adapter.stopBurstCount
         enqueueOneShot(DumlFrame.recenter(seq++))
         lastPanicAtMs = System.currentTimeMillis()
         note = "패닉스톱 · 0×3 + recenter"
@@ -389,6 +394,19 @@ class BleGimbal(
         if (one != null) {
             writeFrame(one, requeueOnFail = true)
             return
+        }
+        if (!stickLive && stopFramesLeft > 0) {
+            val now = System.currentTimeMillis()
+            if (now - lastStickWriteMs < adapter.stickMinIntervalMs) return
+            val stop = adapter.stopFrame(seq++)
+            if (stop == null) {
+                stopFramesLeft = 0
+            } else {
+                lastStickWriteMs = now
+                stopFramesLeft--
+                writeFrame(stop, requeueOnFail = false)
+                return
+            }
         }
         if (!stickLive) {
             val now = System.currentTimeMillis()

@@ -34,11 +34,23 @@ class Om6SpeedTest {
         assertArrayEquals(intArrayOf(0, 1200, 0), DumlFrame.speedValues(om6.stickFrame(7, 0f, 1f, 0f)))
     }
 
+    /** 손 뗀 뒤 아래로 흐름(준 2026-12-12): Follow 모드 · 정지 프레임 여러 장 · 아주 작은 입력은 0. */
+    @Test
+    fun om6HoldsStillAfterRelease() {
+        assertEquals(1, om6.driveMode)
+        assertEquals(1, DumlFrame.modeValue(om6.handshakeFrames(0).first.last()))
+        assertEquals(8, om6.stopBurstCount)
+        assertArrayEquals(intArrayOf(0, 0, 0), DumlFrame.speedValues(om6.stickFrame(7, 0.01f, -0.015f, 0.005f)))
+    }
+
     @Test
     fun om4StaysOnJoystick() {
         assertEquals(OsmoStickCommand.JOYSTICK, om4.stickCommand)
         assertNull(om4.stopFrame(7))
         assertEquals(0L, om4.stickMinIntervalMs)
+        assertEquals(2, om4.driveMode)
+        assertEquals(2, DumlFrame.modeValue(om4.handshakeFrames(0).first.last()))
+        assertEquals(0, om4.stopBurstCount)
         val (p, t, r) = om4.clampStick(0.6f, 0.6f, 0f)
         assertEquals(
             hex(DumlFrame.stick(7, p, t, r, om4.maxStickDps, om4.stickAxisPeakDelta)),

@@ -350,7 +350,7 @@ final class NdiControlSlotModel: ObservableObject {
         bumpPlace()
     }
 
-    // MARK: - 뮤직뱅크 프리셋(홈 → 콤보 → 홈)
+    // MARK: - 뮤직뱅크 프리셋(지금 화각 → 콤보 → 같은 화각)
 
     private static let armWindow: TimeInterval = 3
     private static let comboZoomTick: TimeInterval = 0.04
@@ -374,12 +374,9 @@ final class NdiControlSlotModel: ObservableObject {
     private func runCombo(_ id: String) {
         guard let combo = MusicBankCombo.byId(id), driveKind != .previewOnly else { return }
         cancelCombo()
-        // 홈 직후 그대로면 recenter를 또 보내지 않음(연속 recenter가 짐벌 버튼 연타처럼 처리될 여지 제거).
-        let sinceHome = Date().timeIntervalSince(lastRecenterAt)
-        let atHome = lastRecenterAt != .distantPast && !movedSinceHome && homeCam == session.ndiName
-        if !atHome { recenter() }
-        let fullSettle = driveKind == .viscaPtz ? 3.0 : 2.5
-        let settle = atHome ? max(0.2, fullSettle - sinceHome) : fullSettle
+        // 홈(recenter) 금지 — 지금 화각에서 시작해 콤보 모양(합 0)으로 같은 화각에 돌아옴.
+        // 패드를 막 놓은 직후면 정지 프레임이 다 나갈 때까지 잠깐 기다림.
+        let settle = 0.35
         comboZoomStart = zoomFactor
         runningComboId = id
         comboTask = Task { @MainActor [weak self] in
@@ -389,7 +386,6 @@ final class NdiControlSlotModel: ObservableObject {
                 guard let self, !Task.isCancelled else { return }
                 let zooming = abs(step.z - zFrom) > 0.001
                 let ptzZoom: Float = self.driveKind == .viscaPtz && zooming ? (step.z > zFrom ? 0.7 : -0.7) : 0
-                self.movedSinceHome = true
                 self.sendAxes(pan: step.p, tilt: step.t, yaw: step.r, zoom: ptzZoom)
                 let start = Date()
                 if zooming, self.driveKind == .osmoBle || self.driveKind == .cameraTcp {
@@ -405,14 +401,11 @@ final class NdiControlSlotModel: ObservableObject {
                 zFrom = step.z
             }
             guard let self, !Task.isCancelled else { return }
-            // 끝: 정지 → 줌을 시작 배율로 → 홈(남은 오차 제거). 그 사이 패드를 만지면 홈은 생략.
+            // 끝: 완전 정지 → 줌을 시작 배율로. 홈은 보내지 않음.
             self.sendDeadman()
             self.runningComboId = nil
-            self.sendComboZoom(1)
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            guard !Task.isCancelled else { return }
             self.comboTask = nil
-            self.recenter()
+            self.sendComboZoom(1)
         }
     }
 
@@ -432,18 +425,9 @@ final class NdiControlSlotModel: ObservableObject {
         sendComboZoom(1)
     }
 
-    private func markHome() {
-        lastRecenterAt = Date()
-        movedSinceHome = false
-        homeCam = session.ndiName
-    }
-
     private var armedAt = Date.distantPast
     private var comboTask: Task<Void, Never>?
     private var comboZoomStart: Float = 1
-    private var lastRecenterAt = Date.distantPast
-    private var movedSinceHome = true
-    private var homeCam = ""
 
     // MARK: - 공통 패드 → 백엔드 라우팅
 
@@ -511,7 +495,6 @@ final class NdiControlSlotModel: ObservableObject {
     func setAxes(pan: Float, tilt: Float, yaw: Float = 0, zoom: Float = 0) {
         guard driveKind != .previewOnly else { return }
         cancelCombo()
-        if max(abs(pan), abs(tilt), abs(yaw), abs(zoom)) > 0.01 { movedSinceHome = true }
         sendAxes(pan: pan, tilt: tilt, yaw: yaw, zoom: zoom)
     }
 
@@ -562,7 +545,6 @@ final class NdiControlSlotModel: ObservableObject {
 
     func panicStop() {
         cancelCombo()
-        if driveKind == .osmoBle || driveKind == .cameraTcp { markHome() }
         switch driveKind {
         case .previewOnly:
             driveNote = "미리보기만 · 정지할 조종 없음"
@@ -602,7 +584,6 @@ final class NdiControlSlotModel: ObservableObject {
 
     func recenter() {
         cancelCombo()
-        if driveKind != .previewOnly { markHome() }
         switch driveKind {
         case .previewOnly:
             driveNote = "미리보기만 · 홈 없음"

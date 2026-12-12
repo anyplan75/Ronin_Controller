@@ -444,7 +444,6 @@ class SlotSession(
     fun setAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
         if (driveKind == DriveKind.PREVIEW) return
         cancelCombo()
-        if (maxOf(abs(pan), abs(tilt), abs(yaw), abs(zoom)) > 0.01f) movedSinceHome = true
         sendAxes(pan, tilt, yaw, zoom)
     }
 
@@ -491,7 +490,6 @@ class SlotSession(
 
     fun panicStop() {
         cancelCombo()
-        if (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP) markHome()
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO, DriveKind.TCP -> {
@@ -545,7 +543,6 @@ class SlotSession(
 
     fun recenter() {
         cancelCombo()
-        if (driveKind != DriveKind.PREVIEW) markHome()
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO, DriveKind.TCP -> {
@@ -588,7 +585,7 @@ class SlotSession(
         onUi()
     }
 
-    // ---- 뮤직뱅크 프리셋(홈 → 콤보 → 홈) ----
+    // ---- 뮤직뱅크 프리셋(지금 화각 → 콤보 → 같은 화각) ----
 
     /** 같은 칸을 ARM_WINDOW_MS 안에 두 번 눌러야 실행. 첫 탭은 칸 강조만(안내 문구 없음). */
     fun tapCombo(id: String) {
@@ -614,12 +611,9 @@ class SlotSession(
         val combo = MusicBankCombo.byId(id) ?: return
         if (driveKind == DriveKind.PREVIEW) return
         cancelCombo()
-        // 홈 직후 그대로면 recenter를 또 보내지 않음(연속 recenter가 짐벌 버튼 연타처럼 처리될 여지 제거).
-        val sinceHomeMs = System.currentTimeMillis() - lastRecenterAtMs
-        val atHome = lastRecenterAtMs > 0 && !movedSinceHome && homeCam == ndiName
-        if (!atHome) recenter()
-        val fullSettleMs = if (driveKind == DriveKind.PTZ) 3000L else 2500L
-        val settleMs = if (atHome) (fullSettleMs - sinceHomeMs).coerceAtLeast(200L) else fullSettleMs
+        // 홈(recenter) 금지 — 지금 화각에서 시작해 콤보 모양(합 0)으로 같은 화각에 돌아옴.
+        // 패드를 막 놓은 직후면 정지 프레임이 다 나갈 때까지 잠깐 기다림.
+        val settleMs = 350L
         comboZoomStart = zoomFactor
         runningComboId = id
         val token = ++comboToken
@@ -630,13 +624,12 @@ class SlotSession(
     private fun comboStep(token: Int, combo: MusicBankCombo.Combo, idx: Int, zFrom: Float) {
         if (token != comboToken) return
         if (idx >= combo.steps.size) {
-            finishCombo(token)
+            finishCombo()
             return
         }
         val s = combo.steps[idx]
         val zooming = abs(s.z - zFrom) > 0.001f
         val ptzZoom = if (driveKind == DriveKind.PTZ && zooming) (if (s.z > zFrom) 0.7f else -0.7f) else 0f
-        movedSinceHome = true
         sendAxes(s.p, s.t, s.r, ptzZoom)
         val durMs = (s.d * 1000).toLong().coerceAtLeast(1L)
         if (zooming && (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP)) {
@@ -654,12 +647,11 @@ class SlotSession(
         main.postDelayed({ comboStep(token, combo, idx + 1, s.z) }, durMs)
     }
 
-    /** 콤보 끝: 정지 → 줌을 시작 배율로 → 홈(남은 오차 제거). 그 사이 패드를 만지면 홈은 생략. */
-    private fun finishCombo(token: Int) {
+    /** 콤보 끝: 완전 정지 → 줌을 시작 배율로. 홈은 보내지 않음. */
+    private fun finishCombo() {
         sendDeadman()
         runningComboId = null
         sendComboZoom(1f)
-        main.postDelayed({ if (token == comboToken) recenter() }, 300L)
         onUi()
     }
 
@@ -678,18 +670,9 @@ class SlotSession(
         sendComboZoom(1f)
     }
 
-    private fun markHome() {
-        lastRecenterAtMs = System.currentTimeMillis()
-        movedSinceHome = false
-        homeCam = ndiName
-    }
-
     private var armedAtMs = 0L
     private var comboToken = 0
     private var comboZoomStart = 1f
-    private var lastRecenterAtMs = 0L
-    private var movedSinceHome = true
-    private var homeCam = ""
 
     /**
      * 피사체추적 토글. 녹색=`subjectTracking` ON(UI).

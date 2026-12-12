@@ -98,6 +98,10 @@ interface GimbalProtocolAdapter {
     val speedPeakDps: Float get() = 120f
     /** stick 프레임 최소 간격(ms). 0 = 공통 BLE 간격. */
     val stickMinIntervalMs: Long get() = 0L
+    /** 연결 직후 04/4C 모드. 2 = FPV(OM4 기준: 요=roll 개방) · 1 = Follow. */
+    val driveMode: Int get() = 2
+    /** 손 뗀 뒤 정지 프레임을 몇 장 연속 보낼지(stick 간격마다). 한 장이 빠져도 잔여 속도가 남지 않게. */
+    val stopBurstCount: Int get() = if (stickCommand == OsmoStickCommand.SPEED) 8 else 0
 
     /** 정규화 입력 → 이 기종이 받는 이동 프레임 한 장. */
     fun stickFrame(seq: Int, pan: Float, tilt: Float, roll: Float): ByteArray {
@@ -123,7 +127,7 @@ interface GimbalProtocolAdapter {
             DumlFrame.statusQuery(seq++),
             DumlFrame.wake(seq++),
             DumlFrame.keepalive(seq++),
-            DumlFrame.mode(seq++, 2),
+            DumlFrame.mode(seq++, driveMode),
         )
         return frames to seq
     }
@@ -176,9 +180,15 @@ class OM6Adapter : GimbalProtocolAdapter {
     override val stickCommand get() = OsmoStickCommand.SPEED
     override val stickMinIntervalMs get() = 40L
 
-    /** 04/0C 두 번째 칸은 진짜 롤(수평) — 요 입력은 팬에 더하고 롤은 0. */
+    /**
+     * FPV에서는 04/0C로 돌린 뒤 짐벌이 손잡이 방향으로 천천히 되돌아감(손 뗀 뒤 아래로 흐름 · 준 2026-12-12).
+     * 요는 팬에 더하므로 FPV(롤 개방)가 필요 없음 → Follow(틸트 잠금)로 둠.
+     */
+    override val driveMode get() = 1
+
+    /** 04/0C 두 번째 칸은 진짜 롤(수평) — 요 입력은 팬에 더하고 롤은 0. 속도 명령은 작은 값도 계속 흐르므로 2% 미만은 0. */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
-        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
         val m = maxStickDps
         return Triple(u(pan + roll) * m, u(tilt) * m, 0f)
     }

@@ -46,7 +46,11 @@ class Om4BaselineTest {
         assertEquals("04/65 04/1e 04/0f 04/0f 04/6d", frames.take(5).joinToString(" ") {
             "%02x/%02x".format(it[9].toInt() and 0xFF, it[10].toInt() and 0xFF)
         })
-        assertEquals(om4.handshakeFrames(0x105).first.map { hex(it) }, frames.drop(5).map { hex(it) })
+        // 공통 3장(상태·깨우기·keepalive)은 OM4와 같고, 마지막 모드만 OM6=Follow(1) · OM4=FPV(2).
+        val om4Tail = om4.handshakeFrames(0x105).first
+        assertEquals(om4Tail.take(3).map { hex(it) }, frames.drop(5).take(3).map { hex(it) })
+        assertEquals(2, DumlFrame.modeValue(om4Tail.last()))
+        assertEquals(1, DumlFrame.modeValue(frames.last()))
     }
 
     @Test

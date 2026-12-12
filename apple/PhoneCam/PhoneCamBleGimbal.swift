@@ -343,6 +343,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var stickWasLive = false
     /// bleWriteQueue 전용. 기종별 stick 최소 간격 확인용.
     private var lastStickEmitAt = Date.distantPast
+    /// bleWriteQueue 전용. 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종).
+    private var stopFramesLeft = 0
 
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         stickLock.lock()
@@ -350,7 +352,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         stickTilt = tilt
         stickRoll = roll
         let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
-        let needFpv = abs(roll) > 0.02 && !yawFpvEnsured
+        let needFpv = abs(roll) > 0.02 && !yawFpvEnsured && adapter.driveMode == 2
         if !kick { yawFpvEnsured = false }
         if needFpv { yawFpvEnsured = true }
         let released = !kick && stickWasLive
@@ -359,11 +361,18 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         if needFpv {
             enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: 2))
         }
-        if released, let stop = adapter.stopFrame(seq: nextSeq()) {
-            enqueueOneShot(stop)
+        let burst = adapter.stopBurstCount
+        if released, burst > 0 {
+            bleWriteQueue.async { [weak self] in
+                self?.stopFramesLeft = burst
+                self?.tickWriteLocked()
+            }
         }
         if kick {
-            bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+            bleWriteQueue.async { [weak self] in
+                self?.stopFramesLeft = 0
+                self?.tickWriteLocked()
+            }
         }
     }
 
@@ -374,6 +383,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     func panicStop() {
         deadman()
         enqueueOneShot(adapter.stopFrame(seq: nextSeq()) ?? DumlFrame.deadman(seq: nextSeq()))
+        let burst = adapter.stopBurstCount
+        if burst > 0 { bleWriteQueue.async { [weak self] in self?.stopFramesLeft = burst } }
         enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
         lastPanicAt = Date()
         note = "패닉스톱 · 0×3 + recenter"
@@ -756,6 +767,21 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         stickLock.unlock()
         let stickLive = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
         // 조작 중 stick 우선 — keepalive가 대각 프레임을 삼키지 않게.
+        if !stickLive, stopFramesLeft > 0, let stop = adapter.stopFrame(seq: nextSeq()) {
+            let gap = max(adapter.stickMinInterval, 0.02)
+            if now.timeIntervalSince(lastStickEmitAt) < gap {
+                bleWriteQueue.asyncAfter(deadline: .now() + gap) { [weak self] in self?.tickWriteLocked() }
+                return
+            }
+            lastStickEmitAt = now
+            stopFramesLeft -= 1
+            remember(stop)
+            writeFrame(stop, requeueOnFail: false)
+            if stopFramesLeft > 0 {
+                bleWriteQueue.asyncAfter(deadline: .now() + gap) { [weak self] in self?.tickWriteLocked() }
+            }
+            return
+        }
         if !stickLive {
             if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval {
                 let frame = DumlFrame.keepalive(seq: nextSeq())
