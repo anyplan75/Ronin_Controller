@@ -16,6 +16,8 @@ struct NDIMobileCameraHostScreen: View {
     @StateObject private var audioMeter = PhoneCamAudioMeter()
     @State private var showMore = false
     @State private var showOsmo = false
+    @State private var confirmCalibrate = false
+    @State private var calibNote = ""
     @State private var ipIndex = 0
     @State private var currentIp = PhoneCamLocalAddress.preferred()
     @State private var showGrid = true
@@ -729,6 +731,37 @@ struct NDIMobileCameraHostScreen: View {
                         Button("끊기", role: .destructive) { session.ble.disconnect() }
                     }
                 }
+                if session.ble.isDriveReady {
+                    Section {
+                        HStack {
+                            Button("◀ 수평") {
+                                session.ble.adjustRoll(step: -1)
+                                calibNote = "수평 조정 ◀ 보냄"
+                            }
+                            .frame(maxWidth: .infinity)
+                            Divider()
+                            Button("수평 ▶") {
+                                session.ble.adjustRoll(step: 1)
+                                calibNote = "수평 조정 ▶ 보냄"
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderless)
+                        Button("자동 캘리브레이션") { confirmCalibrate = true }
+                            .disabled(session.ble.calibration?.running == true)
+                        if let c = session.ble.calibration {
+                            Text(c.text)
+                                .font(.body.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(c.state == 0 ? green : (c.running ? blue : .orange))
+                        } else {
+                            Text(calibNote.isEmpty ? "수평 조정은 누를 때마다 한 칸" : calibNote)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        Text("캘리브레이션")
+                    }
+                }
                 Section {
                     Text(session.ble.diagLine)
                         .font(.footnote.monospaced())
@@ -783,6 +816,12 @@ struct NDIMobileCameraHostScreen: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .alert("자동 캘리브레이션", isPresented: $confirmCalibrate) {
+                Button("시작") { session.ble.autoCalibrate() }
+                Button("취소", role: .cancel) {}
+            } message: {
+                Text("Osmo를 평평한 곳에 내려놓았나요? 끝날 때까지 손대지 마세요.")
+            }
             .navigationTitle("Osmo")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

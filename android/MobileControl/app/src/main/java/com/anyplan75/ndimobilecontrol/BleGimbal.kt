@@ -61,6 +61,10 @@ class BleGimbal(
     private var adapter: GimbalProtocolAdapter = OsmoOtherAdapter()
     private var seq: Int = 0x0100
     private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
+    @Volatile private var stickWasLive = false
+    /** 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종). */
+    @Volatile private var stopFramesLeft = 0
+    @Volatile private var lastStickWriteMs = 0L
     private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, ControlProto.BLE_WRITE_QUEUE).apply {
             isDaemon = true
@@ -288,6 +292,12 @@ class BleGimbal(
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
         stick.set(floatArrayOf(pan, tilt, roll))
         if (kotlin.math.abs(pan) > 0.001f || kotlin.math.abs(tilt) > 0.001f || kotlin.math.abs(roll) > 0.001f) {
+            stickWasLive = true
+            stopFramesLeft = 0
+            writeExec.execute { tickWrite() }
+        } else if (stickWasLive) {
+            stickWasLive = false
+            stopFramesLeft = adapter.stopBurstCount
             writeExec.execute { tickWrite() }
         }
     }
@@ -296,7 +306,8 @@ class BleGimbal(
 
     fun panicStop() {
         deadman()
-        enqueueOneShot(DumlFrame.deadman(seq++))
+        enqueueOneShot(adapter.stopFrame(seq++) ?: DumlFrame.deadman(seq++))
+        stopFramesLeft = adapter.stopBurstCount
         enqueueOneShot(DumlFrame.recenter(seq++))
         lastPanicAtMs = System.currentTimeMillis()
         note = "패닉스톱 · 0×3 + recenter"
@@ -305,6 +316,16 @@ class BleGimbal(
 
     fun recenter() {
         enqueueOneShot(DumlFrame.recenter(seq++))
+    }
+
+    /** 자동 캘리브레이션(04/08). 짐벌을 평평한 곳에 내려놓고 손대지 않은 상태에서만. */
+    fun autoCalibrate() {
+        enqueueOneShot(DumlFrame.autoCalibrate(seq++))
+    }
+
+    /** 수평(롤) 미세 조정 한 칸(04/07). step: -1 왼쪽 · +1 오른쪽. */
+    fun adjustRoll(step: Int) {
+        enqueueOneShot(DumlFrame.rollFinetune(seq++, step))
     }
 
     fun setMode(mode: Int) {
@@ -374,6 +395,19 @@ class BleGimbal(
             writeFrame(one, requeueOnFail = true)
             return
         }
+        if (!stickLive && stopFramesLeft > 0) {
+            val now = System.currentTimeMillis()
+            if (now - lastStickWriteMs < adapter.stickMinIntervalMs) return
+            val stop = adapter.stopFrame(seq++)
+            if (stop == null) {
+                stopFramesLeft = 0
+            } else {
+                lastStickWriteMs = now
+                stopFramesLeft--
+                writeFrame(stop, requeueOnFail = false)
+                return
+            }
+        }
         if (!stickLive) {
             val now = System.currentTimeMillis()
             if (now - lastKeepaliveMs >= ControlProto.BLE_KEEPALIVE_INTERVAL_MS) {
@@ -384,12 +418,11 @@ class BleGimbal(
             }
             return
         }
-        val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
+        val now = System.currentTimeMillis()
+        if (adapter.stickMinIntervalMs > 0L && now - lastStickWriteMs < adapter.stickMinIntervalMs) return
+        lastStickWriteMs = now
         phase = Phase.WRITING
-        writeFrame(
-            DumlFrame.stick(seq++, p, t, r, adapter.maxStickDps, adapter.stickAxisPeakDelta),
-            requeueOnFail = false,
-        )
+        writeFrame(adapter.stickFrame(seq++, s[0], s[1], s[2]), requeueOnFail = false)
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 

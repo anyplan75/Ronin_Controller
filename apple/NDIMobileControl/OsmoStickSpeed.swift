@@ -1,69 +1,54 @@
 import Foundation
 
-/// Osmo(TCP·BLE) 패드 절대 속도단. iOS·Android 동일 수치.
+/// Osmo(TCP·BLE) 패드 속도 3단. iOS·Android 동일 수치.
 ///
-/// 곡선: 중앙에 가까울수록 느림, 멀어질수록 빠름(편향량).
-/// 3단 = 배율·천장 + 감도(gain). peakΔ≤660 · 하드웨어 Max Control 120°/s 안 배분.
-/// 느림 Δ·감도 유지. 보통/빠름은 천장 간격으로 구분 · 빠름=Assist 풀로 120에 빨리 도달.
+/// 곡선: raw(-1…1) → gain으로 진입 가속 → expo(중앙 미세) → 단 천장. 축 부호 유지.
+/// 기종별 표:
+/// - 기본(v8) = **OM4 기준(golden)** · OM5·미확인. 천장 Δ480/520/660 · gain 1.0/1.8/4.0.
+/// - 넓힘 = OM6·OM7. 짐벌 조이스틱 속도를 Mimo에서 「빠름」(천장 120°/s)으로 둔 전제.
+///   그 상태에서 v8은 세 단 모두 천장 근처라 전부 빠름처럼 보였음(준 2026-12-12 실기).
 enum OsmoStickSpeed {
+    struct Tier: Equatable {
+        /// 풀스틱일 때 보낼 값(1 = 기종 최대).
+        let ceiling: Float
+        let gain: Float
+        let expo: Float
+    }
+
     static let peakDelta: Float = 660
-    /// 느림: 지금 값 그대로.
-    static let slowDelta: Float = 480
-    /// 보통: 빠름(660)과 풀스틱 간격 확보(구 600은 너무 근접).
-    static let normalDelta: Float = 520
-    /// 빠름: Assist 풀(=120°/s 목표 천장).
-    static let fastDelta: Float = 660
 
-    static var slow: Float { slowDelta / peakDelta }
-    static var normal: Float { normalDelta / peakDelta }
-    static var fast: Float { fastDelta / peakDelta }
+    /// v8 그대로(OM4 실사용 기준). 느림 Δ480 · 보통 Δ520 · 빠름 Δ660.
+    static let baseTiers: [Tier] = [
+        Tier(ceiling: 480 / 660, gain: 1.0, expo: 1.2),
+        Tier(ceiling: 520 / 660, gain: 1.8, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 4.0, expo: 1.0),
+    ]
 
-    /// 감도. 1=선형 진입. >1이면 더 작은 밀기로 단 천장에 도달(중앙 0은 유지).
-    static let slowGain: Float = 1.0
-    static let normalGain: Float = 1.8
-    static let fastGain: Float = 4.0
+    /// 짐벌 조이스틱 「빠름」 전제. 풀스틱 ≈ 14 · 48 · 120°/s(OM6 04/0C 기준), 반 스틱 ≈ 6 · 22 · 90°/s.
+    /// 0.22/0.50(TF72)도 준 체감으로 구분이 약해 더 벌림(2026-12-12).
+    static let wideTiers: [Tier] = [
+        Tier(ceiling: 0.12, gain: 1.0, expo: 1.3),
+        Tier(ceiling: 0.40, gain: 1.0, expo: 1.1),
+        Tier(ceiling: 1.0, gain: 1.5, expo: 1.0),
+    ]
 
-    /// 편향 지수. >1 중앙 미세. 보통·빠름은 gain이 주레버라 1.0.
-    static let slowExpo: Float = 1.2
-    static let normalExpo: Float = 1.0
-    static let fastExpo: Float = 1.0
+    static func tiers(for kind: OsmoMobileKind) -> [Tier] {
+        switch kind {
+        case .om6, .om7: return wideTiers
+        case .om4, .om5, .osmoOther, .unknown: return baseTiers
+        }
+    }
 
     static let startTier: Int = 1
-    static let scaleVersion = 8
+    static let scaleVersion = 10
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
-    static func amount(tier: Int) -> Float {
-        switch tier {
-        case 0: return slow
-        case 2: return fast
-        default: return normal
-        }
-    }
-
-    static func gain(tier: Int) -> Float {
-        switch tier {
-        case 0: return slowGain
-        case 2: return fastGain
-        default: return normalGain
-        }
-    }
-
-    static func expo(tier: Int) -> Float {
-        switch tier {
-        case 0: return slowExpo
-        case 2: return fastExpo
-        default: return normalExpo
-        }
-    }
-
-    /// raw(-1…1) → gain으로 진입 가속 → expo 곡선 → 단 천장. 축 부호 유지.
-    static func scale(tier: Int, raw: Float) -> Float {
+    static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {
         let a = abs(raw)
         if a < 0.0001 { return 0 }
-        // gain: 같은 편향으로 더 빨리 1에 도달(천장 앞에서 클립).
-        let entered = min(1, a * gain(tier: tier))
-        let curved = Foundation.pow(entered, expo(tier: tier))
-        let signed = raw < 0 ? -curved : curved
-        return signed * amount(tier: tier)
+        let t = tiers(for: kind)[max(0, min(2, tier))]
+        let entered = min(1, a * t.gain)
+        let curved = Foundation.pow(entered, t.expo)
+        return (raw < 0 ? -curved : curved) * t.ceiling
     }
 }

@@ -66,6 +66,9 @@ enum class OsmoMobileKind(val title: String) {
     }
 }
 
+/** 앱→짐벌 이동 명령 종류. JOYSTICK = 04/01 축값 · SPEED = 04/0C °/s. */
+enum class OsmoStickCommand { JOYSTICK, SPEED }
+
 /**
  * 기종별 한계·핸드셰이크·축 매핑. 프레임은 DumlFrame 공통.
  * softPanDeg / softTiltDeg / hard* 는 실측 전 null — 추측 숫자 금지.
@@ -81,6 +84,31 @@ interface GimbalProtocolAdapter {
     val softTiltDeg: Float? get() = null
     val hardPanDeg: Float? get() = null
     val hardTiltDeg: Float? get() = null
+    /** 앱 이동 명령. 기본 04/01(OM4 기준). */
+    val stickCommand: OsmoStickCommand get() = OsmoStickCommand.JOYSTICK
+    /** SPEED에서 입력 1.0의 °/s(OM 공개 상한 120). */
+    val speedPeakDps: Float get() = 120f
+    /** stick 프레임 최소 간격(ms). 0 = 공통 BLE 간격. */
+    val stickMinIntervalMs: Long get() = 0L
+    /** 연결 직후 04/4C 모드. 2 = FPV(OM4 기준: 요=roll 개방) · 1 = Follow. */
+    val driveMode: Int get() = 2
+    /** 손 뗀 뒤 정지 프레임을 몇 장 연속 보낼지(stick 간격마다). */
+    val stopBurstCount: Int get() = if (stickCommand == OsmoStickCommand.SPEED) 8 else 0
+
+    fun stickFrame(seq: Int, pan: Float, tilt: Float, roll: Float): ByteArray {
+        val (p, t, r) = clampStick(pan, tilt, roll)
+        return when (stickCommand) {
+            OsmoStickCommand.JOYSTICK -> DumlFrame.stick(seq, p, t, r, maxStickDps, stickAxisPeakDelta)
+            OsmoStickCommand.SPEED -> {
+                val k = speedPeakDps / maxStickDps
+                DumlFrame.speed(seq, p * k, t * k, r * k)
+            }
+        }
+    }
+
+    /** 손을 뗄 때 한 번 보낼 정지 프레임. 04/01 기종은 null. */
+    fun stopFrame(seq: Int): ByteArray? =
+        if (stickCommand == OsmoStickCommand.SPEED) DumlFrame.speed(seq, 0f, 0f, 0f, 1) else null
 
     /** 상태→깨우기→keepalive→Follow(1)=잠금 해제. */
     fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
@@ -89,7 +117,7 @@ interface GimbalProtocolAdapter {
             DumlFrame.statusQuery(seq++),
             DumlFrame.wake(seq++),
             DumlFrame.keepalive(seq++),
-            DumlFrame.mode(seq++, 2), // FPV — Follow면 OM 요(roll) 잠금
+            DumlFrame.mode(seq++, driveMode), // 기본 FPV — Follow면 OM 요(roll) 잠금
         )
         return frames to seq
     }
@@ -114,12 +142,24 @@ class OM4Adapter : GimbalProtocolAdapter {
     }
 }
 
+/** OM5 자리(실기 전). 공통 04/01 그대로 · 안 움직이면 OM6처럼 SPEED로 시험. */
 class OM5Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM5
 }
 
+/** OM6는 04/01을 ACK 00으로 받고도 안 움직임 → 속도 04/0C. 요 입력은 팬에 더함. */
 class OM6Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM6
+    override val stickCommand get() = OsmoStickCommand.SPEED
+    override val stickMinIntervalMs get() = 40L
+    /** FPV면 04/0C 뒤 손잡이 방향으로 되돌아감(아래로 흐름) → Follow. 요는 팬에 더하므로 FPV 불필요. */
+    override val driveMode get() = 1
+    /** 속도 명령은 작은 값도 계속 흐르므로 2% 미만은 0. */
+    override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
+        val m = maxStickDps
+        return Triple(u(pan + roll) * m, u(tilt) * m, 0f)
+    }
 }
 
 class OM7Adapter : GimbalProtocolAdapter {
@@ -128,6 +168,7 @@ class OM7Adapter : GimbalProtocolAdapter {
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
+        // 속도 3단은 Control `OsmoStickSpeed` 넓힘 표(짐벌 조이스틱 「빠름」 전제). 여기서 √ 등 곡선을 더하면 단 차이가 다시 줄어듦.
         val t = u(tilt)
         val p = u(pan)
         val panOut = if (kotlin.math.abs(p) < 0.05f) u(p + t) else p

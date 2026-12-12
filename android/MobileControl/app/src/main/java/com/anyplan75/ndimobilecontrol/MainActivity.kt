@@ -70,6 +70,7 @@ class MainActivity : Activity() {
         slots = (0 until 3).map { i ->
             SlotSession(this, i) { refreshSlot(i) }.also { s ->
                 s.onSettingsChanged = { persistPlaceQuiet() }
+                s.sourceListed = { n -> ::browser.isInitialized && browser.items.any { it.name == n } }
             }
         }
         slotViews = slots.map { SlotUi(it) }
@@ -272,10 +273,10 @@ class MainActivity : Activity() {
     private fun showAppSettings() {
         val session = slots.firstOrNull() ?: return
         val soundOn = session.shutterSoundEnabled()
-        val label = if (soundOn) "셔터음 ON(기본) → OFF" else "셔터음 OFF → ON(기본)"
+        // AlertDialog는 setMessage가 있으면 목록을 숨김 → 설명은 항목 이름에.
+        val label = if (soundOn) "셔터음 ON(기본) → OFF · 조용한 행사용" else "셔터음 OFF → ON(기본)"
         AlertDialog.Builder(this)
             .setTitle("설정")
-            .setMessage("소리\n끄면 스틸 촬영 시 카메라 폰도 조용합니다. 조용한 행사에 사용.")
             .setItems(arrayOf(label)) { _, _ ->
                 session.setShutterSoundEnabled(!session.shutterSoundEnabled())
             }
@@ -372,7 +373,15 @@ class MainActivity : Activity() {
             override fun onDraw(canvas: Canvas) {
                 canvas.drawColor(Color.BLACK)
                 val bmp = session.preview
-                if (bmp == null || bmp.isRecycled) return
+                if (bmp == null || bmp.isRecycled) {
+                    if (session.ndiName.isNotBlank()) {
+                        paint.color = 0x8CFFFFFF.toInt()
+                        paint.textAlign = Paint.Align.CENTER
+                        paint.textSize = 13f * resources.displayMetrics.density
+                        canvas.drawText("오프라인 · 카메라 신호 없음", width / 2f, height / 2f, paint)
+                    }
+                    return
+                }
                 val aspect = bmp.width.toFloat() / max(bmp.height, 1).toFloat()
                 val byW = width / max(aspect, 0.01f)
                 val drawH = if (byW <= height) byW else height.toFloat()
@@ -695,10 +704,12 @@ class MainActivity : Activity() {
                     session.driveKind == SlotSession.DriveKind.TCP
                 if (osmo) {
                     val tier = session.speedTier
+                    val kind = session.osmoKind()
+                    // 줌은 Camera 디지털 — 기종 무관 기본 표.
                     session.setAxes(
-                        OsmoStickSpeed.scale(tier, p),
-                        OsmoStickSpeed.scale(tier, t),
-                        OsmoStickSpeed.scale(tier, y),
+                        OsmoStickSpeed.scale(tier, p, kind),
+                        OsmoStickSpeed.scale(tier, t, kind),
+                        OsmoStickSpeed.scale(tier, y, kind),
                         OsmoStickSpeed.scale(tier, z),
                     )
                 } else {
@@ -903,31 +914,27 @@ class MainActivity : Activity() {
             zoomFader.invalidate()
         }
 
+        /** 뮤뱅 프리셋 9칸. 탭 한 번 = 칸 강조만 · 같은 칸 다시 탭(3초 안) = 실행. */
         private fun rebuildPresets() {
             presetsGrid.removeAllViews()
-            session.ensurePresetCount(9)
-            for (preset in session.presets.take(9)) {
-                val saved = session.isPresetSaved(preset.id)
-                val selected = session.selectedPresetId == preset.id
+            for (combo in MusicBankCombo.all) {
+                val armed = session.armedComboId == combo.id
+                val running = session.runningComboId == combo.id
                 val cell = TextView(this@MainActivity).apply {
-                    text = preset.title
+                    text = combo.title
                     gravity = Gravity.CENTER
                     setTextColor(ink)
                     textSize = 12f
-                    // 컴팩트 3×4 — 가로 3칸에서 미리보기·패드를 안 먹음.
+                    // 컴팩트 3×3 — 가로 3칸에서 미리보기·패드를 안 먹음.
                     setPadding(dp(4), dp(7), dp(4), dp(7))
                     setBackgroundColor(
                         when {
-                            selected -> 0x38FFFFFF
-                            saved -> 0x1FFFFFFF
-                            else -> 0x0FFFFFFF
+                            armed -> 0x66FFFFFF
+                            running -> 0x38FFFFFF
+                            else -> 0x1FFFFFFF
                         },
                     )
-                    setOnClickListener { session.recallPreset(preset.id); bind() }
-                    setOnLongClickListener {
-                        beginPresetLong(preset)
-                        true
-                    }
+                    setOnClickListener { session.tapCombo(combo.id); bind() }
                 }
                 val lp = GridLayout.LayoutParams().apply {
                     width = 0
@@ -937,45 +944,6 @@ class MainActivity : Activity() {
                 }
                 presetsGrid.addView(cell, lp)
             }
-        }
-
-        private fun beginPresetLong(preset: SlotSession.PosePreset) {
-            if (session.isPresetSaved(preset.id)) {
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(preset.title)
-                    .setItems(arrayOf("저장(이름 입력)", "삭제")) { _, which ->
-                        if (which == 0) promptPresetName(preset)
-                        else {
-                            session.clearPreset(preset.id)
-                            bind()
-                        }
-                    }
-                    .setNegativeButton("취소", null)
-                    .show()
-            } else {
-                promptPresetName(preset)
-            }
-        }
-
-        private fun promptPresetName(preset: SlotSession.PosePreset) {
-            val input = EditText(this@MainActivity).apply {
-                setText(preset.title)
-                setSingleLine()
-                hint = "프리셋 이름"
-            }
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("이름 입력 후 저장")
-                .setMessage("이름을 넣고 저장. 기기 본체 프리셋은 안 건드림.")
-                .setView(input)
-                .setPositiveButton("저장") { _, _ ->
-                    val name = input.text?.toString()?.trim().orEmpty()
-                    if (name.isNotEmpty()) {
-                        session.capturePreset(preset.id, name)
-                        bind()
-                    }
-                }
-                .setNegativeButton("취소", null)
-                .show()
         }
 
         private fun showNdiSheet() {
@@ -1037,7 +1005,8 @@ class MainActivity : Activity() {
             session.ble.disconnect()
             session.applyDriveKind(SlotSession.DriveKind.OSMO)
             bind()
-            if (session.isRelayDriveReady) return
+            // 이미 연결된 채로 열면 캘리브레이션 쓰려고 연 것 → 자동으로 닫지 않음.
+            val openedReady = session.isRelayDriveReady
             val dlg = Dialog(this@MainActivity)
             dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val box = LinearLayout(this@MainActivity).apply {
@@ -1066,6 +1035,63 @@ class MainActivity : Activity() {
                 },
             ) {}
             val closeBtn = smallBtn("닫기") { dlg.dismiss() }
+            val calibStatus = TextView(this@MainActivity).apply {
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, dp(4), 0, 0)
+            }
+            var calibNote = ""
+            fun calibSent(ok: Boolean, what: String) {
+                calibNote = if (ok) "$what 보냄" else "Camera 연결이 끊겨 못 보냄"
+                if (session.calibrationText == null) calibStatus.text = calibNote
+            }
+            val calibAutoBtn = Button(this@MainActivity).apply {
+                text = "자동 캘리브레이션"
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("자동 캘리브레이션")
+                        .setMessage("Osmo를 평평한 곳에 내려놓았나요? 끝날 때까지 손대지 마세요.")
+                        .setPositiveButton("시작") { _, _ -> calibSent(session.autoCalibrate(), "자동 캘리브레이션") }
+                        .setNegativeButton("취소", null)
+                        .show()
+                }
+            }
+            val calibBox = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(10), 0, 0)
+                addView(TextView(this@MainActivity).apply {
+                    text = "캘리브레이션"
+                    setTextColor(ink)
+                    textSize = 13f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                })
+                val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(Button(this@MainActivity).apply {
+                    text = "◀ 수평"
+                    setOnClickListener { calibSent(session.adjustRoll(-1), "수평 조정 ◀") }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(Button(this@MainActivity).apply {
+                    text = "수평 ▶"
+                    setOnClickListener { calibSent(session.adjustRoll(1), "수평 조정 ▶") }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(row)
+                addView(calibAutoBtn)
+                addView(calibStatus)
+            }
+            fun refreshCalibration() {
+                calibBox.visibility = if (session.isRelayDriveReady) View.VISIBLE else View.GONE
+                val text = session.calibrationText
+                calibStatus.text = text ?: calibNote.ifEmpty { "수평 조정은 누를 때마다 한 칸" }
+                calibStatus.setTextColor(
+                    when {
+                        text == null -> 0xFF888888.toInt()
+                        session.calibState == 0 -> 0xFF22C55E.toInt()
+                        session.calibState == 1 -> 0xFF22D3EE.toInt()
+                        else -> 0xFFF59E0B.toInt()
+                    },
+                )
+                calibAutoBtn.isEnabled = session.calibState != 1
+            }
             fun refreshSheet() {
                 status.text = session.osmoPairLine
                 primaryBtn.text = when {
@@ -1074,8 +1100,22 @@ class MainActivity : Activity() {
                     else -> "다시 확인"
                 }
                 hint.visibility = if (session.isRelayDriveReady) View.GONE else View.VISIBLE
+                refreshCalibration()
                 bind()
-                if (session.isRelayDriveReady) dlg.dismiss()
+                if (!openedReady && session.isRelayDriveReady) dlg.dismiss()
+            }
+            var lastReady = session.isRelayDriveReady
+            val ticker = object : Runnable {
+                override fun run() {
+                    if (!dlg.isShowing) return
+                    if (session.isRelayDriveReady != lastReady) {
+                        lastReady = session.isRelayDriveReady
+                        refreshSheet()
+                    } else {
+                        refreshCalibration()
+                    }
+                    box.postDelayed(this, 500L)
+                }
             }
             primaryBtn.setOnClickListener {
                 if (!phoneCam) {
@@ -1094,6 +1134,7 @@ class MainActivity : Activity() {
                     addView(closeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 },
             )
+            box.addView(calibBox)
             dlg.setContentView(
                 box,
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -1107,6 +1148,7 @@ class MainActivity : Activity() {
             dlg.show()
             if (phoneCam) session.bindPhoneCamControl()
             refreshSheet()
+            box.postDelayed(ticker, 500L)
         }
 
         private fun systemNavBottom(): Int {

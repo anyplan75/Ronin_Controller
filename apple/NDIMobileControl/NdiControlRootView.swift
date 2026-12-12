@@ -16,6 +16,7 @@ struct NdiControlRootView: View {
     @State private var pendingNdi: (slot: Int, name: String, holder: String)?
     @State private var showClaimAlert = false
     @State private var tabEpoch = 0
+    @State private var lostSlotsGone: Set<Int> = []
     @State private var showSettings = false
     @AppStorage(PhoneCamProto.shutterSoundKey) private var shutterSound = true
 
@@ -102,6 +103,26 @@ struct NdiControlRootView: View {
         .onChange(of: claims.note) { n in
             if n.contains("인계") {
                 releaseStolenClaims()
+            }
+        }
+        .onReceive(ndiSources.$items) { items in
+            restoreReturnedCameras(items)
+        }
+    }
+
+    /// 끊겨 비운 칸: 같은 이름이 목록에서 사라졌다가 다시 뜨면 자동으로 다시 붙임(사라지기 전 재부착 루프 방지).
+    private func restoreReturnedCameras(_ items: [PhoneCamNdiSourceBrowser.Item]) {
+        for slot in slots.all {
+            let lost = slot.lostNdiName
+            guard !lost.isEmpty else {
+                lostSlotsGone.remove(slot.index)
+                continue
+            }
+            if !items.contains(where: { $0.name == lost }) {
+                lostSlotsGone.insert(slot.index)
+            } else if lostSlotsGone.contains(slot.index), slot.session.ndiName.isEmpty {
+                lostSlotsGone.remove(slot.index)
+                applyNdi(slotIndex: slot.index, name: slot.takeLostNdiName(), forceTake: false)
             }
         }
     }
@@ -315,6 +336,7 @@ struct NdiControlRootView: View {
 
     private func applyNdi(slotIndex: Int, name: String, forceTake: Bool) {
         let slot = slots.slot(slotIndex)
+        _ = slot.takeLostNdiName()
         slot.session.ndiName = name
         slot.session.ndi.startReceiving(nameHint: name)
         // 폰캠→Osmo · 확실 PTZ만 Visca · 그 외 미리보기.

@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -85,7 +86,11 @@ class BleGimbal(private val context: Context) {
         private set
 
     private var adapter: GimbalProtocolAdapter = OsmoOtherAdapter()
-    private var seq: Int = 0x0100
+    /** 메인·쓰기·BLE 콜백 스레드가 같이 씀 → 원자적으로(같은 seq 두 번 방지). */
+    private val seqGen = AtomicInteger(0x0100)
+    private fun nextSeq(): Int = seqGen.getAndIncrement() and 0xFFFF
+    /** 마지막 stick 프레임 쓴 시각. iOS처럼 쓰기 간격 이상으로만 보냄(쓰기 완료 콜백마다 연사 금지). */
+    @Volatile private var lastStickWriteMs = 0L
     private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
     private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, PhoneCamProto.BLE_WRITE_QUEUE).apply {
@@ -100,6 +105,14 @@ class BleGimbal(private val context: Context) {
     @Volatile private var mtu = 23
     private val mtuPending = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var lastKeepaliveMs = 0L
+    /** 기종별 1초 하트비트(OM6=Mimo 묶음 · OM4 등은 빈 목록). 0이면 꺼짐. */
+    @Volatile private var heartbeatAtMs = 0L
+    @Volatile private var lastStickSentSeq = -1
+    @Volatile private var lastStickAckSeq = -1
+    @Volatile private var lastStickAckCode = -1
+    /** 마지막 04/0C [팬, 틸트, 롤] 0.1°/s. */
+    @Volatile private var lastSpeedDeci = intArrayOf(0, 0, 0)
+    @Volatile private var stickWasLive = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var autoConnectLast = false
@@ -350,7 +363,7 @@ class BleGimbal(private val context: Context) {
         // 점유 해제: Follow(1)로 잠금 풀고 루프 중단 후 GATT 끊기.
         if (writeChar != null && gatt != null) {
             try {
-                writeFrame(DumlFrame.mode(seq++, 1), requeueOnFail = false)
+                writeFrame(DumlFrame.mode(nextSeq(), 1), requeueOnFail = false)
             } catch (_: Exception) {
             }
         }
@@ -370,6 +383,8 @@ class BleGimbal(private val context: Context) {
         handshakeDone = false
         loopbackEnabled = false
         stick.set(floatArrayOf(0f, 0f, 0f))
+        stickWasLive = false
+        stopFramesLeft = 0
         note = "끊음 · 점유 해제"
         notifyUi()
     }
@@ -385,6 +400,8 @@ class BleGimbal(private val context: Context) {
     @Volatile private var lastPriorityBoostMs = 0L
 
     @Volatile private var yawFpvEnsured = false
+    /** 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종). */
+    @Volatile private var stopFramesLeft = 0
 
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
         stick.set(floatArrayOf(pan, tilt, roll))
@@ -394,12 +411,19 @@ class BleGimbal(private val context: Context) {
                 kotlin.math.abs(roll) > 0.001f
         if (!live) {
             yawFpvEnsured = false
+            if (stickWasLive) {
+                stickWasLive = false
+                stopFramesLeft = adapter.stopBurstCount
+                writeExec.execute { tickWrite() }
+            }
             return
         }
-        // 요(roll) 입력 시 FPV 한 번 보장 — Follow면 OM 롤 잠금.
-        if (kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured) {
+        stickWasLive = true
+        stopFramesLeft = 0
+        // 요(roll) 입력 시 FPV 한 번 보장 — Follow면 OM 롤 잠금. (Follow로 도는 기종은 제외)
+        if (kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured && adapter.driveMode == 2) {
             yawFpvEnsured = true
-            enqueueOneShot(DumlFrame.mode(seq++, 2))
+            enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
         }
         val now = System.currentTimeMillis()
         if (now - lastPriorityBoostMs >= 2000L) {
@@ -416,33 +440,161 @@ class BleGimbal(private val context: Context) {
 
     fun panicStop() {
         deadman()
-        enqueueOneShot(DumlFrame.deadman(seq++))
-        enqueueOneShot(DumlFrame.recenter(seq++))
+        enqueueOneShot(adapter.stopFrame(nextSeq()) ?: DumlFrame.deadman(nextSeq()))
+        stopFramesLeft = adapter.stopBurstCount
+        enqueueOneShot(DumlFrame.recenter(nextSeq()))
         lastPanicAtMs = System.currentTimeMillis()
         note = "패닉스톱 · 0×3 + recenter"
         notifyUi()
     }
 
     fun recenter() {
-        enqueueOneShot(DumlFrame.recenter(seq++))
+        enqueueOneShot(DumlFrame.recenter(nextSeq()))
     }
 
-    /** 앱이 아는 Osmo 클램프 방향. 연결 때 가로로 시작(전원 켠 기본). M 버튼으로 바꾸면 어긋날 수 있음. */
-    @Volatile var osmoPortrait = false
+    /** 짐벌 알림 04/30 진행률(%). -1 = 이번 연결에서 아직 없음. 메인 스레드에서만 씀. */
+    @Volatile var calibPercent: Int = -1
+        private set
+    /** 04/30 상태. 01 = 진행 중 · 00 = 완료 · 그 밖 = 멈춤. -1 = 없음. */
+    @Volatile var calibState: Int = -1
+        private set
+    val calibrationText: String?
+        get() = if (calibState < 0) null else DumlFrame.calibrationText(calibPercent, calibState)
+
+    /** 자동 캘리브레이션(04/08). 짐벌을 평평한 곳에 내려놓고 손대지 않은 상태에서만. */
+    fun autoCalibrate() {
+        mainHandler.post {
+            calibPercent = 0
+            calibState = 1
+            notifyUi()
+        }
+        enqueueOneShot(DumlFrame.autoCalibrate(nextSeq()))
+    }
+
+    /** 수평(롤) 미세 조정 한 칸(04/07). step: -1 왼쪽 · +1 오른쪽. */
+    fun adjustRoll(step: Int) {
+        enqueueOneShot(DumlFrame.rollFinetune(nextSeq(), step))
+    }
+
+    /** 짐벌이 알려 준 실제 클램프 방향(04/27 세로 비트). 연결마다 null에서 시작. */
+    @Volatile var osmoPortrait: Boolean? = null
         private set
 
-    /** 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 같은 방향이면 안 보냄(토글 명령이라). */
+    // 아래 방향 맞춤 상태는 메인 스레드에서만 다룸.
+    /** 송출 방향(마지막 요청). 재연결 뒤에도 남아 있어 다시 맞춤. */
+    private var wantPortrait: Boolean? = null
+    private var alignPending = false
+    private var alignRequestedMs = 0L
+    private var rotateTries = 0
+    private var lastRotateMs = 0L
+    private var reconcileScheduled = false
+
+    /** 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 실제 방향(04/27)이 이미 같으면 안 보냄. */
     fun setPhonePortrait(portrait: Boolean) {
-        if (!handshakeDone || writeChar == null) return
-        if (osmoPortrait == portrait) return
-        osmoPortrait = portrait
-        enqueueOneShot(DumlFrame.rotatePortraitToggle(seq++))
-        note = if (portrait) "Osmo 세로 전환 요청(04/3A)" else "Osmo 가로 전환 요청(04/3A)"
+        wantPortrait = portrait
+        alignPending = true
+        alignRequestedMs = System.currentTimeMillis()
+        rotateTries = 0
+        lastRotateMs = 0L
+        reconcilePortrait()
+    }
+
+    /** 절대각: 세로 = +90°(Mimo와 같은 바이트) · 가로 = 0°. 04/27로 확인하고 안 바뀌면 같은 값을 한 번 더. */
+    private fun reconcilePortrait() {
+        val want = wantPortrait ?: return
+        if (!alignPending || !handshakeDone || writeChar == null) return
+        val now = System.currentTimeMillis()
+        val label = if (want) "세로" else "가로"
+        val cur = osmoPortrait
+        if (cur == want) {
+            alignPending = false
+            if (rotateTries > 0) {
+                note = "Osmo $label 맞춤 완료(04/27)"
+                notifyUi()
+            }
+            return
+        }
+        if (now - lastRotateMs < ROTATE_SETTLE_MS) {
+            scheduleReconcilePortrait()
+            return
+        }
+        if (cur == null) {
+            if (rotateTries == 0 && now - alignRequestedMs < ROTATE_SETTLE_MS) {
+                note = "Osmo 방향 확인 중(04/27)"
+                notifyUi()
+                scheduleReconcilePortrait()
+                return
+            }
+            if (rotateTries > 0) {
+                alignPending = false
+                note = "Osmo $label 전환 보냄 · 방향 알림(04/27) 없음 · 확인 불가"
+                notifyUi()
+                return
+            }
+        }
+        val target = if (want) DumlFrame.PORTRAIT_DECI_DEG else DumlFrame.LANDSCAPE_DECI_DEG
+        val plan = intArrayOf(target, target)
+        if (rotateTries >= plan.size) {
+            alignPending = false
+            note = "Osmo $label 전환 반응 없음 · M 두 번으로 맞춰 주세요"
+            notifyUi()
+            return
+        }
+        val deci = plan[rotateTries]
+        rotateTries += 1
+        lastRotateMs = now
+        enqueueOneShot(DumlFrame.rotateCameraX(nextSeq(), deci))
+        note = "Osmo $label 전환 요청(04/3A ${deci / 10}°)"
         notifyUi()
+        scheduleReconcilePortrait()
+    }
+
+    private fun scheduleReconcilePortrait() {
+        if (reconcileScheduled) return
+        reconcileScheduled = true
+        mainHandler.postDelayed({
+            reconcileScheduled = false
+            reconcilePortrait()
+        }, ROTATE_SETTLE_MS + 100L)
+    }
+
+    private fun handleNotify(value: ByteArray) {
+        val frames = DumlFrame.frames(value)
+        if (frames.isEmpty()) return
+        mainHandler.post {
+            for (f in frames) {
+                val p = DumlFrame.portraitFromStatus(f)
+                if (p != null) {
+                    osmoPortrait = p
+                    reconcilePortrait()
+                    continue
+                }
+                val c = DumlFrame.calibrationProgress(f)
+                if (c != null) {
+                    if (c.first != calibPercent || c.second != calibState) {
+                        calibPercent = c.first
+                        calibState = c.second
+                        notifyUi()
+                    }
+                    continue
+                }
+                val a = DumlFrame.stickAckSeq(f)
+                if (a != null) {
+                    lastStickAckSeq = a
+                    DumlFrame.stickAckCode(f)?.let { lastStickAckCode = it }
+                    continue
+                }
+                val r = DumlFrame.rotateAckResult(f)
+                if (r != null && r != 0) {
+                    note = "Osmo 04/3A 거부(코드 %02x)".format(r)
+                    notifyUi()
+                }
+            }
+        }
     }
 
     fun setMode(mode: Int) {
-        enqueueOneShot(DumlFrame.mode(seq++, mode))
+        enqueueOneShot(DumlFrame.mode(nextSeq(), mode))
     }
 
     fun registerConnectFail(reason: String) {
@@ -488,6 +640,7 @@ class BleGimbal(private val context: Context) {
         writeFuture?.cancel(false)
         writeFuture = null
         writeCredit = true
+        heartbeatAtMs = 0L
     }
 
     /**
@@ -499,6 +652,12 @@ class BleGimbal(private val context: Context) {
     private fun tickWrite() {
         if (writeChar == null && !loopbackEnabled) return
         if (writeChar != null && !writeCredit) return
+        val nowBeat = System.currentTimeMillis()
+        if (writeChar != null && heartbeatAtMs > 0L && nowBeat - heartbeatAtMs >= 1000L) {
+            heartbeatAtMs = nowBeat
+            val (beat, _) = adapter.heartbeatFrames(seqGen.getAndAdd(8) and 0xFFFF)
+            if (beat.isNotEmpty()) synchronized(pendingOneShots) { beat.forEach { pendingOneShots.addLast(it) } }
+        }
         val s = stick.get()
         val stickLive =
             kotlin.math.abs(s[0]) > 0.001f ||
@@ -516,23 +675,35 @@ class BleGimbal(private val context: Context) {
             if (!writeFrame(one, requeueOnFail = true)) return
             return
         }
+        if (!stickLive && stopFramesLeft > 0) {
+            val now = System.currentTimeMillis()
+            if (now - lastStickWriteMs < maxOf(PhoneCamProto.BLE_WRITE_INTERVAL_MS, adapter.stickMinIntervalMs)) return
+            val stop = adapter.stopFrame(nextSeq())
+            if (stop == null) {
+                stopFramesLeft = 0
+            } else {
+                lastStickWriteMs = now
+                stopFramesLeft--
+                writeFrame(stop, requeueOnFail = false)
+                return
+            }
+        }
         if (!stickLive) {
             val now = System.currentTimeMillis()
             if (now - lastKeepaliveMs >= PhoneCamProto.BLE_KEEPALIVE_INTERVAL_MS) {
                 lastKeepaliveMs = now
                 // iOS와 동일 requeueOnFail=true. stickLive 진입 시 위에서 keepalive 제거.
-                writeFrame(DumlFrame.keepalive(seq++), requeueOnFail = true)
+                writeFrame(DumlFrame.keepalive(nextSeq()), requeueOnFail = true)
             } else if (writeChar != null) {
                 phase = Phase.READY
             }
             return
         }
-        val (p, t, r) = adapter.clampStick(s[0], s[1], s[2])
+        val now = System.currentTimeMillis()
+        if (now - lastStickWriteMs < maxOf(PhoneCamProto.BLE_WRITE_INTERVAL_MS, adapter.stickMinIntervalMs)) return
+        lastStickWriteMs = now
         phase = Phase.WRITING
-        writeFrame(
-            DumlFrame.stick(seq++, p, t, r, adapter.maxStickDps, adapter.stickAxisPeakDelta),
-            requeueOnFail = false,
-        )
+        writeFrame(adapter.stickFrame(nextSeq(), s[0], s[1], s[2]), requeueOnFail = false)
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 
@@ -551,7 +722,14 @@ class BleGimbal(private val context: Context) {
                     lastTiltAxis = ax[0]
                     lastRollAxis = ax[1]
                     lastPanAxis = ax[2]
+                    lastStickSentSeq = DumlFrame.seq(frame) ?: -1
                     publishDiag("stick")
+                    return
+                }
+                DumlFrame.speedValues(frame)?.let { v ->
+                    lastSpeedDeci = v
+                    lastStickSentSeq = DumlFrame.seq(frame) ?: -1
+                    publishDiag("speed")
                 }
             }
         }
@@ -568,12 +746,21 @@ class BleGimbal(private val context: Context) {
         val dTilt = kotlin.math.abs(lastTiltAxis - 1024)
         val dRoll = kotlin.math.abs(lastRollAxis - 1024)
         val dPan = kotlin.math.abs(lastPanAxis - 1024)
+        val sent = lastStickSentSeq
+        val acked = lastStickAckSeq
+        val lag = if (sent < 0 || acked < 0) "-" else ((sent - acked) and 0xFFFF).toString()
+        val ack = if (lastStickAckCode < 0) "-" else "%02x".format(lastStickAckCode)
+        // 04/0C 기종은 축값 대신 보낸 속도(0.1°/s 팬/틸트/롤)를 보여 줌.
+        val motion = if (adapter.stickCommand == OsmoStickCommand.SPEED) {
+            "cmd=0C spd=%d/%d/%d".format(lastSpeedDeci[0], lastSpeedDeci[1], lastSpeedDeci[2])
+        } else {
+            "axis=%d/%d/%d Δ=%d/%d/%d".format(lastTiltAxis, lastRollAxis, lastPanAxis, dTilt, dRoll, dPan)
+        }
         diagLine =
-            "${linkedKind.title} · $hint · mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms " +
-                "tcp=%.2f/%.2f/%.2f axis=%d/%d/%d Δ=%d/%d/%d tx=%s rx=%s".format(
+            "${linkedKind.title} · $hint · ori=${osmoPortrait?.let { if (it) "세로" else "가로" } ?: "-"} mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms lag=$lag ack=$ack " +
+                "tcp=%.2f/%.2f/%.2f %s tx=%s rx=%s".format(
                     lastTcpPan, lastTcpTilt, lastTcpRoll,
-                    lastTiltAxis, lastRollAxis, lastPanAxis,
-                    dTilt, dRoll, dPan,
+                    motion,
                     hex, rx,
                 )
         notifyUi()
@@ -642,21 +829,24 @@ class BleGimbal(private val context: Context) {
     }
 
     private fun finishReady() {
-        val (frames, next) = adapter.handshakeFrames(seq)
-        seq = next
+        val (frames, _) = adapter.handshakeFrames(seqGen.getAndAdd(8) and 0xFFFF)
         writeExec.execute {
             synchronized(pendingOneShots) { frames.forEach { pendingOneShots.addLast(it) } }
+            heartbeatAtMs = System.currentTimeMillis()
             writeCredit = true
             tickWrite()
             mainHandler.post {
                 handshakeDone = true
-                osmoPortrait = false
+                osmoPortrait = null
+                calibPercent = -1
+                calibState = -1
                 connectFailCount = 0
                 phase = Phase.READY
                 note = "${linkedKind.title} 준비 · FPV(요=roll) · FFF5"
                 val addr = gatt?.device?.address
                 if (!addr.isNullOrBlank()) persistLast(addr, linkedName)
                 startWriteLoop()
+                wantPortrait?.let { setPhonePortrait(it) }
                 notifyUi()
             }
         }
@@ -666,6 +856,8 @@ class BleGimbal(private val context: Context) {
         private const val PREFS = "[로닌컨트롤]_phonecam_osmo"
         private const val KEY_LAST_ADDR = "last_addr"
         private const val KEY_LAST_NAME = "last_name"
+        /** 회전 명령 뒤 04/27에 결과가 보일 때까지 기다리는 시간(실기 로그 약 0.9초). */
+        private const val ROTATE_SETTLE_MS = 2500L
     }
 
     private val scanCallback = object : ScanCallback() {
@@ -832,6 +1024,7 @@ class BleGimbal(private val context: Context) {
         ) {
             if (characteristic.uuid != notifyUuid) return
             lastNotifyHex = DumlFrame.toHex(value, 48)
+            handleNotify(value)
             publishDiag("rx")
         }
 
@@ -845,6 +1038,7 @@ class BleGimbal(private val context: Context) {
             @Suppress("DEPRECATION")
             val value = characteristic.value ?: return
             lastNotifyHex = DumlFrame.toHex(value, 48)
+            handleNotify(value)
             publishDiag("rx")
         }
     }

@@ -4,6 +4,22 @@ import Foundation
 /// 카메라 폰이 OM4/5/6/Osmo 에 직접 붙는 BLE Central.
 /// GATT: FFF0 / write FFF5 WwR / notify FFF4.
 /// BLE Write는 `bleWriteQueue`(16ms) — NDI·제어 TCP와 비블로킹 분리.
+/// Osmo 자동 캘리브레이션 진행(짐벌 알림 04/30). Camera에서 읽고 pong으로 Control에도 전달.
+struct OsmoCalibration: Equatable {
+    var percent: Int
+    /// 01 = 진행 중 · 00 = 완료 · 그 밖 = 중간에 멈춤.
+    var state: Int
+
+    var running: Bool { state == 1 }
+    var text: String {
+        switch state {
+        case 1: return "캘리브레이션 진행 중 \(percent)%"
+        case 0: return "캘리브레이션 완료"
+        default: return String(format: "캘리브레이션 멈춤(코드 %02x) · 평평하게 두고 다시", state)
+        }
+    }
+}
+
 @MainActor
 final class PhoneCamBleGimbal: NSObject, ObservableObject {
     enum Phase: String {
@@ -35,6 +51,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @Published private(set) var lastTiltAxis: UInt16 = 1024
     @Published private(set) var lastRollAxis: UInt16 = 1024
     @Published private(set) var lastPanAxis: UInt16 = 1024
+    private var lastStickSentSeq: UInt16?
+    private var lastStickAckSeq: UInt16?
+    private var lastStickAckCode: UInt8?
+    /// 마지막 04/0C (팬, 틸트, 롤) 0.1°/s.
+    private var lastSpeedDeci: (pan: Int, tilt: Int, roll: Int) = (0, 0, 0)
     @Published private(set) var lastWasRecenter = false
     @Published private(set) var lastModeValue: UInt8?
     /// 패드 진단 1단: TX/RX·크레딧·TCP 입력. 축·속도 추측 수정용 아님.
@@ -79,9 +100,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var pendingOneShots: [[UInt8]] = []
     /// withoutResponse 버퍼가 비었을 때만 다음 프레임(폭주 드롭 방지).
     private var bleWriteCredit = true
+    /// bleWriteQueue 전용. withResponse write 응답(didWrite) 대기 시작 시각.
+    private var withResponseSentAt: Date?
+    private static let withResponseTimeoutMs = 400
     /// canSend=false 고착 시작 시각. wait→forceWR 전환용(축과 무관).
     private var canSendBlockedSince: Date?
     private var lastKeepaliveAt: Date = .distantPast
+    /// bleWriteQueue 전용. 기종별 1초 하트비트(OM6=Mimo 묶음 · OM4 등은 빈 목록).
+    private var lastHeartbeatAt: Date = .distantFuture
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var stickLock = NSLock()
     /// 저장 기기 보이면 바로 붙임(스마트 연결).
@@ -293,6 +319,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         note = "끊음 · 점유 해제"
         stickLock.lock()
         stickPan = 0; stickTilt = 0; stickRoll = 0
+        stickWasLive = false
         stickLock.unlock()
     }
 
@@ -312,6 +339,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     /// Latest만 보관. 논제로면 write 루프를 바로 깨워 홈과 같이 FFF5로 나가게 함.
     private var yawFpvEnsured = false
+    /// stickLock 안에서만. 손 뗌 순간(04/0C 정지 프레임) 감지용.
+    private var stickWasLive = false
+    /// bleWriteQueue 전용. 기종별 stick 최소 간격 확인용.
+    private var lastStickEmitAt = Date.distantPast
+    /// bleWriteQueue 전용. 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종).
+    private var stopFramesLeft = 0
 
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
         stickLock.lock()
@@ -319,15 +352,27 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         stickTilt = tilt
         stickRoll = roll
         let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
-        let needFpv = abs(roll) > 0.02 && !yawFpvEnsured
+        let needFpv = abs(roll) > 0.02 && !yawFpvEnsured && adapter.driveMode == 2
         if !kick { yawFpvEnsured = false }
         if needFpv { yawFpvEnsured = true }
+        let released = !kick && stickWasLive
+        stickWasLive = kick
         stickLock.unlock()
         if needFpv {
             enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: 2))
         }
+        let burst = adapter.stopBurstCount
+        if released, burst > 0 {
+            bleWriteQueue.async { [weak self] in
+                self?.stopFramesLeft = burst
+                self?.tickWriteLocked()
+            }
+        }
         if kick {
-            bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+            bleWriteQueue.async { [weak self] in
+                self?.stopFramesLeft = 0
+                self?.tickWriteLocked()
+            }
         }
     }
 
@@ -337,7 +382,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     func panicStop() {
         deadman()
-        enqueueOneShot(DumlFrame.deadman(seq: nextSeq()))
+        enqueueOneShot(adapter.stopFrame(seq: nextSeq()) ?? DumlFrame.deadman(seq: nextSeq()))
+        let burst = adapter.stopBurstCount
+        if burst > 0 { bleWriteQueue.async { [weak self] in self?.stopFramesLeft = burst } }
         enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
         lastPanicAt = Date()
         note = "패닉스톱 · 0×3 + recenter"
@@ -352,16 +399,109 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
 
-    /// 앱이 아는 Osmo 클램프 방향. 연결 때 가로로 시작. M 버튼으로 바꾸면 어긋날 수 있음.
-    private(set) var osmoPortrait = false
+    /// 자동 캘리브레이션(04/08). 짐벌을 평평한 곳에 내려놓고 손대지 않은 상태에서만.
+    @Published private(set) var calibration: OsmoCalibration?
 
-    /// 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 같은 방향이면 안 보냄(토글 명령이라).
-    func setPhonePortrait(_ portrait: Bool) {
-        guard handshakeDone, writeChar != nil, osmoPortrait != portrait else { return }
-        osmoPortrait = portrait
-        enqueueOneShot(DumlFrame.rotatePortraitToggle(seq: nextSeq()))
+    func autoCalibrate() {
+        calibration = OsmoCalibration(percent: 0, state: 1)
+        enqueueOneShot(DumlFrame.autoCalibrate(seq: nextSeq()))
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
-        note = portrait ? "Osmo 세로 전환 요청(04/3A)" : "Osmo 가로 전환 요청(04/3A)"
+    }
+
+    /// 수평(롤) 미세 조정 한 칸(04/07). step: -1 왼쪽 · +1 오른쪽.
+    func adjustRoll(step: Int) {
+        enqueueOneShot(DumlFrame.rollFinetune(seq: nextSeq(), step: step))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+    }
+
+    /// 짐벌이 알려 준 실제 클램프 방향(04/27 세로 비트). 연결마다 nil에서 시작.
+    @Published private(set) var osmoPortrait: Bool?
+    /// 송출 방향(마지막 요청). 재연결 뒤에도 남아 있어 다시 맞춤.
+    private var wantPortrait: Bool?
+    private var alignPending = false
+    private var alignRequestedAt = Date.distantPast
+    private var rotateTries = 0
+    private var lastRotateAt = Date.distantPast
+    /// 회전 명령 뒤 04/27에 결과가 보일 때까지 기다리는 시간(실기 로그 약 0.9초).
+    private static let rotateSettle: TimeInterval = 2.5
+
+    /// 송출 가로/세로에 맞춰 Osmo도 같이 돌림. 실제 방향(04/27)이 이미 같으면 안 보냄.
+    func setPhonePortrait(_ portrait: Bool) {
+        wantPortrait = portrait
+        alignPending = true
+        alignRequestedAt = Date()
+        rotateTries = 0
+        lastRotateAt = .distantPast
+        reconcilePortrait()
+    }
+
+    /// 절대각: 세로 = +90°(Mimo와 같은 바이트) · 가로 = 0°. 04/27로 확인하고 안 바뀌면 같은 값을 한 번 더.
+    private func reconcilePortrait() {
+        guard alignPending, let want = wantPortrait, handshakeDone, writeChar != nil else { return }
+        let now = Date()
+        let label = want ? "세로" : "가로"
+        if osmoPortrait == want {
+            alignPending = false
+            if rotateTries > 0 { note = "Osmo \(label) 맞춤 완료(04/27)" }
+            return
+        }
+        if now.timeIntervalSince(lastRotateAt) < Self.rotateSettle {
+            scheduleReconcilePortrait()
+            return
+        }
+        if osmoPortrait == nil {
+            if rotateTries == 0, now.timeIntervalSince(alignRequestedAt) < Self.rotateSettle {
+                note = "Osmo 방향 확인 중(04/27)"
+                scheduleReconcilePortrait()
+                return
+            }
+            if rotateTries > 0 {
+                alignPending = false
+                note = "Osmo \(label) 전환 보냄 · 방향 알림(04/27) 없음 · 확인 불가"
+                return
+            }
+        }
+        let target = want ? DumlFrame.portraitDeciDeg : DumlFrame.landscapeDeciDeg
+        let plan: [Int16] = [target, target]
+        guard rotateTries < plan.count else {
+            alignPending = false
+            note = "Osmo \(label) 전환 반응 없음 · M 두 번으로 맞춰 주세요"
+            return
+        }
+        let deci = plan[rotateTries]
+        rotateTries += 1
+        lastRotateAt = now
+        enqueueOneShot(DumlFrame.rotateCameraX(seq: nextSeq(), deciDeg: deci))
+        note = "Osmo \(label) 전환 요청(04/3A \(Int(deci) / 10)°)"
+        scheduleReconcilePortrait()
+    }
+
+    private var reconcileScheduled = false
+
+    private func scheduleReconcilePortrait() {
+        guard !reconcileScheduled else { return }
+        reconcileScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rotateSettle + 0.1) { [weak self] in
+            self?.reconcileScheduled = false
+            self?.reconcilePortrait()
+        }
+    }
+
+    private func handleNotify(_ bytes: [UInt8]) {
+        for f in DumlFrame.frames(in: bytes) {
+            if let p = DumlFrame.portraitFromStatus(f) {
+                if osmoPortrait != p { osmoPortrait = p }
+                reconcilePortrait()
+            } else if let c = DumlFrame.calibrationProgress(f) {
+                let next = OsmoCalibration(percent: c.percent, state: c.state)
+                if calibration != next { calibration = next }
+            } else if let a = DumlFrame.stickAckSeq(f) {
+                lastStickAckSeq = a
+                if let c = DumlFrame.stickAckCode(f) { lastStickAckCode = c }
+            } else if let r = DumlFrame.rotateAckResult(f), r != 0 {
+                note = String(format: "Osmo 04/3A 거부(코드 %02x)", r)
+            }
+        }
     }
 
     func setMode(_ mode: UInt8) {
@@ -374,15 +514,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         stickLock.lock()
         let pan = stickPan, tilt = stickTilt, roll = stickRoll
         stickLock.unlock()
-        let dps = adapter.clampStick(pan: pan, tilt: tilt, roll: roll)
-        let frame = DumlFrame.stick(
-            seq: nextSeq(),
-            panDps: dps.panDps,
-            pitchDps: dps.pitchDps,
-            rollDps: dps.rollDps,
-            refDps: adapter.maxStickDps,
-            peakDelta: adapter.stickAxisPeakDelta
-        )
+        let frame = adapter.stickFrame(seq: nextSeq(), pan: pan, tilt: tilt, roll: roll)
         remember(frame)
         writeFrame(frame, requeueOnFail: false)
         return frame
@@ -440,8 +572,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 lastTiltAxis = axes.tilt
                 lastRollAxis = axes.roll
                 lastPanAxis = axes.pan
+                lastStickSentSeq = DumlFrame.seq(frame)
                 lastWasRecenter = false
                 publishDiag(txHint: "stick")
+            } else if let v = DumlFrame.speedValues(frame) {
+                lastSpeedDeci = v
+                lastStickSentSeq = DumlFrame.seq(frame)
+                lastWasRecenter = false
+                publishDiag(txHint: "speed")
             }
         }
     }
@@ -458,18 +596,31 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let dTilt = abs(Int(lastTiltAxis) - 1024)
         let dRoll = abs(Int(lastRollAxis) - 1024)
         let dPan = abs(Int(lastPanAxis) - 1024)
+        let ori = osmoPortrait.map { $0 ? "세로" : "가로" } ?? "-"
+        let lag: String = {
+            guard let s = lastStickSentSeq, let a = lastStickAckSeq else { return "-" }
+            return String(Int(s &- a))
+        }()
+        let ack = lastStickAckCode.map { String(format: "%02x", $0) } ?? "-"
+        // 04/0C 기종은 축값 대신 보낸 속도(0.1°/s 팬/틸트/롤)를 보여 줌.
+        let motion = adapter.stickCommand == .speed
+            ? "cmd=0C spd=\(lastSpeedDeci.pan)/\(lastSpeedDeci.tilt)/\(lastSpeedDeci.roll)"
+            : String(format: "axis=%u/%u/%u Δ=%d/%d/%d",
+                     lastTiltAxis, lastRollAxis, lastPanAxis, dTilt, dRoll, dPan)
         diagLine = String(
-            format: "%@ · %@ · mode=%@ credit=%d write=%@ drop=%d ka=%dms tcp=%.2f/%.2f/%.2f axis=%u/%u/%u Δ=%d/%d/%d tx=%@ rx=%@",
+            format: "%@ · %@ · ori=%@ mode=%@ credit=%d write=%@ drop=%d ka=%dms lag=%@ ack=%@ tcp=%.2f/%.2f/%.2f %@ tx=%@ rx=%@",
             linkedKind.title,
             tip,
+            ori,
             mode,
             credit,
             lastWriteKind,
             writeDropCount,
             ka,
+            lag,
+            ack,
             lastTcpPan, lastTcpTilt, lastTcpRoll,
-            lastTiltAxis, lastRollAxis, lastPanAxis,
-            dTilt, dRoll, dPan,
+            motion,
             hex.isEmpty ? "-" : hex,
             rx
         )
@@ -479,7 +630,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private func scheduleCreditRecovery(after ms: Int = 20) {
         bleWriteQueue.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
             guard let self else { return }
+            if let sent = self.withResponseSentAt,
+               Date().timeIntervalSince(sent) * 1000 < Double(Self.withResponseTimeoutMs - 5) {
+                return
+            }
             if !self.bleWriteCredit {
+                self.withResponseSentAt = nil
                 self.bleWriteCredit = true
                 Task { @MainActor in
                     self.creditOk = true
@@ -547,10 +703,15 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                     self.lastWriteKind = type == .withResponse ? "W" : "WR"
                 }
                 self.creditOk = false
-                self.bleWriteQueue.async { self.bleWriteCredit = false }
+                let awaitResponse = type == .withResponse
+                self.bleWriteQueue.async {
+                    self.bleWriteCredit = false
+                    self.withResponseSentAt = awaitResponse ? Date() : nil
+                }
                 p.writeValue(Data(frame), for: ch, type: type)
-                // ~62Hz 루프에 맞춤. didWrite/ready 누락 기기용 상한.
-                self.scheduleCreditRecovery(after: type == .withResponse ? 16 : 10)
+                // withResponse는 didWrite까지 다음 write 금지 — 시간으로 열면 iOS가 쓰기를 무한 적재해
+                // OM6가 수십 초 지난 stick을 처리(실측 응답 ~35/s · 900프레임 밀림). 시간 상한은 응답 유실 대비만.
+                self.scheduleCreditRecovery(after: awaitResponse ? Self.withResponseTimeoutMs : 10)
                 self.phase = .writing
             }
         } else if loopbackEnabled {
@@ -578,6 +739,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         writeTimer?.cancel()
         writeTimer = nil
         bleWriteCredit = true
+        lastHeartbeatAt = .distantFuture
         Task { @MainActor in self.canSendBlockedSince = nil }
     }
 
@@ -585,6 +747,16 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private func tickWriteLocked() {
         guard writeChar != nil || loopbackEnabled else { return }
         if writeChar != nil, !bleWriteCredit { return }
+        let now = Date()
+        if writeChar != nil, now.timeIntervalSince(lastHeartbeatAt) >= 1.0 {
+            lastHeartbeatAt = now
+            stickLock.lock()
+            var s = seq
+            let beat = adapter.heartbeatFrames(seq: &s)
+            seq = s
+            stickLock.unlock()
+            pendingOneShots.append(contentsOf: beat)
+        }
         if !pendingOneShots.isEmpty {
             let one = pendingOneShots.removeFirst()
             writeFrame(one, requeueOnFail: true)
@@ -594,8 +766,22 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let pan = stickPan, tilt = stickTilt, roll = stickRoll
         stickLock.unlock()
         let stickLive = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
-        let now = Date()
         // 조작 중 stick 우선 — keepalive가 대각 프레임을 삼키지 않게.
+        if !stickLive, stopFramesLeft > 0, let stop = adapter.stopFrame(seq: nextSeq()) {
+            let gap = max(adapter.stickMinInterval, 0.02)
+            if now.timeIntervalSince(lastStickEmitAt) < gap {
+                bleWriteQueue.asyncAfter(deadline: .now() + gap) { [weak self] in self?.tickWriteLocked() }
+                return
+            }
+            lastStickEmitAt = now
+            stopFramesLeft -= 1
+            remember(stop)
+            writeFrame(stop, requeueOnFail: false)
+            if stopFramesLeft > 0 {
+                bleWriteQueue.asyncAfter(deadline: .now() + gap) { [weak self] in self?.tickWriteLocked() }
+            }
+            return
+        }
         if !stickLive {
             if now.timeIntervalSince(lastKeepaliveAt) >= PhoneCamProto.bleKeepaliveInterval {
                 let frame = DumlFrame.keepalive(seq: nextSeq())
@@ -608,6 +794,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             return
         }
         // 조작 중 stick만 — keepalive oneShot이 대각 틱을 가로채지 않게.
+        if adapter.stickMinInterval > 0, now.timeIntervalSince(lastStickEmitAt) < adapter.stickMinInterval { return }
+        lastStickEmitAt = now
         _ = emitStickFrame()
         if writeChar != nil {
             Task { @MainActor in self.phase = .ready }
@@ -623,16 +811,21 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             guard let self else { return }
             self.pendingOneShots.append(contentsOf: frames)
             for f in frames { self.remember(f) }
+            self.lastHeartbeatAt = Date()
             self.bleWriteCredit = true
             self.tickWriteLocked()
             DispatchQueue.main.async {
                 self.handshakeDone = true
-                self.osmoPortrait = false
+                self.osmoPortrait = nil
+                self.calibration = nil
                 self.connectFailCount = 0
                 self.phase = .ready
                 self.note = "\(self.linkedKind.title) 준비 · FPV(요=roll) · FFF5"
                 if let id = self.peripheral?.identifier {
                     self.persistLastDevice(id: id, name: self.linkedName)
+                }
+                if let want = self.wantPortrait {
+                    self.setPhonePortrait(want)
                 }
             }
         }
@@ -787,8 +980,10 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic.uuid == CBUUID(string: "FFF4"), let data = characteristic.value else { return }
         let hex = data.map { String(format: "%02x", $0) }.joined()
+        let bytes = [UInt8](data)
         Task { @MainActor in
             lastNotifyHex = String(hex.prefix(48))
+            handleNotify(bytes)
             publishDiag(txHint: "rx")
         }
     }
@@ -796,6 +991,7 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
     nonisolated func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
         bleWriteQueue.async { [weak self] in
             guard let self else { return }
+            if self.withResponseSentAt != nil { return }
             self.bleWriteCredit = true
             Task { @MainActor in
                 self.canSendBlockedSince = nil
@@ -813,6 +1009,7 @@ extension PhoneCamBleGimbal: CBPeripheralDelegate {
     ) {
         bleWriteQueue.async { [weak self] in
             guard let self else { return }
+            self.withResponseSentAt = nil
             self.bleWriteCredit = true
             Task { @MainActor in
                 self.creditOk = true

@@ -113,6 +113,11 @@ final class PhoneCamSession: ObservableObject {
                 if self?.remoteSendPortrait != p { self?.remoteSendPortrait = p }
             }
         }
+        socket.onCalibration = { [weak self] c in
+            Task { @MainActor in
+                if self?.remoteCalibration != c { self?.remoteCalibration = c }
+            }
+        }
         socket.onReconnectCount = { [weak self] n in
             Task { @MainActor in self?.reconnectCount = n }
         }
@@ -463,6 +468,22 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = "제자리(recenter) 보냄"
     }
 
+    func autoCalibrate() {
+        socket.sendCalibrate()
+        if drivesLocalBle {
+            ble.autoCalibrate()
+        }
+        lastCommandNote = "자동 캘리브레이션 보냄"
+    }
+
+    func adjustRoll(step: Int) {
+        socket.sendRollAdjust(step: step)
+        if drivesLocalBle {
+            ble.adjustRoll(step: step)
+        }
+        lastCommandNote = step < 0 ? "수평 조정 ◀ 보냄" : "수평 조정 ▶ 보냄"
+    }
+
     func setMode(_ mode: Int) {
         let m = max(0, min(2, mode))
         subjectTracking = false
@@ -508,6 +529,8 @@ final class PhoneCamSession: ObservableObject {
 
     /// Control: 원격 Camera 송출 방향(세로=true). 모르면 수신 프레임 비율로 추정.
     @Published var remoteSendPortrait: Bool?
+    /// Camera가 pong으로 알려 준 Osmo 자동 캘리브레이션 진행.
+    @Published var remoteCalibration: OsmoCalibration?
 
     func setRemoteSendPortrait(_ on: Bool) {
         socket.sendSendPortrait(on)

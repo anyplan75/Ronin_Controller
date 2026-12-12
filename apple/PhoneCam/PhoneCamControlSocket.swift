@@ -8,6 +8,7 @@ final class PhoneCamControlSocket {
     var onStatus: ((_ batt: Int?, _ tempC: Double?, _ rttMs: Int?, _ blackout: Bool, _ detail: String) -> Void)?
     /// Camera pong의 송출 방향(세로=true). 구버전 Camera는 안 보냄.
     var onSendPortrait: ((Bool) -> Void)?
+    var onCalibration: ((OsmoCalibration?) -> Void)?
     var onHello: ((_ deviceId: String, _ name: String, _ ndiName: String, _ gimbal: String, _ ble: String) -> Void)?
     var onLog: ((String) -> Void)?
     /// 재연결 시도 횟수(워치독·실패). 수동 connect 시 0으로 리셋.
@@ -98,6 +99,18 @@ final class PhoneCamControlSocket {
     func sendRecenter() {
         queue.async {
             self.send(PhoneCamMessage.recenter())
+        }
+    }
+
+    func sendCalibrate() {
+        queue.async {
+            self.send(PhoneCamMessage.calibrate())
+        }
+    }
+
+    func sendRollAdjust(step: Int) {
+        queue.async {
+            self.send(PhoneCamMessage.rollAdjust(step: step))
         }
     }
 
@@ -245,6 +258,11 @@ final class PhoneCamControlSocket {
             if let p = msg.fields["sendPortrait"] as? Bool {
                 DispatchQueue.main.async { self.onSendPortrait?(p) }
             }
+            let calib: OsmoCalibration? = {
+                guard let pct = msg.fields["calibPct"] as? Int, let st = msg.fields["calibState"] as? Int else { return nil }
+                return OsmoCalibration(percent: pct, state: st)
+            }()
+            DispatchQueue.main.async { self.onCalibration?(calib) }
             publishStatus(batt: batt, tempC: temp, rttMs: rtt)
         case "status":
             let batt = msg.fields["batt"] as? Int
