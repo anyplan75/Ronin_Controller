@@ -555,6 +555,22 @@ struct NdiControlSlotView: View {
                 )
             }
         }
+        .overlay(alignment: .top) {
+            if !slot.presetToast.isEmpty {
+                Text(slot.presetToast)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.85)))
+                    .allowsHitTesting(false)
+                    .task(id: slot.presetToast) {
+                        try? await Task.sleep(nanoseconds: 4_000_000_000)
+                        guard !Task.isCancelled else { return }
+                        slot.presetToast = ""
+                    }
+            }
+        }
     }
 
     private func beginPresetLongPress(_ preset: NdiControlSlotModel.PosePreset) {

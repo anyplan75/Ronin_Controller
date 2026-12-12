@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -626,11 +627,14 @@ class SlotSession(
         selectedPresetId = id
         savePresets()
         val secs = poseLog.sumOf { it.d }
-        linkNote = if (poseFromHome) {
+        linkNote = if (poseLog.isEmpty()) {
+            "앱 프리셋 ${presets[i].title} 저장 · 이동 기록 없음(호출=홈만) · 홈 → 패드로 움직인 뒤 저장"
+        } else if (poseFromHome) {
             "앱 프리셋 ${presets[i].title} 저장 · 홈에서 %.1f초 이동".format(secs)
         } else {
             "앱 프리셋 ${presets[i].title} 저장 · 홈 기준 아님(가운데 홈 누른 뒤 움직이고 저장하면 정확)"
         }
+        presetToast(linkNote)
         bump()
         onUi()
     }
@@ -658,21 +662,32 @@ class SlotSession(
         if (z != null && (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP)) applyZoom(z)
         val path = if (isPresetSaved(id)) p.path else emptyList()
         if (path.isEmpty() || driveKind == DriveKind.PREVIEW) {
-            linkNote = "앱 프리셋 ${p.title} · 홈"
+            linkNote = if (isPresetSaved(id)) {
+                "${p.title} 위치 기록 없음 → 홈만 · 홈 누르고 패드로 움직인 뒤 길게 눌러 다시 저장"
+            } else {
+                "앱 프리셋 ${p.title} · 홈"
+            }
+            presetToast(linkNote)
             onUi()
             return
         }
         poseFromHome = p.fromHome
-        linkNote = "앱 프리셋 ${p.title} 이동 중…"
+        linkNote = "앱 프리셋 ${p.title} · 홈 → %.1f초 재생 중…".format(path.sumOf { it.d })
+        presetToast(linkNote)
         replayPath = path
         replayIdx = -1
         val token = ++replayToken
-        val settleMs = if (driveKind == DriveKind.PTZ) 3000L else 1800L
+        val settleMs = if (driveKind == DriveKind.PTZ) 3000L else 2500L
         main.postDelayed({ replayStep(token, p.title) }, settleMs)
         onUi()
     }
 
     // ---- 프리셋 기록(홈부터 보낸 스틱) ----
+
+    /** 프리셋 저장·호출 결과는 화면 상태줄에 안 나와서 토스트로 보여 줌. */
+    private fun presetToast(msg: String) {
+        main.post { Toast.makeText(context, "칸${index + 1} · $msg", Toast.LENGTH_LONG).show() }
+    }
 
     private val poseLog = mutableListOf<PoseSeg>()
     private var poseFromHome = false
@@ -693,6 +708,7 @@ class SlotSession(
             replayPath = emptyList()
             replayIdx = -1
             linkNote = "앱 프리셋 $title 도착"
+            presetToast(linkNote)
             onUi()
             return
         }

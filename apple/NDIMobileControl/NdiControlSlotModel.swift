@@ -48,6 +48,8 @@ final class NdiControlSlotModel: ObservableObject {
 
     @Published var presets: [PosePreset]
     @Published var selectedPresetId: String?
+    /// 프리셋 저장·호출 결과를 프리셋 칸 위에 잠깐 보여 줌(상태줄에 안 나오는 driveNote 대신).
+    @Published var presetToast = ""
     @Published var driveKind: DriveKind = .previewOnly
     @Published var ptzHostDraft: String = "192.168.10.203"
     @Published var ptzViscaPort: Int = 1259
@@ -458,10 +460,15 @@ final class NdiControlSlotModel: ObservableObject {
         selectedPresetId = id
         savePresets()
         let secs = poseLog.reduce(0) { $0 + $1.d }
-        driveNote = poseFromHome
-            ? String(format: "앱 프리셋 %@ 저장 · 홈에서 %.1f초 이동", presets[i].title, secs)
-            : "앱 프리셋 \(presets[i].title) 저장 · 홈 기준 아님(가운데 홈 누른 뒤 움직이고 저장하면 정확)"
+        if poseLog.isEmpty {
+            driveNote = "앱 프리셋 \(presets[i].title) 저장 · 이동 기록 없음(호출=홈만) · 홈 → 패드로 움직인 뒤 저장"
+        } else if poseFromHome {
+            driveNote = String(format: "앱 프리셋 %@ 저장 · 홈에서 %.1f초 이동", presets[i].title, secs)
+        } else {
+            driveNote = "앱 프리셋 \(presets[i].title) 저장 · 홈 기준 아님(가운데 홈 누른 뒤 움직이고 저장하면 정확)"
+        }
         session.lastCommandNote = driveNote
+        presetToast = driveNote
         bumpPlace()
     }
 
@@ -491,14 +498,18 @@ final class NdiControlSlotModel: ObservableObject {
         }
         let path = isPresetSaved(id) ? (p.path ?? []) : []
         guard !path.isEmpty, driveKind != .previewOnly else {
-            driveNote = "앱 프리셋 \(p.title) · 홈"
+            driveNote = isPresetSaved(id)
+                ? "\(p.title) 위치 기록 없음 → 홈만 · 홈 누르고 패드로 움직인 뒤 길게 눌러 다시 저장"
+                : "앱 프리셋 \(p.title) · 홈"
             session.lastCommandNote = driveNote
+            presetToast = driveNote
             return
         }
         poseFromHome = p.fromHome ?? false
-        driveNote = "앱 프리셋 \(p.title) 이동 중…"
+        driveNote = String(format: "앱 프리셋 %@ · 홈 → %.1f초 재생 중…", p.title, path.reduce(0) { $0 + $1.d })
         session.lastCommandNote = driveNote
-        let settle = driveKind == .viscaPtz ? 3.0 : 1.8
+        presetToast = driveNote
+        let settle = driveKind == .viscaPtz ? 3.0 : 2.5
         replayTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
             for seg in path {
@@ -516,6 +527,7 @@ final class NdiControlSlotModel: ObservableObject {
             self.replayTask = nil
             self.driveNote = "앱 프리셋 \(p.title) 도착"
             self.session.lastCommandNote = self.driveNote
+            self.presetToast = self.driveNote
         }
     }
 
