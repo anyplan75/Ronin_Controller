@@ -463,6 +463,22 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = "제자리(recenter) 보냄"
     }
 
+    func autoCalibrate() {
+        socket.sendCalibrate()
+        if drivesLocalBle {
+            ble.autoCalibrate()
+        }
+        lastCommandNote = "자동 캘리브레이션 보냄"
+    }
+
+    func adjustRoll(step: Int) {
+        socket.sendRollAdjust(step: step)
+        if drivesLocalBle {
+            ble.adjustRoll(step: step)
+        }
+        lastCommandNote = step < 0 ? "수평 조정 ◀ 보냄" : "수평 조정 ▶ 보냄"
+    }
+
     func setMode(_ mode: Int) {
         let m = max(0, min(2, mode))
         subjectTracking = false

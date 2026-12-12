@@ -432,6 +432,16 @@ class BleGimbal(private val context: Context) {
         enqueueOneShot(DumlFrame.recenter(nextSeq()))
     }
 
+    /** 자동 캘리브레이션(04/08). 짐벌을 평평한 곳에 내려놓고 손대지 않은 상태에서만. */
+    fun autoCalibrate() {
+        enqueueOneShot(DumlFrame.autoCalibrate(nextSeq()))
+    }
+
+    /** 수평(롤) 미세 조정 한 칸(04/07). step: -1 왼쪽 · +1 오른쪽. */
+    fun adjustRoll(step: Int) {
+        enqueueOneShot(DumlFrame.rollFinetune(nextSeq(), step))
+    }
+
     /** 짐벌이 알려 준 실제 클램프 방향(04/27 세로 비트). 연결마다 null에서 시작. */
     @Volatile var osmoPortrait: Boolean? = null
         private set

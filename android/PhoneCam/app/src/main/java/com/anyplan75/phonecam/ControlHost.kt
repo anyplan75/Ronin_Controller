@@ -196,6 +196,14 @@ class ControlHost(
                 }
             }
             "recenter" -> ble?.recenter()
+            "calibrate" -> {
+                ble?.autoCalibrate()
+                log("Control → Osmo 자동 캘리브레이션")
+            }
+            "rollAdjust" -> {
+                val step = msg.optInt("step", 0)
+                if (step != 0) ble?.adjustRoll(step)
+            }
             "panic" -> {
                 lastStickPan = 0f
                 lastStickTilt = 0f

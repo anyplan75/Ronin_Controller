@@ -1206,6 +1206,39 @@ class MainActivity : Activity() {
             text = if (ble.isDriveReady) ble.linkedName.ifBlank { "Osmo" } else "Osmo 검색·연결"
             setOnClickListener { showOsmoSheet() }
         })
+        val calibNote = TextView(this).apply {
+            text = if (ble.isDriveReady) "수평 조정 — 누를 때마다 한 칸" else "Osmo 연결 후 사용"
+            setTextColor(0xFF888888.toInt())
+            textSize = 12f
+        }
+        val rollRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((label, step) in listOf("◀ 수평" to -1, "수평 ▶" to 1)) {
+            rollRow.addView(Button(this).apply {
+                text = label
+                isEnabled = ble.isDriveReady
+                setOnClickListener {
+                    ble.adjustRoll(step)
+                    calibNote.text = "수평 조정 ${if (step < 0) "◀" else "▶"} 보냄"
+                }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        box.addView(rollRow)
+        box.addView(Button(this).apply {
+            text = "자동 캘리브레이션"
+            isEnabled = ble.isDriveReady
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("자동 캘리브레이션")
+                    .setMessage("Osmo를 평평한 곳에 내려놓았나요? 끝날 때까지 손대지 마세요.")
+                    .setPositiveButton("시작") { _, _ ->
+                        ble.autoCalibrate()
+                        calibNote.text = "자동 캘리브레이션 보냄"
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
+            }
+        })
+        box.addView(calibNote)
         box.addView(section("상태"))
         box.addView(TextView(this).apply {
             text = "NDI ${if (ndi.sending) "ON" else "OFF"} · ${displayCamName()}"

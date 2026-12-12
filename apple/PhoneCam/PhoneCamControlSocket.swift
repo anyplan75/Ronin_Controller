@@ -101,6 +101,18 @@ final class PhoneCamControlSocket {
         }
     }
 
+    func sendCalibrate() {
+        queue.async {
+            self.send(PhoneCamMessage.calibrate())
+        }
+    }
+
+    func sendRollAdjust(step: Int) {
+        queue.async {
+            self.send(PhoneCamMessage.rollAdjust(step: step))
+        }
+    }
+
     func sendMode(_ mode: Int) {
         queue.async {
             self.send(PhoneCamMessage.mode(mode))

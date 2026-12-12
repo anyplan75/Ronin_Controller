@@ -352,6 +352,18 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
 
+    /// 자동 캘리브레이션(04/08). 짐벌을 평평한 곳에 내려놓고 손대지 않은 상태에서만.
+    func autoCalibrate() {
+        enqueueOneShot(DumlFrame.autoCalibrate(seq: nextSeq()))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+    }
+
+    /// 수평(롤) 미세 조정 한 칸(04/07). step: -1 왼쪽 · +1 오른쪽.
+    func adjustRoll(step: Int) {
+        enqueueOneShot(DumlFrame.rollFinetune(seq: nextSeq(), step: step))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+    }
+
     /// 짐벌이 알려 준 실제 클램프 방향(04/27 세로 비트). 연결마다 nil에서 시작.
     @Published private(set) var osmoPortrait: Bool?
     /// 송출 방향(마지막 요청). 재연결 뒤에도 남아 있어 다시 맞춤.

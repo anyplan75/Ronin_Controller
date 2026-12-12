@@ -557,6 +557,24 @@ final class NdiControlSlotModel: ObservableObject {
         }
     }
 
+    /// Osmo 캘리브레이션은 Camera 경유(TCP)가 붙어 있을 때만.
+    var canCalibrateOsmo: Bool {
+        (driveKind == .osmoBle || driveKind == .cameraTcp) && isPhoneCamConnected && session.linkState == .online
+    }
+
+    func autoCalibrateOsmo() -> Bool {
+        guard canCalibrateOsmo else { return false }
+        session.autoCalibrate()
+        return true
+    }
+
+    /// step: -1 왼쪽 · +1 오른쪽.
+    func adjustOsmoRoll(step: Int) -> Bool {
+        guard canCalibrateOsmo else { return false }
+        session.adjustRoll(step: step)
+        return true
+    }
+
     func recenter() {
         switch driveKind {
         case .previewOnly:

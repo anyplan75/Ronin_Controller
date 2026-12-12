@@ -307,6 +307,16 @@ class BleGimbal(
         enqueueOneShot(DumlFrame.recenter(seq++))
     }
 
+    /** 자동 캘리브레이션(04/08). 짐벌을 평평한 곳에 내려놓고 손대지 않은 상태에서만. */
+    fun autoCalibrate() {
+        enqueueOneShot(DumlFrame.autoCalibrate(seq++))
+    }
+
+    /** 수평(롤) 미세 조정 한 칸(04/07). step: -1 왼쪽 · +1 오른쪽. */
+    fun adjustRoll(step: Int) {
+        enqueueOneShot(DumlFrame.rollFinetune(seq++, step))
+    }
+
     fun setMode(mode: Int) {
         enqueueOneShot(DumlFrame.mode(seq++, mode))
     }

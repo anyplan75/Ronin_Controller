@@ -111,6 +111,16 @@ object DumlFrame {
     fun rotateCameraX(seq: Int, deciDeg: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x3A, byteArrayOf((deciDeg and 0xFF).toByte(), ((deciDeg shr 8) and 0xFF).toByte()))
 
+    /** 0x04/0x08 자동 캘리브레이션. 페이로드 없음. Mimo HCI(2026-12-12), 짐벌 응답 00(성공). */
+    fun autoCalibrate(seq: Int): ByteArray = build(seq, 0x40, 0x04, 0x08, byteArrayOf())
+
+    /**
+     * 0x04/0x07 수평(롤) 미세 조정 한 칸. 페이로드 = [칸 수 int8, 00]. -1 = 왼쪽(ff) · +1 = 오른쪽(01).
+     * Mimo HCI(2026-12-12)에서 버튼 한 번에 한 프레임, 짐벌 응답 00 00(성공).
+     */
+    fun rollFinetune(seq: Int, step: Int): ByteArray =
+        build(seq, 0x40, 0x04, 0x07, byteArrayOf(step.coerceIn(-1, 1).toByte(), 0))
+
     /** 짐벌 상태 알림 0x04/0x27의 세로 비트(페이로드 2번째 바이트 0x10). 다른 프레임이면 null. */
     fun portraitFromStatus(raw: ByteArray): Boolean? {
         if (!isValid(raw) || raw.size < 16) return null

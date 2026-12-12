@@ -230,6 +230,30 @@ class ControlClient(
         }
     }
 
+    fun calibrate() {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "calibrate")
+                    .put("v", VERSION)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    /** 수평(롤) 미세 조정 한 칸. step: -1 왼쪽 · +1 오른쪽. */
+    fun rollAdjust(step: Int) {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "rollAdjust")
+                    .put("step", step.coerceIn(-1, 1))
+                    .put("v", VERSION)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
     fun panic() {
         deadman()
         exec.execute {

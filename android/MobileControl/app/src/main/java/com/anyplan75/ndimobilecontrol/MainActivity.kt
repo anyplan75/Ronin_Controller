@@ -272,13 +272,89 @@ class MainActivity : Activity() {
     private fun showAppSettings() {
         val session = slots.firstOrNull() ?: return
         val soundOn = session.shutterSoundEnabled()
-        val label = if (soundOn) "셔터음 ON(기본) → OFF" else "셔터음 OFF → ON(기본)"
+        // AlertDialog는 setMessage가 있으면 목록을 숨김 → 설명은 항목 이름에.
+        val items = arrayOf(
+            if (soundOn) "셔터음 ON(기본) → OFF · 조용한 행사용" else "셔터음 OFF → ON(기본)",
+            "Osmo 캘리브레이션 · 수평 조정",
+        )
         AlertDialog.Builder(this)
             .setTitle("설정")
-            .setMessage("소리\n끄면 스틸 촬영 시 카메라 폰도 조용합니다. 조용한 행사에 사용.")
-            .setItems(arrayOf(label)) { _, _ ->
-                session.setShutterSoundEnabled(!session.shutterSoundEnabled())
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> session.setShutterSoundEnabled(!session.shutterSoundEnabled())
+                    1 -> pickCalibrationSlot()
+                }
             }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    /** 세로(탭) 화면이면 지금 탭 칸, 아니면 Camera 경유가 붙은 칸 중에서. */
+    private fun pickCalibrationSlot() {
+        val ready = slots.filter { it.canCalibrateOsmo }
+        val current = slots.getOrNull(phoneSlot)?.takeIf { !isWide() && it.canCalibrateOsmo }
+        when {
+            current != null -> showCalibration(current)
+            ready.isEmpty() -> AlertDialog.Builder(this)
+                .setTitle("Osmo 캘리브레이션")
+                .setMessage("Osmo가 붙은 Camera에 연결된 칸이 없습니다. 칸에서 Camera를 고른 뒤 다시 여세요.")
+                .setPositiveButton("확인", null)
+                .show()
+            ready.size == 1 -> showCalibration(ready[0])
+            else -> AlertDialog.Builder(this)
+                .setTitle("어느 카메라?")
+                .setItems(ready.map { it.tabTitle() }.toTypedArray()) { _, w -> showCalibration(ready[w]) }
+                .setNegativeButton("취소", null)
+                .show()
+        }
+    }
+
+    private fun showCalibration(session: SlotSession) {
+        val status = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, dp(10), 0, 0)
+        }
+        fun report(ok: Boolean, what: String) {
+            status.text = if (ok) "$what 보냄" else "Camera 연결이 끊겨 못 보냄"
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        box.addView(TextView(this).apply {
+            text = "수평 조정 — 누를 때마다 한 칸씩 기울기를 바로잡습니다."
+            textSize = 13f
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(Button(this).apply {
+            text = "◀ 왼쪽"
+            setOnClickListener { report(session.adjustRoll(-1), "수평 조정 ◀") }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(Button(this).apply {
+            text = "오른쪽 ▶"
+            setOnClickListener { report(session.adjustRoll(1), "수평 조정 ▶") }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(row)
+        box.addView(TextView(this).apply {
+            text = "자동 캘리브레이션 — Osmo를 평평한 곳에 내려놓고, 끝날 때까지 손대지 마세요."
+            textSize = 13f
+            setPadding(0, dp(14), 0, 0)
+        })
+        box.addView(Button(this).apply {
+            text = "자동 캘리브레이션 시작"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("자동 캘리브레이션")
+                    .setMessage("Osmo를 평평한 곳에 내려놓았나요? 진행 중에는 움직이지 마세요.")
+                    .setPositiveButton("시작") { _, _ -> report(session.autoCalibrate(), "자동 캘리브레이션") }
+                    .setNegativeButton("취소", null)
+                    .show()
+            }
+        })
+        box.addView(status)
+        AlertDialog.Builder(this)
+            .setTitle("Osmo 캘리브레이션 · ${session.tabTitle()}")
+            .setView(ScrollView(this).apply { addView(box) })
             .setNegativeButton("닫기", null)
             .show()
     }

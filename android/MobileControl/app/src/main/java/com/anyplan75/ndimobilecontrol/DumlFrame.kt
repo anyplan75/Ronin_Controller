@@ -97,6 +97,13 @@ object DumlFrame {
     fun recenter(seq: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x4C, byteArrayOf(0xFE.toByte(), 0x01))
 
+    /** 0x04/0x08 자동 캘리브레이션. 페이로드 없음. Mimo HCI(2026-12-12), 짐벌 응답 00(성공). */
+    fun autoCalibrate(seq: Int): ByteArray = build(seq, 0x40, 0x04, 0x08, byteArrayOf())
+
+    /** 0x04/0x07 수평(롤) 미세 조정 한 칸. 페이로드 = [칸 수 int8, 00]. -1 = 왼쪽(ff) · +1 = 오른쪽(01). */
+    fun rollFinetune(seq: Int, step: Int): ByteArray =
+        build(seq, 0x40, 0x04, 0x07, byteArrayOf(step.coerceIn(-1, 1).toByte(), 0))
+
     /** 0=lock 1=follow 2=fpv */
     fun mode(seq: Int, mode: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x4C, byteArrayOf(mode.toByte(), 0x00))

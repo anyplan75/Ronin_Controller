@@ -504,6 +504,23 @@ class SlotSession(
         }
     }
 
+    /** Osmo 캘리브레이션은 Camera 경유(TCP)로만 보냄. */
+    val canCalibrateOsmo: Boolean
+        get() = (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP) && client.online && isPhoneCamNdi()
+
+    fun autoCalibrate(): Boolean {
+        if (!canCalibrateOsmo) return false
+        client.calibrate()
+        return true
+    }
+
+    /** step: -1 왼쪽 · +1 오른쪽. */
+    fun adjustRoll(step: Int): Boolean {
+        if (!canCalibrateOsmo) return false
+        client.rollAdjust(step)
+        return true
+    }
+
     fun setMode(mode: Int) {
         selectedMode = mode.coerceIn(0, 2)
         when (driveKind) {

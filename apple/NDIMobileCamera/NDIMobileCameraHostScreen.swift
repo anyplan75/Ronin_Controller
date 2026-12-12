@@ -16,6 +16,8 @@ struct NDIMobileCameraHostScreen: View {
     @StateObject private var audioMeter = PhoneCamAudioMeter()
     @State private var showMore = false
     @State private var showOsmo = false
+    @State private var confirmCalibrate = false
+    @State private var calibNote = ""
     @State private var ipIndex = 0
     @State private var currentIp = PhoneCamLocalAddress.preferred()
     @State private var showGrid = true
@@ -646,6 +648,37 @@ struct NDIMobileCameraHostScreen: View {
                            : "Osmo 검색·연결") {
                         showOsmo = true
                     }
+                    HStack {
+                        Button("◀ 수평") {
+                            session.ble.adjustRoll(step: -1)
+                            calibNote = "수평 조정 ◀ 보냄"
+                        }
+                        .frame(maxWidth: .infinity)
+                        Divider()
+                        Button("수평 ▶") {
+                            session.ble.adjustRoll(step: 1)
+                            calibNote = "수평 조정 ▶ 보냄"
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(!session.ble.isDriveReady)
+                    Button("자동 캘리브레이션") { confirmCalibrate = true }
+                        .disabled(!session.ble.isDriveReady)
+                    Text(session.ble.isDriveReady
+                         ? (calibNote.isEmpty ? "수평 조정은 누를 때마다 한 칸" : calibNote)
+                         : "Osmo 연결 후 사용")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .alert("자동 캘리브레이션", isPresented: $confirmCalibrate) {
+                    Button("시작") {
+                        session.ble.autoCalibrate()
+                        calibNote = "자동 캘리브레이션 보냄"
+                    }
+                    Button("취소", role: .cancel) {}
+                } message: {
+                    Text("Osmo를 평평한 곳에 내려놓았나요? 끝날 때까지 손대지 마세요.")
                 }
                 Section("상태") {
                     Text("NDI \(session.ndi.sending ? "ON" : "OFF") · \(displayCamName)")

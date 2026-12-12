@@ -297,6 +297,14 @@ final class PhoneCamHost {
             }
         case "recenter":
             Task { @MainActor in self.ble?.recenter() }
+        case "calibrate":
+            Task { @MainActor in
+                self.ble?.autoCalibrate()
+                self.onLog?("Control → Osmo 자동 캘리브레이션")
+            }
+        case "rollAdjust":
+            let step = (msg.fields["step"] as? Int) ?? 0
+            if step != 0 { Task { @MainActor in self.ble?.adjustRoll(step: step) } }
         case "panic":
             lastStickPan = 0
             lastStickTilt = 0

@@ -179,6 +179,19 @@ struct PhoneCamMessage {
         ])
     }
 
+    static func calibrate() -> PhoneCamMessage {
+        PhoneCamMessage(op: "calibrate", fields: [
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
+    }
+
+    static func rollAdjust(step: Int) -> PhoneCamMessage {
+        PhoneCamMessage(op: "rollAdjust", fields: [
+            "step": step,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
+    }
+
     static func mode(_ mode: Int) -> PhoneCamMessage {
         PhoneCamMessage(op: "mode", fields: [
             "mode": mode,

@@ -109,6 +109,18 @@ enum DumlFrame {
     static let portraitDeciDeg: Int16 = 900
     static let landscapeDeciDeg: Int16 = 0
 
+    /// 0x04/0x08 자동 캘리브레이션. 페이로드 없음. Mimo HCI(2026-12-12), 짐벌 응답 00(성공).
+    static func autoCalibrate(seq: UInt16) -> [UInt8] {
+        build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x08, payload: [])
+    }
+
+    /// 0x04/0x07 수평(롤) 미세 조정 한 칸. 페이로드 = [칸 수 int8, 00]. -1 = 왼쪽(ff) · +1 = 오른쪽(01).
+    /// Mimo HCI(2026-12-12)에서 버튼 한 번에 한 프레임, 짐벌 응답 00 00(성공).
+    static func rollFinetune(seq: UInt16, step: Int) -> [UInt8] {
+        let s = Int8(max(-1, min(1, step)))
+        return build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x07, payload: [UInt8(bitPattern: s), 0])
+    }
+
     static func rotateCameraX(seq: UInt16, deciDeg: Int16) -> [UInt8] {
         let v = UInt16(bitPattern: deciDeg)
         return build(seq: seq, flags: 0x40, cmdSet: 0x04, cmdId: 0x3A,
