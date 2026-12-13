@@ -36,11 +36,11 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 2.0, expo: 1.0),
     ]
 
-    /// OM7(04/01 축값): 느림 0.02(TF81/v17 0.06의 ⅓) · 보통 0.45 유지 · 빠름 gain 2 유지.
+    /// OM7(04/01 축값): 느림 0.02 · 보통 0.15(TF81/v17 0.45의 ⅓) · 빠름 1.0 gain 2 **유지**.
     /// 빠름 풀스틱은 Δ660 = 04/01 상한이라 그 이상은 Mimo 짐벌 조이스틱 속도. 준 2026-12-13 TF81.
     static let om7Tiers: [Tier] = [
         Tier(ceiling: 0.02, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 0.45, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.15, gain: 1.0, expo: 1.0),
         Tier(ceiling: 1.0, gain: 2.0, expo: 1.0),
     ]
 
