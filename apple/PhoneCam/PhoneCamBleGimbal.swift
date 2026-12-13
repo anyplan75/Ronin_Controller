@@ -620,6 +620,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
 
+    /// 기종 기본 모드(대개 FPV=2). Follow(1)는 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
+    func restoreDriveMode() {
+        setMode(adapter.driveMode)
+    }
+
     @discardableResult
     func emitStickFrame() -> [UInt8] {
         stickLock.lock()

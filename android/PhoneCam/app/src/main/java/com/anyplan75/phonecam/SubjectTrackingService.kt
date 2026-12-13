@@ -55,7 +55,8 @@ class SubjectTrackingService(
             controller.settings = settings
             controller.start(hunting = true)
             vision.clearLock()
-            ble?.setMode(1)
+            // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
+            // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             output = SubjectTrackOutput(0f, 0f, SubjectTrackPhase.HUNTING, null, 0f, 0f)
         } else {
             stopWithBurst()
@@ -89,6 +90,8 @@ class SubjectTrackingService(
         output = controller.requestStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
         ble?.setStick(0f, 0f, 0f)
         ble?.requestTrackingStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
+        // 예전에 Follow로 바뀌었거나 모드가 어긋났으면 기종 기본(FPV)으로 복구.
+        ble?.restoreDriveMode()
     }
 
     /**

@@ -171,7 +171,7 @@ class ControlHost(
                 }
                 if (keys.has("track")) {
                     val on = keys.optInt("track", 0) != 0
-                    ble?.setMode(1)
+                    // Follow(1) 금지 — SubjectTrackingService가 FPV 유지·OFF 시 restoreDriveMode.
                     onSubjectTrack?.invoke(on)
                     log(if (on) "피사체추적 ON · Vision" else "피사체추적 끔")
                 }
@@ -221,7 +221,7 @@ class ControlHost(
             "mode" -> ble?.setMode(msg.optInt("mode", 1))
             "subjectTrack" -> {
                 val on = msg.optBoolean("on", msg.optInt("on", 0) != 0)
-                ble?.setMode(1)
+                // Follow(1) 금지 — SubjectTrackingService가 FPV 유지·OFF 시 restoreDriveMode.
                 onSubjectTrack?.invoke(on)
                 log(if (on) "Control → 피사체추적 ON" else "Control → 피사체추적 끔")
             }
