@@ -60,18 +60,19 @@ class OsmoStickSpeedTest {
         assertEquals(-s, OsmoStickSpeed.scale(0, -1f, k), 1e-6f)
     }
 
-    /** TF81: OM7 느림만 ⅓(0.06→0.02) · 보통 0.45·빠름 gain 2 유지. */
+    /** TF81: OM7 느림·보통만 ⅓(0.06→0.02 · 0.45→0.15) · 빠름 gain 2 유지. */
     @Test
     fun om7TiersClearlyApart() {
         val k = OsmoMobileKind.OM7
         val (s, n, f) = full(k)
         assertEquals(0.02f, s, 1e-6f)
-        assertEquals(0.45f, n, 1e-6f)
+        assertEquals(0.15f, n, 1e-6f)
         assertEquals(1f, f, 1e-6f)
         val half = (0..2).map { OsmoStickSpeed.scale(it, 0.5f, k) }
         assertEquals("빠름 반 스틱 = 천장(이전 0.5의 2배)", 1f, half[2], 1e-6f)
         assertEquals(0.01f, OsmoStickSpeed.scale(0, 0.5f, k), 1e-6f)
-        assertTrue("OM7 보통≥느림×20", n >= s * 20f)
+        assertTrue("OM7 보통≥느림×7", n >= s * 7f)
+        assertTrue("OM7 빠름≥보통×6", f >= n * 6f)
         assertEquals(OsmoStickSpeed.OM7_TIERS, OsmoStickSpeed.tiers(k))
     }
 }
