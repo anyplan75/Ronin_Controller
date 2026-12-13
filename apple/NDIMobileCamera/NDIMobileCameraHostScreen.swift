@@ -786,6 +786,20 @@ struct NDIMobileCameraHostScreen: View {
     private var trackTuneSheet: some View {
         NavigationStack {
             Form {
+                Section("추적 영역") {
+                    Picker("영역", selection: Binding(
+                        get: { session.subjectTracker.settings.region },
+                        set: { session.subjectTracker.settings.region = $0 }
+                    )) {
+                        ForEach(SubjectTrackRegion.allCases, id: \.self) { r in
+                            Text(r.titleKo).tag(r)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("탭하면 선택한 구역(머리·상반신·몸전체) 박스가 보입니다.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 Section("게인") {
                     Slider(value: Binding(
                         get: { Double(session.subjectTracker.settings.pGain) },

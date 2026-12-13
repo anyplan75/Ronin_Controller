@@ -84,4 +84,26 @@ class SubjectTrackingControllerTest {
         val pick = SubjectTrackPicker.pickAuto(listOf(smallCenter, big))
         assertEquals(big, pick)
     }
+
+    @Test
+    fun regionBoxHeadSmallerThanFullBody() {
+        val faceL = 0.4f
+        val faceT = 0.2f
+        val faceR = 0.5f
+        val faceB = 0.32f
+        val head = SubjectTrackRegionBox.fromDetection(faceL, faceT, faceR, faceB, SubjectTrackRegion.HEAD)
+        val upper = SubjectTrackRegionBox.fromDetection(faceL, faceT, faceR, faceB, SubjectTrackRegion.UPPER_BODY)
+        val full = SubjectTrackRegionBox.fromDetection(faceL, faceT, faceR, faceB, SubjectTrackRegion.FULL_BODY)
+        assertTrue(head.height < upper.height)
+        assertTrue(upper.height < full.height)
+        assertTrue(head.width <= upper.width + 1e-4f)
+    }
+
+    @Test
+    fun regionSeedAroundTapStaysInUnitSquare() {
+        val seed = SubjectTrackRegionBox.seed(0.05f, 0.95f, SubjectTrackRegion.FULL_BODY)
+        assertTrue(seed.left >= 0f && seed.top >= 0f)
+        assertTrue(seed.right <= 1f && seed.bottom <= 1f)
+        assertTrue(seed.width > 0.02f && seed.height > 0.02f)
+    }
 }

@@ -62,10 +62,19 @@ final class SubjectTrackingService: ObservableObject {
 
     func tap(at normalized: CGPoint) {
         guard enabled else { return }
+        vision.region = settings.region
         vision.tapToTrack(at: normalized)
         if output.phase == .idle || output.phase == .stopping {
             controller.start(hunting: false)
         }
+        // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
+        let seed = SubjectTrackRegionBox.seed(around: normalized, region: settings.region)
+        output = SubjectTrackOutput(
+            yaw: output.yaw, pitch: output.pitch,
+            phase: .locked,
+            target: SubjectTrackTarget(rect: seed, locked: true),
+            errX: 0, errY: 0
+        )
     }
 
     /// Control 패드가 움직이면 추적 양보 + 정지 3회.
@@ -107,6 +116,7 @@ final class SubjectTrackingService: ObservableObject {
         controller.settings = settings
 
         guard let small = downscaleIfNeeded(pixelBuffer) else { return }
+        vision.region = settings.region
         let det = vision.process(pixelBuffer: small)
         let center: CGPoint? = det.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
         let locked = det != nil && vision.lockedRect != nil
