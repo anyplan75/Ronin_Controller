@@ -139,12 +139,11 @@ class MainActivity : Activity() {
         applySystemInsets(body)
 
         applyCurrentPlace()
+        // 앱 재시작: 장소 세팅은 읽되 지난 NDI/TCP/Osmo 잔존은 전부 비움(새 기기만 붙게).
+        for (s in slots) s.clearStaleConnection("앱 시작")
         rebuildPhoneTabs()
         rebuildSlotLayout()
         browser.start()
-        for (s in slots) {
-            if (s.ndiName.isNotEmpty()) s.startReceiving(s.ndiName)
-        }
         wifiSsidHandler.post(wifiSsidTick)
     }
 

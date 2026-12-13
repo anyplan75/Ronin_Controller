@@ -208,10 +208,7 @@ struct NdiControlSlotView: View {
                 }
                 Section {
                     Button("해제", role: .destructive) {
-                        slot.session.ndi.stop()
-                        slot.session.ndiName = ""
-                        slot.session.disconnect()
-                        slot.syncDriveToConnectedCam()
+                        slot.clearStaleConnection(reason: "해제")
                         showNdiSheet = false
                     }
                 }

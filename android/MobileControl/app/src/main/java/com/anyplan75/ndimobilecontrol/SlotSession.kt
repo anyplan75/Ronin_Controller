@@ -110,11 +110,10 @@ class SlotSession(
 
     /** 마지막 NDI 프레임 수신 시각(ms). 0이면 아직 없음. */
     @Volatile private var lastFrameAtMs = 0L
+    /** 이 연결에서 프레임을 한 번이라도 받았는지 — 받기 전에는 타임아웃으로 칸을 비우지 않음. */
+    @Volatile private var sawFrame = false
     private var ndiDownSince = 0L
     private var tcpDownSince = 0L
-    private var osmoDownSince = 0L
-    private var lastRecoveryAt = 0L
-    private var lastOsmoRecoveryAt = 0L
     private var wasOnline = false
     private var recoveryStopped = false
     private val recoveryTick = object : Runnable {
@@ -132,17 +131,20 @@ class SlotSession(
         main.postDelayed(recoveryTick, 3000L)
     }
 
-    /** 손으로 카메라 다시 고른 것과 같은 복구(미리보기 + Osmo 경유). */
-    fun reselectCamera(reason: String) {
+    /** 앱 시작·프레임 타임아웃·TCP 끊김: NDI·TCP·Osmo를 즉시 비움(자동 재부착 없음). */
+    fun clearStaleConnection(reason: String) {
         val name = ndiName.trim()
-        if (name.isEmpty()) return
-        lastRecoveryAt = System.currentTimeMillis()
-        if (!recvRunning.get() || System.currentTimeMillis() - lastFrameAtMs > 4000L) {
-            startReceiving(name)
-        }
-        syncDriveToConnectedCam()
-        if (isPhoneCamNdi(name)) bindPhoneCamControl(name, force = !client.online)
-        linkNote = "자동 복구 · $reason"
+        lostNdiName = ""
+        lostGone = false
+        clearNdi()
+        ble.disconnect()
+        clearPreview(reason)
+        linkNote = if (name.isEmpty()) reason else "$reason · 비움($name)"
+        wasOnline = false
+        sawFrame = false
+        ndiDownSince = 0L
+        tcpDownSince = 0L
+        lastFrameAtMs = 0L
         bump()
         onUi()
     }
@@ -150,43 +152,34 @@ class SlotSession(
     private fun recoveryStep() {
         val name = ndiName.trim()
         if (name.isEmpty()) {
-            ndiDownSince = 0L; tcpDownSince = 0L; osmoDownSince = 0L
+            ndiDownSince = 0L; tcpDownSince = 0L
             wasOnline = false
-            restoreIfReturned()
             return
         }
         val now = System.currentTimeMillis()
         val phone = isPhoneCamNdi(name)
         val online = client.online
-        if (phone && online && !wasOnline && now - lastRecoveryAt > 1500L) {
-            wasOnline = true
-            reselectCamera("Camera 재연결")
-            return
-        }
+        // Camera TCP 온라인→끊김이면 칸을 바로 비움.
         if (phone && wasOnline && !online) {
             wasOnline = false
-            lostNdiName = name
-            lostGone = false
-            clearPreview("카메라 끊김 · 칸 비움")
-            clearNdi()
-            linkNote = "카메라 끊김 · 비움($name)"
+            clearStaleConnection("카메라 끊김")
             return
         }
         wasOnline = online
-        val ndiDown = lastFrameAtMs == 0L || now - lastFrameAtMs > 3000L
-        ndiDownSince = if (ndiDown) (if (ndiDownSince == 0L) now else ndiDownSince) else 0L
-        tcpDownSince = if (phone && !online) (if (tcpDownSince == 0L) now else tcpDownSince) else 0L
-        val osmoDown = phone && online && !client.remoteBleOnline
-        osmoDownSince = if (osmoDown) (if (osmoDownSince == 0L) now else osmoDownSince) else 0L
-        if (now - lastRecoveryAt < 5000L) return
-        when {
-            ndiDownSince != 0L && now - ndiDownSince >= 4000L -> reselectCamera("미리보기 끊김")
-            tcpDownSince != 0L && now - tcpDownSince >= 4000L -> reselectCamera("경유 끊김")
-            osmoDownSince != 0L && now - osmoDownSince >= 3000L &&
-                now - lastOsmoRecoveryAt >= 10000L -> {
-                lastOsmoRecoveryAt = now
-                reselectCamera("Osmo 끊김")
+        // 프레임을 받은 뒤 2초 끊기면 칸 비움. 아직 첫 프레임 전이면 기다림.
+        if (sawFrame) {
+            val ndiDown = now - lastFrameAtMs > 2000L
+            ndiDownSince = if (ndiDown) (if (ndiDownSince == 0L) now else ndiDownSince) else 0L
+            if (ndiDownSince != 0L && now - ndiDownSince >= 2000L) {
+                clearStaleConnection("신호 없음")
+                return
             }
+        } else {
+            ndiDownSince = 0L
+        }
+        tcpDownSince = if (phone && !online) (if (tcpDownSince == 0L) now else tcpDownSince) else 0L
+        if (tcpDownSince != 0L && now - tcpDownSince >= 3000L) {
+            clearStaleConnection("조종 끊김")
         }
     }
 
@@ -217,25 +210,24 @@ class SlotSession(
 
     /** NDI 목록에 이 이름이 있는지(MainActivity가 브라우저로 채움). */
     @Volatile var sourceListed: ((String) -> Boolean)? = null
-    /** 끊겨 비운 칸의 카메라 이름. 목록에서 사라졌다가 다시 뜨면 자동으로 다시 붙임. */
+    /** 예전에 쓰던 자동 재부착용. 지금은 잔존 연결 방지로 비움만 함. */
     @Volatile private var lostNdiName = ""
     @Volatile private var lostGone = false
 
-    private fun restoreIfReturned() {
-        val lost = lostNdiName
-        val listed = sourceListed ?: return
-        if (lost.isEmpty()) return
-        if (!listed(lost)) {
-            lostGone = true
-        } else if (lostGone) {
-            selectNdi(lost)
-        }
-    }
-
     fun selectNdi(name: String) {
         if (isLoopback(name)) return
+        // 새 기기만: 이전 수신·TCP를 끊고 붙임.
+        stopReceiving()
+        phoneCamBinder?.stop()
+        client.disconnect()
+        remoteBleStatus = ""
+        gimbalName = ""
+        remoteNdiName = ""
         lostNdiName = ""
         lostGone = false
+        sawFrame = false
+        lastFrameAtMs = 0L
+        ndiDownSince = 0L
         ndiName = name
         prefs.edit().putString(nameKey(), name).apply()
         startReceiving(name)
@@ -798,7 +790,6 @@ class SlotSession(
             recvHandle = handle
             NdiNative.nativeRecvConnect(handle, nameHint, 2500)
             var lastFrameMs = System.currentTimeMillis()
-            var lastReconnectMs = 0L
             while (recvRunning.get()) {
                 val bmp = try {
                     NdiNative.nativeRecvCaptureBitmap(handle, 80)
@@ -807,20 +798,11 @@ class SlotSession(
                 }
                 if (bmp == null) {
                     val now = System.currentTimeMillis()
-                    // 1초 무프레임 → 마지막 프레임을 남기지 않음(카메라 해제·끊김 잔상 방지).
+                    // 1초 무프레임 → 마지막 프레임을 남기지 않음(잔상 금지).
                     if (now - lastFrameMs >= 1000L && preview != null) {
                         main.post { clearPreview("NDI 신호 없음") }
                     }
-                    // 2초 무프레임 → 같은 이름으로 재연결(미리보기 끊김 방지).
-                    if (now - lastFrameMs >= 2000L && now - lastReconnectMs >= 2000L) {
-                        lastReconnectMs = now
-                        linkNote = "NDI 재연결…"
-                        main.post { onUi() }
-                        try {
-                            NdiNative.nativeRecvConnect(handle, nameHint, 2000)
-                        } catch (_: Exception) {
-                        }
-                    }
+                    // 죽은 이름에 재연결하지 않음 — recoveryStep이 프레임 끊긴 뒤 칸을 비움.
                     try {
                         Thread.sleep(40)
                     } catch (_: InterruptedException) {
@@ -830,6 +812,7 @@ class SlotSession(
                 }
                 lastFrameMs = System.currentTimeMillis()
                 lastFrameAtMs = lastFrameMs
+                sawFrame = true
                 frameSkip++
                 if (frameSkip % 2 != 0) {
                     bmp.recycle()

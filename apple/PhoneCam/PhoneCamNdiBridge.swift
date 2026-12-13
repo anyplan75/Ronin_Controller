@@ -931,7 +931,6 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     private func runRecvLoopLocked() {
         var skip = 0
         var lastFrameAt = Date()
-        var lastReconnectAt = Date.distantPast
         while recvLoopRunning {
             guard let recv = recvRef else { break }
             var data: UnsafeMutablePointer<UInt8>?
@@ -942,25 +941,15 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             let ok = PhoneCamNdi_recvCaptureBGRA(recv, &data, &w, &h, &stride, 40)
             if !ok || data == nil {
                 let now = Date()
-                // 1초 무프레임 → 마지막 프레임을 남기지 않음(카메라 해제·끊김 잔상 방지).
+                // 1초 무프레임 → 마지막 프레임을 남기지 않음(잔상 금지).
                 if snap.preview != nil, now.timeIntervalSince(lastFrameAt) >= 1.0 {
                     clearPreviewLocked(note: "NDI 신호 없음 · \(recvNameHint)")
                 }
-                // 2초 무프레임 → 같은 힌트로 재연결. 수신 중 표시는 실제 프레임이 올 때만.
-                if now.timeIntervalSince(lastFrameAt) >= 2.0,
-                   now.timeIntervalSince(lastReconnectAt) >= 2.0,
-                   !recvNameHint.isEmpty {
-                    lastReconnectAt = now
+                // 죽은 이름에 재연결하지 않음 — Control 칸이 receiving=false를 보고 비움.
+                if now.timeIntervalSince(lastFrameAt) >= 2.0, snap.receiving {
                     snap.receiving = false
-                    snap.note = "NDI 재연결 · \(recvNameHint)"
+                    snap.note = "NDI 신호 없음 · \(recvNameHint)"
                     publish()
-                    let again = recvNameHint.withCString {
-                        PhoneCamNdi_recvConnectByNameContains(recv, $0, 2500)
-                    }
-                    if again {
-                        snap.note = "NDI 재연결됨 · 프레임 대기 · \(recvNameHint)"
-                        publish()
-                    }
                 }
                 continue
             }

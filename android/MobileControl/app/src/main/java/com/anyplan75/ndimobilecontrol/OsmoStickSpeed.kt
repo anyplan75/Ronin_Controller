@@ -18,30 +18,34 @@ object OsmoStickSpeed {
 
     const val PEAK_DELTA = 660f
 
-    /** v8 그대로(OM4 실사용 기준). 느림 Δ480 · 보통 Δ520 · 빠름 Δ660. */
+    /**
+     * OM4·OM5 Control 패드 3단. BLE 바이트(OM4 golden)와 별개 — 여기만 바꿈.
+     * 예전 v8(0.73/0.79/1.0)은 단 차이가 거의 없음 → 0.20/0.50/1.0(≈Δ132/330/660). 준 2026-12-13.
+     */
     val BASE_TIERS = listOf(
-        Tier(480f / 660f, 1.0f, 1.2f),
-        Tier(520f / 660f, 1.8f, 1.0f),
-        Tier(1.0f, 4.0f, 1.0f),
+        Tier(0.20f, 1.0f, 1.3f),
+        Tier(0.50f, 1.2f, 1.1f),
+        Tier(1.0f, 2.0f, 1.0f),
     )
 
     /**
-     * 짐벌 조이스틱 「빠름」 전제. 풀스틱 ≈ 14 · 48 · 120°/s(OM6 04/0C 기준), 반 스틱 ≈ 6 · 22 · 90°/s.
-     * 0.22/0.50(APK 3.41)도 준 체감으로 구분이 약해 더 벌림(2026-12-12).
+     * 짐벌 조이스틱 「빠름」 전제. **OM6·OM7**(·미확정). 풀스틱 ≈ 3.6 · 18 · 120°/s.
+     * 기기 상한 120°/s — 빠름은 이미 천장.
      */
     val WIDE_TIERS = listOf(
-        Tier(0.12f, 1.0f, 1.3f),
-        Tier(0.40f, 1.0f, 1.1f),
+        Tier(0.03f, 1.0f, 1.5f),
+        Tier(0.15f, 1.0f, 1.2f),
         Tier(1.0f, 1.5f, 1.0f),
     )
 
     fun tiers(kind: OsmoMobileKind): List<Tier> = when (kind) {
-        OsmoMobileKind.OM6, OsmoMobileKind.OM7 -> WIDE_TIERS
+        OsmoMobileKind.OM6, OsmoMobileKind.OM7,
+        OsmoMobileKind.OSMO_OTHER, OsmoMobileKind.UNKNOWN -> WIDE_TIERS
         else -> BASE_TIERS
     }
 
     const val START_TIER = 1
-    const val SCALE_VERSION = 10
+    const val SCALE_VERSION = 12
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float {

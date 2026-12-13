@@ -23,9 +23,14 @@ class Om6SpeedTest {
         assertEquals("551504a90204070040040c00000000b0048003fb0f", hex(om6.stickFrame(7, 0f, 1f, 0f)))
     }
 
+    /** 요=롤 칸 분리 · UI 반대 → 롤 부호 반전. 팬 칸은 0 유지(합산 금지). */
     @Test
-    fun om6YawFoldsIntoPanRollStaysZero() {
-        assertEquals("551504a90204070040040ca8fd000000008003b6e4", hex(om6.stickFrame(7, 0f, 0f, -0.5f)))
+    fun om6YawGoesToRollChannelNegated() {
+        // roll 입력 -0.5 → 롤 칸 +600(0.1°/s), 팬·틸트 0.
+        assertArrayEquals(intArrayOf(0, 0, 600), DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, -0.5f)))
+        assertArrayEquals(intArrayOf(1200, 0, 0), DumlFrame.speedValues(om6.stickFrame(7, 1f, 0f, 0f)))
+        // 요만 눌러도 팬 칸은 그대로 0.
+        assertEquals(0, DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, 1f))!![0])
     }
 
     @Test
@@ -34,11 +39,11 @@ class Om6SpeedTest {
         assertArrayEquals(intArrayOf(0, 1200, 0), DumlFrame.speedValues(om6.stickFrame(7, 0f, 1f, 0f)))
     }
 
-    /** 손 뗀 뒤 아래로 흐름(준 2026-12-12): Follow 모드 · 정지 프레임 여러 장 · 아주 작은 입력은 0. */
+    /** 손 뗀 뒤 아래로 흐름: FPV 유지(홈·요) · 정지 프레임 여러 장 · 아주 작은 입력은 0. */
     @Test
     fun om6HoldsStillAfterRelease() {
-        assertEquals(1, om6.driveMode)
-        assertEquals(1, DumlFrame.modeValue(om6.handshakeFrames(0).first.last()))
+        assertEquals(2, om6.driveMode)
+        assertEquals(2, DumlFrame.modeValue(om6.handshakeFrames(0).first.last()))
         assertEquals(8, om6.stopBurstCount)
         assertArrayEquals(intArrayOf(0, 0, 0), DumlFrame.speedValues(om6.stickFrame(7, 0.01f, -0.015f, 0.005f)))
     }

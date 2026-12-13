@@ -16,7 +16,6 @@ struct NdiControlRootView: View {
     @State private var pendingNdi: (slot: Int, name: String, holder: String)?
     @State private var showClaimAlert = false
     @State private var tabEpoch = 0
-    @State private var lostSlotsGone: Set<Int> = []
     @State private var showSettings = false
     @AppStorage(PhoneCamProto.shutterSoundKey) private var shutterSound = true
 
@@ -81,6 +80,10 @@ struct NdiControlRootView: View {
             #endif
             wireSlots()
             places.applyCurrent(to: slots.all)
+            // 앱 재시작: 장소 세팅은 읽되 지난 NDI/TCP/Osmo 잔존은 전부 비움(새 기기만 붙게).
+            for slot in slots.all {
+                slot.clearStaleConnection(reason: "앱 시작")
+            }
             claims.start()
             wifiSsid.start()
             if let place = places.currentPlace {
@@ -103,26 +106,6 @@ struct NdiControlRootView: View {
         .onChange(of: claims.note) { n in
             if n.contains("인계") {
                 releaseStolenClaims()
-            }
-        }
-        .onReceive(ndiSources.$items) { items in
-            restoreReturnedCameras(items)
-        }
-    }
-
-    /// 끊겨 비운 칸: 같은 이름이 목록에서 사라졌다가 다시 뜨면 자동으로 다시 붙임(사라지기 전 재부착 루프 방지).
-    private func restoreReturnedCameras(_ items: [PhoneCamNdiSourceBrowser.Item]) {
-        for slot in slots.all {
-            let lost = slot.lostNdiName
-            guard !lost.isEmpty else {
-                lostSlotsGone.remove(slot.index)
-                continue
-            }
-            if !items.contains(where: { $0.name == lost }) {
-                lostSlotsGone.insert(slot.index)
-            } else if lostSlotsGone.contains(slot.index), slot.session.ndiName.isEmpty {
-                lostSlotsGone.remove(slot.index)
-                applyNdi(slotIndex: slot.index, name: slot.takeLostNdiName(), forceTake: false)
             }
         }
     }
@@ -337,6 +320,11 @@ struct NdiControlRootView: View {
     private func applyNdi(slotIndex: Int, name: String, forceTake: Bool) {
         let slot = slots.slot(slotIndex)
         _ = slot.takeLostNdiName()
+        // 새 기기만: 이전 NDI/TCP/미리보기를 끊고 붙임.
+        slot.session.ndi.stop()
+        slot.session.ndi.clearReceivedPreview(note: "카메라 바꿈")
+        slot.session.disconnect()
+        slot.session.gimbalName = ""
         slot.session.ndiName = name
         slot.session.ndi.startReceiving(nameHint: name)
         // 폰캠→Osmo · 확실 PTZ만 Visca · 그 외 미리보기.

@@ -17,30 +17,31 @@ enum OsmoStickSpeed {
 
     static let peakDelta: Float = 660
 
-    /// v8 그대로(OM4 실사용 기준). 느림 Δ480 · 보통 Δ520 · 빠름 Δ660.
+    /// OM4·OM5 Control 패드 3단. BLE 바이트(OM4 golden)와 별개 — 여기만 바꿈.
+    /// 예전 v8(0.73/0.79/1.0)은 단 차이가 거의 없음 → 0.20/0.50/1.0(≈Δ132/330/660). 준 2026-12-13.
     static let baseTiers: [Tier] = [
-        Tier(ceiling: 480 / 660, gain: 1.0, expo: 1.2),
-        Tier(ceiling: 520 / 660, gain: 1.8, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 4.0, expo: 1.0),
+        Tier(ceiling: 0.20, gain: 1.0, expo: 1.3),
+        Tier(ceiling: 0.50, gain: 1.2, expo: 1.1),
+        Tier(ceiling: 1.0, gain: 2.0, expo: 1.0),
     ]
 
-    /// 짐벌 조이스틱 「빠름」 전제. 풀스틱 ≈ 14 · 48 · 120°/s(OM6 04/0C 기준), 반 스틱 ≈ 6 · 22 · 90°/s.
-    /// 0.22/0.50(TF72)도 준 체감으로 구분이 약해 더 벌림(2026-12-12).
+    /// 짐벌 조이스틱 「빠름」 전제. **OM6·OM7**(·미확정). 풀스틱 ≈ 3.6 · 18 · 120°/s.
+    /// 기기 상한 120°/s — 빠름은 이미 천장.
     static let wideTiers: [Tier] = [
-        Tier(ceiling: 0.12, gain: 1.0, expo: 1.3),
-        Tier(ceiling: 0.40, gain: 1.0, expo: 1.1),
+        Tier(ceiling: 0.03, gain: 1.0, expo: 1.5),
+        Tier(ceiling: 0.15, gain: 1.0, expo: 1.2),
         Tier(ceiling: 1.0, gain: 1.5, expo: 1.0),
     ]
 
     static func tiers(for kind: OsmoMobileKind) -> [Tier] {
         switch kind {
-        case .om6, .om7: return wideTiers
-        case .om4, .om5, .osmoOther, .unknown: return baseTiers
+        case .om6, .om7, .osmoOther, .unknown: return wideTiers
+        case .om4, .om5: return baseTiers
         }
     }
 
     static let startTier: Int = 1
-    static let scaleVersion = 10
+    static let scaleVersion = 12
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

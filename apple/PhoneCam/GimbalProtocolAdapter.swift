@@ -236,9 +236,9 @@ struct OM6Adapter: GimbalProtocolAdapter {
     /// OM6는 04/01을 ACK 00으로 받고도 안 움직임(2026-12-12 Galaxy·iPhone 둘 다) → 속도 04/0C.
     let stickCommand: OsmoStickCommand = .speed
     let stickMinInterval: TimeInterval = 0.040
-    /// FPV에서는 04/0C로 돌린 뒤 짐벌이 손잡이 방향으로 천천히 되돌아감(손 뗀 뒤 아래로 흐름 · 준 2026-12-12).
-    /// 요는 팬에 더하므로 FPV(롤 개방)가 필요 없음 → Follow(틸트 잠금)로 둠.
-    let driveMode: UInt8 = 1
+    /// FPV(2)=롤(요) 개방 · 홈·팬이 TF64에서 정상이던 모드.
+    /// Follow(1)로 바꾸면 롤 잠금 + 홈이 위로 감(준 2026-12-13). 손 뗀 뒤 흐름은 정지 8장·2% 0으로 막음.
+    let driveMode: UInt8 = 2
     /// Mimo 준비 순서를 공통 핸드셰이크 앞에 둠.
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         DumlFrame.Mimo.setup(seq: &startingSeq) + commonHandshake(startingSeq: &startingSeq)
@@ -246,12 +246,13 @@ struct OM6Adapter: GimbalProtocolAdapter {
     func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] {
         DumlFrame.Mimo.heartbeat(seq: &seq)
     }
-    /// 04/0C 두 번째 칸은 진짜 롤(수평) — 요 입력은 팬에 더하고 롤은 0.
+    /// 요=04/0C 롤 칸 분리(예전의 pan+roll 합산은 요가 팬과 같이 돎 · 준 2026-12-13).
+    /// 요 UI 방향이 반대 → 롤만 부호 반전. 팬·틸트 부호는 TF64 정상 그대로.
     /// 속도 명령은 아주 작은 값도 계속 흐르므로 2% 미만은 0.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float { abs(v) < 0.02 ? 0 : max(-1, min(1, v)) }
         let m = maxStickDps
-        return (unit(pan + roll) * m, unit(tilt) * m, 0)
+        return (unit(pan) * m, unit(tilt) * m, unit(-roll) * m)
     }
 }
 

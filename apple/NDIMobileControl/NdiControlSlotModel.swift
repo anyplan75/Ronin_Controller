@@ -101,9 +101,9 @@ final class NdiControlSlotModel: ObservableObject {
     private var recoveryTimer: Timer?
     private var ndiDownSince: Date?
     private var tcpDownSince: Date?
-    private var osmoDownSince: Date?
-    private var lastRecoveryAt = Date.distantPast
     private var lastLinkState: PhoneCamLinkState = .offline
+    /// 이 연결에서 프레임(receiving)을 한 번이라도 봤는지 — 첫 프레임 전엔 타임아웃으로 비우지 않음.
+    private var sawPreview = false
 
     private func startRecoveryWatch() {
         recoveryTimer?.invalidate()
@@ -112,36 +112,30 @@ final class NdiControlSlotModel: ObservableObject {
         }
     }
 
-    /// 수동 재선택(`applyNdi`)과 같은 순서: NDI 수신 새로 · 조종 경로 동기 · TCP 바인딩 · Osmo 확인.
-    func reselectCamera(reason: String) {
-        let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        lastRecoveryAt = Date()
-        // 미리보기가 살아 있으면 수신을 다시 만들지 않음(깜빡임 방지).
-        if !session.ndi.receiving { session.ndi.startReceiving(nameHint: name) }
-        syncDriveToConnectedCam()
-        if isPhoneCamConnected {
-            session.bindPhoneCamControl(hintName: name, force: session.linkState != .online)
-        }
-        session.logLine = "칸\(index + 1) 자동 복구 · \(reason)"
-    }
-
-    /// 끊긴 카메라 이름. 칸은 비우고(「해제」와 같음) 같은 이름이 NDI 목록에 다시 뜨면 루트가 다시 붙임.
+    /// 예전에 쓰던 자동 재부착용. 지금은 잔존 연결 방지로 비움만 하고 다시 안 붙임.
     @Published private(set) var lostNdiName = ""
 
-    private func releaseLostCamera(name: String) {
+    /// 앱 시작·프레임 타임아웃·TCP 끊김: NDI·TCP·Osmo 표시를 즉시 비움(자동 재부착 없음).
+    func clearStaleConnection(reason: String) {
+        let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
         cancelCombo()
-        lostNdiName = name
+        lostNdiName = ""
         session.ndi.stop()
-        session.ndi.clearReceivedPreview(note: "카메라 끊김 · 칸 비움")
+        session.ndi.clearReceivedPreview(note: reason)
         session.ndiName = ""
         session.gimbalName = ""
+        session.bleStatus = ""
         session.disconnect()
+        session.ble.disconnect()
         syncDriveToConnectedCam()
         ndiDownSince = nil
         tcpDownSince = nil
-        osmoDownSince = nil
-        session.logLine = "칸\(index + 1) 카메라 끊김 · 비움(\(name))"
+        sawPreview = false
+        lastLinkState = .offline
+        session.logLine = name.isEmpty
+            ? "칸\(index + 1) \(reason)"
+            : "칸\(index + 1) \(reason) · 비움(\(name))"
+        bumpPlace()
     }
 
     func takeLostNdiName() -> String {
@@ -154,38 +148,35 @@ final class NdiControlSlotModel: ObservableObject {
         guard !name.isEmpty else {
             ndiDownSince = nil
             tcpDownSince = nil
-            osmoDownSince = nil
             return
         }
         let now = Date()
         let link = session.linkState
-        // TCP가 다시 붙은 순간 = 폰 재연결 → 재선택과 같이 바로 복구.
-        if isPhoneCamConnected, link == .online, lastLinkState != .online,
-           now.timeIntervalSince(lastRecoveryAt) > 1.5 {
-            lastLinkState = link
-            reselectCamera(reason: "폰 재연결")
-            return
-        }
+        // Camera TCP가 온라인→끊김이면 칸을 바로 비움(잔상·잔존 이름 금지).
         if isPhoneCamConnected, lastLinkState == .online, link != .online {
             lastLinkState = link
-            releaseLostCamera(name: name)
+            clearStaleConnection(reason: "카메라 끊김")
             return
         }
         lastLinkState = link
 
-        ndiDownSince = session.ndi.receiving ? nil : (ndiDownSince ?? now)
+        if session.ndi.receiving {
+            sawPreview = true
+            ndiDownSince = nil
+        } else if sawPreview {
+            // 프레임을 받은 뒤 끊김(브리지 ~1–2초) → 칸 비움. 죽은 이름 재연결 금지.
+            ndiDownSince = ndiDownSince ?? now
+            if let t = ndiDownSince, now.timeIntervalSince(t) >= 2 {
+                clearStaleConnection(reason: "신호 없음")
+                return
+            }
+        } else {
+            ndiDownSince = nil
+        }
         tcpDownSince = (isPhoneCamConnected && link != .online) ? (tcpDownSince ?? now) : nil
-        let wantOsmo = isPhoneCamConnected && (driveKind == .osmoBle || driveKind == .cameraTcp)
-        osmoDownSince = (wantOsmo && link == .online && !session.remoteBleOnline) ? (osmoDownSince ?? now) : nil
-
-        guard now.timeIntervalSince(lastRecoveryAt) >= 5 else { return }
-        if let t = ndiDownSince, now.timeIntervalSince(t) >= 4 {
-            reselectCamera(reason: "미리보기 끊김")
-        } else if let t = tcpDownSince, now.timeIntervalSince(t) >= 4 {
-            reselectCamera(reason: "조종 끊김")
-        } else if let t = osmoDownSince, now.timeIntervalSince(t) >= 3,
-                  now.timeIntervalSince(lastRecoveryAt) >= 10 {
-            reselectCamera(reason: "Osmo 확인")
+        if let t = tcpDownSince, now.timeIntervalSince(t) >= 3 {
+            clearStaleConnection(reason: "조종 끊김")
+            return
         }
     }
 
