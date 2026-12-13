@@ -95,7 +95,11 @@ class NdiBridge(
     @Volatile private var layoutRebuild = false
     /** Control 세로 줌 슬라이더(디지털 · Camera). 1…max. Osmo BLE 줌 아님. */
     @Volatile private var digitalZoom: Float = 1f
+    /** 피사체 추적 줌 스케일용(읽기 전용). */
+    val currentDigitalZoom: Float get() = digitalZoom
     private var zoomRatioRange: android.util.Range<Float>? = null
+    /** 피사체 추적 프레임 훅(Image 닫기 전). */
+    @Volatile var onTrackingFrame: ((Image, Int, Boolean) -> Unit)? = null
     /** API&lt;30 또는 ZOOM_RATIO 실패 시 SCALER_CROP_REGION용. */
     private var sensorActiveArray: Rect? = null
 
@@ -812,6 +816,13 @@ class NdiBridge(
 
     private fun onFrame(image: Image, w: Int, h: Int) {
         frameCount++
+        // 피사체 추적: 원본 Image(닫기 전). 호출측이 fps·부하 제한.
+        if (frameCount % 2 == 0) {
+            try {
+                onTrackingFrame?.invoke(image, sensorOrientation, h > w)
+            } catch (_: Exception) {
+            }
+        }
         val now = System.currentTimeMillis()
         if (now - fpsWindowStart >= 1000) {
             val sent = framesSent.getAndSet(0).toInt()

@@ -231,6 +231,14 @@ struct PhoneCamMessage {
             "ts": Int(Date().timeIntervalSince1970 * 1000)
         ])
     }
+
+    /// Camera Vision 피사체 추적 ON/OFF.
+    static func subjectTrack(_ on: Bool) -> PhoneCamMessage {
+        PhoneCamMessage(op: "subjectTrack", fields: [
+            "on": on,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
+    }
 }
 
 /// Latest-Value-Wins. 키마다 최신 값 하나만.

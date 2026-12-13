@@ -16,6 +16,7 @@ struct NDIMobileCameraHostScreen: View {
     @StateObject private var audioMeter = PhoneCamAudioMeter()
     @State private var showMore = false
     @State private var showOsmo = false
+    @State private var showTrackTune = false
     @State private var confirmCalibrate = false
     @State private var calibNote = ""
     @State private var ipIndex = 0
@@ -70,6 +71,7 @@ struct NDIMobileCameraHostScreen: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showMore) { moreSheet }
         .sheet(isPresented: $showOsmo) { osmoSheet }
+        .sheet(isPresented: $showTrackTune) { trackTuneSheet }
         .onAppear {
             #if os(iOS)
             UIDevice.current.beginGeneratingDeviceOrientationNotifications()
@@ -388,6 +390,44 @@ struct NDIMobileCameraHostScreen: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                         .allowsHitTesting(false)
                 }
+                SubjectTrackOverlay(
+                    output: session.subjectTracker.output,
+                    settings: session.subjectTracker.settings,
+                    showDeadzone: session.subjectTracker.showDeadzoneGuide,
+                    showDebug: session.subjectTracker.showDebugOverlay
+                )
+                .frame(width: geo.size.width, height: geo.size.height)
+                .allowsHitTesting(false)
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onEnded { value in
+                                guard session.subjectTracking else { return }
+                                let p = CGPoint(
+                                    x: value.location.x / max(geo.size.width, 1),
+                                    y: value.location.y / max(geo.size.height, 1)
+                                )
+                                session.subjectTracker.tap(at: p)
+                            }
+                    )
+                VStack {
+                    Spacer()
+                    HStack {
+                        trackToggleChip
+                        Button { showTrackTune = true } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(ink)
+                                .frame(width: 36, height: 36)
+                                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                }
                 HStack {
                     Spacer(minLength: 0)
                     AudioMeterBars(left: audioMeter.left, right: audioMeter.right, green: green, red: red)
@@ -599,6 +639,21 @@ struct NDIMobileCameraHostScreen: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("미리보기") { Toggle("격자", isOn: $showGrid) }
+                Section("피사체 추적") {
+                    Toggle("추적 ON", isOn: Binding(
+                        get: { session.subjectTracking },
+                        set: { session.setSubjectTracking($0) }
+                    ))
+                    Toggle("데드존 가이드", isOn: Binding(
+                        get: { session.subjectTracker.showDeadzoneGuide },
+                        set: { session.subjectTracker.showDeadzoneGuide = $0 }
+                    ))
+                    Toggle("디버그(Yaw/Pitch)", isOn: Binding(
+                        get: { session.subjectTracker.showDebugOverlay },
+                        set: { session.subjectTracker.showDebugOverlay = $0 }
+                    ))
+                    Button("튜닝…") { showTrackTune = true }
+                }
                 Section("저장 품질") {
                     Toggle("편집용 최고품질(기본)", isOn: Binding(
                         get: { session.ndi.editQuality },
@@ -708,6 +763,66 @@ struct NDIMobileCameraHostScreen: View {
         case .scanning: return "검색 중…"
         case .connecting: return "연결 중…"
         default: return "미연결"
+        }
+    }
+
+    private var trackToggleChip: some View {
+        Button {
+            session.toggleSubjectTracking()
+        } label: {
+            Text(session.subjectTracking ? "추적 ON" : "추적")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(session.subjectTracking ? Color.white : ink)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    session.subjectTracking ? green : Color.black.opacity(0.45),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var trackTuneSheet: some View {
+        NavigationStack {
+            Form {
+                Section("게인") {
+                    Slider(value: Binding(
+                        get: { Double(session.subjectTracker.settings.pGain) },
+                        set: { session.subjectTracker.settings.pGain = Float($0) }
+                    ), in: 0.4...3.0, step: 0.05) {
+                        Text("P \(String(format: "%.2f", session.subjectTracker.settings.pGain))")
+                    }
+                    Slider(value: Binding(
+                        get: { Double(session.subjectTracker.settings.deadzone) * 100 },
+                        set: { session.subjectTracker.settings.deadzone = Float($0) / 100 }
+                    ), in: 2...20, step: 1) {
+                        Text("데드존 \(Int((session.subjectTracker.settings.deadzone * 100).rounded()))%")
+                    }
+                    Slider(value: Binding(
+                        get: { Double(session.subjectTracker.settings.maxSpeed) },
+                        set: { session.subjectTracker.settings.maxSpeed = Float($0) }
+                    ), in: 0.15...1.0, step: 0.05) {
+                        Text("최대 속도 \(String(format: "%.2f", session.subjectTracker.settings.maxSpeed))")
+                    }
+                }
+                Section("축") {
+                    Toggle("Invert X", isOn: Binding(
+                        get: { session.subjectTracker.settings.invertX },
+                        set: { session.subjectTracker.settings.invertX = $0 }
+                    ))
+                    Toggle("Invert Y", isOn: Binding(
+                        get: { session.subjectTracker.settings.invertY },
+                        set: { session.subjectTracker.settings.invertY = $0 }
+                    ))
+                }
+            }
+            .navigationTitle("추적 튜닝")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { showTrackTune = false }
+                }
+            }
         }
     }
 
@@ -898,6 +1013,51 @@ private extension Color {
 }
 
 /// Canvas로 자기 프레임 안에만 3×3 점선 격자(Shape+stroke 바운드 유출 방지).
+/// 바운딩 박스(잠금 초록 / 탐색 주황) + 선택 데드존 + 디버그 Yaw/Pitch.
+private struct SubjectTrackOverlay: View {
+    let output: SubjectTrackOutput
+    let settings: SubjectTrackingSettings
+    let showDeadzone: Bool
+    let showDebug: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                if showDeadzone, output.phase != .idle {
+                    let dz = CGFloat(settings.deadzone)
+                    Rectangle()
+                        .stroke(Color.white.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                        .frame(width: geo.size.width * dz * 2, height: geo.size.height * dz * 2)
+                        .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
+                }
+                if let t = output.target {
+                    let r = CGRect(
+                        x: t.rect.origin.x * geo.size.width,
+                        y: t.rect.origin.y * geo.size.height,
+                        width: t.rect.width * geo.size.width,
+                        height: t.rect.height * geo.size.height
+                    )
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .stroke(t.locked ? Color(hex: 0x22C55E) : Color.orange, lineWidth: 2)
+                        .frame(width: max(8, r.width), height: max(8, r.height))
+                        .position(x: r.midX, y: r.midY)
+                }
+                if showDebug, output.phase != .idle {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(output.phase.rawValue)
+                        Text(String(format: "Yaw %.2f  Pitch %.2f", output.yaw, output.pitch))
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(8)
+                    .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .position(x: 90, y: 36)
+                }
+            }
+        }
+    }
+}
+
 private struct PreviewRuleGrid: View {
     var body: some View {
         Canvas { context, size in

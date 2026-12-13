@@ -398,6 +398,26 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         setStick(pan: 0, tilt: 0, roll: 0)
     }
 
+    /// 피사체 추적 종료/유실/수동 양보 — 속도 0 정지 프레임을 최소 `count`장(사양 3회).
+    /// OM6(speed)는 stopFrame 버스트, OM4(joystick)는 center stick을 같은 횟수로 밀어 넣음.
+    func requestTrackingStopBurst(count: Int = SubjectTrackingController.stopPacketCount) {
+        let n = max(1, count)
+        setStick(pan: 0, tilt: 0, roll: 0)
+        bleWriteQueue.async { [weak self] in
+            guard let self else { return }
+            if self.adapter.stopFrame(seq: 0) != nil {
+                self.stopFramesLeft = max(self.stopFramesLeft, n)
+            } else {
+                // joystick 기종: stopFrame=nil → zero stick을 one-shot으로 n장.
+                for _ in 0..<n {
+                    let frame = self.adapter.stickFrame(seq: self.nextSeq(), pan: 0, tilt: 0, roll: 0)
+                    self.pendingOneShots.append(frame)
+                }
+            }
+            self.tickWriteLocked()
+        }
+    }
+
     func panicStop() {
         cancelLevel(note: "패닉")
         deadman()

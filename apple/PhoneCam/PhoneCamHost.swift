@@ -11,6 +11,10 @@ final class PhoneCamHost {
     var onClientCount: ((Int) -> Void)?
     /// Latest-Wins 적용 직후 (pan,tilt,roll,seq). 스모크·로그용.
     var onCtrlApplied: ((Float, Float, Float, Int) -> Void)?
+    /// Control → Vision 피사체 추적 ON/OFF.
+    var onSubjectTrack: ((Bool) -> Void)?
+    /// 수동 stick이 들어오면 추적 양보.
+    var onManualStick: ((Float, Float, Float) -> Void)?
 
     fileprivate let workQueue = DispatchQueue(label: PhoneCamProto.hostQueueLabel)
     private var listener: NWListener?
@@ -190,6 +194,7 @@ final class PhoneCamHost {
         Task { @MainActor in
             // 줌만 온 스냅샷이 stick을 0으로 덮어쓰지 않음(패드 유지).
             if hasStick {
+                self.onManualStick?(pan, tilt, roll)
                 self.ble?.noteTcpStick(pan: pan, tilt: tilt, roll: roll)
                 self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
                 self.onCtrlApplied?(pan, tilt, roll, seq)
@@ -257,10 +262,12 @@ final class PhoneCamHost {
                         self.onLog?(String(format: "줌 ×%.2f · TCP즉시", z))
                     }
                 }
-                if let track = keys["track"] as? Int, track != 0 {
+                if let track = keys["track"] as? Int {
+                    let on = track != 0
                     Task { @MainActor in
                         self.ble?.setMode(1)
-                        self.onLog?("피사체추적 · Follow(가운데 기준)")
+                        self.onSubjectTrack?(on)
+                        self.onLog?(on ? "피사체추적 ON · Vision" : "피사체추적 끔")
                     }
                 }
                 if keys["still"] != nil {
@@ -319,6 +326,13 @@ final class PhoneCamHost {
         case "mode":
             let m = (msg.fields["mode"] as? Int) ?? 1
             Task { @MainActor in self.ble?.setMode(UInt8(clamping: m)) }
+        case "subjectTrack":
+            let on = (msg.fields["on"] as? Bool) ?? ((msg.fields["on"] as? Int).map { $0 != 0 } ?? false)
+            Task { @MainActor in
+                self.ble?.setMode(1)
+                self.onSubjectTrack?(on)
+                self.onLog?(on ? "Control → 피사체추적 ON" : "Control → 피사체추적 끔")
+            }
         case "bleEnsure":
             Task { @MainActor in
                 guard let g = self.ble else {

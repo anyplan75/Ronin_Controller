@@ -31,24 +31,24 @@ object OsmoStickSpeed {
     )
 
     /**
-     * 짐벌 조이스틱 「빠름」 전제. **OM6**. 풀스틱 ≈ 3.6 · 18 · 120°/s.
-     * 기기 상한 120°/s — 빠름은 이미 천장.
+     * **OM6**(04/0C 속도, 1.0 = 120°/s). OM7과 같은 벌림: 0.035 · 0.25 · 1.0(빠름 gain 2), 셋 다 직선.
+     * 느림은 Camera OM6 2% 데드존(0.02 미만 = 0) 위로 — 풀스틱 4.2°/s · 보통 30°/s · 빠름 반 스틱부터 120°/s.
+     * v16(0.03 expo1.5 · 0.15 · gain1.5)은 단 차이가 작다는 실기(준 2026-12-13 TF78).
      */
     val WIDE_TIERS = listOf(
-        Tier(0.03f, 1.0f, 1.5f),
-        Tier(0.15f, 1.0f, 1.2f),
-        Tier(1.0f, 1.5f, 1.0f),
+        Tier(0.035f, 1.0f, 1.0f),
+        Tier(0.25f, 1.0f, 1.0f),
+        Tier(1.0f, 2.0f, 1.0f),
     )
 
     /**
-     * OM7(04/01 축값): 0.18 · 0.45 · 1.0(풀스틱 Δ119/297/660), 셋 다 직선.
-     * v15(0.11·0.15)는 느림≈보통, 빠름 gain 1.5는 반 스틱부터 천장이라 한 속도로 느껴졌음(준 2026-12-13).
-     * 단마다 2.2~2.5배 · 반 스틱도 0.09/0.23/0.5로 갈림.
+     * OM7(04/01 축값): 느림 0.06(TF78 체감의 ⅓) · 보통 0.45(정상, 유지) · 빠름 gain 2(반 스틱 이하 2배).
+     * 빠름 풀스틱은 Δ660 = 04/01 상한이라 그 이상은 Mimo 짐벌 조이스틱 속도. 준 2026-12-13 TF78.
      */
     val OM7_TIERS = listOf(
-        Tier(0.18f, 1.0f, 1.0f),
+        Tier(0.06f, 1.0f, 1.0f),
         Tier(0.45f, 1.0f, 1.0f),
-        Tier(1.0f, 1.0f, 1.0f),
+        Tier(1.0f, 2.0f, 1.0f),
     )
 
     fun tiers(kind: OsmoMobileKind): List<Tier> = when (kind) {
@@ -57,11 +57,15 @@ object OsmoStickSpeed {
         else -> BASE_TIERS
     }
 
-    /** Camera 디지털 줌 표. v12부터 실기에서 쓰던 값(넓힘 표) 그대로 — 기종 표 바꿔도 줌 속도는 안 바뀜. */
-    val ZOOM_TIERS = WIDE_TIERS
+    /** Camera 디지털 줌 표. v12부터 실기에서 쓰던 값 그대로 — 기종 표 바꿔도 줌 속도는 안 바뀜. */
+    val ZOOM_TIERS = listOf(
+        Tier(0.03f, 1.0f, 1.5f),
+        Tier(0.15f, 1.0f, 1.2f),
+        Tier(1.0f, 1.5f, 1.0f),
+    )
 
     const val START_TIER = 1
-    const val SCALE_VERSION = 16
+    const val SCALE_VERSION = 17
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =

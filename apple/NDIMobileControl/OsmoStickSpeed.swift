@@ -27,21 +27,21 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 4.0, expo: 1.0),
     ]
 
-    /// 짐벌 조이스틱 「빠름」 전제. **OM6**. 풀스틱 ≈ 3.6 · 18 · 120°/s.
-    /// 기기 상한 120°/s — 빠름은 이미 천장.
+    /// **OM6**(04/0C 속도, 1.0 = 120°/s). OM7과 같은 벌림: 0.035 · 0.25 · 1.0(빠름 gain 2), 셋 다 직선.
+    /// 느림은 Camera OM6 2% 데드존(0.02 미만 = 0) 위로 — 풀스틱 4.2°/s · 보통 30°/s · 빠름 반 스틱부터 120°/s.
+    /// v16(0.03 expo1.5 · 0.15 · gain1.5)은 단 차이가 작다는 실기(준 2026-12-13 TF78).
     static let wideTiers: [Tier] = [
-        Tier(ceiling: 0.03, gain: 1.0, expo: 1.5),
-        Tier(ceiling: 0.15, gain: 1.0, expo: 1.2),
-        Tier(ceiling: 1.0, gain: 1.5, expo: 1.0),
+        Tier(ceiling: 0.035, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.25, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 2.0, expo: 1.0),
     ]
 
-    /// OM7(04/01 축값): 0.18 · 0.45 · 1.0(풀스틱 Δ119/297/660), 셋 다 직선.
-    /// v15(0.11·0.15)는 느림≈보통, 빠름 gain 1.5는 반 스틱부터 천장이라 한 속도로 느껴졌음(준 2026-12-13).
-    /// 단마다 2.2~2.5배 · 반 스틱도 0.09/0.23/0.5로 갈림.
+    /// OM7(04/01 축값): 느림 0.06(TF78 체감의 ⅓) · 보통 0.45(정상, 유지) · 빠름 gain 2(반 스틱 이하 2배).
+    /// 빠름 풀스틱은 Δ660 = 04/01 상한이라 그 이상은 Mimo 짐벌 조이스틱 속도. 준 2026-12-13 TF78.
     static let om7Tiers: [Tier] = [
-        Tier(ceiling: 0.18, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.06, gain: 1.0, expo: 1.0),
         Tier(ceiling: 0.45, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 2.0, expo: 1.0),
     ]
 
     static func tiers(for kind: OsmoMobileKind) -> [Tier] {
@@ -52,15 +52,19 @@ enum OsmoStickSpeed {
         }
     }
 
-    /// Camera 디지털 줌 표. v12부터 실기에서 쓰던 값(넓힘 표) 그대로 — 기종 표 바꿔도 줌 속도는 안 바뀜.
-    static let zoomTiers: [Tier] = wideTiers
+    /// Camera 디지털 줌 표. v12부터 실기에서 쓰던 값 그대로 — 기종 표 바꿔도 줌 속도는 안 바뀜.
+    static let zoomTiers: [Tier] = [
+        Tier(ceiling: 0.03, gain: 1.0, expo: 1.5),
+        Tier(ceiling: 0.15, gain: 1.0, expo: 1.2),
+        Tier(ceiling: 1.0, gain: 1.5, expo: 1.0),
+    ]
 
     static func scaleZoom(tier: Int, raw: Float) -> Float {
         apply(zoomTiers[max(0, min(2, tier))], raw)
     }
 
     static let startTier: Int = 1
-    static let scaleVersion = 16
+    static let scaleVersion = 17
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

@@ -1,0 +1,182 @@
+import Combine
+import Foundation
+import CoreVideo
+import CoreGraphics
+
+/// Camera 쪽 피사체 추적 오케스트레이션.
+/// Vision(저해상도 샘플) → TrackingController → BLE setStick.
+/// 수동 조이스틱·종료·유실 시 정지 패킷 3회. OM4 baseline 축 매핑은 Adapter가 담당.
+@MainActor
+final class SubjectTrackingService: ObservableObject {
+    @Published private(set) var enabled = false
+    @Published private(set) var output = SubjectTrackOutput(
+        yaw: 0, pitch: 0, phase: .idle, target: nil, errX: 0, errY: 0
+    )
+    @Published var settings = SubjectTrackingSettings.load() {
+        didSet { controller.settings = settings; settings.save() }
+    }
+    @Published var showDeadzoneGuide = false
+    @Published var showDebugOverlay = true
+
+    private let controller = SubjectTrackingController()
+    private let vision = SubjectVisionTracker()
+    private weak var ble: PhoneCamBleGimbal?
+    private weak var ndi: PhoneCamNdiBridge?
+
+    private var lastProcessAt = Date.distantPast
+    private let minInferInterval: TimeInterval = 1.0 / 18.0
+    private var lastInferAt = Date.distantPast
+    private var scaledBuffer: CVPixelBuffer?
+    /// 수동 stick이 추적보다 우선 — Host가 알림.
+    private(set) var manualOverrideActive = false
+
+    func attach(ble: PhoneCamBleGimbal, ndi: PhoneCamNdiBridge) {
+        self.ble = ble
+        self.ndi = ndi
+    }
+
+    func setEnabled(_ on: Bool) {
+        if on == enabled { return }
+        if on {
+            enabled = true
+            manualOverrideActive = false
+            controller.settings = settings
+            controller.start(hunting: true)
+            vision.clearLock()
+            // Follow(1) — Lock 금지(기존 OM4 실기).
+            ble?.setMode(1)
+            output = SubjectTrackOutput(yaw: 0, pitch: 0, phase: .hunting, target: nil, errX: 0, errY: 0)
+        } else {
+            stopWithBurst(reason: "끔")
+        }
+    }
+
+    func toggle() {
+        setEnabled(!enabled)
+    }
+
+    /// Control TCP / 로컬 토글.
+    func applyRemote(on: Bool) {
+        setEnabled(on)
+    }
+
+    func tap(at normalized: CGPoint) {
+        guard enabled else { return }
+        vision.tapToTrack(at: normalized)
+        if output.phase == .idle || output.phase == .stopping {
+            controller.start(hunting: false)
+        }
+    }
+
+    /// Control 패드가 움직이면 추적 양보 + 정지 3회.
+    func noteManualStick(pan: Float, tilt: Float, roll: Float) {
+        let live = abs(pan) > 0.02 || abs(tilt) > 0.02 || abs(roll) > 0.02
+        guard enabled, live else { return }
+        manualOverrideActive = true
+        stopWithBurst(reason: "수동 조이스틱")
+    }
+
+    private func stopWithBurst(reason: String) {
+        enabled = false
+        vision.clearLock()
+        let out = controller.requestStopBurst(count: SubjectTrackingController.stopPacketCount)
+        output = out
+        // OM4(joystick)는 stopFrame=nil → setStick(0) 3회로 정지 전달.
+        ble?.setStick(pan: 0, tilt: 0, roll: 0)
+        ble?.requestTrackingStopBurst(count: SubjectTrackingController.stopPacketCount)
+        _ = reason
+    }
+
+    /// NDI 캡처 콜백(백그라운드 큐)에서 호출 → 메인으로 hop.
+    nonisolated func ingestFrame(_ pixelBuffer: CVPixelBuffer, portrait: Bool, front: Bool, zoom: Float) {
+        Task { @MainActor in
+            self.processFrame(pixelBuffer, portrait: portrait, front: front, zoom: zoom)
+        }
+    }
+
+    private func processFrame(_ pixelBuffer: CVPixelBuffer, portrait: Bool, front: Bool, zoom: Float) {
+        guard enabled, !manualOverrideActive else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastInferAt) < minInferInterval { return }
+        lastInferAt = now
+
+        let z = max(1, Float(ndi?.zoomFactor ?? CGFloat(zoom)))
+        settings.portraitSwapAxes = portrait
+        settings.frontCamera = front
+        settings.zoomFactor = z
+        controller.settings = settings
+
+        guard let small = downscaleIfNeeded(pixelBuffer) else { return }
+        let det = vision.process(pixelBuffer: small)
+        let center: CGPoint? = det.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
+        let locked = det != nil && vision.lockedRect != nil
+        let out = controller.update(
+            targetCenter: center,
+            targetRect: det?.rect,
+            locked: locked || (det?.isHuman == true && vision.lockedRect != nil),
+            now: now,
+            dtSeconds: now.timeIntervalSince(lastProcessAt == .distantPast ? now.addingTimeInterval(-minInferInterval) : lastProcessAt)
+        )
+        lastProcessAt = now
+        output = out
+
+        if out.phase == .idle {
+            enabled = false
+            return
+        }
+        if out.phase == .stopping {
+            ble?.setStick(pan: 0, tilt: 0, roll: 0)
+            return
+        }
+        // yaw→pan(요), pitch→tilt. roll=0.
+        ble?.setStick(pan: out.yaw, tilt: out.pitch, roll: 0)
+    }
+
+    private func downscaleIfNeeded(_ src: CVPixelBuffer) -> CVPixelBuffer? {
+        let w = CVPixelBufferGetWidth(src)
+        let h = CVPixelBufferGetHeight(src)
+        let long = max(w, h)
+        if long <= 480 { return src }
+        let scale = 480.0 / CGFloat(long)
+        let nw = max(2, Int((CGFloat(w) * scale).rounded() / 2) * 2)
+        let nh = max(2, Int((CGFloat(h) * scale).rounded() / 2) * 2)
+        if scaledBuffer == nil
+            || CVPixelBufferGetWidth(scaledBuffer!) != nw
+            || CVPixelBufferGetHeight(scaledBuffer!) != nh {
+            var buf: CVPixelBuffer?
+            let attrs: [CFString: Any] = [
+                kCVPixelBufferCGImageCompatibilityKey: true,
+                kCVPixelBufferCGBitmapContextCompatibilityKey: true
+            ]
+            CVPixelBufferCreate(nil, nw, nh, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &buf)
+            scaledBuffer = buf
+        }
+        guard let dst = scaledBuffer else { return src }
+        // 단순 최근접 리샘플(저발열). Vision 입력용.
+        CVPixelBufferLockBaseAddress(src, .readOnly)
+        CVPixelBufferLockBaseAddress(dst, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(dst, [])
+            CVPixelBufferUnlockBaseAddress(src, .readOnly)
+        }
+        guard let sBase = CVPixelBufferGetBaseAddress(src),
+              let dBase = CVPixelBufferGetBaseAddress(dst) else { return src }
+        let sStride = CVPixelBufferGetBytesPerRow(src)
+        let dStride = CVPixelBufferGetBytesPerRow(dst)
+        let sPtr = sBase.assumingMemoryBound(to: UInt8.self)
+        let dPtr = dBase.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<nh {
+            let sy = min(h - 1, y * h / nh)
+            for x in 0..<nw {
+                let sx = min(w - 1, x * w / nw)
+                let si = sy * sStride + sx * 4
+                let di = y * dStride + x * 4
+                dPtr[di] = sPtr[si]
+                dPtr[di + 1] = sPtr[si + 1]
+                dPtr[di + 2] = sPtr[si + 2]
+                dPtr[di + 3] = sPtr[si + 3]
+            }
+        }
+        return dst
+    }
+}

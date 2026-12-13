@@ -31,7 +31,6 @@ final class PhoneCamNdiBridge: ObservableObject {
     @Published private(set) var lastStillNote = ""
     /// NDI 송출 방향. false=가로(기본 1920×1080), true=세로(1080×1920). UI 화면 방향과 별개.
     @Published private(set) var sendPortrait = false
-
     static let isolationNote = "NDI≠control/Heartbeat/BLE Write · queue/socket 분리"
     static let queueLabel = PhoneCamProto.ndiQueueLabel
     static let appDisplayName = "NDI Mobile Camera"
@@ -40,6 +39,7 @@ final class PhoneCamNdiBridge: ObservableObject {
 
     private let deviceId: String
     private var engine: PhoneCamNdiEngine
+    private var trackingFrameHandler: ((CVPixelBuffer, Bool) -> Void)?
 
     init(deviceId: String) {
         self.deviceId = deviceId
@@ -276,6 +276,13 @@ final class PhoneCamNdiBridge: ObservableObject {
                 self.sdkLinked = snap.sdkLinked
             }
         }
+        engine.onCaptureFrame = trackingFrameHandler
+    }
+
+    /// 피사체 추적용 캡처 프레임 훅. 엔진 캡처 큐에서 호출(송출과 분리 샘플링).
+    func setTrackingFrameHandler(_ handler: ((CVPixelBuffer, Bool) -> Void)?) {
+        trackingFrameHandler = handler
+        engine.onCaptureFrame = handler
     }
 
     private func requestCameraThen(_ work: @escaping @MainActor () -> Void) {
@@ -431,6 +438,8 @@ private struct PhoneCamNdiUISnapshot {
 private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let queue = DispatchQueue(label: PhoneCamProto.ndiQueueLabel, qos: .userInitiated)
     var onUI: ((PhoneCamNdiUISnapshot) -> Void)?
+    /// 송출용 원본 프레임(추적 샘플링). (buffer, portraitHint)
+    var onCaptureFrame: ((CVPixelBuffer, Bool) -> Void)?
     private weak var cameraDevice: AVCaptureDevice?
     private weak var videoConnection: AVCaptureConnection?
 
@@ -1045,6 +1054,10 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         PhoneCamNdi_sendBGRA(send, sendPtr, Int32(sendW), Int32(sendH), Int32(sendStride), fpsN, 1)
         if wantRecording {
             appendRecordingLocked(pixelBuffer: pb, sampleBuffer: sampleBuffer)
+        }
+        // 피사체 추적: 원본 버퍼(송출 스케일 전). 호출측이 fps·해상도 제한.
+        if frameCountWindow % 2 == 0 {
+            onCaptureFrame?(pb, h > w)
         }
         snap.sending = true
         snap.recording = wantRecording && assetWriter != nil

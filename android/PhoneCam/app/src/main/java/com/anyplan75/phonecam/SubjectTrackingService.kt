@@ -1,0 +1,140 @@
+package com.anyplan75.phonecam
+
+import android.content.Context
+import android.media.Image
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.max
+
+/** Camera Vision → TrackingController → BLE. */
+class SubjectTrackingService(
+    private val context: Context,
+) {
+    var settings: SubjectTrackingSettings = SubjectTrackingSettings.load(context)
+        set(value) {
+            field = value
+            controller.settings = value
+            value.save(context.getSharedPreferences("phonecam", Context.MODE_PRIVATE))
+        }
+
+    private val controller = SubjectTrackingController(settings)
+    private val vision = SubjectVisionTracker()
+    private val main = Handler(Looper.getMainLooper())
+    private val inferExec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "subject-track-infer").apply { isDaemon = true }
+    }
+    private val inferBusy = AtomicBoolean(false)
+
+    @Volatile var enabled = false
+        private set
+    @Volatile var output = SubjectTrackOutput(0f, 0f, SubjectTrackPhase.IDLE, null, 0f, 0f)
+        private set
+    @Volatile var showDeadzoneGuide = false
+    @Volatile var showDebugOverlay = true
+    @Volatile private var manualOverride = false
+    @Volatile private var lastInferMs = 0L
+    private var lastProcessMs = 0L
+
+    private var ble: BleGimbal? = null
+    private var ndi: NdiBridge? = null
+    var onUi: (() -> Unit)? = null
+
+    fun attach(ble: BleGimbal, ndi: NdiBridge) {
+        this.ble = ble
+        this.ndi = ndi
+    }
+
+    fun setEnabled(on: Boolean) {
+        if (on == enabled) return
+        if (on) {
+            enabled = true
+            manualOverride = false
+            controller.settings = settings
+            controller.start(hunting = true)
+            vision.clearLock()
+            ble?.setMode(1)
+            output = SubjectTrackOutput(0f, 0f, SubjectTrackPhase.HUNTING, null, 0f, 0f)
+        } else {
+            stopWithBurst()
+        }
+        onUi?.invoke()
+    }
+
+    fun toggle() = setEnabled(!enabled)
+
+    fun applyRemote(on: Boolean) = setEnabled(on)
+
+    fun tap(nx: Float, ny: Float) {
+        if (!enabled) return
+        vision.tapToTrack(nx, ny)
+        if (output.phase == SubjectTrackPhase.IDLE || output.phase == SubjectTrackPhase.STOPPING) {
+            controller.start(hunting = false)
+        }
+    }
+
+    fun noteManualStick(pan: Float, tilt: Float, roll: Float) {
+        val live = abs(pan) > 0.02f || abs(tilt) > 0.02f || abs(roll) > 0.02f
+        if (!enabled || !live) return
+        manualOverride = true
+        stopWithBurst()
+        onUi?.invoke()
+    }
+
+    private fun stopWithBurst() {
+        enabled = false
+        vision.clearLock()
+        output = controller.requestStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
+        ble?.setStick(0f, 0f, 0f)
+        ble?.requestTrackingStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
+    }
+
+    /**
+     * ImageReader 콜백에서 호출(닫기 전). 바쁨/쓰로틀이면 즉시 return.
+     * ML Kit는 별도 스레드 — Image는 여기서 닫히므로 Bitmap 스냅샷 대신
+     * MediaImage를 동기 짧은 타임아웃으로 처리(사양 ≤18fps).
+     */
+    fun onCameraFrame(image: Image, rotationDegrees: Int, portrait: Boolean) {
+        if (!enabled || manualOverride) return
+        val now = System.currentTimeMillis()
+        if (now - lastInferMs < 55L) return // ~18fps
+        if (!inferBusy.compareAndSet(false, true)) return
+        lastInferMs = now
+        try {
+            settings.portraitSwapAxes = portrait
+            settings.frontCamera = false
+            settings.zoomFactor = max(1f, ndi?.currentDigitalZoom ?: 1f)
+            controller.settings = settings
+
+            val det = vision.process(image, rotationDegrees)
+            val dt = if (lastProcessMs == 0L) 1.0 / 18.0 else (now - lastProcessMs) / 1000.0
+            lastProcessMs = now
+            val out = controller.update(
+                centerX = det?.midX,
+                centerY = det?.midY,
+                rect = det?.asTarget(det.locked || vision.lockedRect != null),
+                locked = det?.locked == true || vision.lockedRect != null,
+                nowMs = now,
+                dtSeconds = dt,
+            )
+            output = out
+            if (out.phase == SubjectTrackPhase.IDLE) {
+                enabled = false
+            } else if (out.phase == SubjectTrackPhase.STOPPING) {
+                ble?.setStick(0f, 0f, 0f)
+            } else {
+                ble?.setStick(out.yaw, out.pitch, 0f)
+            }
+            main.post { onUi?.invoke() }
+        } finally {
+            inferBusy.set(false)
+        }
+    }
+
+    fun close() {
+        vision.close()
+        inferExec.shutdownNow()
+    }
+}

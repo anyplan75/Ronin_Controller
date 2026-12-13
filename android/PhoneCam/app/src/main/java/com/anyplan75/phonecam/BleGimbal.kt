@@ -461,6 +461,22 @@ class BleGimbal(private val context: Context) {
 
     fun deadman() = setStick(0f, 0f, 0f)
 
+    /** 피사체 추적 종료/유실/수동 — 정지 프레임 최소 count장(사양 3회). */
+    fun requestTrackingStopBurst(count: Int = SubjectTrackingController.STOP_PACKET_COUNT) {
+        val n = maxOf(1, count)
+        setStick(0f, 0f, 0f)
+        writeExec.execute {
+            if (adapter.stopFrame(0) != null) {
+                stopFramesLeft = maxOf(stopFramesLeft, n)
+            } else {
+                repeat(n) {
+                    enqueueOneShot(adapter.stickFrame(nextSeq(), 0f, 0f, 0f))
+                }
+            }
+            tickWrite()
+        }
+    }
+
     fun panicStop() {
         cancelLevel("패닉")
         deadman()

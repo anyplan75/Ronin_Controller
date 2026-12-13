@@ -22,6 +22,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -50,6 +51,9 @@ class MainActivity : Activity() {
     private lateinit var ble: BleGimbal
     private lateinit var wake: WakeLockHelper
     private lateinit var ndi: NdiBridge
+    private lateinit var subjectTracker: SubjectTrackingService
+    private lateinit var trackBtn: TextView
+    private lateinit var trackOverlay: SubjectTrackOverlayView
 
     private lateinit var root: FrameLayout
     /** 미리보기+격자 고정 호스트. 회전 때 detach 금지(Camera2 Surface 까맴 원인). */
@@ -124,10 +128,19 @@ class MainActivity : Activity() {
         ble = BleGimbal(this)
         wake = WakeLockHelper(this)
         ndi = NdiBridge(this, deviceId)
+        subjectTracker = SubjectTrackingService(this)
+        subjectTracker.attach(ble, ndi)
+        subjectTracker.onUi = { ui.post { refreshTrackUi() } }
+        ndi.onTrackingFrame = { image, rot, portrait ->
+            subjectTracker.onCameraFrame(image, rot, portrait)
+        }
         host = ControlHost(this, deviceId, displayName)
         host.attach(ble, wake, ndi)
+        host.onSubjectTrack = { on -> ui.post { subjectTracker.applyRemote(on); refreshTrackUi() } }
+        host.onManualStick = { p, t, r -> subjectTracker.noteManualStick(p, t, r) }
 
         preview = TextureView(this)
+        trackOverlay = SubjectTrackOverlayView(this)
         gridView = GridOverlayView(this)
         meterView = AudioMeterView(this)
         liveLabel = TextView(this).apply {
@@ -262,6 +275,29 @@ class MainActivity : Activity() {
         }
         viewfinderHost.addView(preview, matchParentFrame())
         viewfinderHost.addView(gridView, matchParentFrame())
+        viewfinderHost.addView(trackOverlay, matchParentFrame())
+        trackBtn = TextView(this).apply {
+            text = "추적"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = roundRect(0x73000000, 10)
+            setOnClickListener {
+                subjectTracker.toggle()
+                refreshTrackUi()
+            }
+        }
+        trackOverlay.setOnTouchListener { v, e ->
+            if (e.action == MotionEvent.ACTION_UP && subjectTracker.enabled) {
+                val nx = e.x / v.width.coerceAtLeast(1)
+                val ny = e.y / v.height.coerceAtLeast(1)
+                subjectTracker.tap(nx, ny)
+                true
+            } else {
+                false
+            }
+        }
 
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -348,6 +384,7 @@ class MainActivity : Activity() {
         detach(settingsTile.root)
         detach(stopBtn)
         detach(meterView)
+        detach(trackBtn)
         // statusCard 재사용 뷰 — parent 잔재 제거.
         detach(ipValue)
         detach(osmoValue)
@@ -363,6 +400,17 @@ class MainActivity : Activity() {
             meterView,
             FrameLayout.LayoutParams(dp(16), dp(120), Gravity.END or Gravity.CENTER_VERTICAL).also {
                 it.rightMargin = dp(10)
+            },
+        )
+        overlay.addView(
+            trackBtn,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.START or Gravity.BOTTOM,
+            ).also {
+                it.leftMargin = dp(12)
+                it.bottomMargin = dp(88)
             },
         )
 
@@ -779,7 +827,24 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
 
+    private fun refreshTrackUi() {
+        if (!::trackBtn.isInitialized || !::subjectTracker.isInitialized) return
+        val on = subjectTracker.enabled
+        trackBtn.text = if (on) "추적 ON" else "추적"
+        trackBtn.setBackgroundColor(if (on) green else 0x73000000)
+        trackBtn.background = roundRect(if (on) green else 0x73000000, 10)
+        if (::trackOverlay.isInitialized) {
+            trackOverlay.bind(
+                subjectTracker.output,
+                subjectTracker.settings,
+                subjectTracker.showDeadzoneGuide,
+                subjectTracker.showDebugOverlay,
+            )
+        }
+    }
+
     private fun refreshUi() {
+        refreshTrackUi()
         runOnUiThread {
             val portrait = ndi.sendPortrait
             orientTile.icon.text = if (portrait) "▮" else "▭"
@@ -1430,6 +1495,7 @@ class MainActivity : Activity() {
         host.stop()
         ble.disconnect()
         ndi.stop()
+        if (::subjectTracker.isInitialized) subjectTracker.close()
         wake.release()
         super.onDestroy()
     }
@@ -1454,6 +1520,66 @@ class MainActivity : Activity() {
         val icon: TextView,
         val label: TextView,
     )
+}
+
+/** 바운딩 박스(잠금 초록 / 탐색 주황) + 데드존 + 디버그. */
+private class SubjectTrackOverlayView(context: android.content.Context) : View(context) {
+    private var output = SubjectTrackOutput(0f, 0f, SubjectTrackPhase.IDLE, null, 0f, 0f)
+    private var settings = SubjectTrackingSettings()
+    private var showDeadzone = false
+    private var showDebug = true
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
+    private val dzPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x40FFFFFF
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        pathEffect = DashPathEffect(floatArrayOf(8f, 8f), 0f)
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 28f
+    }
+
+    fun bind(
+        out: SubjectTrackOutput,
+        st: SubjectTrackingSettings,
+        deadzone: Boolean,
+        debug: Boolean,
+    ) {
+        output = out
+        settings = st
+        showDeadzone = deadzone
+        showDebug = debug
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        if (showDeadzone && output.phase != SubjectTrackPhase.IDLE) {
+            val dz = settings.deadzone
+            val bw = w * dz * 2f
+            val bh = h * dz * 2f
+            canvas.drawRect(w * 0.5f - bw / 2, h * 0.5f - bh / 2, w * 0.5f + bw / 2, h * 0.5f + bh / 2, dzPaint)
+        }
+        output.target?.let { t ->
+            boxPaint.color = if (t.locked) 0xFF22C55E.toInt() else 0xFFFFA500.toInt()
+            canvas.drawRect(t.left * w, t.top * h, t.right * w, t.bottom * h, boxPaint)
+        }
+        if (showDebug && output.phase != SubjectTrackPhase.IDLE) {
+            canvas.drawText(output.phase.name, 24f, 40f, textPaint)
+            canvas.drawText(
+                "Yaw %.2f  Pitch %.2f".format(output.yaw, output.pitch),
+                24f,
+                72f,
+                textPaint,
+            )
+        }
+    }
 }
 
 /** 3×3 격자(점선). 부모(뷰파인더) bounds 안에서만 그림. */
