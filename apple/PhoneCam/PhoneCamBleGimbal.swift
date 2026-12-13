@@ -348,7 +348,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     /// bleWriteQueue 전용. 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종).
     private var stopFramesLeft = 0
 
-    /// 홈 뒤 수평 맞춤(OM6). 사람이 패드를 움직이면 바로 그만둠. 0 입력(손 뗌 반복)은 무시.
+    /// 홈 뒤 수평 맞춤(OM6·OM7). 사람이 패드를 움직이면 바로 그만둠. 0 입력(손 뗌 반복)은 무시.
     private var levelGen = 0
     private var levelActive = false
     private var levelNote = "-"

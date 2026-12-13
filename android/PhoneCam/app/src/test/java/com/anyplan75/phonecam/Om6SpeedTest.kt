@@ -36,6 +36,8 @@ class Om6SpeedTest {
         assertArrayEquals(intArrayOf(1200, 0, -1200), DumlFrame.speedValues(om6.stickFrame(7, 1f, 0f, -1f)))
         assertEquals(true, om6.levelsAfterRecenter)
         assertEquals(false, om4.levelsAfterRecenter)
+        // OM7도 홈 뒤 OsmoLevel(준: 홈이 약간 위를 봄).
+        assertEquals(true, GimbalProtocolAdapters.make(OsmoMobileKind.OM7).levelsAfterRecenter)
     }
 
     @Test

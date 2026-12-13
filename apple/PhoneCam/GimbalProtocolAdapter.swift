@@ -353,6 +353,9 @@ struct OM7Adapter: GimbalProtocolAdapter {
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
     let hardTiltDeg: Float? = nil
+    /// 홈(04/4C FE 01) 뒤 짐벌 자세(04/05)로 틸트·롤을 0에 맞춤(OM6와 같은 OsmoLevel).
+    /// 준 2026-12-13: OM7 홈이 아직 약간 위를 봄 → FE 01만으로는 부족.
+    var levelsAfterRecenter: Bool { true }
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
