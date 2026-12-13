@@ -30,6 +30,10 @@ class ControlHost(
     @Volatile var lastLog: String = "대기"
         private set
     @Volatile var onLog: ((String) -> Unit)? = null
+    /** Control → Vision 피사체 추적. */
+    @Volatile var onSubjectTrack: ((Boolean) -> Unit)? = null
+    /** 수동 stick → 추적 양보. */
+    @Volatile var onManualStick: ((Float, Float, Float) -> Unit)? = null
 
     private var ble: BleGimbal? = null
     private var wake: WakeLockHelper? = null
@@ -126,6 +130,7 @@ class ControlHost(
                 lastStickPan = pan
                 lastStickTilt = tilt
                 lastStickRoll = roll
+                onManualStick?.invoke(pan, tilt, roll)
                 ble?.noteTcpStick(pan, tilt, roll)
                 ble?.setStick(pan, tilt, roll)
             }
@@ -164,9 +169,11 @@ class ControlHost(
                         log("줌 ×%.2f · TCP즉시".format(z))
                     }
                 }
-                if (keys.optInt("track", 0) != 0) {
+                if (keys.has("track")) {
+                    val on = keys.optInt("track", 0) != 0
                     ble?.setMode(1)
-                    log("피사체추적 · Follow")
+                    onSubjectTrack?.invoke(on)
+                    log(if (on) "피사체추적 ON · Vision" else "피사체추적 끔")
                 }
                 if (keys.has("still")) {
                     // shutterSound 생략=구버전 Control → ON. 0이면 무음.
@@ -212,6 +219,12 @@ class ControlHost(
                 log("패닉스톱 · 0×3 + recenter")
             }
             "mode" -> ble?.setMode(msg.optInt("mode", 1))
+            "subjectTrack" -> {
+                val on = msg.optBoolean("on", msg.optInt("on", 0) != 0)
+                ble?.setMode(1)
+                onSubjectTrack?.invoke(on)
+                log(if (on) "Control → 피사체추적 ON" else "Control → 피사체추적 끔")
+            }
             "bleEnsure" -> {
                 val g = ble
                 when {

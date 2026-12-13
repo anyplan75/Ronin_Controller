@@ -114,6 +114,12 @@ final class PhoneCamControlSocket {
         }
     }
 
+    func sendSubjectTrack(_ on: Bool) {
+        workQueue.async {
+            self.send(PhoneCamMessage.subjectTrack(on))
+        }
+    }
+
     func sendMode(_ mode: Int) {
         queue.async {
             self.send(PhoneCamMessage.mode(mode))

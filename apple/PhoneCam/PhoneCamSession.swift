@@ -20,8 +20,10 @@ final class PhoneCamSession: ObservableObject {
     @Published var hostClients = 0
     /// 0=lock 1=follow 2=fpv. UI 선택 표시용.
     @Published var selectedMode = 1
-    /// 피사체추적(가운데 기준). 검증된 DUML은 Follow(1)로 진입. ActiveTrack 전용 프레임은 자리만.
+    /// 피사체추적 ON(UI 녹색). Vision→TrackingController→BLE.
     @Published private(set) var subjectTracking = false
+    /// Camera 호스트용 추적 서비스(Control 칸 Session에도 두지만 relayOnly면 원격만).
+    let subjectTracker = SubjectTrackingService()
     @Published var lastCommandNote = ""
     /// 워치독·실패 재연결 횟수.
     @Published private(set) var reconnectCount = 0
@@ -55,6 +57,7 @@ final class PhoneCamSession: ObservableObject {
     private var bleForward: AnyCancellable?
     /// NDI @Published(송출방향 등) → Session UI 즉시 갱신. 중첩 Observable 미전파 방지.
     private var ndiForward: AnyCancellable?
+    private var trackBag = Set<AnyCancellable>()
     /// hello로 받은 원격 Camera NDI 이름 — 칸 바인딩 검증용.
     @Published private(set) var remoteNdiName = ""
     /// Camera NDI 송출 추정(표시용 · 송출은 항상 ON).
@@ -102,6 +105,22 @@ final class PhoneCamSession: ObservableObject {
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
+        subjectTracker.attach(ble: ble, ndi: ndi)
+        ndi.setTrackingFrameHandler { [weak self] pb, portrait in
+            guard let self else { return }
+            self.subjectTracker.ingestFrame(pb, portrait: portrait, front: false, zoom: Float(self.ndi.zoomFactor))
+        }
+        // 유실·정지 후 enabled=false가 UI 토글에 반영.
+        subjectTracker.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if self.subjectTracking != self.subjectTracker.enabled {
+                    self.subjectTracking = self.subjectTracker.enabled
+                }
+                self.objectWillChange.send()
+            }
+            .store(in: &trackBag)
         socket.onState = { [weak self] st in
             Task { @MainActor in
                 self?.linkState = st
@@ -496,22 +515,31 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = "모드 \(name)(\(m)) 보냄"
     }
 
-    /// 피사체추적 토글. 녹색=ON(UI). ActiveTrack 미구현 → **항상 Follow(1)**.
-    /// Lock(0)은 모터·본체 조작까지 잠금(준 OM4: BLE 점유 중 하드웨어 무반응). 추적 ON에 Lock 금지.
+    /// 피사체추적 토글. 녹색=ON(UI). Vision 추적 + Follow(1). Lock(0) 금지.
     func toggleSubjectTracking() {
         if subjectTracking {
-            subjectTracking = false
-            selectedMode = 1
-            socket.sendMode(1)
-            if drivesLocalBle { ble.setMode(1) }
-            lastCommandNote = "피사체추적 끔 · Follow"
+            setSubjectTracking(false)
             return
         }
-        subjectTracking = true
+        setSubjectTracking(true)
+    }
+
+    func setSubjectTracking(_ on: Bool) {
         selectedMode = 1
-        socket.sendMode(1)
-        if drivesLocalBle { ble.setMode(1) }
-        lastCommandNote = "피사체추적 ON · Follow(잠금 해제)"
+        if drivesLocalBle || hostMode {
+            subjectTracker.setEnabled(on)
+            subjectTracking = subjectTracker.enabled
+            socket.sendSubjectTrack(on)
+            lastCommandNote = on
+                ? "피사체추적 ON · Vision→BLE"
+                : "피사체추적 끔 · 정지×3"
+        } else {
+            // Control → Camera TCP
+            subjectTracking = on
+            socket.sendSubjectTrack(on)
+            socket.sendMode(1)
+            lastCommandNote = on ? "피사체추적 ON · Camera에 요청" : "피사체추적 끔 · Camera에 요청"
+        }
     }
 
     static func parseHostPort(_ text: String) -> (host: String?, port: Int) {
@@ -578,6 +606,22 @@ final class PhoneCamSession: ObservableObject {
             Task { @MainActor in self?.hostClients = n }
         }
         h.attach(ble: ble, wake: wake, ndi: ndi)
+        h.onSubjectTrack = { [weak self] on in
+            Task { @MainActor in
+                guard let self else { return }
+                self.subjectTracker.applyRemote(on: on)
+                self.subjectTracking = self.subjectTracker.enabled
+                self.lastCommandNote = on ? "Control → 피사체추적 ON" : "Control → 피사체추적 끔"
+            }
+        }
+        h.onManualStick = { [weak self] pan, tilt, roll in
+            Task { @MainActor in
+                self?.subjectTracker.noteManualStick(pan: pan, tilt: tilt, roll: roll)
+                if self?.subjectTracker.enabled == false {
+                    self?.subjectTracking = false
+                }
+            }
+        }
         h.start()
         host = h
         if scanBle { ble.startScan() }

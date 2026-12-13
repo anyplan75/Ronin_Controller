@@ -273,6 +273,18 @@ class ControlClient(
         }
     }
 
+    fun setSubjectTrack(on: Boolean) {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "subjectTrack")
+                    .put("v", VERSION)
+                    .put("on", on)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
     fun setMode(mode: Int) {
         exec.execute {
             sendRaw(

@@ -674,22 +674,19 @@ class SlotSession(
 
     /**
      * 피사체추적 토글. 녹색=`subjectTracking` ON(UI).
-     * ActiveTrack 미구현 → 항상 Follow(1). Lock(0)은 모터·본체 잠금 — 금지.
+     * Camera Vision→BLE. Lock(0) 금지 · Follow(1) 유지.
      */
     fun toggleSubjectTracking() {
         when (driveKind) {
             DriveKind.OSMO, DriveKind.TCP -> {
-                if (subjectTracking) {
-                    subjectTracking = false
-                    selectedMode = 1
-                    if (client.online && isPhoneCamNdi()) client.setMode(1)
-                    linkNote = "피사체추적 끔 · Follow"
-                } else {
-                    subjectTracking = true
-                    selectedMode = 1
-                    if (client.online && isPhoneCamNdi()) client.setMode(1)
-                    linkNote = "피사체추적 ON · Follow(잠금 해제)"
+                val on = !subjectTracking
+                subjectTracking = on
+                selectedMode = 1
+                if (client.online && isPhoneCamNdi()) {
+                    client.setSubjectTrack(on)
+                    client.setMode(1)
                 }
+                linkNote = if (on) "피사체추적 ON · Camera Vision" else "피사체추적 끔 · Camera에 요청"
             }
             else -> linkNote = "추적은 Osmo·폰경유만"
         }

@@ -1,0 +1,250 @@
+package com.anyplan75.phonecam
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/** BLE 실시간 피사체 추적 — 오차→속도(순수 로직). */
+data class SubjectTrackingSettings(
+    var pGain: Float = 1.6f,
+    var dGain: Float = 0.35f,
+    var emaAlpha: Float = 0.35f,
+    var deadzone: Float = 0.07f,
+    var maxSpeed: Float = 0.55f,
+    var invertX: Boolean = false,
+    var invertY: Boolean = false,
+    var portraitSwapAxes: Boolean = false,
+    var frontCamera: Boolean = false,
+    var zoomFactor: Float = 1f,
+) {
+    fun save(prefs: SharedPreferences) {
+        prefs.edit().putString(
+            KEY,
+            JSONObject()
+                .put("pGain", pGain.toDouble())
+                .put("dGain", dGain.toDouble())
+                .put("emaAlpha", emaAlpha.toDouble())
+                .put("deadzone", deadzone.toDouble())
+                .put("maxSpeed", maxSpeed.toDouble())
+                .put("invertX", invertX)
+                .put("invertY", invertY)
+                .toString(),
+        ).apply()
+    }
+
+    companion object {
+        const val KEY = "phonecam.subjectTrack.settings.v1"
+
+        fun load(prefs: SharedPreferences): SubjectTrackingSettings {
+            val raw = prefs.getString(KEY, null) ?: return SubjectTrackingSettings()
+            return try {
+                val o = JSONObject(raw)
+                SubjectTrackingSettings(
+                    pGain = o.optDouble("pGain", 1.6).toFloat(),
+                    dGain = o.optDouble("dGain", 0.35).toFloat(),
+                    emaAlpha = o.optDouble("emaAlpha", 0.35).toFloat(),
+                    deadzone = o.optDouble("deadzone", 0.07).toFloat(),
+                    maxSpeed = o.optDouble("maxSpeed", 0.55).toFloat(),
+                    invertX = o.optBoolean("invertX", false),
+                    invertY = o.optBoolean("invertY", false),
+                )
+            } catch (_: Exception) {
+                SubjectTrackingSettings()
+            }
+        }
+
+        fun load(context: Context): SubjectTrackingSettings =
+            load(context.getSharedPreferences("phonecam", Context.MODE_PRIVATE))
+    }
+}
+
+enum class SubjectTrackPhase { IDLE, HUNTING, LOCKED, SEARCHING, STOPPING }
+
+data class SubjectTrackTarget(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val locked: Boolean,
+) {
+    val midX: Float get() = (left + right) * 0.5f
+    val midY: Float get() = (top + bottom) * 0.5f
+}
+
+data class SubjectTrackOutput(
+    val yaw: Float,
+    val pitch: Float,
+    val phase: SubjectTrackPhase,
+    val target: SubjectTrackTarget?,
+    val errX: Float,
+    val errY: Float,
+)
+
+/**
+ * PD + EMA · 데드존 · 줌 스케일 · 축 매핑.
+ * BLE ~40ms 쓰로틀 · 유실 1.5초 탐색 후 정지 · 정지 패킷 3회.
+ */
+class SubjectTrackingController(
+    var settings: SubjectTrackingSettings = SubjectTrackingSettings(),
+) {
+    companion object {
+        const val LOST_SEARCH_SECONDS = 1.5
+        const val BLE_THROTTLE_SECONDS = 0.040
+        const val STOP_PACKET_COUNT = 3
+    }
+
+    var phase: SubjectTrackPhase = SubjectTrackPhase.IDLE
+        private set
+    private var emaYaw = 0f
+    private var emaPitch = 0f
+    private var prevErrX = 0f
+    private var prevErrY = 0f
+    private var hasPrevErr = false
+    private var lastSeenAtMs = 0L
+    private var lastEmitAtMs = 0L
+    private var pendingStopLeft = 0
+    private var lastTarget: SubjectTrackTarget? = null
+
+    fun reset() {
+        phase = SubjectTrackPhase.IDLE
+        emaYaw = 0f
+        emaPitch = 0f
+        prevErrX = 0f
+        prevErrY = 0f
+        hasPrevErr = false
+        lastSeenAtMs = 0L
+        pendingStopLeft = 0
+        lastTarget = null
+    }
+
+    fun start(hunting: Boolean = true) {
+        reset()
+        phase = if (hunting) SubjectTrackPhase.HUNTING else SubjectTrackPhase.LOCKED
+    }
+
+    fun requestStopBurst(count: Int = STOP_PACKET_COUNT): SubjectTrackOutput {
+        pendingStopLeft = max(pendingStopLeft, count)
+        phase = SubjectTrackPhase.STOPPING
+        emaYaw = 0f
+        emaPitch = 0f
+        hasPrevErr = false
+        lastTarget = null
+        return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.STOPPING, null, 0f, 0f)
+    }
+
+    fun update(
+        centerX: Float?,
+        centerY: Float?,
+        rect: SubjectTrackTarget?,
+        locked: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+        dtSeconds: Double = 1.0 / 18.0,
+    ): SubjectTrackOutput {
+        if (pendingStopLeft > 0) {
+            pendingStopLeft--
+            val done = pendingStopLeft <= 0
+            if (done) phase = SubjectTrackPhase.IDLE
+            return SubjectTrackOutput(
+                0f, 0f,
+                if (done) SubjectTrackPhase.IDLE else SubjectTrackPhase.STOPPING,
+                null, 0f, 0f,
+            )
+        }
+        if (phase == SubjectTrackPhase.IDLE) {
+            return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.IDLE, null, 0f, 0f)
+        }
+
+        if (centerX != null && centerY != null) {
+            lastSeenAtMs = nowMs
+            phase = if (locked) SubjectTrackPhase.LOCKED else SubjectTrackPhase.HUNTING
+            var errX = centerX - 0.5f
+            var errY = centerY - 0.5f
+            val dz = max(0f, settings.deadzone)
+            if (abs(errX) < dz) errX = 0f
+            if (abs(errY) < dz) errY = 0f
+
+            val dt = max(1e-3, dtSeconds).toFloat()
+            val dErrX = if (hasPrevErr) (errX - prevErrX) / dt else 0f
+            val dErrY = if (hasPrevErr) (errY - prevErrY) / dt else 0f
+            prevErrX = errX
+            prevErrY = errY
+            hasPrevErr = true
+
+            var yawCmd = settings.pGain * errX + settings.dGain * dErrX
+            var pitchCmd = settings.pGain * errY + settings.dGain * dErrY
+            if (settings.portraitSwapAxes) {
+                val t = yawCmd
+                yawCmd = pitchCmd
+                pitchCmd = t
+            }
+            if (settings.frontCamera) yawCmd = -yawCmd
+            if (settings.invertX) yawCmd = -yawCmd
+            if (settings.invertY) pitchCmd = -pitchCmd
+
+            val zoom = max(1f, settings.zoomFactor)
+            val maxSp = settings.maxSpeed / zoom
+            yawCmd = clamp(yawCmd, -maxSp, maxSp)
+            pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
+
+            val a = clamp(settings.emaAlpha, 0f, 0.95f)
+            emaYaw = a * emaYaw + (1 - a) * yawCmd
+            emaPitch = a * emaPitch + (1 - a) * pitchCmd
+            if (rect != null) lastTarget = rect.copy(locked = locked)
+
+            if (nowMs - lastEmitAtMs >= (BLE_THROTTLE_SECONDS * 1000).toLong()) {
+                lastEmitAtMs = nowMs
+            }
+            return SubjectTrackOutput(emaYaw, emaPitch, phase, lastTarget, errX, errY)
+        }
+
+        if (lastSeenAtMs == 0L) {
+            phase = SubjectTrackPhase.HUNTING
+            emaYaw = 0f
+            emaPitch = 0f
+            return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.HUNTING, null, 0f, 0f)
+        }
+        val lost = (nowMs - lastSeenAtMs) / 1000.0
+        if (lost < LOST_SEARCH_SECONDS) {
+            phase = SubjectTrackPhase.SEARCHING
+            lastTarget = lastTarget?.copy(locked = false)
+            return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.SEARCHING, lastTarget, 0f, 0f)
+        }
+        return requestStopBurst()
+    }
+
+    private fun clamp(v: Float, lo: Float, hi: Float) = min(hi, max(lo, v))
+}
+
+/** 자동 인물 선택: 면적 크거나 중앙에 가까운 박스. */
+object SubjectTrackPicker {
+    data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float, val scoreHint: Float = 1f) {
+        val area: Float get() = max(0f, right - left) * max(0f, bottom - top)
+        val midX: Float get() = (left + right) * 0.5f
+        val midY: Float get() = (top + bottom) * 0.5f
+    }
+
+    fun pickAuto(boxes: List<Box>): Box? {
+        if (boxes.isEmpty()) return null
+        return boxes.maxByOrNull { score(it) }
+    }
+
+    fun nearest(boxes: List<Box>, x: Float, y: Float): Box? {
+        if (boxes.isEmpty()) return null
+        return boxes.minByOrNull {
+            val dx = it.midX - x
+            val dy = it.midY - y
+            sqrt(dx * dx + dy * dy)
+        }
+    }
+
+    private fun score(b: Box): Float {
+        val dx = b.midX - 0.5f
+        val dy = b.midY - 0.5f
+        val dist = sqrt(dx * dx + dy * dy)
+        return b.area * 2.5f - dist
+    }
+}
