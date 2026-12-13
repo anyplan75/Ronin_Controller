@@ -46,8 +46,14 @@ class MainActivity : Activity() {
     private lateinit var slotViews: List<SlotUi>
     private lateinit var rootSlots: LinearLayout
     private lateinit var placeBtn: TextView
-    private lateinit var allRecBtn: Button
-    private lateinit var allSleepBtn: Button
+    private lateinit var allRecBtn: TextView
+    private lateinit var allSleepBtn: TextView
+    private lateinit var allGroup: LinearLayout
+    private lateinit var header: LinearLayout
+    private lateinit var allBar: LinearLayout
+    private lateinit var headerTitle: TextView
+    private lateinit var headerNdiBtn: Button
+    private lateinit var headerSettingsBtn: Button
     private lateinit var phoneTabs: LinearLayout
     private lateinit var wifiSsidLabel: TextView
     private var phoneSlot = 0
@@ -100,43 +106,23 @@ class MainActivity : Activity() {
             }
             setOnClickListener { showPlaceMenu() }
         }
-        val ndiBtn = smallBtn("NDI") { browser.start() }
-        val settingsBtn = smallBtn("설정") { showAppSettings() }
-        // 칸 아래 REC·PHOTO와 같은 버튼(글자 12 굵게), 전체절전 = 칸 Sleep과 같은 토글.
-        allRecBtn = Button(this).apply {
-            text = "전체녹화"
-            textSize = 12f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            isAllCaps = false
-            isSingleLine = true
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            setOnClickListener { allRecToggle(); refreshAllButtons() }
-        }
-        val allPhotoBtn = Button(this).apply {
-            text = "전체사진"
-            textSize = 12f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            isAllCaps = false
-            isSingleLine = true
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            setOnClickListener { allPhoto() }
-        }
-        allSleepBtn = Button(this).apply {
-            text = "전체절전"
-            textSize = 11f
-            isAllCaps = false
-            minWidth = 0
-            minimumWidth = 0
-            minHeight = 0
-            minimumHeight = 0
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0x33FFFFFF)
-            setOnClickListener { allSleepToggle(); refreshAllButtons() }
+        headerTitle = titleLabel
+        headerNdiBtn = smallBtn("NDI") { browser.start() }
+        headerSettingsBtn = smallBtn("설정") { showAppSettings() }
+        // 전체녹화·전체사진·전체절전: 셋 다 장소 버튼과 같은 네모·색·크기. 상태는 글자로만.
+        allRecBtn = headerBox("전체녹화") { allRecToggle(); refreshAllButtons() }
+        val allPhotoBtn = headerBox("전체사진") { allPhoto() }
+        allSleepBtn = headerBox("전체절전") { allSleepToggle(); refreshAllButtons() }
+        allGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(allRecBtn)
+            for (b in listOf(allPhotoBtn, allSleepBtn)) {
+                addView(b, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).also { it.leftMargin = dp(6) })
+            }
         }
         wifiSsidLabel = TextView(this).apply {
             setTextColor(ink)
@@ -146,39 +132,21 @@ class MainActivity : Activity() {
             maxWidth = dp(120)
         }
         refreshWifiSsid()
-        val header = LinearLayout(this).apply {
+        header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF000000.toInt())
             setPadding(dp(10), dp(6), dp(10), dp(6))
             gravity = Gravity.CENTER_VERTICAL
-            addView(titleLabel)
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(wifiSsidLabel, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).also { it.rightMargin = dp(8) })
-            addView(ndiBtn)
-            addView(settingsBtn)
         }
-        val allBar = LinearLayout(this).apply {
+        allBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF000000.toInt())
             setPadding(dp(10), dp(2), dp(10), dp(6))
             gravity = Gravity.CENTER_VERTICAL
-            addView(placeBtn)
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(12), 1))
-            addView(allRecBtn)
-            addView(allPhotoBtn, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).also { it.leftMargin = dp(2) })
-            addView(allSleepBtn, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).also { it.leftMargin = dp(8) })
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
         }
+        layoutHeader()
         refreshPlaceLabel()
+        refreshAllButtons()
 
         phoneTabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -311,13 +279,67 @@ class MainActivity : Activity() {
         placeBtn.contentDescription = "장소 ${places.currentName}"
     }
 
-    /** 전체녹화 글자(녹화 중이면 전체정지) · 전체절전 켬 색(칸 Sleep ON과 같은 주황). */
+    /** 상태는 글자로만(색은 셋 다 같게): 녹화 중 「전체정지」 · 전부 절전이면 「절전해제」. */
     private fun refreshAllButtons() {
         if (!::allRecBtn.isInitialized) return
         val live = livePhoneSlots()
         allRecBtn.text = if (live.any { it.remoteRecording }) "전체정지" else "전체녹화"
         val allAsleep = live.isNotEmpty() && live.all { it.remoteBlackout }
-        allSleepBtn.setBackgroundColor(if (allAsleep) 0xFFFF9800.toInt() else 0x33FFFFFF)
+        allSleepBtn.text = if (allAsleep) "절전해제" else "전체절전"
+        allGroup.alpha = if (live.isEmpty()) 0.45f else 1f
+    }
+
+    /** 장소 버튼과 같은 네모(글자 14 굵게 · 여백 10/8 · 옅은 배경+테두리). */
+    private fun headerBox(title: String, click: () -> Unit): TextView =
+        TextView(this).apply {
+            text = title
+            setTextColor(ink)
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setSingleLine()
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setColor(0x0FFFFFFF)
+                setStroke(dp(1), 0x1FFFFFFF)
+            }
+            setOnClickListener { click() }
+        }
+
+    /**
+     * 넓으면(태블릿 가로) 한 줄: 제목·장소 | 전체 버튼(가운데보다 살짝 오른쪽) | Wi‑Fi·NDI·설정.
+     * 좁으면 두 줄: 제목 | Wi‑Fi·NDI·설정 / 장소 | 전체 버튼(오른쪽).
+     */
+    private fun layoutHeader() {
+        for (v in listOf(headerTitle, placeBtn, allGroup, wifiSsidLabel, headerNdiBtn, headerSettingsBtn)) {
+            (v.parent as? ViewGroup)?.removeView(v)
+        }
+        header.removeAllViews()
+        allBar.removeAllViews()
+        fun wrap(left: Int = 0, right: Int = 0) = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).also { it.leftMargin = left; it.rightMargin = right }
+        fun gap(weight: Float) = View(this).also {
+            it.layoutParams = LinearLayout.LayoutParams(0, 1, weight)
+        }
+        header.addView(headerTitle)
+        if (isWide()) {
+            header.addView(placeBtn, wrap(left = dp(10)))
+            header.addView(gap(1.3f))
+            header.addView(allGroup)
+            header.addView(gap(0.7f))
+            allBar.visibility = View.GONE
+        } else {
+            header.addView(gap(1f))
+            allBar.addView(placeBtn)
+            allBar.addView(gap(1f))
+            allBar.addView(allGroup)
+            allBar.visibility = View.VISIBLE
+        }
+        header.addView(wifiSsidLabel, wrap(right = dp(8)))
+        header.addView(headerNdiBtn)
+        header.addView(headerSettingsBtn)
     }
 
     /** 장소 목록(✓ 현재) + 저장 · 새로 저장 · 지우기. */
@@ -480,6 +502,7 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // 가로/세로·폴드 전환 시 패드 높이·칸 배치 다시
+        layoutHeader()
         rebuildPhoneTabs()
         rebuildSlotLayout()
     }
@@ -591,7 +614,7 @@ class MainActivity : Activity() {
             orientBtn.text = if (session.remoteSendPortrait) "세로 송출" else "가로 송출"
             orientBtn.setBackgroundColor(0x33FFFFFF)
             val dark = session.remoteBlackout
-            blackoutBtn.text = if (dark) "Sleep ON" else "Sleep"
+            blackoutBtn.text = if (dark) "절전 중" else "절전"
             blackoutBtn.setBackgroundColor(if (dark) 0xFFFF9800.toInt() else 0x33FFFFFF)
         }
 

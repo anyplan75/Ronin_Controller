@@ -21,11 +21,12 @@ object OsmoStickSpeed {
     /**
      * OM4·OM5·미확인 Control 패드 3단. BLE 바이트(OM4 golden)와 별개 — 여기만 바꿈.
      * 느림 Δ396: TF36 풀스틱 Δ400으로 OM4가 움직인 실기 기준(그 아래는 실기 근거 없음).
-     * 빠름은 Δ660(Assist 상한)이 끝이라 gain 4로 반 스틱부터 천장 = 더 빨리 붙음.
+     * 빠름은 Δ660(04/01 축값 상한)이 끝 — 앱으로 더 못 올림(gain 4로 ¼ 스틱부터 천장).
+     * 보통만 살짝 낮춰(0.80→0.72) 빠름과 차이를 키움. 그 이상은 Mimo 짐벌 조이스틱 속도 설정. 준 2026-12-13.
      */
     val BASE_TIERS = listOf(
         Tier(0.60f, 1.3f, 1.0f),
-        Tier(0.80f, 1.8f, 1.0f),
+        Tier(0.72f, 1.6f, 1.0f),
         Tier(1.0f, 4.0f, 1.0f),
     )
 
@@ -40,13 +41,14 @@ object OsmoStickSpeed {
     )
 
     /**
-     * OM7: 느림만 상향 0.07 → 0.11(풀스틱 ≈ Δ73) · 곡선 1.0(반 스틱이 0에 가깝던 것 해소).
-     * 보통·빠름은 wide와 같아 단 차이 유지. 준 2026-12-13 「느림 여전히 너무 느림」.
+     * OM7(04/01 축값): 0.18 · 0.45 · 1.0(풀스틱 Δ119/297/660), 셋 다 직선.
+     * v15(0.11·0.15)는 느림≈보통, 빠름 gain 1.5는 반 스틱부터 천장이라 한 속도로 느껴졌음(준 2026-12-13).
+     * 단마다 2.2~2.5배 · 반 스틱도 0.09/0.23/0.5로 갈림.
      */
     val OM7_TIERS = listOf(
-        Tier(0.11f, 1.0f, 1.0f),
-        Tier(0.15f, 1.0f, 1.2f),
-        Tier(1.0f, 1.5f, 1.0f),
+        Tier(0.18f, 1.0f, 1.0f),
+        Tier(0.45f, 1.0f, 1.0f),
+        Tier(1.0f, 1.0f, 1.0f),
     )
 
     fun tiers(kind: OsmoMobileKind): List<Tier> = when (kind) {
@@ -59,7 +61,7 @@ object OsmoStickSpeed {
     val ZOOM_TIERS = WIDE_TIERS
 
     const val START_TIER = 1
-    const val SCALE_VERSION = 15
+    const val SCALE_VERSION = 16
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =

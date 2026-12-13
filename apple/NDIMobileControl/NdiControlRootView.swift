@@ -24,11 +24,6 @@ struct NdiControlRootView: View {
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let panel = Color(red: 0.06, green: 0.07, blue: 0.08)
-    /// 칸 REC·STOP(NdiControlPad) · Sleep 켬(NdiControlSlotView)과 같은 색.
-    private let accent = Color(red: 0.22, green: 0.48, blue: 0.95)
-    private let recStopFill = Color(red: 0.78, green: 0.22, blue: 0.22)
-    private let sleepOnFill = Color(red: 0.18, green: 0.5, blue: 0.93)
-
     var body: some View {
         ZStack {
             panel.ignoresSafeArea()
@@ -156,16 +151,17 @@ struct NdiControlRootView: View {
     }
 
     /// 제목 · 현재 장소(탭 → 목록·저장·새로 저장·지우기) · 전체녹화·전체사진·전체절전.
-    /// 전체 버튼은 칸 아래 REC·PHOTO·Sleep과 같은 모양·색. 넓으면 한 줄, 좁으면(iPhone) 두 줄.
+    /// 넓으면(iPad 가로) 한 줄 — 전체 버튼 묶음은 가운데보다 살짝 오른쪽. 좁으면(iPhone) 두 줄.
     private var header: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
                 titleText
                 placeMenu
-                allButtons
                 Spacer(minLength: 8)
                 statusAndTools
             }
+            .overlay { allButtons.offset(x: 70) }
+            .frame(minWidth: 960)
             VStack(spacing: 6) {
                 HStack(spacing: 8) {
                     titleText
@@ -255,54 +251,35 @@ struct NdiControlRootView: View {
         .accessibilityLabel("장소 \(places.currentName)")
     }
 
-    /// 전체녹화 = 칸 REC(파랑 · 녹화 중 STOP 색), 전체사진 = 칸 PHOTO, 전체절전 = 칸 Sleep.
+    /// 전체녹화·전체사진·전체절전: 셋 다 같은 네모·같은 색, 크기는 옆 장소 버튼과 같게(준 2026-12-13).
+    /// 상태는 글자로만(녹화 중 「전체정지」 · 전부 절전이면 「절전해제」).
     private var allButtons: some View {
         let live = livePhoneSessions
         let anyRec = live.contains { $0.remoteRecording }
         let allAsleep = !live.isEmpty && live.allSatisfy { $0.blackout }
-        return HStack(spacing: 8) {
-            HStack(spacing: 2) {
-                Button { allRecToggle() } label: {
-                    Text(anyRec ? "전체정지" : "전체녹화")
-                        .font(.system(size: 12, weight: .bold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(anyRec ? recStopFill : accent))
-                }
-                .buttonStyle(.plain)
-                Button { allPhoto() } label: {
-                    Text("전체사진")
-                        .font(.system(size: 12, weight: .bold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundStyle(ink)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
-                }
-                .buttonStyle(.plain)
-            }
-            Button { allSleepToggle() } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: allAsleep ? "moon.fill" : "moon")
-                        .font(.caption.weight(.semibold))
-                    Text("전체절전")
-                        .font(.caption.weight(.bold))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(allAsleep ? Color.white : ink)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(allAsleep ? sleepOnFill : Color.white.opacity(0.12), in: Capsule())
-                .fixedSize()
-            }
-            .buttonStyle(.plain)
+        return HStack(spacing: 6) {
+            headerBox(anyRec ? "전체정지" : "전체녹화") { allRecToggle() }
+            headerBox("전체사진") { allPhoto() }
+            headerBox(allAsleep ? "절전해제" : "전체절전") { allSleepToggle() }
         }
         .opacity(live.isEmpty ? 0.45 : 1)
         .disabled(live.isEmpty)
+    }
+
+    /// 장소 버튼과 같은 네모(글자·여백·테두리).
+    private func headerBox(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private var statusAndTools: some View {

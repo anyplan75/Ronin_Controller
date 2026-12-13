@@ -16,8 +16,9 @@ class OsmoStickSpeedTest {
         val k = OsmoMobileKind.OM4
         val (s, n, f) = full(k)
         assertEquals(0.60f, s, 1e-6f)
-        assertEquals(0.80f, n, 1e-6f)
+        assertEquals(0.72f, n, 1e-6f)
         assertEquals(1f, f, 1e-6f)
+        assertTrue("OM4 빠름≥보통×1.35", f >= n * 1.35f)
         // TF36: 풀스틱 Δ400에서 OM4가 움직임 → 느림 풀스틱도 그 근처 이상.
         assertTrue("OM4 느림 풀스틱 Δ≥390", s * OsmoStickSpeed.PEAK_DELTA >= 390f)
         assertTrue("OM4 보통>느림", n > s)
@@ -58,19 +59,20 @@ class OsmoStickSpeedTest {
         assertEquals(-s, OsmoStickSpeed.scale(0, -1f, k), 1e-6f)
     }
 
+    /** 준 TF77: OM7 느림≈보통·보통≈빠름 → 단마다 2배 이상(풀스틱·반 스틱 모두). */
     @Test
-    fun om7SlowRaisedKeepsGaps() {
+    fun om7TiersClearlyApart() {
         val k = OsmoMobileKind.OM7
         val (s, n, f) = full(k)
-        assertEquals(0.11f, s, 1e-6f)
-        assertEquals(0.15f, n, 1e-6f)
+        assertEquals(0.18f, s, 1e-6f)
+        assertEquals(0.45f, n, 1e-6f)
         assertEquals(1f, f, 1e-6f)
-        assertTrue("OM7 보통>느림", n > s)
-        assertTrue("OM7 빠름≥보통×5", f >= n * 5f)
+        assertTrue("OM7 보통≥느림×2", n >= s * 2f)
+        assertTrue("OM7 빠름≥보통×2", f >= n * 2f)
         val half = (0..2).map { OsmoStickSpeed.scale(it, 0.5f, k) }
-        assertTrue("OM7 반 스틱도 단마다 커짐", half[0] < half[1] && half[1] < half[2])
-        // 예전(0.07·expo 1.4) 반 스틱 ≈ 0.026 → 지금 0.055(두 배 이상).
-        assertTrue("OM7 느림 반 스틱 ≥ 0.05", half[0] >= 0.05f)
+        assertTrue("OM7 반 스틱 보통≥느림×2", half[1] >= half[0] * 2f)
+        assertTrue("OM7 반 스틱 빠름≥보통×2", half[2] >= half[1] * 2f)
+        assertTrue("OM7 빠름 반 스틱은 천장 아님(직선)", half[2] < 0.6f)
         assertEquals(OsmoStickSpeed.OM7_TIERS, OsmoStickSpeed.tiers(k))
     }
 }
