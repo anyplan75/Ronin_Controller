@@ -43,8 +43,8 @@ final class SubjectTrackingService: ObservableObject {
             controller.settings = settings
             controller.start(hunting: true)
             vision.clearLock()
-            // Follow(1) — Lock 금지(기존 OM4 실기).
-            ble?.setMode(1)
+            // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
+            // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             output = SubjectTrackOutput(yaw: 0, pitch: 0, phase: .hunting, target: nil, errX: 0, errY: 0)
         } else {
             stopWithBurst(reason: "끔")
@@ -84,6 +84,8 @@ final class SubjectTrackingService: ObservableObject {
         // OM4(joystick)는 stopFrame=nil → setStick(0) 3회로 정지 전달.
         ble?.setStick(pan: 0, tilt: 0, roll: 0)
         ble?.requestTrackingStopBurst(count: SubjectTrackingController.stopPacketCount)
+        // 예전에 Follow로 바뀌었거나 모드가 어긋났으면 기종 기본(FPV)으로 복구.
+        ble?.restoreDriveMode()
         _ = reason
     }
 

@@ -719,6 +719,11 @@ class BleGimbal(private val context: Context) {
         enqueueOneShot(DumlFrame.mode(nextSeq(), mode))
     }
 
+    /** 기종 기본 모드(대개 FPV=2). Follow(1)는 OM6/OM7에서 홈이 위로 감(준 2026-12-13). */
+    fun restoreDriveMode() {
+        setMode(adapter.driveMode)
+    }
+
     fun registerConnectFail(reason: String) {
         connectFailCount += 1
         phase = Phase.FAILED
