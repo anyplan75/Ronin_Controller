@@ -11,7 +11,7 @@ import kotlin.math.max
 
 /** Camera Vision → TrackingController → BLE. */
 class SubjectTrackingService(
-    context: Context,
+    private val context: Context,
 ) {
     var settings: SubjectTrackingSettings = SubjectTrackingSettings.load(context)
         set(value) {
