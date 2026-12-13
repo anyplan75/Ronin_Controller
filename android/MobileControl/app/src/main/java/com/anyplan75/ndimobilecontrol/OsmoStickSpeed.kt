@@ -42,12 +42,12 @@ object OsmoStickSpeed {
     )
 
     /**
-     * OM7(04/01 축값): 느림 0.06(TF78 체감의 ⅓) · 보통 0.45(정상, 유지) · 빠름 gain 2(반 스틱 이하 2배).
-     * 빠름 풀스틱은 Δ660 = 04/01 상한이라 그 이상은 Mimo 짐벌 조이스틱 속도. 준 2026-12-13 TF78.
+     * OM7(04/01 축값): 느림 0.02 · 보통 0.15(TF81/v17 0.45의 ⅓) · 빠름 1.0 gain 2 **유지**.
+     * 빠름 풀스틱은 Δ660 = 04/01 상한이라 그 이상은 Mimo 짐벌 조이스틱 속도. 준 2026-12-13 TF81.
      */
     val OM7_TIERS = listOf(
-        Tier(0.06f, 1.0f, 1.0f),
-        Tier(0.45f, 1.0f, 1.0f),
+        Tier(0.02f, 1.0f, 1.0f),
+        Tier(0.15f, 1.0f, 1.0f),
         Tier(1.0f, 2.0f, 1.0f),
     )
 
@@ -65,7 +65,7 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    const val SCALE_VERSION = 17
+    const val SCALE_VERSION = 18
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =

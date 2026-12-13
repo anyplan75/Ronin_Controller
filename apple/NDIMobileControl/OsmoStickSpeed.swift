@@ -36,11 +36,11 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 2.0, expo: 1.0),
     ]
 
-    /// OM7(04/01 축값): 느림 0.06(TF78 체감의 ⅓) · 보통 0.45(정상, 유지) · 빠름 gain 2(반 스틱 이하 2배).
-    /// 빠름 풀스틱은 Δ660 = 04/01 상한이라 그 이상은 Mimo 짐벌 조이스틱 속도. 준 2026-12-13 TF78.
+    /// OM7(04/01 축값): 느림 0.02 · 보통 0.15(TF81/v17 0.45의 ⅓) · 빠름 1.0 gain 2 **유지**.
+    /// 빠름 풀스틱은 Δ660 = 04/01 상한이라 그 이상은 Mimo 짐벌 조이스틱 속도. 준 2026-12-13 TF81.
     static let om7Tiers: [Tier] = [
-        Tier(ceiling: 0.06, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 0.45, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.02, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.15, gain: 1.0, expo: 1.0),
         Tier(ceiling: 1.0, gain: 2.0, expo: 1.0),
     ]
 
@@ -64,7 +64,7 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    static let scaleVersion = 17
+    static let scaleVersion = 18
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {
