@@ -39,6 +39,8 @@ class SubjectVisionTracker {
             .build(),
     )
 
+    @Volatile var region: SubjectTrackRegion = SubjectTrackRegion.UPPER_BODY
+
     @Volatile private var tapX: Float? = null
     @Volatile private var tapY: Float? = null
     @Volatile var lockedRect: SubjectTrackTarget? = null
@@ -54,6 +56,11 @@ class SubjectVisionTracker {
         tapX = nx.coerceIn(0f, 1f)
         tapY = ny.coerceIn(0f, 1f)
         lockedRect = null
+    }
+
+    private fun toRegion(d: Detection): Detection {
+        val r = SubjectTrackRegionBox.fromDetection(d.left, d.top, d.right, d.bottom, region)
+        return Detection(r.left, r.top, r.right, r.bottom, d.confidence, d.locked)
     }
 
     /** YUV_420_888 Image → 정규화 검출. 실패/없음이면 null. */
@@ -86,19 +93,13 @@ class SubjectVisionTracker {
             tapY = null
             val near = SubjectTrackPicker.nearest(pickerBoxes, tx, ty)
             if (near != null) {
-                val d = Detection(near.left, near.top, near.right, near.bottom, 0.8f, true)
+                val d = toRegion(Detection(near.left, near.top, near.right, near.bottom, 0.8f, true))
                 lockedRect = d.asTarget(true)
                 return d
             }
-            // 얼굴 없으면 탭 주변 시드 박스
-            val seed = Detection(
-                (tx - 0.08f).coerceIn(0f, 1f),
-                (ty - 0.12f).coerceIn(0f, 1f),
-                (tx + 0.08f).coerceIn(0f, 1f),
-                (ty + 0.12f).coerceIn(0f, 1f),
-                0.4f,
-                true,
-            )
+            // 얼굴 없으면 탭 주변 구역 시드
+            val seedRect = SubjectTrackRegionBox.seed(tx, ty, region)
+            val seed = Detection(seedRect.left, seedRect.top, seedRect.right, seedRect.bottom, 0.4f, true)
             lockedRect = seed.asTarget(true)
             return seed
         }
@@ -106,14 +107,16 @@ class SubjectVisionTracker {
         lockedRect?.let { lock ->
             val match = pickerBoxes.maxByOrNull { iou(it, lock) }
             if (match != null && iou(match, lock) > 0.05f) {
-                val d = Detection(match.left, match.top, match.right, match.bottom, 0.75f, true)
+                val d = toRegion(Detection(match.left, match.top, match.right, match.bottom, 0.75f, true))
                 lockedRect = d.asTarget(true)
                 return d
             }
         }
 
         val auto = SubjectTrackPicker.pickAuto(pickerBoxes) ?: return null
-        return Detection(auto.left, auto.top, auto.right, auto.bottom, auto.scoreHint, lockedRect != null)
+        return toRegion(
+            Detection(auto.left, auto.top, auto.right, auto.bottom, auto.scoreHint, lockedRect != null),
+        )
     }
 
     /** 다운스케일 Bitmap 경로(테스트·폴백). */
@@ -131,7 +134,7 @@ class SubjectVisionTracker {
             SubjectTrackPicker.Box(r.left / w, r.top / h, r.right / w, r.bottom / h)
         }
         val pick = SubjectTrackPicker.pickAuto(boxes) ?: return null
-        return Detection(pick.left, pick.top, pick.right, pick.bottom, 0.7f, false)
+        return toRegion(Detection(pick.left, pick.top, pick.right, pick.bottom, 0.7f, false))
     }
 
     fun close() {

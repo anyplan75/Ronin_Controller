@@ -7,12 +7,15 @@ import Vision
 
 /// Vision 기반 인물·객체 추적(≤480p · 15~20fps 샘플링은 호출측에서).
 /// Tap-to-Track: 탭 정규화 좌표로 객체 잠금. 자동: 가장 크거나 중앙에 가까운 인물.
+/// 구역(머리/상반신/몸전체)은 감지 박스를 `SubjectTrackRegionBox`로 바꾼 뒤 조준·표시.
 final class SubjectVisionTracker {
     struct Detection {
         var rect: CGRect
         var confidence: Float
         var isHuman: Bool
     }
+
+    var region: SubjectTrackRegion = .upperBody
 
     private(set) var lockedRect: CGRect?
     private var tapPoint: CGPoint?
@@ -47,7 +50,7 @@ final class SubjectVisionTracker {
     /// pixelBuffer는 BGRA/또는 Vision이 받는 포맷. 결과는 정규화(원점=좌상단, Vision은 좌하단 → 변환).
     func process(pixelBuffer: CVPixelBuffer) -> Detection? {
         #if canImport(Vision)
-        // 1) 기존 객체 추적 유지
+        // 1) 기존 객체 추적 유지(이미 구역 박스로 시드됨)
         if let req = objectRequest {
             do {
                 try sequenceHandler.perform([req], on: pixelBuffer)
@@ -65,33 +68,21 @@ final class SubjectVisionTracker {
             }
         }
 
-        // 2) 인물 사각형 감지
-        let human = VNDetectHumanRectanglesRequest()
-        if #available(iOS 15.0, *) {
-            human.upperBodyOnly = false
-        }
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, options: [:])
-        do {
-            try handler.perform([human])
-        } catch {
-            return nil
-        }
-        let boxes: [Detection] = (human.results ?? []).map { obs in
-            Detection(rect: visionToUI(obs.boundingBox), confidence: obs.confidence, isHuman: true)
-        }
+        // 2) 얼굴(+가능하면 인물) 감지 → 구역 박스로 변환
+        let boxes = detectAnchors(pixelBuffer: pixelBuffer)
 
-        // 탭 잠금: 탭 지점 포함 또는 가장 가까운 박스 → VNTrackObjectRequest
+        // 탭 잠금: 탭 지점 포함 또는 가장 가까운 박스 → VNTrackObjectRequest(구역 박스)
         if let tap = tapPoint {
             tapPoint = nil
             if let best = boxes.min(by: { dist($0.rect, tap) < dist($1.rect, tap) }),
                dist(best.rect, tap) < 0.35 {
-                startObjectTrack(pixelBuffer: pixelBuffer, rectUI: best.rect)
-                lockedRect = best.rect
-                return Detection(rect: best.rect, confidence: best.confidence, isHuman: true)
+                let regionRect = SubjectTrackRegionBox.fromDetection(best.rect, region: region)
+                startObjectTrack(pixelBuffer: pixelBuffer, rectUI: regionRect)
+                lockedRect = regionRect
+                return Detection(rect: regionRect, confidence: best.confidence, isHuman: true)
             }
-            // 인물 없으면 탭 주변 작은 박스로 추적 시도
-            let seed = CGRect(x: tap.x - 0.08, y: tap.y - 0.12, width: 0.16, height: 0.24)
-                .standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            // 인물 없으면 탭 주변 구역 시드
+            let seed = SubjectTrackRegionBox.seed(around: tap, region: region)
             if seed.width > 0.02, seed.height > 0.02 {
                 startObjectTrack(pixelBuffer: pixelBuffer, rectUI: seed)
                 lockedRect = seed
@@ -100,19 +91,44 @@ final class SubjectVisionTracker {
         }
 
         if lockedRect != nil, let match = bestMatch(to: lockedRect!, in: boxes) {
-            lockedRect = match.rect
-            return match
+            let regionRect = SubjectTrackRegionBox.fromDetection(match.rect, region: region)
+            lockedRect = regionRect
+            return Detection(rect: regionRect, confidence: match.confidence, isHuman: true)
         }
 
-        // 자동: 가장 크거나 중앙에 가까운 인물
+        // 자동: 가장 크거나 중앙에 가까운 인물 → 구역
         guard let pick = pickAuto(boxes) else { return nil }
-        return pick
+        let regionRect = SubjectTrackRegionBox.fromDetection(pick.rect, region: region)
+        return Detection(rect: regionRect, confidence: pick.confidence, isHuman: true)
         #else
         return nil
         #endif
     }
 
     #if canImport(Vision)
+    /// 얼굴 우선, 없으면 인물 사각형(상반신/몸전체 요청에 맞춤).
+    private func detectAnchors(pixelBuffer: CVPixelBuffer) -> [Detection] {
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, options: [:])
+        var out: [Detection] = []
+
+        let face = VNDetectFaceRectanglesRequest()
+        try? handler.perform([face])
+        for obs in face.results ?? [] {
+            out.append(Detection(rect: visionToUI(obs.boundingBox), confidence: obs.confidence, isHuman: true))
+        }
+        if !out.isEmpty { return out }
+
+        let human = VNDetectHumanRectanglesRequest()
+        if #available(iOS 15.0, *) {
+            human.upperBodyOnly = (region != .fullBody)
+        }
+        try? handler.perform([human])
+        for obs in human.results ?? [] {
+            out.append(Detection(rect: visionToUI(obs.boundingBox), confidence: obs.confidence, isHuman: true))
+        }
+        return out
+    }
+
     private func startObjectTrack(pixelBuffer: CVPixelBuffer, rectUI: CGRect) {
         let vRect = uiToVision(rectUI)
         let obs = VNDetectedObjectObservation(boundingBox: vRect)
@@ -130,7 +146,6 @@ final class SubjectVisionTracker {
 
     private func pickAuto(_ boxes: [Detection]) -> Detection? {
         guard !boxes.isEmpty else { return nil }
-        // 점수 = 면적 − 중앙 거리 가중
         return boxes.max { a, b in
             score(a) < score(b)
         }

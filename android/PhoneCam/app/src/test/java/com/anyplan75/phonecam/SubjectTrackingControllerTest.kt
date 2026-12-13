@@ -84,4 +84,51 @@ class SubjectTrackingControllerTest {
         val pick = SubjectTrackPicker.pickAuto(listOf(smallCenter, big))
         assertEquals(big, pick)
     }
+
+    @Test
+    fun regionBoxHeadSmallerThanFullBody() {
+        val faceL = 0.4f
+        val faceT = 0.2f
+        val faceR = 0.5f
+        val faceB = 0.32f
+        val head = SubjectTrackRegionBox.fromDetection(faceL, faceT, faceR, faceB, SubjectTrackRegion.HEAD)
+        val upper = SubjectTrackRegionBox.fromDetection(faceL, faceT, faceR, faceB, SubjectTrackRegion.UPPER_BODY)
+        val full = SubjectTrackRegionBox.fromDetection(faceL, faceT, faceR, faceB, SubjectTrackRegion.FULL_BODY)
+        assertTrue(head.height < upper.height)
+        assertTrue(upper.height < full.height)
+        assertTrue(head.width <= upper.width + 1e-4f)
+    }
+
+    @Test
+    fun regionSeedAroundTapStaysInUnitSquare() {
+        val seed = SubjectTrackRegionBox.seed(0.05f, 0.95f, SubjectTrackRegion.FULL_BODY)
+        assertTrue(seed.left >= 0f && seed.top >= 0f)
+        assertTrue(seed.right <= 1f && seed.bottom <= 1f)
+        assertTrue(seed.width > 0.02f && seed.height > 0.02f)
+    }
+
+    @Test
+    fun unlockedHuntingKeepsStickZero() {
+        val c = SubjectTrackingController(
+            SubjectTrackingSettings(deadzone = 0.02f, emaAlpha = 0f, pGain = 1f, dGain = 0f, maxSpeed = 1f),
+        )
+        c.start(hunting = true)
+        // 자동 인물(몸 중심이 아래) — 잠금 전엔 틸트 올리지 않음.
+        val out = c.update(0.5f, 0.8f, null, false, nowMs = 1_000L)
+        assertEquals(0f, out.yaw, 1e-4f)
+        assertEquals(0f, out.pitch, 1e-4f)
+        assertEquals(SubjectTrackPhase.HUNTING, out.phase)
+    }
+
+    @Test
+    fun targetAboveCenterRaisesPitchWhenLocked() {
+        val c = SubjectTrackingController(
+            SubjectTrackingSettings(deadzone = 0.02f, emaAlpha = 0f, pGain = 1f, dGain = 0f, maxSpeed = 1f),
+        )
+        c.start()
+        // 화면 Y 위(0.2) → errY=-0.3 → pitch = -errY > 0 (카메라 위).
+        val out = c.update(0.5f, 0.2f, null, true, nowMs = 1_000L)
+        assertTrue(out.pitch > 0.2f)
+        assertEquals(0f, out.yaw, 1e-3f)
+    }
 }
