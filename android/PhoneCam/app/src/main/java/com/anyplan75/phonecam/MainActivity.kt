@@ -288,20 +288,9 @@ class MainActivity : Activity() {
                 refreshTrackUi()
             }
         }
-        // DOWN에서 true를 돌려줘야 UP이 이 뷰로 온다.
-        trackOverlay.setOnTouchListener { v, e ->
-            if (!subjectTracker.enabled) return@setOnTouchListener false
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> true
-                MotionEvent.ACTION_UP -> {
-                    val nx = e.x / v.width.coerceAtLeast(1)
-                    val ny = e.y / v.height.coerceAtLeast(1)
-                    subjectTracker.tap(nx, ny)
-                    true
-                }
-                else -> true
-            }
-        }
+        // 탭은 크롬 오버레이에서 전달(viewfinder 위 투명 크롬이 터치를 가로채던 문제 · 준 TF75).
+        trackOverlay.isClickable = false
+        trackOverlay.isFocusable = false
 
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -476,6 +465,26 @@ class MainActivity : Activity() {
         root.addView(overlay, matchParentFrame())
         root.addView(blackoutLayer, matchParentFrame())
         root.setBackgroundColor(Color.BLACK)
+        // 자식 버튼(추적·설정 등)이 안 받으면 미리보기 탭으로 전달.
+        overlay.isClickable = false
+        overlay.setOnTouchListener { v, e ->
+            if (!subjectTracker.enabled) return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val w = (v.width - v.paddingLeft - v.paddingRight).coerceAtLeast(1)
+                    val h = (v.height - v.paddingTop - v.paddingBottom).coerceAtLeast(1)
+                    val nx = ((e.x - v.paddingLeft) / w).coerceIn(0f, 1f)
+                    val ny = ((e.y - v.paddingTop) / h).coerceIn(0f, 1f)
+                    if (e.actionMasked == MotionEvent.ACTION_UP) {
+                        subjectTracker.tap(nx, ny)
+                        refreshTrackUi()
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
         overlay.requestApplyInsets()
         viewfinderHost.post { ndi.refreshPreviewTransform() }
     }
@@ -1420,8 +1429,7 @@ class MainActivity : Activity() {
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(6), dp(10), dp(6), dp(10))
                 setOnClickListener {
-                    val s = subjectTracker.settings.copy(region = region)
-                    subjectTracker.settings = s
+                    subjectTracker.applyRegion(region)
                     refreshButtons()
                     refreshTrackUi()
                 }

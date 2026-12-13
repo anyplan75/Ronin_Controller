@@ -114,10 +114,12 @@ class SubjectTrackingControllerTest {
         )
         c.start(hunting = true)
         // 자동 인물(몸 중심이 아래) — 잠금 전엔 틸트 올리지 않음.
-        val out = c.update(0.5f, 0.8f, null, false, nowMs = 1_000L)
+        val box = SubjectTrackTarget(0.3f, 0.6f, 0.7f, 0.95f, locked = false)
+        val out = c.update(0.5f, 0.8f, box, false, nowMs = 1_000L)
         assertEquals(0f, out.yaw, 1e-4f)
         assertEquals(0f, out.pitch, 1e-4f)
         assertEquals(SubjectTrackPhase.HUNTING, out.phase)
+        assertTrue(out.target != null) // 박스는 표시
     }
 
     @Test

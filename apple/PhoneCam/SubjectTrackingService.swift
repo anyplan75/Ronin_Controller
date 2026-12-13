@@ -29,6 +29,8 @@ final class SubjectTrackingService: ObservableObject {
     private var scaledBuffer: CVPixelBuffer?
     /// 수동 stick이 추적보다 우선 — Host가 알림.
     private(set) var manualOverrideActive = false
+    /// 탭으로 잠그기 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75).
+    private var stickArmed = false
 
     func attach(ble: PhoneCamBleGimbal, ndi: PhoneCamNdiBridge) {
         self.ble = ble
@@ -40,11 +42,13 @@ final class SubjectTrackingService: ObservableObject {
         if on {
             enabled = true
             manualOverrideActive = false
+            stickArmed = false
             controller.settings = settings
             controller.start(hunting: true)
             vision.clearLock()
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
+            ble?.setStick(pan: 0, tilt: 0, roll: 0)
             output = SubjectTrackOutput(yaw: 0, pitch: 0, phase: .hunting, target: nil, errX: 0, errY: 0)
         } else {
             stopWithBurst(reason: "끔")
@@ -62,6 +66,7 @@ final class SubjectTrackingService: ObservableObject {
 
     func tap(at normalized: CGPoint) {
         guard enabled else { return }
+        stickArmed = true
         vision.region = settings.region
         vision.tapToTrack(at: normalized)
         if output.phase == .idle || output.phase == .stopping {
@@ -70,9 +75,24 @@ final class SubjectTrackingService: ObservableObject {
         // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
         let seed = SubjectTrackRegionBox.seed(around: normalized, region: settings.region)
         output = SubjectTrackOutput(
-            yaw: output.yaw, pitch: output.pitch,
+            yaw: 0, pitch: 0,
             phase: .locked,
             target: SubjectTrackTarget(rect: seed, locked: true),
+            errX: 0, errY: 0
+        )
+        ble?.setStick(pan: 0, tilt: 0, roll: 0)
+    }
+
+    /// 튜닝에서 영역(머리/상반신/몸전체) 바꿀 때 중앙에 미리보기 박스.
+    func applyRegion(_ region: SubjectTrackRegion) {
+        settings.region = region
+        vision.region = region
+        guard enabled else { return }
+        let seed = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: region)
+        output = SubjectTrackOutput(
+            yaw: 0, pitch: 0,
+            phase: stickArmed ? .locked : .hunting,
+            target: SubjectTrackTarget(rect: seed, locked: stickArmed),
             errX: 0, errY: 0
         )
     }
@@ -87,6 +107,7 @@ final class SubjectTrackingService: ObservableObject {
 
     private func stopWithBurst(reason: String) {
         enabled = false
+        stickArmed = false
         vision.clearLock()
         let out = controller.requestStopBurst(count: SubjectTrackingController.stopPacketCount)
         output = out
@@ -126,23 +147,33 @@ final class SubjectTrackingService: ObservableObject {
         vision.region = settings.region
         let det = vision.process(pixelBuffer: small)
         let center: CGPoint? = det.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
-        let locked = det != nil && vision.lockedRect != nil
+        // stick은 탭 잠금 후에만. 자동 인물 박스는 그리되 짐벌은 움직이지 않음.
+        let locked = stickArmed && vision.lockedRect != nil && det != nil
         let out = controller.update(
             targetCenter: center,
             targetRect: det?.rect,
-            locked: locked || (det?.isHuman == true && vision.lockedRect != nil),
+            locked: locked,
             now: now,
             dtSeconds: now.timeIntervalSince(lastProcessAt == .distantPast ? now.addingTimeInterval(-minInferInterval) : lastProcessAt)
         )
         lastProcessAt = now
-        output = out
+        // 탭 직후 시드 박스가 다음 프레임 유실로 안 지워지게 — 감지 없으면 직전 잠금 박스 유지.
+        if out.target == nil, stickArmed, let keep = output.target {
+            output = SubjectTrackOutput(
+                yaw: out.yaw, pitch: out.pitch, phase: out.phase,
+                target: keep, errX: out.errX, errY: out.errY
+            )
+        } else {
+            output = out
+        }
 
         if out.phase == .idle {
             enabled = false
+            stickArmed = false
             finishTrackingRestore()
             return
         }
-        if out.phase == .stopping {
+        if out.phase == .stopping || !stickArmed {
             ble?.setStick(pan: 0, tilt: 0, roll: 0)
             return
         }

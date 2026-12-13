@@ -674,19 +674,18 @@ class SlotSession(
 
     /**
      * 피사체추적 토글. 녹색=`subjectTracking` ON(UI).
-     * Camera Vision→BLE. Lock(0) 금지 · Follow(1) 유지.
+     * Camera Vision→stick. Follow(1) 금지(홈 위 밀림 · 준 TF75).
      */
     fun toggleSubjectTracking() {
         when (driveKind) {
             DriveKind.OSMO, DriveKind.TCP -> {
                 val on = !subjectTracking
                 subjectTracking = on
-                selectedMode = 1
                 if (client.online && isPhoneCamNdi()) {
                     client.setSubjectTrack(on)
-                    client.setMode(1)
+                    // setMode(Follow) 보내지 않음 — OM6/OM7 홈이 위로 감.
                 }
-                linkNote = if (on) "피사체추적 ON · Camera Vision" else "피사체추적 끔 · Camera에 요청"
+                linkNote = if (on) "피사체추적 ON · 탭으로 잠금" else "피사체추적 끔 · Camera에 요청"
             }
             else -> linkNote = "추적은 Osmo·폰경유만"
         }
