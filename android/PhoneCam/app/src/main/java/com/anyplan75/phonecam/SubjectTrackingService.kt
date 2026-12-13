@@ -69,10 +69,22 @@ class SubjectTrackingService(
 
     fun tap(nx: Float, ny: Float) {
         if (!enabled) return
+        vision.region = settings.region
         vision.tapToTrack(nx, ny)
         if (output.phase == SubjectTrackPhase.IDLE || output.phase == SubjectTrackPhase.STOPPING) {
             controller.start(hunting = false)
         }
+        // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
+        val seed = SubjectTrackRegionBox.seed(nx, ny, settings.region)
+        output = SubjectTrackOutput(
+            output.yaw,
+            output.pitch,
+            SubjectTrackPhase.LOCKED,
+            SubjectTrackTarget(seed.left, seed.top, seed.right, seed.bottom, true),
+            0f,
+            0f,
+        )
+        onUi?.invoke()
     }
 
     fun noteManualStick(pan: Float, tilt: Float, roll: Float) {
@@ -107,6 +119,7 @@ class SubjectTrackingService(
             settings.frontCamera = false
             settings.zoomFactor = max(1f, ndi?.currentDigitalZoom ?: 1f)
             controller.settings = settings
+            vision.region = settings.region
 
             val det = vision.process(image, rotationDegrees)
             val dt = if (lastProcessMs == 0L) 1.0 / 18.0 else (now - lastProcessMs) / 1000.0

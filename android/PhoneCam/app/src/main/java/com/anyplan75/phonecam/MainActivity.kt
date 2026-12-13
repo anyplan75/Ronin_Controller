@@ -1287,6 +1287,46 @@ class MainActivity : Activity() {
                 refreshUi()
             }
         })
+        box.addView(section("피사체 추적"))
+        box.addView(Button(this).apply {
+            fun label() = if (subjectTracker.enabled) "추적 ON" else "추적 OFF"
+            text = label()
+            setOnClickListener {
+                subjectTracker.toggle()
+                text = label()
+                refreshTrackUi()
+            }
+        })
+        box.addView(TextView(this).apply {
+            text = "추적 영역"
+            setTextColor(ink)
+            setPadding(0, dp(8), 0, dp(4))
+        })
+        box.addView(regionSegmentRow())
+        box.addView(Button(this).apply {
+            fun label() =
+                if (subjectTracker.showDeadzoneGuide) "데드존 가이드 ON" else "데드존 가이드 OFF"
+            text = label()
+            setOnClickListener {
+                subjectTracker.showDeadzoneGuide = !subjectTracker.showDeadzoneGuide
+                text = label()
+                refreshTrackUi()
+            }
+        })
+        box.addView(Button(this).apply {
+            fun label() =
+                if (subjectTracker.showDebugOverlay) "디버그(Yaw/Pitch) ON" else "디버그 OFF"
+            text = label()
+            setOnClickListener {
+                subjectTracker.showDebugOverlay = !subjectTracker.showDebugOverlay
+                text = label()
+                refreshTrackUi()
+            }
+        })
+        box.addView(Button(this).apply {
+            text = "튜닝…"
+            setOnClickListener { showTrackTuneSheet() }
+        })
         box.addView(section("저장 품질"))
         box.addView(Button(this).apply {
             text = if (ndi.editQuality) "편집용 최고품질 ON(기본)" else "편집용 최고품질 OFF"
@@ -1356,6 +1396,119 @@ class MainActivity : Activity() {
             textSize = 13f
             setPadding(0, dp(12), 0, dp(4))
         }
+
+    /** 머리 / 상반신 / 몸전체 세그먼트. */
+    private fun regionSegmentRow(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = 3f
+        }
+        fun refreshButtons() {
+            for (i in 0 until row.childCount) {
+                val b = row.getChildAt(i) as TextView
+                val region = SubjectTrackRegion.entries[i]
+                val on = subjectTracker.settings.region == region
+                b.setBackgroundColor(if (on) green else 0xFFE8E8E8.toInt())
+                b.setTextColor(if (on) Color.WHITE else ink)
+            }
+        }
+        SubjectTrackRegion.entries.forEach { region ->
+            val btn = TextView(this).apply {
+                text = region.titleKo
+                gravity = Gravity.CENTER
+                textSize = 13f
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(dp(6), dp(10), dp(6), dp(10))
+                setOnClickListener {
+                    val s = subjectTracker.settings.copy(region = region)
+                    subjectTracker.settings = s
+                    refreshButtons()
+                    refreshTrackUi()
+                }
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(4)
+                }
+            }
+            row.addView(btn)
+        }
+        refreshButtons()
+        return row
+    }
+
+    private fun showTrackTuneSheet() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        box.addView(section("추적 영역"))
+        box.addView(regionSegmentRow())
+        box.addView(TextView(this).apply {
+            text = "탭하면 선택한 구역 박스가 보입니다."
+            setTextColor(0xFF888888.toInt())
+            textSize = 12f
+            setPadding(0, dp(4), 0, dp(8))
+        })
+        fun sliderRow(
+            labelPrefix: String,
+            lo: Float,
+            hi: Float,
+            value: Float,
+            format: (Float) -> String,
+            onChange: (Float) -> Unit,
+        ): View {
+            val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val title = TextView(this).apply {
+                text = format(value)
+                setTextColor(ink)
+                textSize = 13f
+            }
+            val seek = android.widget.SeekBar(this).apply {
+                max = 1000
+                progress = (((value - lo) / (hi - lo)) * 1000f).toInt().coerceIn(0, 1000)
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(
+                        seekBar: android.widget.SeekBar?,
+                        progress: Int,
+                        fromUser: Boolean,
+                    ) {
+                        if (!fromUser) return
+                        val v = lo + (hi - lo) * (progress / 1000f)
+                        onChange(v)
+                        title.text = format(v)
+                    }
+                    override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+                    override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
+                        subjectTracker.settings = subjectTracker.settings
+                    }
+                })
+            }
+            wrap.addView(title)
+            wrap.addView(seek)
+            return wrap
+        }
+        val st = subjectTracker.settings
+        box.addView(
+            sliderRow("P", 0.4f, 3.0f, st.pGain, { v -> "P ${"%.2f".format(v)}" }) { v ->
+                subjectTracker.settings = subjectTracker.settings.copy(pGain = v)
+            },
+        )
+        box.addView(
+            sliderRow("데드존", 0.02f, 0.20f, st.deadzone, { v -> "데드존 ${(v * 100).toInt()}%" }) { v ->
+                subjectTracker.settings = subjectTracker.settings.copy(deadzone = v)
+                refreshTrackUi()
+            },
+        )
+        box.addView(
+            sliderRow("최대 속도", 0.15f, 1.0f, st.maxSpeed, { v -> "최대 속도 ${"%.2f".format(v)}" }) { v ->
+                subjectTracker.settings = subjectTracker.settings.copy(maxSpeed = v)
+            },
+        )
+        AlertDialog.Builder(this)
+            .setTitle("추적 튜닝")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("닫기", null)
+            .show()
+    }
 
     private fun prefsProResLike(): Boolean =
         getSharedPreferences("phonecam", MODE_PRIVATE)

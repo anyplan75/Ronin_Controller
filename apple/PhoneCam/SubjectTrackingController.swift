@@ -2,6 +2,68 @@ import Foundation
 
 /// BLE 실시간 피사체 추적 — 오차→속도 변환(순수 로직, Vision/BLE 없음).
 /// 화면 정규화 좌표(0…1, 원점=좌상단). 중앙(0.5,0.5) 대비 오차로 Yaw/Pitch 목표 속도.
+/// 추적 구역 3단 — 탭·오버레이·조준 중심이 이 영역 기준.
+enum SubjectTrackRegion: String, Codable, CaseIterable, Equatable {
+    case head
+    case upperBody
+    case fullBody
+
+    var titleKo: String {
+        switch self {
+        case .head: return "머리"
+        case .upperBody: return "상반신"
+        case .fullBody: return "몸전체"
+        }
+    }
+}
+
+/// 얼굴(또는 시드) 박스 → 머리/상반신/몸전체 정규화 사각형.
+enum SubjectTrackRegionBox {
+    /// face/human 감지 박스를 선택한 구역으로 바꾼다. 원점=좌상단, 0…1.
+    static func fromDetection(_ r: CGRect, region: SubjectTrackRegion) -> CGRect {
+        let face = r.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard face.width > 0.01, face.height > 0.01 else { return clamp01(r) }
+        switch region {
+        case .head:
+            // 얼굴 살짝만 패딩.
+            return expand(face, widthMul: 1.08, heightMul: 1.12, upBias: 0.08)
+        case .upperBody:
+            // 얼굴 기준으로 어깨~가슴까지 아래로 늘림.
+            return expand(face, widthMul: 1.85, heightMul: 3.2, upBias: 0.12)
+        case .fullBody:
+            return expand(face, widthMul: 2.1, heightMul: 6.2, upBias: 0.18)
+        }
+    }
+
+    /// 탭 직후 바로 그릴 시드 박스(감지 전).
+    static func seed(around p: CGPoint, region: SubjectTrackRegion) -> CGRect {
+        let (hw, hh): (CGFloat, CGFloat) = {
+            switch region {
+            case .head: return (0.07, 0.10)
+            case .upperBody: return (0.11, 0.22)
+            case .fullBody: return (0.13, 0.36)
+            }
+        }()
+        return clamp01(CGRect(x: p.x - hw, y: p.y - hh * 0.35, width: hw * 2, height: hh))
+    }
+
+    private static func expand(_ face: CGRect, widthMul: CGFloat, heightMul: CGFloat, upBias: CGFloat) -> CGRect {
+        let cx = face.midX
+        let w = face.width * widthMul
+        let h = face.height * heightMul
+        let top = face.minY - face.height * upBias
+        return clamp01(CGRect(x: cx - w * 0.5, y: top, width: w, height: h))
+    }
+
+    private static func clamp01(_ r: CGRect) -> CGRect {
+        let x = min(1, max(0, r.origin.x))
+        let y = min(1, max(0, r.origin.y))
+        let right = min(1, max(x + 0.02, r.origin.x + r.width))
+        let bottom = min(1, max(y + 0.02, r.origin.y + r.height))
+        return CGRect(x: x, y: y, width: right - x, height: bottom - y)
+    }
+}
+
 struct SubjectTrackingSettings: Equatable {
     /// P 게인(오차 1.0 → 이 배율의 최대 속도).
     var pGain: Float = 1.6
@@ -21,6 +83,8 @@ struct SubjectTrackingSettings: Equatable {
     var frontCamera: Bool = false
     /// 디지털 줌 배율(1…). 줌↑ → 최대 속도 반비례 감소.
     var zoomFactor: Float = 1
+    /// 머리 / 상반신 / 몸전체.
+    var region: SubjectTrackRegion = .upperBody
 
     static let storageKey = "phonecam.subjectTrack.settings.v1"
 
@@ -36,6 +100,9 @@ struct SubjectTrackingSettings: Equatable {
         s.maxSpeed = obj.maxSpeed
         s.invertX = obj.invertX
         s.invertY = obj.invertY
+        if let raw = obj.region, let r = SubjectTrackRegion(rawValue: raw) {
+            s.region = r
+        }
         return s
     }
 
@@ -43,7 +110,8 @@ struct SubjectTrackingSettings: Equatable {
         let obj = Stored(
             pGain: pGain, dGain: dGain, emaAlpha: emaAlpha,
             deadzone: deadzone, maxSpeed: maxSpeed,
-            invertX: invertX, invertY: invertY
+            invertX: invertX, invertY: invertY,
+            region: region.rawValue
         )
         if let data = try? JSONEncoder().encode(obj) {
             UserDefaults.standard.set(data, forKey: Self.storageKey)
@@ -58,6 +126,7 @@ struct SubjectTrackingSettings: Equatable {
         var maxSpeed: Float
         var invertX: Bool
         var invertY: Bool
+        var region: String?
     }
 }
 
