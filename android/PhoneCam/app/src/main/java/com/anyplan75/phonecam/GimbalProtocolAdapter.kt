@@ -293,6 +293,13 @@ class OM6Adapter : GimbalProtocolAdapter {
 
 class OM7Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM7
+
+    /**
+     * 홈(04/4C FE 01) 뒤 짐벌 자세(04/05)로 틸트·롤을 0에 맞춤(OM6와 같은 OsmoLevel).
+     * 준 2026-12-13: OM7 홈이 아직 약간 위를 봄 → FE 01만으로는 부족.
+     */
+    override val levelsAfterRecenter get() = true
+
     /**
      * OM7: 순수 틸트(|pan|<0.05)만 pan+=tilt로 하드웨어 팬 섞임 상쇄.
      * 팬·틸트 동시(대각)는 의도 pan 유지 — 항상 pan+=tilt면 대각이 깨짐.
