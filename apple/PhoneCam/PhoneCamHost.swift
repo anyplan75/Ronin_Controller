@@ -265,7 +265,7 @@ final class PhoneCamHost {
                 if let track = keys["track"] as? Int {
                     let on = track != 0
                     Task { @MainActor in
-                        self.ble?.setMode(1)
+                        // Follow(1) 금지 — SubjectTrackingService가 FPV 유지·OFF 시 restoreDriveMode.
                         self.onSubjectTrack?(on)
                         self.onLog?(on ? "피사체추적 ON · Vision" : "피사체추적 끔")
                     }
@@ -329,7 +329,7 @@ final class PhoneCamHost {
         case "subjectTrack":
             let on = (msg.fields["on"] as? Bool) ?? ((msg.fields["on"] as? Int).map { $0 != 0 } ?? false)
             Task { @MainActor in
-                self.ble?.setMode(1)
+                // Follow(1) 금지 — SubjectTrackingService가 FPV 유지·OFF 시 restoreDriveMode.
                 self.onSubjectTrack?(on)
                 self.onLog?(on ? "Control → 피사체추적 ON" : "Control → 피사체추적 끔")
             }

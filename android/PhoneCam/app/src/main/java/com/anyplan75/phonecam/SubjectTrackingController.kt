@@ -8,6 +8,75 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
+/** 추적 구역 3단 — 탭·오버레이·조준 중심이 이 영역 기준. */
+enum class SubjectTrackRegion(val key: String, val titleKo: String) {
+    HEAD("head", "머리"),
+    UPPER_BODY("upperBody", "상반신"),
+    FULL_BODY("fullBody", "몸전체");
+
+    companion object {
+        fun fromKey(raw: String?): SubjectTrackRegion =
+            entries.firstOrNull { it.key == raw } ?: UPPER_BODY
+    }
+}
+
+/** 얼굴(또는 시드) 박스 → 머리/상반신/몸전체 정규화 사각형. */
+object SubjectTrackRegionBox {
+    data class Rect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+        val midX: Float get() = (left + right) * 0.5f
+        val midY: Float get() = (top + bottom) * 0.5f
+        val width: Float get() = max(0f, right - left)
+        val height: Float get() = max(0f, bottom - top)
+    }
+
+    fun fromDetection(left: Float, top: Float, right: Float, bottom: Float, region: SubjectTrackRegion): Rect {
+        val l = min(left, right).coerceIn(0f, 1f)
+        val t = min(top, bottom).coerceIn(0f, 1f)
+        val r = max(left, right).coerceIn(0f, 1f)
+        val b = max(top, bottom).coerceIn(0f, 1f)
+        val fw = max(0.01f, r - l)
+        val fh = max(0.01f, b - t)
+        return when (region) {
+            SubjectTrackRegion.HEAD -> expand(l, t, fw, fh, 1.08f, 1.12f, 0.08f)
+            SubjectTrackRegion.UPPER_BODY -> expand(l, t, fw, fh, 1.85f, 3.2f, 0.12f)
+            SubjectTrackRegion.FULL_BODY -> expand(l, t, fw, fh, 2.1f, 6.2f, 0.18f)
+        }
+    }
+
+    fun seed(nx: Float, ny: Float, region: SubjectTrackRegion): Rect {
+        val (hw, hh) = when (region) {
+            SubjectTrackRegion.HEAD -> 0.07f to 0.10f
+            SubjectTrackRegion.UPPER_BODY -> 0.11f to 0.22f
+            SubjectTrackRegion.FULL_BODY -> 0.13f to 0.36f
+        }
+        return clamp(nx - hw, ny - hh * 0.35f, nx + hw, ny - hh * 0.35f + hh)
+    }
+
+    private fun expand(
+        left: Float,
+        top: Float,
+        faceW: Float,
+        faceH: Float,
+        widthMul: Float,
+        heightMul: Float,
+        upBias: Float,
+    ): Rect {
+        val cx = left + faceW * 0.5f
+        val w = faceW * widthMul
+        val h = faceH * heightMul
+        val t = top - faceH * upBias
+        return clamp(cx - w * 0.5f, t, cx + w * 0.5f, t + h)
+    }
+
+    private fun clamp(left: Float, top: Float, right: Float, bottom: Float): Rect {
+        val l = left.coerceIn(0f, 1f)
+        val t = top.coerceIn(0f, 1f)
+        val r = max(l + 0.02f, right).coerceIn(0f, 1f)
+        val b = max(t + 0.02f, bottom).coerceIn(0f, 1f)
+        return Rect(l, t, r, b)
+    }
+}
+
 /** BLE 실시간 피사체 추적 — 오차→속도(순수 로직). */
 data class SubjectTrackingSettings(
     var pGain: Float = 1.6f,
@@ -20,6 +89,7 @@ data class SubjectTrackingSettings(
     var portraitSwapAxes: Boolean = false,
     var frontCamera: Boolean = false,
     var zoomFactor: Float = 1f,
+    var region: SubjectTrackRegion = SubjectTrackRegion.UPPER_BODY,
 ) {
     fun save(prefs: SharedPreferences) {
         prefs.edit().putString(
@@ -32,6 +102,7 @@ data class SubjectTrackingSettings(
                 .put("maxSpeed", maxSpeed.toDouble())
                 .put("invertX", invertX)
                 .put("invertY", invertY)
+                .put("region", region.key)
                 .toString(),
         ).apply()
     }
@@ -51,6 +122,7 @@ data class SubjectTrackingSettings(
                     maxSpeed = o.optDouble("maxSpeed", 0.55).toFloat(),
                     invertX = o.optBoolean("invertX", false),
                     invertY = o.optBoolean("invertY", false),
+                    region = SubjectTrackRegion.fromKey(o.optString("region", SubjectTrackRegion.UPPER_BODY.key)),
                 )
             } catch (_: Exception) {
                 SubjectTrackingSettings()
@@ -166,6 +238,15 @@ class SubjectTrackingController(
             val dz = max(0f, settings.deadzone)
             if (abs(errX) < dz) errX = 0f
             if (abs(errY) < dz) errY = 0f
+            if (rect != null) lastTarget = rect.copy(locked = locked)
+
+            // 잠금 전: 박스만 표시, stick=0. 자동 인물(몸 중심↓) 따라가면 홈이 위로 밀림(준 TF74).
+            if (!locked) {
+                emaYaw = 0f
+                emaPitch = 0f
+                hasPrevErr = false
+                return SubjectTrackOutput(0f, 0f, phase, lastTarget, errX, errY)
+            }
 
             val dt = max(1e-3, dtSeconds).toFloat()
             val dErrX = if (hasPrevErr) (errX - prevErrX) / dt else 0f
@@ -174,8 +255,9 @@ class SubjectTrackingController(
             prevErrY = errY
             hasPrevErr = true
 
+            // 화면 Y는 아래가 +. 대상이 위(errY<0) → 카메라 위(tilt+) → pitch에 -errY.
             var yawCmd = settings.pGain * errX + settings.dGain * dErrX
-            var pitchCmd = settings.pGain * errY + settings.dGain * dErrY
+            var pitchCmd = settings.pGain * (-errY) + settings.dGain * (-dErrY)
             if (settings.portraitSwapAxes) {
                 val t = yawCmd
                 yawCmd = pitchCmd
@@ -193,7 +275,6 @@ class SubjectTrackingController(
             val a = clamp(settings.emaAlpha, 0f, 0.95f)
             emaYaw = a * emaYaw + (1 - a) * yawCmd
             emaPitch = a * emaPitch + (1 - a) * pitchCmd
-            if (rect != null) lastTarget = rect.copy(locked = locked)
 
             if (nowMs - lastEmitAtMs >= (BLE_THROTTLE_SECONDS * 1000).toLong()) {
                 lastEmitAtMs = nowMs

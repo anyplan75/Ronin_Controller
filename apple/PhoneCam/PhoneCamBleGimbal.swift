@@ -348,7 +348,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     /// bleWriteQueue 전용. 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종).
     private var stopFramesLeft = 0
 
-    /// 홈 뒤 수평 맞춤(OM6). 사람이 패드를 움직이면 바로 그만둠. 0 입력(손 뗌 반복)은 무시.
+    /// 홈 뒤 수평 맞춤(OM6·OM7). 사람이 패드를 움직이면 바로 그만둠. 0 입력(손 뗌 반복)은 무시.
     private var levelGen = 0
     private var levelActive = false
     private var levelNote = "-"
@@ -618,6 +618,17 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     func setMode(_ mode: UInt8) {
         enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: mode))
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+    }
+
+    /// 기종 기본 모드(대개 FPV=2). Follow(1)는 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
+    func restoreDriveMode() {
+        setMode(adapter.driveMode)
+    }
+
+    /// 추적 OFF 뒤 틸트·롤을 수평으로(홈 FE 01 없이 OsmoLevel만). OM6/OM7.
+    func restoreLevelAfterTrack() {
+        guard adapter.levelsAfterRecenter else { return }
+        startLevel()
     }
 
     @discardableResult

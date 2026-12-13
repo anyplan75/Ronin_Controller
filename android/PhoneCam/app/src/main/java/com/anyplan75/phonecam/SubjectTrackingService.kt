@@ -55,7 +55,8 @@ class SubjectTrackingService(
             controller.settings = settings
             controller.start(hunting = true)
             vision.clearLock()
-            ble?.setMode(1)
+            // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
+            // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             output = SubjectTrackOutput(0f, 0f, SubjectTrackPhase.HUNTING, null, 0f, 0f)
         } else {
             stopWithBurst()
@@ -69,10 +70,22 @@ class SubjectTrackingService(
 
     fun tap(nx: Float, ny: Float) {
         if (!enabled) return
+        vision.region = settings.region
         vision.tapToTrack(nx, ny)
         if (output.phase == SubjectTrackPhase.IDLE || output.phase == SubjectTrackPhase.STOPPING) {
             controller.start(hunting = false)
         }
+        // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
+        val seed = SubjectTrackRegionBox.seed(nx, ny, settings.region)
+        output = SubjectTrackOutput(
+            output.yaw,
+            output.pitch,
+            SubjectTrackPhase.LOCKED,
+            SubjectTrackTarget(seed.left, seed.top, seed.right, seed.bottom, true),
+            0f,
+            0f,
+        )
+        onUi?.invoke()
     }
 
     fun noteManualStick(pan: Float, tilt: Float, roll: Float) {
@@ -89,6 +102,13 @@ class SubjectTrackingService(
         output = controller.requestStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
         ble?.setStick(0f, 0f, 0f)
         ble?.requestTrackingStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
+        finishTrackingRestore()
+    }
+
+    /** 추적 종료 공통 — FPV 복구 + OM6/OM7 수평(추적 중 위로 밀린 틸트). */
+    private fun finishTrackingRestore() {
+        ble?.restoreDriveMode()
+        ble?.restoreLevelAfterTrack()
     }
 
     /**
@@ -107,6 +127,7 @@ class SubjectTrackingService(
             settings.frontCamera = false
             settings.zoomFactor = max(1f, ndi?.currentDigitalZoom ?: 1f)
             controller.settings = settings
+            vision.region = settings.region
 
             val det = vision.process(image, rotationDegrees)
             val dt = if (lastProcessMs == 0L) 1.0 / 18.0 else (now - lastProcessMs) / 1000.0
@@ -122,6 +143,7 @@ class SubjectTrackingService(
             output = out
             if (out.phase == SubjectTrackPhase.IDLE) {
                 enabled = false
+                finishTrackingRestore()
             } else if (out.phase == SubjectTrackPhase.STOPPING) {
                 ble?.setStick(0f, 0f, 0f)
             } else {

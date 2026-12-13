@@ -43,8 +43,8 @@ final class SubjectTrackingService: ObservableObject {
             controller.settings = settings
             controller.start(hunting: true)
             vision.clearLock()
-            // Follow(1) — Lock 금지(기존 OM4 실기).
-            ble?.setMode(1)
+            // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
+            // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             output = SubjectTrackOutput(yaw: 0, pitch: 0, phase: .hunting, target: nil, errX: 0, errY: 0)
         } else {
             stopWithBurst(reason: "끔")
@@ -62,10 +62,19 @@ final class SubjectTrackingService: ObservableObject {
 
     func tap(at normalized: CGPoint) {
         guard enabled else { return }
+        vision.region = settings.region
         vision.tapToTrack(at: normalized)
         if output.phase == .idle || output.phase == .stopping {
             controller.start(hunting: false)
         }
+        // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
+        let seed = SubjectTrackRegionBox.seed(around: normalized, region: settings.region)
+        output = SubjectTrackOutput(
+            yaw: output.yaw, pitch: output.pitch,
+            phase: .locked,
+            target: SubjectTrackTarget(rect: seed, locked: true),
+            errX: 0, errY: 0
+        )
     }
 
     /// Control 패드가 움직이면 추적 양보 + 정지 3회.
@@ -84,7 +93,14 @@ final class SubjectTrackingService: ObservableObject {
         // OM4(joystick)는 stopFrame=nil → setStick(0) 3회로 정지 전달.
         ble?.setStick(pan: 0, tilt: 0, roll: 0)
         ble?.requestTrackingStopBurst(count: SubjectTrackingController.stopPacketCount)
+        finishTrackingRestore()
         _ = reason
+    }
+
+    /// 추적 종료 공통 — FPV 복구 + OM6/OM7 수평(추적 중 위로 밀린 틸트).
+    private func finishTrackingRestore() {
+        ble?.restoreDriveMode()
+        ble?.restoreLevelAfterTrack()
     }
 
     /// NDI 캡처 콜백(백그라운드 큐)에서 호출 → 메인으로 hop.
@@ -107,6 +123,7 @@ final class SubjectTrackingService: ObservableObject {
         controller.settings = settings
 
         guard let small = downscaleIfNeeded(pixelBuffer) else { return }
+        vision.region = settings.region
         let det = vision.process(pixelBuffer: small)
         let center: CGPoint? = det.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
         let locked = det != nil && vision.lockedRect != nil
@@ -122,6 +139,7 @@ final class SubjectTrackingService: ObservableObject {
 
         if out.phase == .idle {
             enabled = false
+            finishTrackingRestore()
             return
         }
         if out.phase == .stopping {
