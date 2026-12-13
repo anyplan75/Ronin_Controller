@@ -288,14 +288,18 @@ class MainActivity : Activity() {
                 refreshTrackUi()
             }
         }
+        // DOWN에서 true를 돌려줘야 UP이 이 뷰로 온다.
         trackOverlay.setOnTouchListener { v, e ->
-            if (e.action == MotionEvent.ACTION_UP && subjectTracker.enabled) {
-                val nx = e.x / v.width.coerceAtLeast(1)
-                val ny = e.y / v.height.coerceAtLeast(1)
-                subjectTracker.tap(nx, ny)
-                true
-            } else {
-                false
+            if (!subjectTracker.enabled) return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_UP -> {
+                    val nx = e.x / v.width.coerceAtLeast(1)
+                    val ny = e.y / v.height.coerceAtLeast(1)
+                    subjectTracker.tap(nx, ny)
+                    true
+                }
+                else -> true
             }
         }
 
@@ -844,8 +848,9 @@ class MainActivity : Activity() {
     }
 
     private fun refreshUi() {
-        refreshTrackUi()
+        // ble·ndi·host 콜백은 백그라운드 스레드에서 들어온다. 뷰는 UI 스레드에서만 만진다.
         runOnUiThread {
+            refreshTrackUi()
             val portrait = ndi.sendPortrait
             orientTile.icon.text = if (portrait) "▮" else "▭"
             orientTile.label.text = if (portrait) "세로 송출" else "가로 송출"
