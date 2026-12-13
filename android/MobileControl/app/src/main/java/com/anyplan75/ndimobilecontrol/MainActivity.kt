@@ -28,6 +28,7 @@ import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONArray
 import kotlin.math.max
 import kotlin.math.min
@@ -44,7 +45,15 @@ class MainActivity : Activity() {
     private lateinit var slots: List<SlotSession>
     private lateinit var slotViews: List<SlotUi>
     private lateinit var rootSlots: LinearLayout
-    private lateinit var placeInput: EditText
+    private lateinit var placeBtn: TextView
+    private lateinit var allRecBtn: TextView
+    private lateinit var allSleepBtn: TextView
+    private lateinit var allGroup: LinearLayout
+    private lateinit var header: LinearLayout
+    private lateinit var allBar: LinearLayout
+    private lateinit var headerTitle: TextView
+    private lateinit var headerNdiBtn: Button
+    private lateinit var headerSettingsBtn: Button
     private lateinit var phoneTabs: LinearLayout
     private lateinit var wifiSsidLabel: TextView
     private var phoneSlot = 0
@@ -70,28 +79,51 @@ class MainActivity : Activity() {
         slots = (0 until 3).map { i ->
             SlotSession(this, i) { refreshSlot(i) }.also { s ->
                 s.onSettingsChanged = { persistPlaceQuiet() }
+                s.sourceListed = { n -> ::browser.isInitialized && browser.items.any { it.name == n } }
             }
         }
         slotViews = slots.map { SlotUi(it) }
         browser = NdiSourceBrowser(this) { runOnUiThread { /* sheet refreshes on open */ } }
 
-        placeInput = EditText(this).apply {
-            setText(places.currentName)
+        val titleLabel = TextView(this).apply {
+            text = "NDI Mobile Control"
             setTextColor(ink)
-            setHintTextColor(0xFF888888.toInt())
+            textSize = 15f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
             setSingleLine()
-            hint = "장소"
-            background = null
+        }
+        // 칸 위 카메라 이름처럼: 현재 장소 이름 + ▾. 탭 → 목록·저장·새로 저장·지우기.
+        placeBtn = TextView(this).apply {
+            setTextColor(ink)
             textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setSingleLine()
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setColor(0x0FFFFFFF)
+                setStroke(dp(1), 0x1FFFFFFF)
+            }
+            setOnClickListener { showPlaceMenu() }
         }
-        val saveBtn = smallBtn("저장") { savePlace() }
-        val pickBtn = smallBtn("선택") { pickPlace() }
-        val delBtn = smallBtn("지우기") {
-            places.deletePlace(places.currentPlaceId)
-            applyCurrentPlace()
+        headerTitle = titleLabel
+        headerNdiBtn = smallBtn("NDI") { browser.start() }
+        headerSettingsBtn = smallBtn("설정") { showAppSettings() }
+        // 전체녹화·전체사진·전체절전: 셋 다 장소 버튼과 같은 네모·색·크기. 상태는 글자로만.
+        allRecBtn = headerBox("전체녹화") { allRecToggle(); refreshAllButtons() }
+        val allPhotoBtn = headerBox("전체사진") { allPhoto() }
+        allSleepBtn = headerBox("전체절전") { allSleepToggle(); refreshAllButtons() }
+        allGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(allRecBtn)
+            for (b in listOf(allPhotoBtn, allSleepBtn)) {
+                addView(b, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).also { it.leftMargin = dp(6) })
+            }
         }
-        val ndiBtn = smallBtn("NDI") { browser.start() }
-        val settingsBtn = smallBtn("설정") { showAppSettings() }
         wifiSsidLabel = TextView(this).apply {
             setTextColor(ink)
             textSize = 11f
@@ -100,23 +132,21 @@ class MainActivity : Activity() {
             maxWidth = dp(120)
         }
         refreshWifiSsid()
-        val header = LinearLayout(this).apply {
+        header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF000000.toInt())
             setPadding(dp(10), dp(6), dp(10), dp(6))
             gravity = Gravity.CENTER_VERTICAL
-            addView(placeInput, LinearLayout.LayoutParams(dp(140), ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(saveBtn)
-            addView(pickBtn)
-            addView(delBtn)
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(wifiSsidLabel, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).also { it.rightMargin = dp(8) })
-            addView(ndiBtn)
-            addView(settingsBtn)
         }
+        allBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xFF000000.toInt())
+            setPadding(dp(10), dp(2), dp(10), dp(6))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        layoutHeader()
+        refreshPlaceLabel()
+        refreshAllButtons()
 
         phoneTabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -131,6 +161,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(panel)
             addView(header)
+            addView(allBar)
             if (!isWide()) addView(phoneTabs)
             addView(rootSlots, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
@@ -138,12 +169,11 @@ class MainActivity : Activity() {
         applySystemInsets(body)
 
         applyCurrentPlace()
+        // 앱 재시작: 장소 세팅은 읽되 지난 NDI/TCP/Osmo 잔존은 전부 비움(새 기기만 붙게).
+        for (s in slots) s.clearStaleConnection("앱 시작")
         rebuildPhoneTabs()
         rebuildSlotLayout()
         browser.start()
-        for (s in slots) {
-            if (s.ndiName.isNotEmpty()) s.startReceiving(s.ndiName)
-        }
         wifiSsidHandler.post(wifiSsidTick)
     }
 
@@ -234,20 +264,182 @@ class MainActivity : Activity() {
         runOnUiThread {
             if (index in slotViews.indices) slotViews[index].bind()
             if (!isWide()) rebuildPhoneTabs()
+            refreshAllButtons()
         }
     }
 
-    private fun savePlace() {
-        val name = placeInput.text?.toString()?.trim().orEmpty()
+    private fun slotsJson(): String {
         val arr = JSONArray()
         for (s in slots) arr.put(s.snapshotJson())
-        val json = arr.toString()
-        if (places.places.any { it.id == places.currentPlaceId }) {
-            places.saveCurrent(name.ifEmpty { places.currentName }, json)
-        } else {
-            places.saveAsNew(name.ifEmpty { "장소" }, json)
+        return arr.toString()
+    }
+
+    private fun refreshPlaceLabel() {
+        placeBtn.text = "${places.currentName} ▾"
+        placeBtn.contentDescription = "장소 ${places.currentName}"
+    }
+
+    /** 상태는 글자로만(색은 셋 다 같게): 녹화 중 「전체정지」 · 전부 절전이면 「절전해제」. */
+    private fun refreshAllButtons() {
+        if (!::allRecBtn.isInitialized) return
+        val live = livePhoneSlots()
+        allRecBtn.text = if (live.any { it.remoteRecording }) "전체정지" else "전체녹화"
+        val allAsleep = live.isNotEmpty() && live.all { it.remoteBlackout }
+        allSleepBtn.text = if (allAsleep) "절전해제" else "전체절전"
+        allGroup.alpha = if (live.isEmpty()) 0.45f else 1f
+    }
+
+    /** 장소 버튼과 같은 네모(글자 14 굵게 · 여백 10/8 · 옅은 배경+테두리). */
+    private fun headerBox(title: String, click: () -> Unit): TextView =
+        TextView(this).apply {
+            text = title
+            setTextColor(ink)
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setSingleLine()
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setColor(0x0FFFFFFF)
+                setStroke(dp(1), 0x1FFFFFFF)
+            }
+            setOnClickListener { click() }
         }
-        placeInput.setText(places.currentName)
+
+    /**
+     * 넓으면(태블릿 가로) 한 줄: 제목·장소 | 전체 버튼(가운데보다 살짝 오른쪽) | Wi‑Fi·NDI·설정.
+     * 좁으면 두 줄: 제목 | Wi‑Fi·NDI·설정 / 장소 | 전체 버튼(오른쪽).
+     */
+    private fun layoutHeader() {
+        for (v in listOf(headerTitle, placeBtn, allGroup, wifiSsidLabel, headerNdiBtn, headerSettingsBtn)) {
+            (v.parent as? ViewGroup)?.removeView(v)
+        }
+        header.removeAllViews()
+        allBar.removeAllViews()
+        fun wrap(left: Int = 0, right: Int = 0) = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).also { it.leftMargin = left; it.rightMargin = right }
+        fun gap(weight: Float) = View(this).also {
+            it.layoutParams = LinearLayout.LayoutParams(0, 1, weight)
+        }
+        header.addView(headerTitle)
+        if (isWide()) {
+            header.addView(placeBtn, wrap(left = dp(10)))
+            header.addView(gap(1.3f))
+            header.addView(allGroup)
+            header.addView(gap(0.7f))
+            allBar.visibility = View.GONE
+        } else {
+            header.addView(gap(1f))
+            allBar.addView(placeBtn)
+            allBar.addView(gap(1f))
+            allBar.addView(allGroup)
+            allBar.visibility = View.VISIBLE
+        }
+        header.addView(wifiSsidLabel, wrap(right = dp(8)))
+        header.addView(headerNdiBtn)
+        header.addView(headerSettingsBtn)
+    }
+
+    /** 장소 목록(✓ 현재) + 저장 · 새로 저장 · 지우기. */
+    private fun showPlaceMenu() {
+        val list = places.places.toList()
+        val items = list.map { (if (it.id == places.currentPlaceId) "✓ " else "    ") + it.name } +
+            listOf("저장 (지금 장소에 덮어쓰기)", "새로 저장…", "지우기…")
+        AlertDialog.Builder(this)
+            .setTitle("장소")
+            .setItems(items.toTypedArray()) { _, which ->
+                when (which - list.size) {
+                    0 -> saveCurrentPlace()
+                    1 -> askNewPlace()
+                    2 -> confirmDeletePlace()
+                    else -> {
+                        val p = list[which]
+                        if (p.id != places.currentPlaceId) {
+                            places.selectPlace(p.id)
+                            applyCurrentPlace()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun saveCurrentPlace() {
+        if (places.currentPlace == null) {
+            askNewPlace()
+            return
+        }
+        places.saveCurrent(null, slotsJson())
+        Toast.makeText(this, "「${places.currentName}」 저장됨", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun askNewPlace() {
+        val input = EditText(this).apply {
+            hint = "장소 이름(예: 사무실)"
+            setSingleLine()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("새 장소로 저장")
+            .setMessage("지금 세 칸의 카메라·조종 설정을 새 장소로 저장합니다.")
+            .setView(input)
+            .setNegativeButton("취소", null)
+            .setPositiveButton("저장") { _, _ ->
+                places.saveAsNew(input.text?.toString()?.trim().orEmpty(), slotsJson())
+                refreshPlaceLabel()
+                Toast.makeText(this, "「${places.currentName}」 새로 저장됨", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun confirmDeletePlace() {
+        if (places.places.size <= 1) {
+            Toast.makeText(this, "장소가 하나뿐이라 지울 수 없음", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("「${places.currentName}」 지우기")
+            .setMessage("이 장소 저장분만 지웁니다. 지금 연결된 카메라는 그대로입니다.")
+            .setNegativeButton("취소", null)
+            .setPositiveButton("지우기") { _, _ ->
+                places.deletePlace(places.currentPlaceId)
+                applyCurrentPlace()
+            }
+            .show()
+    }
+
+    /** 온라인인 폰캠 칸만. */
+    private fun livePhoneSlots(): List<SlotSession> =
+        slots.filter { it.isPhoneCamNdi() && it.client.online }
+
+    /** 하나라도 REC 중이면 전부 정지, 아니면 전부 시작. */
+    private fun allRecToggle() {
+        val live = livePhoneSlots()
+        if (live.isEmpty()) return
+        val anyRec = live.any { it.remoteRecording }
+        for (s in live) {
+            if (anyRec) {
+                if (s.remoteRecording) s.toggleRemoteRecord()
+            } else if (!s.remoteRecording) {
+                s.toggleRemoteRecord()
+            }
+        }
+        for (i in slots.indices) refreshSlot(i)
+    }
+
+    private fun allPhoto() {
+        for (s in livePhoneSlots()) s.captureStill()
+    }
+
+    /** 하나라도 깨어 있으면 전부 절전, 전부 절전이면 전부 해제. */
+    private fun allSleepToggle() {
+        val live = livePhoneSlots()
+        if (live.isEmpty()) return
+        val sleepOn = live.any { !it.remoteBlackout }
+        for (s in live) s.setRemoteBlackout(sleepOn)
+        for (i in slots.indices) refreshSlot(i)
     }
 
     private fun persistPlaceQuiet() {
@@ -256,26 +448,14 @@ class MainActivity : Activity() {
         places.saveCurrent(null, arr.toString())
     }
 
-    private fun pickPlace() {
-        val names = places.places.map { it.name }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("장소")
-            .setItems(names) { _, which ->
-                places.selectPlace(places.places[which].id)
-                applyCurrentPlace()
-            }
-            .setNegativeButton("취소", null)
-            .show()
-    }
-
     /** Control 설정. 셔터음 기본 ON · 저장(조용한 행사 OFF). */
     private fun showAppSettings() {
         val session = slots.firstOrNull() ?: return
         val soundOn = session.shutterSoundEnabled()
-        val label = if (soundOn) "셔터음 ON(기본) → OFF" else "셔터음 OFF → ON(기본)"
+        // AlertDialog는 setMessage가 있으면 목록을 숨김 → 설명은 항목 이름에.
+        val label = if (soundOn) "셔터음 ON(기본) → OFF · 조용한 행사용" else "셔터음 OFF → ON(기본)"
         AlertDialog.Builder(this)
             .setTitle("설정")
-            .setMessage("소리\n끄면 스틸 촬영 시 카메라 폰도 조용합니다. 조용한 행사에 사용.")
             .setItems(arrayOf(label)) { _, _ ->
                 session.setShutterSoundEnabled(!session.shutterSoundEnabled())
             }
@@ -284,7 +464,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyCurrentPlace() {
-        placeInput.setText(places.currentName)
+        refreshPlaceLabel()
         val raw = places.currentPlace?.slotsJson ?: "[]"
         try {
             val arr = JSONArray(raw)
@@ -322,6 +502,7 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // 가로/세로·폴드 전환 시 패드 높이·칸 배치 다시
+        layoutHeader()
         rebuildPhoneTabs()
         rebuildSlotLayout()
     }
@@ -372,7 +553,15 @@ class MainActivity : Activity() {
             override fun onDraw(canvas: Canvas) {
                 canvas.drawColor(Color.BLACK)
                 val bmp = session.preview
-                if (bmp == null || bmp.isRecycled) return
+                if (bmp == null || bmp.isRecycled) {
+                    if (session.ndiName.isNotBlank()) {
+                        paint.color = 0x8CFFFFFF.toInt()
+                        paint.textAlign = Paint.Align.CENTER
+                        paint.textSize = 13f * resources.displayMetrics.density
+                        canvas.drawText("오프라인 · 카메라 신호 없음", width / 2f, height / 2f, paint)
+                    }
+                    return
+                }
                 val aspect = bmp.width.toFloat() / max(bmp.height, 1).toFloat()
                 val byW = width / max(aspect, 0.01f)
                 val drawH = if (byW <= height) byW else height.toFloat()
@@ -425,7 +614,7 @@ class MainActivity : Activity() {
             orientBtn.text = if (session.remoteSendPortrait) "세로 송출" else "가로 송출"
             orientBtn.setBackgroundColor(0x33FFFFFF)
             val dark = session.remoteBlackout
-            blackoutBtn.text = if (dark) "절전 켜짐" else "절전"
+            blackoutBtn.text = if (dark) "절전 중" else "절전"
             blackoutBtn.setBackgroundColor(if (dark) 0xFFFF9800.toInt() else 0x33FFFFFF)
         }
 
@@ -695,11 +884,13 @@ class MainActivity : Activity() {
                     session.driveKind == SlotSession.DriveKind.TCP
                 if (osmo) {
                     val tier = session.speedTier
+                    val kind = session.osmoKind()
+                    // 줌은 Camera 디지털 — 기종 무관 기본 표.
                     session.setAxes(
-                        OsmoStickSpeed.scale(tier, p),
-                        OsmoStickSpeed.scale(tier, t),
-                        OsmoStickSpeed.scale(tier, y),
-                        OsmoStickSpeed.scale(tier, z),
+                        OsmoStickSpeed.scale(tier, p, kind),
+                        OsmoStickSpeed.scale(tier, t, kind),
+                        OsmoStickSpeed.scale(tier, y, kind),
+                        OsmoStickSpeed.scaleZoom(tier, z),
                     )
                 } else {
                     val sp = when (session.speedTier) {
@@ -903,31 +1094,27 @@ class MainActivity : Activity() {
             zoomFader.invalidate()
         }
 
+        /** 뮤뱅 프리셋 9칸. 탭 한 번 = 칸 강조만 · 같은 칸 다시 탭(3초 안) = 실행. */
         private fun rebuildPresets() {
             presetsGrid.removeAllViews()
-            session.ensurePresetCount(9)
-            for (preset in session.presets.take(9)) {
-                val saved = session.isPresetSaved(preset.id)
-                val selected = session.selectedPresetId == preset.id
+            for (combo in MusicBankCombo.all) {
+                val armed = session.armedComboId == combo.id
+                val running = session.runningComboId == combo.id
                 val cell = TextView(this@MainActivity).apply {
-                    text = preset.title
+                    text = combo.title
                     gravity = Gravity.CENTER
                     setTextColor(ink)
                     textSize = 12f
-                    // 컴팩트 3×4 — 가로 3칸에서 미리보기·패드를 안 먹음.
+                    // 컴팩트 3×3 — 가로 3칸에서 미리보기·패드를 안 먹음.
                     setPadding(dp(4), dp(7), dp(4), dp(7))
                     setBackgroundColor(
                         when {
-                            selected -> 0x38FFFFFF
-                            saved -> 0x1FFFFFFF
-                            else -> 0x0FFFFFFF
+                            armed -> 0x66FFFFFF
+                            running -> 0x38FFFFFF
+                            else -> 0x1FFFFFFF
                         },
                     )
-                    setOnClickListener { session.recallPreset(preset.id); bind() }
-                    setOnLongClickListener {
-                        beginPresetLong(preset)
-                        true
-                    }
+                    setOnClickListener { session.tapCombo(combo.id); bind() }
                 }
                 val lp = GridLayout.LayoutParams().apply {
                     width = 0
@@ -937,45 +1124,6 @@ class MainActivity : Activity() {
                 }
                 presetsGrid.addView(cell, lp)
             }
-        }
-
-        private fun beginPresetLong(preset: SlotSession.PosePreset) {
-            if (session.isPresetSaved(preset.id)) {
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(preset.title)
-                    .setItems(arrayOf("저장(이름 입력)", "삭제")) { _, which ->
-                        if (which == 0) promptPresetName(preset)
-                        else {
-                            session.clearPreset(preset.id)
-                            bind()
-                        }
-                    }
-                    .setNegativeButton("취소", null)
-                    .show()
-            } else {
-                promptPresetName(preset)
-            }
-        }
-
-        private fun promptPresetName(preset: SlotSession.PosePreset) {
-            val input = EditText(this@MainActivity).apply {
-                setText(preset.title)
-                setSingleLine()
-                hint = "프리셋 이름"
-            }
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("이름 입력 후 저장")
-                .setMessage("이름을 넣고 저장. 기기 본체 프리셋은 안 건드림.")
-                .setView(input)
-                .setPositiveButton("저장") { _, _ ->
-                    val name = input.text?.toString()?.trim().orEmpty()
-                    if (name.isNotEmpty()) {
-                        session.capturePreset(preset.id, name)
-                        bind()
-                    }
-                }
-                .setNegativeButton("취소", null)
-                .show()
         }
 
         private fun showNdiSheet() {
@@ -1037,7 +1185,8 @@ class MainActivity : Activity() {
             session.ble.disconnect()
             session.applyDriveKind(SlotSession.DriveKind.OSMO)
             bind()
-            if (session.isRelayDriveReady) return
+            // 이미 연결된 채로 열면 캘리브레이션 쓰려고 연 것 → 자동으로 닫지 않음.
+            val openedReady = session.isRelayDriveReady
             val dlg = Dialog(this@MainActivity)
             dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val box = LinearLayout(this@MainActivity).apply {
@@ -1066,6 +1215,63 @@ class MainActivity : Activity() {
                 },
             ) {}
             val closeBtn = smallBtn("닫기") { dlg.dismiss() }
+            val calibStatus = TextView(this@MainActivity).apply {
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, dp(4), 0, 0)
+            }
+            var calibNote = ""
+            fun calibSent(ok: Boolean, what: String) {
+                calibNote = if (ok) "$what 보냄" else "Camera 연결이 끊겨 못 보냄"
+                if (session.calibrationText == null) calibStatus.text = calibNote
+            }
+            val calibAutoBtn = Button(this@MainActivity).apply {
+                text = "자동 캘리브레이션"
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("자동 캘리브레이션")
+                        .setMessage("Osmo를 평평한 곳에 내려놓았나요? 끝날 때까지 손대지 마세요.")
+                        .setPositiveButton("시작") { _, _ -> calibSent(session.autoCalibrate(), "자동 캘리브레이션") }
+                        .setNegativeButton("취소", null)
+                        .show()
+                }
+            }
+            val calibBox = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(10), 0, 0)
+                addView(TextView(this@MainActivity).apply {
+                    text = "캘리브레이션"
+                    setTextColor(ink)
+                    textSize = 13f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                })
+                val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(Button(this@MainActivity).apply {
+                    text = "◀ 수평"
+                    setOnClickListener { calibSent(session.adjustRoll(-1), "수평 조정 ◀") }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(Button(this@MainActivity).apply {
+                    text = "수평 ▶"
+                    setOnClickListener { calibSent(session.adjustRoll(1), "수평 조정 ▶") }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(row)
+                addView(calibAutoBtn)
+                addView(calibStatus)
+            }
+            fun refreshCalibration() {
+                calibBox.visibility = if (session.isRelayDriveReady) View.VISIBLE else View.GONE
+                val text = session.calibrationText
+                calibStatus.text = text ?: calibNote.ifEmpty { "수평 조정은 누를 때마다 한 칸" }
+                calibStatus.setTextColor(
+                    when {
+                        text == null -> 0xFF888888.toInt()
+                        session.calibState == 0 -> 0xFF22C55E.toInt()
+                        session.calibState == 1 -> 0xFF22D3EE.toInt()
+                        else -> 0xFFF59E0B.toInt()
+                    },
+                )
+                calibAutoBtn.isEnabled = session.calibState != 1
+            }
             fun refreshSheet() {
                 status.text = session.osmoPairLine
                 primaryBtn.text = when {
@@ -1074,8 +1280,22 @@ class MainActivity : Activity() {
                     else -> "다시 확인"
                 }
                 hint.visibility = if (session.isRelayDriveReady) View.GONE else View.VISIBLE
+                refreshCalibration()
                 bind()
-                if (session.isRelayDriveReady) dlg.dismiss()
+                if (!openedReady && session.isRelayDriveReady) dlg.dismiss()
+            }
+            var lastReady = session.isRelayDriveReady
+            val ticker = object : Runnable {
+                override fun run() {
+                    if (!dlg.isShowing) return
+                    if (session.isRelayDriveReady != lastReady) {
+                        lastReady = session.isRelayDriveReady
+                        refreshSheet()
+                    } else {
+                        refreshCalibration()
+                    }
+                    box.postDelayed(this, 500L)
+                }
             }
             primaryBtn.setOnClickListener {
                 if (!phoneCam) {
@@ -1094,6 +1314,7 @@ class MainActivity : Activity() {
                     addView(closeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 },
             )
+            box.addView(calibBox)
             dlg.setContentView(
                 box,
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -1107,6 +1328,7 @@ class MainActivity : Activity() {
             dlg.show()
             if (phoneCam) session.bindPhoneCamControl()
             refreshSheet()
+            box.postDelayed(ticker, 500L)
         }
 
         private fun systemNavBottom(): Int {

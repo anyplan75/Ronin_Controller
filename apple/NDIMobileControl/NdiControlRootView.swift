@@ -11,8 +11,11 @@ struct NdiControlRootView: View {
     @StateObject private var claims = NdiClaimBus()
     @StateObject private var wifiSsid = ControlWifiSsid()
     @State private var phoneSlot = 0
-    @State private var showPlacePick = false
-    @State private var placeNameDraft = ""
+    @State private var showNewPlace = false
+    @State private var newPlaceName = ""
+    @State private var showDeletePlace = false
+    @State private var placeFlash = ""
+    @State private var placeFlashGen = 0
     @State private var pendingNdi: (slot: Int, name: String, holder: String)?
     @State private var showClaimAlert = false
     @State private var tabEpoch = 0
@@ -21,7 +24,6 @@ struct NdiControlRootView: View {
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let panel = Color(red: 0.06, green: 0.07, blue: 0.08)
-
     var body: some View {
         ZStack {
             panel.ignoresSafeArea()
@@ -46,19 +48,18 @@ struct NdiControlRootView: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) { settingsSheet }
-        .confirmationDialog("장소", isPresented: $showPlacePick, titleVisibility: .visible) {
-            ForEach(places.places) { place in
-                Button(place.name) {
-                    places.selectPlace(place.id, applyTo: slots.all)
-                    placeNameDraft = place.name
-                    claims.setPlace(id: place.id, name: place.name)
-                    if !place.controlLabel.isEmpty {
-                        claims.setDisplayName(place.controlLabel)
-                    }
-                    claims.publishClaims(from: slots.all, forceTake: false)
-                }
-            }
+        .alert("새 장소로 저장", isPresented: $showNewPlace) {
+            TextField("장소 이름(예: 사무실)", text: $newPlaceName)
             Button("취소", role: .cancel) {}
+            Button("저장") { saveNewPlace() }
+        } message: {
+            Text("지금 세 칸의 카메라·조종 설정을 새 장소로 저장합니다.")
+        }
+        .alert("「\(places.currentName)」 지우기", isPresented: $showDeletePlace) {
+            Button("취소", role: .cancel) {}
+            Button("지우기") { deleteCurrentPlace() }
+        } message: {
+            Text("이 장소 저장분만 지웁니다. 지금 연결된 카메라는 그대로입니다.")
         }
         .alert("다른 Control 사용 중", isPresented: $showClaimAlert) {
             Button("취소", role: .cancel) { pendingNdi = nil }
@@ -80,6 +81,10 @@ struct NdiControlRootView: View {
             #endif
             wireSlots()
             places.applyCurrent(to: slots.all)
+            // 앱 재시작: 장소 세팅은 읽되 지난 NDI/TCP/Osmo 잔존은 전부 비움(새 기기만 붙게).
+            for slot in slots.all {
+                slot.clearStaleConnection(reason: "앱 시작")
+            }
             claims.start()
             wifiSsid.start()
             if let place = places.currentPlace {
@@ -90,7 +95,6 @@ struct NdiControlRootView: View {
             }
             claims.publishClaims(from: slots.all)
             ndiSources.start()
-            placeNameDraft = places.currentName
         }
         .onDisappear {
             #if canImport(UIKit) && !os(macOS)
@@ -146,47 +150,154 @@ struct NdiControlRootView: View {
         places.saveCurrent(from: slots.all)
     }
 
-    /// 장소 저장·선택·지우기만 헤더. claim은 숫자만.
+    /// 제목 · 현재 장소(탭 → 목록·저장·새로 저장·지우기) · 전체녹화·전체사진·전체절전.
+    /// 넓으면(iPad 가로) 한 줄 — 전체 버튼 묶음은 가운데보다 살짝 오른쪽. 좁으면(iPhone) 두 줄.
     private var header: some View {
-        HStack(spacing: 6) {
-            TextField("장소", text: $placeNameDraft)
-                .textFieldStyle(.plain)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(ink)
-                .frame(maxWidth: 140)
-                .onSubmit { savePlace() }
-
-            Button("저장") { savePlace() }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            Button("선택") { showPlacePick = true }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            Button("지우기", role: .destructive) {
-                let id = places.currentPlaceId
-                guard !id.isEmpty else { return }
-                places.deletePlace(id, applyTo: slots.all)
-                placeNameDraft = places.currentName
-                claims.setPlace(id: places.currentPlaceId, name: places.currentName)
-                claims.publishClaims(from: slots.all)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                titleText
+                placeMenu
+                Spacer(minLength: 8)
+                statusAndTools
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .overlay { allButtons.offset(x: 70) }
+            .frame(minWidth: 960)
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    titleText
+                    Spacer(minLength: 4)
+                    statusAndTools
+                }
+                HStack(spacing: 8) {
+                    placeMenu
+                    Spacer(minLength: 4)
+                    allButtons
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(0.4))
+    }
 
-            Spacer(minLength: 0)
+    private var titleText: some View {
+        Text("NDI Mobile Control")
+            .font(.headline.weight(.bold))
+            .foregroundStyle(ink)
+            .lineLimit(1)
+            .fixedSize()
+    }
 
+    /// 칸 위 카메라 이름 버튼과 같은 꼴: 이름 + ▾. 저장 직후 잠깐 결과 문구.
+    private var placeMenu: some View {
+        Menu {
+            Section("장소 선택") {
+                ForEach(places.places) { place in
+                    Button {
+                        choosePlace(place)
+                    } label: {
+                        if place.id == places.currentPlaceId {
+                            Label(place.name, systemImage: "checkmark")
+                        } else {
+                            Text(place.name)
+                        }
+                    }
+                }
+            }
+            Section {
+                Button {
+                    saveCurrentPlace()
+                } label: {
+                    Label("저장", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    newPlaceName = ""
+                    showNewPlace = true
+                } label: {
+                    Label("새로 저장", systemImage: "plus.square.on.square")
+                }
+                Button {
+                    showDeletePlace = true
+                } label: {
+                    Label("지우기", systemImage: "trash")
+                }
+                .disabled(places.currentPlace == nil || places.places.count < 2)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(ink.opacity(0.8))
+                Text(places.currentName)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                if !placeFlash.isEmpty {
+                    Text(placeFlash)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .accessibilityLabel("장소 \(places.currentName)")
+    }
+
+    /// 전체녹화·전체사진·전체절전: 셋 다 같은 네모·같은 색, 크기는 옆 장소 버튼과 같게(준 2026-12-13).
+    /// 상태는 글자로만(녹화 중 「전체정지」 · 전부 절전이면 「절전해제」).
+    private var allButtons: some View {
+        let live = livePhoneSessions
+        let anyRec = live.contains { $0.remoteRecording }
+        let allAsleep = !live.isEmpty && live.allSatisfy { $0.blackout }
+        return HStack(spacing: 6) {
+            headerBox(anyRec ? "전체정지" : "전체녹화") { allRecToggle() }
+            headerBox("전체사진") { allPhoto() }
+            headerBox(allAsleep ? "절전해제" : "전체절전") { allSleepToggle() }
+        }
+        .opacity(live.isEmpty ? 0.45 : 1)
+        .disabled(live.isEmpty)
+    }
+
+    /// 장소 버튼과 같은 네모(글자·여백·테두리).
+    private func headerBox(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var statusAndTools: some View {
+        HStack(spacing: 6) {
             // 현재 Wi‑Fi SSID(예: JMEDIA 5G) · 다른Control 대수와 별개.
             if !wifiSsid.ssid.isEmpty {
                 Text(wifiSsid.ssid)
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(ink.opacity(0.9))
                     .lineLimit(1)
+                    .fixedSize()
                     .accessibilityLabel("Wi‑Fi \(wifiSsid.ssid)")
             }
             if claims.peers.count > 0 {
                 Text("다른Control \(claims.peers.count)")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .fixedSize()
                     .accessibilityLabel("같은 Wi‑Fi의 다른 Control \(claims.peers.count)대")
             }
             // 스캔 중에도 「NDI」유지(…로 바뀌면 메뉴처럼 보여 안 눌리는 착각).
@@ -204,9 +315,44 @@ struct NdiControlRootView: View {
             .frame(minWidth: 40, minHeight: 36)
             .accessibilityLabel("설정")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color.black.opacity(0.4))
+    }
+
+    /// 온라인인 폰캠 칸만(TCP 붙은 PhoneCam NDI).
+    private var livePhoneSessions: [PhoneCamSession] {
+        slots.all.compactMap { slot in
+            guard slot.isPhoneCamConnected, slot.session.linkState == .online else { return nil }
+            return slot.session
+        }
+    }
+
+    /// 하나라도 REC 중이면 전부 정지, 아니면 전부 시작.
+    private func allRecToggle() {
+        let live = livePhoneSessions
+        guard !live.isEmpty else { return }
+        let anyRec = live.contains { $0.remoteRecording }
+        for s in live {
+            if anyRec {
+                if s.remoteRecording { s.toggleRemoteRecord() }
+            } else if !s.remoteRecording {
+                s.toggleRemoteRecord()
+            }
+        }
+    }
+
+    private func allPhoto() {
+        for s in livePhoneSessions {
+            s.captureStill()
+        }
+    }
+
+    /// 하나라도 깨어 있으면 전부 절전, 전부 절전이면 전부 해제.
+    private func allSleepToggle() {
+        let live = livePhoneSessions
+        guard !live.isEmpty else { return }
+        let anyAwake = live.contains { !$0.blackout }
+        for s in live {
+            s.setBlackout(anyAwake)
+        }
     }
 
     /// Control 설정. 셔터음 기본 ON · 저장(조용한 행사 OFF).
@@ -237,17 +383,51 @@ struct NdiControlRootView: View {
         #endif
     }
 
-    private func savePlace() {
-        let name = placeNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if places.places.contains(where: { $0.id == places.currentPlaceId }) {
-            places.saveCurrent(from: slots.all, nameOverride: name.isEmpty ? places.currentName : name)
-            places.renameCurrent(name.isEmpty ? places.currentName : name)
-        } else {
-            places.saveAsNew(name: name.isEmpty ? "장소" : name, from: slots.all)
+    private func choosePlace(_ place: NdiPlaceProfile) {
+        guard place.id != places.currentPlaceId else { return }
+        places.selectPlace(place.id, applyTo: slots.all)
+        claims.setPlace(id: place.id, name: place.name)
+        if !place.controlLabel.isEmpty {
+            claims.setDisplayName(place.controlLabel)
         }
-        placeNameDraft = places.currentName
+        claims.publishClaims(from: slots.all, forceTake: false)
+    }
+
+    /// 현재 장소에 덮어쓰기. 장소가 하나도 없으면 새로 저장 창.
+    private func saveCurrentPlace() {
+        guard places.currentPlace != nil else {
+            newPlaceName = ""
+            showNewPlace = true
+            return
+        }
+        places.saveCurrent(from: slots.all)
+        flashPlace("저장됨")
+    }
+
+    private func saveNewPlace() {
+        let name = newPlaceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        places.saveAsNew(name: String(name.prefix(32)), from: slots.all)
         claims.setPlace(id: places.currentPlaceId, name: places.currentName)
         claims.publishClaims(from: slots.all)
+        flashPlace("새로 저장됨")
+    }
+
+    private func deleteCurrentPlace() {
+        let id = places.currentPlaceId
+        guard !id.isEmpty else { return }
+        places.deletePlace(id, applyTo: slots.all)
+        claims.setPlace(id: places.currentPlaceId, name: places.currentName)
+        claims.publishClaims(from: slots.all)
+        flashPlace("지움")
+    }
+
+    private func flashPlace(_ text: String) {
+        placeFlashGen &+= 1
+        let gen = placeFlashGen
+        placeFlash = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            if placeFlashGen == gen { placeFlash = "" }
+        }
     }
 
     private var threeColumnLayout: some View {
@@ -315,6 +495,12 @@ struct NdiControlRootView: View {
 
     private func applyNdi(slotIndex: Int, name: String, forceTake: Bool) {
         let slot = slots.slot(slotIndex)
+        _ = slot.takeLostNdiName()
+        // 새 기기만: 이전 NDI/TCP/미리보기를 끊고 붙임.
+        slot.session.ndi.stop()
+        slot.session.ndi.clearReceivedPreview(note: "카메라 바꿈")
+        slot.session.disconnect()
+        slot.session.gimbalName = ""
         slot.session.ndiName = name
         slot.session.ndi.startReceiving(nameHint: name)
         // 폰캠→Osmo · 확실 PTZ만 Visca · 그 외 미리보기.

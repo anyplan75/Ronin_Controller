@@ -114,6 +114,11 @@ final class PhoneCamNdiBridge: ObservableObject {
         note = "NDI 중지 · 제어/BLE 소켓과 무관"
     }
 
+    /// 수신 미리보기를 바로 비움(카메라 해제·TCP 끊김). 프레임이 다시 오면 다시 그림.
+    func clearReceivedPreview(note: String) {
+        engine.clearReceivedPreview(note: note)
+    }
+
     /// 송출만 가로↔세로. 기기 화면 회전과 무관.
     /// UI(@Published)를 먼저 바꾸고, 캡처 각도 적용은 엔진 큐에서(멈춤 체감 분리).
     func setSendPortrait(_ portrait: Bool) {
@@ -266,7 +271,7 @@ final class PhoneCamNdiBridge: ObservableObject {
                 self.note = snap.note
                 self.resolutionText = snap.resolution
                 self.fpsText = snap.fps
-                if let img = snap.preview { self.previewImage = img }
+                if self.previewImage !== snap.preview { self.previewImage = snap.preview }
                 if self.captureSession !== snap.captureSession { self.captureSession = snap.captureSession }
                 self.sdkLinked = snap.sdkLinked
             }
@@ -906,10 +911,26 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         destroyRecvLocked()
     }
 
+    private func clearPreviewLocked(note: String) {
+        snap.preview = nil
+        snap.receiving = false
+        snap.resolution = nil
+        snap.fps = nil
+        snap.note = note
+        publish()
+    }
+
+    /// Control: 카메라 TCP가 끊기면 NDI 무프레임 판정을 기다리지 않고 바로 비움. 프레임이 다시 오면 다시 그림.
+    func clearReceivedPreview(note: String) {
+        queue.async { [weak self] in
+            guard let self, self.recvRef != nil, self.snap.preview != nil else { return }
+            self.clearPreviewLocked(note: note)
+        }
+    }
+
     private func runRecvLoopLocked() {
         var skip = 0
         var lastFrameAt = Date()
-        var lastReconnectAt = Date.distantPast
         while recvLoopRunning {
             guard let recv = recvRef else { break }
             var data: UnsafeMutablePointer<UInt8>?
@@ -919,24 +940,16 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             // 구도만: 타임아웃 짧게, 프레임 일부 스킵.
             let ok = PhoneCamNdi_recvCaptureBGRA(recv, &data, &w, &h, &stride, 40)
             if !ok || data == nil {
-                // 2초 무프레임 → 같은 힌트로 재연결(미리보기 끊김 방지).
                 let now = Date()
-                if now.timeIntervalSince(lastFrameAt) >= 2.0,
-                   now.timeIntervalSince(lastReconnectAt) >= 2.0,
-                   !recvNameHint.isEmpty {
-                    lastReconnectAt = now
+                // 1초 무프레임 → 마지막 프레임을 남기지 않음(잔상 금지).
+                if snap.preview != nil, now.timeIntervalSince(lastFrameAt) >= 1.0 {
+                    clearPreviewLocked(note: "NDI 신호 없음 · \(recvNameHint)")
+                }
+                // 죽은 이름에 재연결하지 않음 — Control 칸이 receiving=false를 보고 비움.
+                if now.timeIntervalSince(lastFrameAt) >= 2.0, snap.receiving {
                     snap.receiving = false
-                    snap.note = "NDI 재연결 · \(recvNameHint)"
+                    snap.note = "NDI 신호 없음 · \(recvNameHint)"
                     publish()
-                    let again = recvNameHint.withCString {
-                        PhoneCamNdi_recvConnectByNameContains(recv, $0, 2500)
-                    }
-                    if again {
-                        lastFrameAt = Date()
-                        snap.receiving = true
-                        snap.note = "NDI 수신 · \(recvNameHint)"
-                        publish()
-                    }
                 }
                 continue
             }

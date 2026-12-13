@@ -4,11 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
  * 한 칸: NDI 미리보기 + 조종 백엔드(Osmo·TCP·Visca) + 앱 로컬 프리셋.
@@ -31,8 +31,6 @@ class SlotSession(
                 entries.firstOrNull { it.raw == raw } ?: PREVIEW
         }
     }
-
-    data class PosePreset(val id: String, var title: String, var note: String)
 
     private val main = Handler(Looper.getMainLooper())
     private val recvExec = Executors.newSingleThreadExecutor { r ->
@@ -90,11 +88,14 @@ class SlotSession(
     @Volatile var selectedMode: Int = 1
     /** 피사체 추적(가운데 기준 → Follow). */
     @Volatile var subjectTracking: Boolean = false
-    @Volatile var selectedPresetId: String? = null
+    /** 뮤뱅 프리셋: 첫 탭으로 강조만 된 칸(3초 안에 같은 칸 다시 탭 = 실행). 저장 안 함. */
+    @Volatile var armedComboId: String? = null
+        private set
+    /** 지금 재생 중인 뮤뱅 콤보. */
+    @Volatile var runningComboId: String? = null
+        private set
     @Volatile var gimbalName: String = ""
 
-    var presets: MutableList<PosePreset> = defaultPresets(9)
-        private set
     /** Control25 세로 줌 페이더 배율. */
     @Volatile var zoomFactor: Float = 1f
 
@@ -109,11 +110,10 @@ class SlotSession(
 
     /** 마지막 NDI 프레임 수신 시각(ms). 0이면 아직 없음. */
     @Volatile private var lastFrameAtMs = 0L
+    /** 이 연결에서 프레임을 한 번이라도 받았는지 — 받기 전에는 타임아웃으로 칸을 비우지 않음. */
+    @Volatile private var sawFrame = false
     private var ndiDownSince = 0L
     private var tcpDownSince = 0L
-    private var osmoDownSince = 0L
-    private var lastRecoveryAt = 0L
-    private var lastOsmoRecoveryAt = 0L
     private var wasOnline = false
     private var recoveryStopped = false
     private val recoveryTick = object : Runnable {
@@ -127,22 +127,24 @@ class SlotSession(
     init {
         load()
         scrubJunk()
-        ensurePresetCount(9)
         syncDriveToConnectedCam()
         main.postDelayed(recoveryTick, 3000L)
     }
 
-    /** 손으로 카메라 다시 고른 것과 같은 복구(미리보기 + Osmo 경유). */
-    fun reselectCamera(reason: String) {
+    /** 앱 시작·프레임 타임아웃·TCP 끊김: NDI·TCP·Osmo를 즉시 비움(자동 재부착 없음). */
+    fun clearStaleConnection(reason: String) {
         val name = ndiName.trim()
-        if (name.isEmpty()) return
-        lastRecoveryAt = System.currentTimeMillis()
-        if (!recvRunning.get() || System.currentTimeMillis() - lastFrameAtMs > 4000L) {
-            startReceiving(name)
-        }
-        syncDriveToConnectedCam()
-        if (isPhoneCamNdi(name)) bindPhoneCamControl(name, force = !client.online)
-        linkNote = "자동 복구 · $reason"
+        lostNdiName = ""
+        lostGone = false
+        clearNdi()
+        ble.disconnect()
+        clearPreview(reason)
+        linkNote = if (name.isEmpty()) reason else "$reason · 비움($name)"
+        wasOnline = false
+        sawFrame = false
+        ndiDownSince = 0L
+        tcpDownSince = 0L
+        lastFrameAtMs = 0L
         bump()
         onUi()
     }
@@ -150,33 +152,34 @@ class SlotSession(
     private fun recoveryStep() {
         val name = ndiName.trim()
         if (name.isEmpty()) {
-            ndiDownSince = 0L; tcpDownSince = 0L; osmoDownSince = 0L
+            ndiDownSince = 0L; tcpDownSince = 0L
             wasOnline = false
             return
         }
         val now = System.currentTimeMillis()
         val phone = isPhoneCamNdi(name)
         val online = client.online
-        if (phone && online && !wasOnline && now - lastRecoveryAt > 1500L) {
-            wasOnline = true
-            reselectCamera("Camera 재연결")
+        // Camera TCP 온라인→끊김이면 칸을 바로 비움.
+        if (phone && wasOnline && !online) {
+            wasOnline = false
+            clearStaleConnection("카메라 끊김")
             return
         }
         wasOnline = online
-        val ndiDown = lastFrameAtMs == 0L || now - lastFrameAtMs > 3000L
-        ndiDownSince = if (ndiDown) (if (ndiDownSince == 0L) now else ndiDownSince) else 0L
-        tcpDownSince = if (phone && !online) (if (tcpDownSince == 0L) now else tcpDownSince) else 0L
-        val osmoDown = phone && online && !client.remoteBleOnline
-        osmoDownSince = if (osmoDown) (if (osmoDownSince == 0L) now else osmoDownSince) else 0L
-        if (now - lastRecoveryAt < 5000L) return
-        when {
-            ndiDownSince != 0L && now - ndiDownSince >= 4000L -> reselectCamera("미리보기 끊김")
-            tcpDownSince != 0L && now - tcpDownSince >= 4000L -> reselectCamera("경유 끊김")
-            osmoDownSince != 0L && now - osmoDownSince >= 3000L &&
-                now - lastOsmoRecoveryAt >= 10000L -> {
-                lastOsmoRecoveryAt = now
-                reselectCamera("Osmo 끊김")
+        // 프레임을 받은 뒤 2초 끊기면 칸 비움. 아직 첫 프레임 전이면 기다림.
+        if (sawFrame) {
+            val ndiDown = now - lastFrameAtMs > 2000L
+            ndiDownSince = if (ndiDown) (if (ndiDownSince == 0L) now else ndiDownSince) else 0L
+            if (ndiDownSince != 0L && now - ndiDownSince >= 2000L) {
+                clearStaleConnection("신호 없음")
+                return
             }
+        } else {
+            ndiDownSince = 0L
+        }
+        tcpDownSince = if (phone && !online) (if (tcpDownSince == 0L) now else tcpDownSince) else 0L
+        if (tcpDownSince != 0L && now - tcpDownSince >= 3000L) {
+            clearStaleConnection("조종 끊김")
         }
     }
 
@@ -193,6 +196,12 @@ class SlotSession(
         onUi()
     }
 
+    fun setRemoteBlackout(on: Boolean) {
+        client.sendBlackout(on)
+        bump()
+        onUi()
+    }
+
     fun toggleRemoteSendPortrait() {
         client.sendSendPortrait(!remoteSendPortrait)
         bump()
@@ -205,8 +214,26 @@ class SlotSession(
         return displayCamName(raw)
     }
 
+    /** NDI 목록에 이 이름이 있는지(MainActivity가 브라우저로 채움). */
+    @Volatile var sourceListed: ((String) -> Boolean)? = null
+    /** 예전에 쓰던 자동 재부착용. 지금은 잔존 연결 방지로 비움만 함. */
+    @Volatile private var lostNdiName = ""
+    @Volatile private var lostGone = false
+
     fun selectNdi(name: String) {
         if (isLoopback(name)) return
+        // 새 기기만: 이전 수신·TCP를 끊고 붙임.
+        stopReceiving()
+        phoneCamBinder?.stop()
+        client.disconnect()
+        remoteBleStatus = ""
+        gimbalName = ""
+        remoteNdiName = ""
+        lostNdiName = ""
+        lostGone = false
+        sawFrame = false
+        lastFrameAtMs = 0L
+        ndiDownSince = 0L
         ndiName = name
         prefs.edit().putString(nameKey(), name).apply()
         startReceiving(name)
@@ -217,6 +244,7 @@ class SlotSession(
     }
 
     fun clearNdi() {
+        cancelCombo()
         stopReceiving()
         ndiName = ""
         prefs.edit().remove(nameKey()).apply()
@@ -324,6 +352,11 @@ class SlotSession(
         }
     }
 
+    /** 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 Camera가 알려 준 이름으로 감지. */
+    fun osmoKind(): OsmoMobileKind =
+        if (driveKind == DriveKind.OSMO) ble.linkedKind
+        else OsmoMobileKind.detect(client.remoteGimbal.ifBlank { gimbalName }) ?: OsmoMobileKind.UNKNOWN
+
     fun applySpeedTier(tier: Int) {
         speedTier = tier.coerceIn(0, 2)
         saveDrive()
@@ -407,6 +440,12 @@ class SlotSession(
     }
 
     fun setAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
+        if (driveKind == DriveKind.PREVIEW) return
+        cancelCombo()
+        sendAxes(pan, tilt, yaw, zoom)
+    }
+
+    private fun sendAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             // Control→WiFi→폰→BLE→Osmo. 로컬 GATT 금지.
@@ -432,6 +471,12 @@ class SlotSession(
     }
 
     fun deadman() {
+        if (driveKind == DriveKind.PREVIEW) return
+        cancelCombo()
+        sendDeadman()
+    }
+
+    private fun sendDeadman() {
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO, DriveKind.TCP -> {
@@ -442,6 +487,7 @@ class SlotSession(
     }
 
     fun panicStop() {
+        cancelCombo()
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO, DriveKind.TCP -> {
@@ -494,6 +540,7 @@ class SlotSession(
     }
 
     fun recenter() {
+        cancelCombo()
         when (driveKind) {
             DriveKind.PREVIEW -> Unit
             DriveKind.OSMO, DriveKind.TCP -> {
@@ -501,6 +548,27 @@ class SlotSession(
             }
             DriveKind.PTZ -> ViscaClient.home(ptzHostDraft.trim(), ptzViscaPort)
         }
+    }
+
+    /** Osmo 캘리브레이션은 Camera 경유(TCP)로만 보냄. */
+    val canCalibrateOsmo: Boolean
+        get() = (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP) && client.online && isPhoneCamNdi()
+
+    val calibState: Int get() = client.remoteCalibState
+    val calibrationText: String?
+        get() = client.remoteCalibState.takeIf { it >= 0 }?.let { DumlFrame.calibrationText(client.remoteCalibPct, it) }
+
+    fun autoCalibrate(): Boolean {
+        if (!canCalibrateOsmo) return false
+        client.calibrate()
+        return true
+    }
+
+    /** step: -1 왼쪽 · +1 오른쪽. */
+    fun adjustRoll(step: Int): Boolean {
+        if (!canCalibrateOsmo) return false
+        client.rollAdjust(step)
+        return true
     }
 
     fun setMode(mode: Int) {
@@ -515,68 +583,94 @@ class SlotSession(
         onUi()
     }
 
-    fun isPresetSaved(id: String): Boolean {
-        val p = presets.firstOrNull { it.id == id } ?: return false
-        val n = p.note.trim()
-        return n.isNotEmpty() && n != "빈 자리"
-    }
+    // ---- 뮤직뱅크 프리셋(지금 화각 → 콤보 → 같은 화각) ----
 
-    fun capturePreset(id: String, titleOverride: String?) {
-        val i = presets.indexOfFirst { it.id == id }
-        if (i < 0) return
-        if (!titleOverride.isNullOrBlank()) {
-            presets[i].title = titleOverride.trim().take(16)
-        }
-        val host = when (driveKind) {
-            DriveKind.PTZ -> ptzHostDraft
-            DriveKind.TCP -> ipDraft.ifEmpty { "TCP" }
-            DriveKind.OSMO -> ble.linkedName.ifEmpty { "Osmo" }
-            DriveKind.PREVIEW -> if (ndiName.isEmpty()) "미리보기" else ndiName
-        }
-        presets[i].note = "앱저장 $host · ${if (ndiName.isEmpty()) "NDI—" else ndiName}"
-        selectedPresetId = id
-        savePresets()
-        bump()
-        onUi()
-    }
-
-    fun clearPreset(id: String) {
-        val i = presets.indexOfFirst { it.id == id }
-        if (i < 0) return
-        presets[i].note = "빈 자리"
-        presets[i].title = "P${i + 1}"
-        if (selectedPresetId == id) selectedPresetId = null
-        savePresets()
-        bump()
-        onUi()
-    }
-
-    fun recallPreset(id: String) {
-        selectedPresetId = id
-        recenter()
-        onUi()
-    }
-
-    fun ensurePresetCount(count: Int) {
-        if (presets.size < count) {
-            val start = presets.size + 1
-            for (i in start..count) {
-                presets.add(PosePreset("p$i", "P$i", "빈 자리"))
-            }
-        } else if (presets.size > count) {
-            while (presets.size > count) {
-                val last = presets.last()
-                if (isPresetSaved(last.id)) break
-                presets.removeAt(presets.lastIndex)
-            }
-            if (presets.size > count) {
-                presets = presets.take(count).toMutableList()
-            }
-        } else {
+    /** 같은 칸을 ARM_WINDOW_MS 안에 두 번 눌러야 실행. 첫 탭은 칸 강조만(안내 문구 없음). */
+    fun tapCombo(id: String) {
+        val now = System.currentTimeMillis()
+        if (armedComboId == id && now - armedAtMs <= ARM_WINDOW_MS) {
+            armedComboId = null
+            runCombo(id)
+            onUi()
             return
         }
-        savePresets()
+        armedComboId = id
+        armedAtMs = now
+        main.postDelayed({
+            if (armedComboId == id && armedAtMs == now) {
+                armedComboId = null
+                onUi()
+            }
+        }, ARM_WINDOW_MS)
+        onUi()
     }
+
+    private fun runCombo(id: String) {
+        val combo = MusicBankCombo.byId(id) ?: return
+        if (driveKind == DriveKind.PREVIEW) return
+        cancelCombo()
+        // 홈(recenter) 금지 — 지금 화각에서 시작해 콤보 모양(합 0)으로 같은 화각에 돌아옴.
+        // 패드를 막 놓은 직후면 정지 프레임이 다 나갈 때까지 잠깐 기다림.
+        val settleMs = 350L
+        comboZoomStart = zoomFactor
+        runningComboId = id
+        val token = ++comboToken
+        main.postDelayed({ comboStep(token, combo, 0, 1f) }, settleMs)
+        onUi()
+    }
+
+    private fun comboStep(token: Int, combo: MusicBankCombo.Combo, idx: Int, zFrom: Float) {
+        if (token != comboToken) return
+        if (idx >= combo.steps.size) {
+            finishCombo()
+            return
+        }
+        val s = combo.steps[idx]
+        val zooming = abs(s.z - zFrom) > 0.001f
+        val ptzZoom = if (driveKind == DriveKind.PTZ && zooming) (if (s.z > zFrom) 0.7f else -0.7f) else 0f
+        sendAxes(s.p, s.t, s.r, ptzZoom)
+        val durMs = (s.d * 1000).toLong().coerceAtLeast(1L)
+        if (zooming && (driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP)) {
+            val startMs = System.currentTimeMillis()
+            val tick = object : Runnable {
+                override fun run() {
+                    if (token != comboToken) return
+                    val f = ((System.currentTimeMillis() - startMs).toFloat() / durMs).coerceIn(0f, 1f)
+                    sendComboZoom(zFrom + (s.z - zFrom) * f)
+                    if (f < 1f) main.postDelayed(this, COMBO_ZOOM_TICK_MS)
+                }
+            }
+            tick.run()
+        }
+        main.postDelayed({ comboStep(token, combo, idx + 1, s.z) }, durMs)
+    }
+
+    /** 콤보 끝: 완전 정지 → 줌을 시작 배율로. 홈은 보내지 않음. */
+    private fun finishCombo() {
+        sendDeadman()
+        runningComboId = null
+        sendComboZoom(1f)
+        onUi()
+    }
+
+    /** 줌 배율 = 콤보 시작 배율 × mul. 매 틱 화면 갱신은 안 함(무거움). */
+    private fun sendComboZoom(mul: Float) {
+        if (driveKind != DriveKind.OSMO && driveKind != DriveKind.TCP) return
+        zoomFactor = (comboZoomStart * mul).coerceIn(1f, 6f)
+        if (client.online && isPhoneCamNdi()) client.setZoom(zoomFactor)
+    }
+
+    /** 재생 중이면 멈추고 줌만 시작 배율로 되돌림(이동은 손으로 이어서 하므로 홈 안 보냄). */
+    private fun cancelCombo() {
+        comboToken++
+        if (runningComboId == null) return
+        runningComboId = null
+        sendComboZoom(1f)
+    }
+
+    private var armedAtMs = 0L
+    private var comboToken = 0
+    private var comboZoomStart = 1f
 
     /**
      * 피사체추적 토글. 녹색=`subjectTracking` ON(UI).
@@ -639,10 +733,6 @@ class SlotSession(
     }
 
     fun snapshotJson(): JSONObject {
-        val arr = JSONArray()
-        for (p in presets) {
-            arr.put(JSONObject().put("id", p.id).put("title", p.title).put("note", p.note))
-        }
         return JSONObject()
             .put("ndiName", ndiName)
             .put("driveKind", driveKind.raw)
@@ -652,8 +742,6 @@ class SlotSession(
             .put("speedTier", speedTier)
             .put("selectedMode", selectedMode)
             .put("gimbalNameHint", gimbalName)
-            .put("presets", arr)
-            .put("selectedPresetId", selectedPresetId)
     }
 
     fun applySnapshot(o: JSONObject) {
@@ -669,22 +757,6 @@ class SlotSession(
         // 장소 기종 힌트는 페어 표시에 쓰지 않음(잔여 Osmo 교차 방지).
         gimbalName = ""
         remoteBleStatus = ""
-        selectedPresetId = o.optString("selectedPresetId").ifEmpty { null }
-        val arr = o.optJSONArray("presets")
-        if (arr != null && arr.length() > 0) {
-            presets = mutableListOf()
-            for (i in 0 until arr.length()) {
-                val p = arr.getJSONObject(i)
-                presets.add(
-                    PosePreset(
-                        p.optString("id", "p${i + 1}"),
-                        p.optString("title", "P${i + 1}"),
-                        p.optString("note", "빈 자리"),
-                    ),
-                )
-            }
-        }
-        ensurePresetCount(9)
         // 장소 저장 driveKind보다 연결된 카메라 종류가 우선.
         syncDriveToConnectedCam()
         // 폰캠이면 장소의 BLE/TCP 선택을 다시 살림.
@@ -695,7 +767,6 @@ class SlotSession(
             }
         }
         saveDrive()
-        savePresets()
         prefs.edit().putString(nameKey(), ndiName).putString(ipKey(), ipDraft).apply()
         if (ndiName.isEmpty()) stopReceiving() else startReceiving(ndiName)
         // 옛 IP 즉시 접속 금지 — 힌트=칸 NDI로만 바인딩(교차 방지).
@@ -725,7 +796,6 @@ class SlotSession(
             recvHandle = handle
             NdiNative.nativeRecvConnect(handle, nameHint, 2500)
             var lastFrameMs = System.currentTimeMillis()
-            var lastReconnectMs = 0L
             while (recvRunning.get()) {
                 val bmp = try {
                     NdiNative.nativeRecvCaptureBitmap(handle, 80)
@@ -734,16 +804,11 @@ class SlotSession(
                 }
                 if (bmp == null) {
                     val now = System.currentTimeMillis()
-                    // 2초 무프레임 → 같은 이름으로 재연결(미리보기 끊김 방지).
-                    if (now - lastFrameMs >= 2000L && now - lastReconnectMs >= 2000L) {
-                        lastReconnectMs = now
-                        linkNote = "NDI 재연결…"
-                        main.post { onUi() }
-                        try {
-                            NdiNative.nativeRecvConnect(handle, nameHint, 2000)
-                        } catch (_: Exception) {
-                        }
+                    // 1초 무프레임 → 마지막 프레임을 남기지 않음(잔상 금지).
+                    if (now - lastFrameMs >= 1000L && preview != null) {
+                        main.post { clearPreview("NDI 신호 없음") }
                     }
+                    // 죽은 이름에 재연결하지 않음 — recoveryStep이 프레임 끊긴 뒤 칸을 비움.
                     try {
                         Thread.sleep(40)
                     } catch (_: InterruptedException) {
@@ -753,6 +818,7 @@ class SlotSession(
                 }
                 lastFrameMs = System.currentTimeMillis()
                 lastFrameAtMs = lastFrameMs
+                sawFrame = true
                 frameSkip++
                 if (frameSkip % 2 != 0) {
                     bmp.recycle()
@@ -774,6 +840,15 @@ class SlotSession(
             if (handle != 0L) NdiNative.nativeRecvDestroy(handle)
             if (recvHandle == handle) recvHandle = 0
         }
+    }
+
+    /** 메인 스레드. 프레임이 다시 오면 수신 루프가 다시 채움. */
+    private fun clearPreview(note: String) {
+        val old = preview ?: return
+        preview = null
+        old.recycle()
+        linkNote = note
+        onUi()
     }
 
     fun stopReceiving() {
@@ -814,14 +889,6 @@ class SlotSession(
             .apply()
     }
 
-    private fun savePresets() {
-        val arr = JSONArray()
-        for (p in presets) {
-            arr.put(JSONObject().put("id", p.id).put("title", p.title).put("note", p.note))
-        }
-        prefs.edit().putString(presetsKey(), arr.toString()).apply()
-    }
-
     private fun load() {
         ndiName = scrubHost(prefs.getString(nameKey(), "").orEmpty()).let {
             // ndi names aren't hosts — only strip loopback labels
@@ -844,26 +911,8 @@ class SlotSession(
         } else {
             speedTier = prefs.getInt(driveKey() + "_speed", OsmoStickSpeed.START_TIER).coerceIn(0, 2)
         }
-        val raw = prefs.getString(presetsKey(), null)
-        if (!raw.isNullOrBlank()) {
-            try {
-                val arr = JSONArray(raw)
-                if (arr.length() > 0) {
-                    presets = mutableListOf()
-                    for (i in 0 until arr.length()) {
-                        val o = arr.getJSONObject(i)
-                        presets.add(
-                            PosePreset(
-                                o.optString("id", "p${i + 1}"),
-                                o.optString("title", "P${i + 1}"),
-                                o.optString("note", "빈 자리"),
-                            ),
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-            }
-        }
+        // 예전 기록형 프리셋(뮤뱅 프리셋으로 교체됨) 저장분 정리.
+        prefs.edit().remove("[로닌컨트롤]_ndi_ctrl_presets_$index").apply()
     }
 
     private fun scrubJunk() {
@@ -881,15 +930,13 @@ class SlotSession(
     private fun nameKey() = "[로닌컨트롤]_ndi_ctrl_slot${index}_ndi"
     private fun ipKey() = "[로닌컨트롤]_ndi_ctrl_slot${index}_host"
     private fun driveKey() = "[로닌컨트롤]_ndi_ctrl_drive_$index"
-    private fun presetsKey() = "[로닌컨트롤]_ndi_ctrl_presets_$index"
 
     companion object {
         const val PREFS = "ndi_mobile_control"
+        private const val ARM_WINDOW_MS = 3000L
+        private const val COMBO_ZOOM_TICK_MS = 40L
         /** 스틸 셔터음. 기본 ON. Control 설정에서 OFF. */
         const val SHUTTER_SOUND_KEY = "[로닌컨트롤]_shutter_sound"
-
-        fun defaultPresets(count: Int): MutableList<PosePreset> =
-            (1..count).map { PosePreset("p$it", "P$it", "빈 자리") }.toMutableList()
 
         fun isLoopback(host: String): Boolean {
             val h = host.trim().lowercase()

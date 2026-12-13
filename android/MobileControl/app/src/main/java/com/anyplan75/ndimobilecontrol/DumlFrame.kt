@@ -91,11 +91,43 @@ object DumlFrame {
         return build(seq, 0x40, 0x04, 0x01, payload)
     }
 
+    /** 속도 프레임 한 장이 유지되는 시간(0.1초 단위). Camera `DumlFrame`과 같음. */
+    const val SPEED_HOLD_DECI: Int = 3
+
+    /** 속도 0x04/0x0C. 팬·롤·틸트 int16 LE(0.1°/s) + 0x80 + 지속(0.1초). Camera와 같은 바이트. */
+    fun speed(seq: Int, panDps: Float, pitchDps: Float, rollDps: Float = 0f, holdDeci: Int = SPEED_HOLD_DECI): ByteArray {
+        fun d(v: Float) = Math.round(v * 10f).coerceIn(-1800, 1800)
+        val p = d(panDps)
+        val r = d(rollDps)
+        val t = d(pitchDps)
+        val payload = byteArrayOf(
+            (p and 0xFF).toByte(), (p shr 8).toByte(),
+            (r and 0xFF).toByte(), (r shr 8).toByte(),
+            (t and 0xFF).toByte(), (t shr 8).toByte(),
+            0x80.toByte(), holdDeci.coerceIn(1, 255).toByte(),
+        )
+        return build(seq, 0x40, 0x04, 0x0C, payload)
+    }
+
     /** deadman: 세 축 0°/s. */
     fun deadman(seq: Int): ByteArray = stick(seq, 0f, 0f, 0f)
 
     fun recenter(seq: Int): ByteArray =
         build(seq, 0x40, 0x04, 0x4C, byteArrayOf(0xFE.toByte(), 0x01))
+
+    /** Camera pong의 calibPct/calibState를 화면 문구로. state 01 = 진행 중 · 00 = 완료 · 그 밖 = 멈춤. */
+    fun calibrationText(percent: Int, state: Int): String = when (state) {
+        1 -> "캘리브레이션 진행 중 $percent%"
+        0 -> "캘리브레이션 완료"
+        else -> "캘리브레이션 멈춤(코드 %02x) · 평평하게 두고 다시".format(state)
+    }
+
+    /** 0x04/0x08 자동 캘리브레이션. 페이로드 없음. Mimo HCI(2026-12-12), 짐벌 응답 00(성공). */
+    fun autoCalibrate(seq: Int): ByteArray = build(seq, 0x40, 0x04, 0x08, byteArrayOf())
+
+    /** 0x04/0x07 수평(롤) 미세 조정 한 칸. 페이로드 = [칸 수 int8, 00]. -1 = 왼쪽(ff) · +1 = 오른쪽(01). */
+    fun rollFinetune(seq: Int, step: Int): ByteArray =
+        build(seq, 0x40, 0x04, 0x07, byteArrayOf(step.coerceIn(-1, 1).toByte(), 0))
 
     /** 0=lock 1=follow 2=fpv */
     fun mode(seq: Int, mode: Int): ByteArray =

@@ -48,8 +48,6 @@ struct NdiSlotSnapshot: Equatable {
     /// Osmo/Camera 모드 0Lock 1Follow 2FPV
     var selectedMode: Int
     var gimbalNameHint: String
-    var presets: [NdiControlSlotModel.PosePreset]
-    var selectedPresetId: String?
 
     static func empty(index: Int) -> NdiSlotSnapshot {
         NdiSlotSnapshot(
@@ -60,11 +58,7 @@ struct NdiSlotSnapshot: Equatable {
             ipDraft: "",
             speedTier: 1,
             selectedMode: 1,
-            gimbalNameHint: "",
-            presets: (1...12).map {
-                NdiControlSlotModel.PosePreset(id: "p\($0)", title: "P\($0)", note: "빈 자리")
-            },
-            selectedPresetId: nil
+            gimbalNameHint: ""
         )
     }
 }
@@ -72,7 +66,7 @@ struct NdiSlotSnapshot: Equatable {
 extension NdiSlotSnapshot: Codable {
     enum CodingKeys: String, CodingKey {
         case ndiName, driveKind, ptzHost, ptzViscaPort, ipDraft
-        case speedTier, selectedMode, gimbalNameHint, presets, selectedPresetId
+        case speedTier, selectedMode, gimbalNameHint
     }
 
     init(from decoder: Decoder) throws {
@@ -86,8 +80,6 @@ extension NdiSlotSnapshot: Codable {
         speedTier = try c.decodeIfPresent(Int.self, forKey: .speedTier) ?? 1
         selectedMode = try c.decodeIfPresent(Int.self, forKey: .selectedMode) ?? 1
         gimbalNameHint = try c.decodeIfPresent(String.self, forKey: .gimbalNameHint) ?? ""
-        presets = try c.decodeIfPresent([NdiControlSlotModel.PosePreset].self, forKey: .presets) ?? []
-        selectedPresetId = try c.decodeIfPresent(String.self, forKey: .selectedPresetId)
     }
 }
 
