@@ -93,6 +93,9 @@ class MainActivity : Activity() {
         }
         val ndiBtn = smallBtn("NDI") { browser.start() }
         val settingsBtn = smallBtn("설정") { showAppSettings() }
+        val allRecBtn = smallBtn("전체녹화") { allRecToggle() }
+        val allPhotoBtn = smallBtn("전체사진") { allPhoto() }
+        val allSleepBtn = smallBtn("전체절전") { allSleepToggle() }
         wifiSsidLabel = TextView(this).apply {
             setTextColor(ink)
             textSize = 11f
@@ -118,6 +121,16 @@ class MainActivity : Activity() {
             addView(ndiBtn)
             addView(settingsBtn)
         }
+        val allBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xFF000000.toInt())
+            setPadding(dp(10), dp(2), dp(10), dp(6))
+            gravity = Gravity.CENTER_VERTICAL
+            addView(allRecBtn)
+            addView(allPhotoBtn)
+            addView(allSleepBtn)
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+        }
 
         phoneTabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -132,6 +145,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(panel)
             addView(header)
+            addView(allBar)
             if (!isWide()) addView(phoneTabs)
             addView(rootSlots, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
@@ -248,6 +262,38 @@ class MainActivity : Activity() {
             places.saveAsNew(name.ifEmpty { "장소" }, json)
         }
         placeInput.setText(places.currentName)
+    }
+
+    /** 온라인인 폰캠 칸만. */
+    private fun livePhoneSlots(): List<SlotSession> =
+        slots.filter { it.isPhoneCamNdi() && it.client.online }
+
+    /** 하나라도 REC 중이면 전부 정지, 아니면 전부 시작. */
+    private fun allRecToggle() {
+        val live = livePhoneSlots()
+        if (live.isEmpty()) return
+        val anyRec = live.any { it.remoteRecording }
+        for (s in live) {
+            if (anyRec) {
+                if (s.remoteRecording) s.toggleRemoteRecord()
+            } else if (!s.remoteRecording) {
+                s.toggleRemoteRecord()
+            }
+        }
+        for (i in slots.indices) refreshSlot(i)
+    }
+
+    private fun allPhoto() {
+        for (s in livePhoneSlots()) s.captureStill()
+    }
+
+    /** 하나라도 깨어 있으면 전부 절전, 전부 절전이면 전부 해제. */
+    private fun allSleepToggle() {
+        val live = livePhoneSlots()
+        if (live.isEmpty()) return
+        val sleepOn = live.any { !it.remoteBlackout }
+        for (s in live) s.setRemoteBlackout(sleepOn)
+        for (i in slots.indices) refreshSlot(i)
     }
 
     private fun persistPlaceQuiet() {
@@ -433,7 +479,7 @@ class MainActivity : Activity() {
             orientBtn.text = if (session.remoteSendPortrait) "세로 송출" else "가로 송출"
             orientBtn.setBackgroundColor(0x33FFFFFF)
             val dark = session.remoteBlackout
-            blackoutBtn.text = if (dark) "절전 켜짐" else "절전"
+            blackoutBtn.text = if (dark) "Sleep ON" else "Sleep"
             blackoutBtn.setBackgroundColor(if (dark) 0xFFFF9800.toInt() else 0x33FFFFFF)
         }
 

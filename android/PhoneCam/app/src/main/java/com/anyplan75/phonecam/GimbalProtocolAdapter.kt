@@ -187,14 +187,14 @@ class OM6Adapter : GimbalProtocolAdapter {
     override val driveMode get() = 2
 
     /**
-     * 요=04/0C 롤 칸 분리(예전의 pan+roll 합산은 요가 팬과 같이 돎 · 준 2026-12-13).
-     * 요 UI 방향이 반대 → 롤만 부호 반전. 팬·틸트 부호는 TF64 정상 그대로.
+     * TF68: 04/0C 롤 칸 = 팬 모터와 동일축·방향만 반대. 롤 칸으로는 요 분리 불가.
+     * 요는 팬 칸에 합산(요왼쪽=pan왼쪽 → pan+roll) · 롤 칸은 0. 팬·틸트 부호는 TF64 그대로.
      * 속도 명령은 작은 값도 계속 흐르므로 2% 미만은 0.
      */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
         val m = maxStickDps
-        return Triple(u(pan) * m, u(tilt) * m, u(-roll) * m)
+        return Triple(u(pan + roll) * m, u(tilt) * m, 0f)
     }
 
     /** OM6는 04/01을 ACK 00으로 받고도 안 움직임(2026-12-12 실측). Mimo 준비 순서를 공통 핸드셰이크 앞에 둠. */

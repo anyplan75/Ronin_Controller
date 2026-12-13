@@ -128,7 +128,7 @@ struct NdiControlSlotView: View {
                     on: true
                 ) { slot.session.setRemoteSendPortrait(!remotePortrait) }
                 camBarToggle(
-                    title: "절전",
+                    title: "Sleep",
                     systemImage: slot.session.blackout ? "moon.fill" : "moon",
                     on: slot.session.blackout
                 ) { slot.session.setBlackout(!slot.session.blackout) }

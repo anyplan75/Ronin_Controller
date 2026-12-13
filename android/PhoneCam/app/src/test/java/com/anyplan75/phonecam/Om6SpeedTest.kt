@@ -23,14 +23,15 @@ class Om6SpeedTest {
         assertEquals("551504a90204070040040c00000000b0048003fb0f", hex(om6.stickFrame(7, 0f, 1f, 0f)))
     }
 
-    /** 요=롤 칸 분리 · UI 반대 → 롤 부호 반전. 팬 칸은 0 유지(합산 금지). */
+    /** TF68: 롤 칸=팬 동일축 → 요는 pan+roll 합산, 롤 칸 0. */
     @Test
-    fun om6YawGoesToRollChannelNegated() {
-        // roll 입력 -0.5 → 롤 칸 +600(0.1°/s), 팬·틸트 0.
-        assertArrayEquals(intArrayOf(0, 0, 600), DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, -0.5f)))
+    fun om6YawMergesIntoPanChannel() {
+        // roll -0.5 → 팬 칸 -600(0.1°/s), 롤 칸 0.
+        assertArrayEquals(intArrayOf(-600, 0, 0), DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, -0.5f)))
         assertArrayEquals(intArrayOf(1200, 0, 0), DumlFrame.speedValues(om6.stickFrame(7, 1f, 0f, 0f)))
-        // 요만 눌러도 팬 칸은 그대로 0.
-        assertEquals(0, DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, 1f))!![0])
+        // 요만 눌러도 롤 칸은 0 · 팬 칸만 움직임.
+        assertEquals(0, DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, 1f))!![2])
+        assertEquals(1200, DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, 1f))!![0])
     }
 
     @Test

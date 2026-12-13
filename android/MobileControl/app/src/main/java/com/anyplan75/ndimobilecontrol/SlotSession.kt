@@ -196,6 +196,12 @@ class SlotSession(
         onUi()
     }
 
+    fun setRemoteBlackout(on: Boolean) {
+        client.sendBlackout(on)
+        bump()
+        onUi()
+    }
+
     fun toggleRemoteSendPortrait() {
         client.sendSendPortrait(!remoteSendPortrait)
         bump()

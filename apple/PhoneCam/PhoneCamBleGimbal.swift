@@ -396,6 +396,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     func recenter() {
         enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
+        // OM6 Follow면 홈이 위로 감(준). FPV(2) 유지·재전송으로 위쪽 자세 방지.
+        let mode = adapter.driveMode
+        if mode == 2 {
+            enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: mode))
+        }
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
 

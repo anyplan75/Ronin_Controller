@@ -150,67 +150,120 @@ struct NdiControlRootView: View {
         places.saveCurrent(from: slots.all)
     }
 
-    /// 장소 저장·선택·지우기만 헤더. claim은 숫자만.
+    /// 장소 줄 + 전체녹화·전체사진·전체절전. claim은 숫자만.
     private var header: some View {
-        HStack(spacing: 6) {
-            TextField("장소", text: $placeNameDraft)
-                .textFieldStyle(.plain)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(ink)
-                .frame(maxWidth: 140)
-                .onSubmit { savePlace() }
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                TextField("장소", text: $placeNameDraft)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ink)
+                    .frame(maxWidth: 140)
+                    .onSubmit { savePlace() }
 
-            Button("저장") { savePlace() }
+                Button("저장") { savePlace() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("선택") { showPlacePick = true }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("지우기", role: .destructive) {
+                    let id = places.currentPlaceId
+                    guard !id.isEmpty else { return }
+                    places.deletePlace(id, applyTo: slots.all)
+                    placeNameDraft = places.currentName
+                    claims.setPlace(id: places.currentPlaceId, name: places.currentName)
+                    claims.publishClaims(from: slots.all)
+                }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-            Button("선택") { showPlacePick = true }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            Button("지우기", role: .destructive) {
-                let id = places.currentPlaceId
-                guard !id.isEmpty else { return }
-                places.deletePlace(id, applyTo: slots.all)
-                placeNameDraft = places.currentName
-                claims.setPlace(id: places.currentPlaceId, name: places.currentName)
-                claims.publishClaims(from: slots.all)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
 
-            Spacer(minLength: 0)
+                Spacer(minLength: 0)
 
-            // 현재 Wi‑Fi SSID(예: JMEDIA 5G) · 다른Control 대수와 별개.
-            if !wifiSsid.ssid.isEmpty {
-                Text(wifiSsid.ssid)
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(ink.opacity(0.9))
-                    .lineLimit(1)
-                    .accessibilityLabel("Wi‑Fi \(wifiSsid.ssid)")
-            }
-            if claims.peers.count > 0 {
-                Text("다른Control \(claims.peers.count)")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("같은 Wi‑Fi의 다른 Control \(claims.peers.count)대")
-            }
-            // 스캔 중에도 「NDI」유지(…로 바뀌면 메뉴처럼 보여 안 눌리는 착각).
-            Button(ndiSources.scanning ? "NDI…" : "NDI") { ndiSources.start() }
+                // 현재 Wi‑Fi SSID(예: JMEDIA 5G) · 다른Control 대수와 별개.
+                if !wifiSsid.ssid.isEmpty {
+                    Text(wifiSsid.ssid)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(ink.opacity(0.9))
+                        .lineLimit(1)
+                        .accessibilityLabel("Wi‑Fi \(wifiSsid.ssid)")
+                }
+                if claims.peers.count > 0 {
+                    Text("다른Control \(claims.peers.count)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("같은 Wi‑Fi의 다른 Control \(claims.peers.count)대")
+                }
+                // 스캔 중에도 「NDI」유지(…로 바뀌면 메뉴처럼 보여 안 눌리는 착각).
+                Button(ndiSources.scanning ? "NDI…" : "NDI") { ndiSources.start() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .frame(minWidth: 56, minHeight: 36)
+                Button {
+                    showSettings = true
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
-                .frame(minWidth: 56, minHeight: 36)
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "gearshape.fill")
+                .frame(minWidth: 40, minHeight: 36)
+                .accessibilityLabel("설정")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
-            .frame(minWidth: 40, minHeight: 36)
-            .accessibilityLabel("설정")
+
+            HStack(spacing: 6) {
+                Button("전체녹화") { allRecToggle() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("전체사진") { allPhoto() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("전체절전") { allSleepToggle() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Spacer(minLength: 0)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color.black.opacity(0.4))
+    }
+
+    /// 온라인인 폰캠 칸만(TCP 붙은 PhoneCam NDI).
+    private var livePhoneSessions: [PhoneCamSession] {
+        slots.all.compactMap { slot in
+            guard slot.isPhoneCamConnected, slot.session.linkState == .online else { return nil }
+            return slot.session
+        }
+    }
+
+    /// 하나라도 REC 중이면 전부 정지, 아니면 전부 시작.
+    private func allRecToggle() {
+        let live = livePhoneSessions
+        guard !live.isEmpty else { return }
+        let anyRec = live.contains { $0.remoteRecording }
+        for s in live {
+            if anyRec {
+                if s.remoteRecording { s.toggleRemoteRecord() }
+            } else if !s.remoteRecording {
+                s.toggleRemoteRecord()
+            }
+        }
+    }
+
+    private func allPhoto() {
+        for s in livePhoneSessions {
+            s.captureStill()
+        }
+    }
+
+    /// 하나라도 깨어 있으면 전부 절전, 전부 절전이면 전부 해제.
+    private func allSleepToggle() {
+        let live = livePhoneSessions
+        guard !live.isEmpty else { return }
+        let anyAwake = live.contains { !$0.blackout }
+        for s in live {
+            s.setBlackout(anyAwake)
+        }
     }
 
     /// Control 설정. 셔터음 기본 ON · 저장(조용한 행사 OFF).

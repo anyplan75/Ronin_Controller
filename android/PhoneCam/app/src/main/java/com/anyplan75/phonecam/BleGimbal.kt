@@ -450,6 +450,10 @@ class BleGimbal(private val context: Context) {
 
     fun recenter() {
         enqueueOneShot(DumlFrame.recenter(nextSeq()))
+        // OM6 Follow면 홈이 위로 감(준). FPV(2) 유지·재전송으로 위쪽 자세 방지.
+        if (adapter.driveMode == 2) {
+            enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
+        }
     }
 
     /** 짐벌 알림 04/30 진행률(%). -1 = 이번 연결에서 아직 없음. 메인 스레드에서만 씀. */
