@@ -118,6 +118,7 @@ protocol GimbalProtocolAdapter {
     var stickMinInterval: TimeInterval { get }
     /// 연결 직후 04/4C 모드. 2 = FPV(OM4 기준: 요=roll 개방) · 1 = Follow.
     var driveMode: UInt8 { get }
+    var levelsAfterRecenter: Bool { get }
 }
 
 extension GimbalProtocolAdapter {
@@ -127,6 +128,8 @@ extension GimbalProtocolAdapter {
     var driveMode: UInt8 { 2 }
     /// 손 뗀 뒤 정지 프레임을 몇 장 연속 보낼지(stick 간격마다). 한 장이 빠져도 잔여 속도가 남지 않게.
     var stopBurstCount: Int { stickCommand == .speed ? 8 : 0 }
+    /// 홈 뒤 자세(04/05)로 수평 맞춤. 기본은 홈 한 장 그대로(OM4 기준).
+    var levelsAfterRecenter: Bool { false }
     /// speed에서 입력 1.0의 °/s(OM 공개 상한 120).
     var speedPeakDps: Float { 120 }
     func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] { [] }
@@ -246,13 +249,98 @@ struct OM6Adapter: GimbalProtocolAdapter {
     func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] {
         DumlFrame.Mimo.heartbeat(seq: &seq)
     }
-    /// TF68: 04/0C 롤 칸 = 팬 모터와 동일축·방향만 반대. 롤 칸으로는 요 분리 불가.
-    /// 요는 팬 칸에 합산(요왼쪽=pan왼쪽 → pan+roll) · 롤 칸은 0. 팬·틸트 부호는 TF64 그대로.
+    /// 홈(04/4C FE 01) 뒤 짐벌 자세(04/05)를 읽어 틸트·롤을 0으로 맞춤.
+    /// 준 TF67~69: 홈이 위를 봄(모드 Follow·FPV 모두). 위를 본 채면 렌즈축 회전(요)이 팬처럼 보임.
+    var levelsAfterRecenter: Bool { true }
+    /// 요(roll 입력)는 롤 칸에만 · 팬 칸에 섞지 않음. TF64·67·69 합산 = 요가 팬과 같이 돎(준).
+    /// 롤 부호는 TF68(−roll, 「요 반대」)의 반대. 팬·틸트 부호는 TF64 그대로.
     /// 속도 명령은 아주 작은 값도 계속 흐르므로 2% 미만은 0.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float { abs(v) < 0.02 ? 0 : max(-1, min(1, v)) }
         let m = maxStickDps
-        return (unit(pan + roll) * m, unit(tilt) * m, 0)
+        return (unit(pan) * m, unit(tilt) * m, unit(roll) * m)
+    }
+}
+
+/// 짐벌이 알려 준 자세(04/05) — 방위·롤·틸트(°). 틸트 + = 위.
+struct OsmoAttitude: Equatable {
+    var yaw: Float
+    var roll: Float
+    var pitch: Float
+}
+
+/// 홈 뒤 수평 맞춤 계획. 자세 알림이 1초 간격이라 「정해진 °/s로 몇 초」를 보내고 다시 읽는 방식.
+/// 축마다 부호·배율을 실제 움직임으로 배움(첫 수에서 반대로 가면 부호 뒤집기). 추측 상수에 기대지 않음.
+enum OsmoLevel {
+    struct Axis: Equatable {
+        /// +1: 속도 칸 + = 각도 +.
+        var sign: Float = 1
+        /// 보낸 각도 대비 실제 움직임 보정(1 = 그대로).
+        var gain: Float = 1
+        var alive = true
+        var lastErr: Float?
+        /// 지난 수에서 기대한 각도 변화(°, 부호 포함). 0 = 안 움직임.
+        var lastCmdDeg: Float = 0
+        var deadMoves = 0
+    }
+
+    struct Step: Equatable {
+        /// 정규화 입력(1 = speedPeakDps).
+        var tilt: Float
+        var roll: Float
+        var duration: TimeInterval
+    }
+
+    static let toleranceDeg: Float = 1.5
+    static let cruiseDps: Float = 20
+    static let minDps: Float = 3
+    static let maxDps: Float = 40
+    static let maxSteps = 5
+    static let settleAfterRecenter: TimeInterval = 1.8
+    static let settleAfterStop: TimeInterval = 0.45
+    static let sampleTimeout: TimeInterval = 2.5
+
+    /// 지난 수의 결과로 부호·배율을 고침.
+    static func learn(_ axis: inout Axis, newErr: Float) {
+        defer { axis.lastErr = newErr; axis.lastCmdDeg = 0 }
+        guard axis.alive, let old = axis.lastErr, axis.lastCmdDeg != 0 else { return }
+        let moved = newErr - old
+        if abs(moved) < 0.3 {
+            axis.deadMoves += 1
+            if axis.deadMoves >= 2 { axis.alive = false }
+            return
+        }
+        axis.deadMoves = 0
+        if moved * axis.lastCmdDeg < 0 {
+            axis.sign = -axis.sign
+            return
+        }
+        let ratio = moved / axis.lastCmdDeg
+        axis.gain = max(0.25, min(4, axis.gain / ratio))
+    }
+
+    /// 남은 오차로 다음 한 수. 둘 다 허용 범위면 nil.
+    static func plan(pitchErr: Float, rollErr: Float, pitch: inout Axis, roll: inout Axis,
+                     speedPeakDps: Float = 120) -> Step? {
+        let needP = pitch.alive && abs(pitchErr) > toleranceDeg
+        let needR = roll.alive && abs(rollErr) > toleranceDeg
+        guard needP || needR else { return nil }
+        let cmdP: Float = needP ? -pitchErr : 0
+        let cmdR: Float = needR ? -rollErr : 0
+        let big = max(abs(cmdP * pitch.gain), abs(cmdR * roll.gain))
+        var duration = TimeInterval(max(0.25, min(2.0, big / cruiseDps)))
+        if Float(duration) * minDps > big { duration = TimeInterval(max(0.1, big / minDps)) }
+        func norm(_ cmd: Float, _ axis: Axis) -> Float {
+            guard cmd != 0 else { return 0 }
+            var dps = cmd * axis.gain / Float(duration)
+            dps = max(-maxDps, min(maxDps, dps))
+            if abs(dps) < minDps { dps = dps < 0 ? -minDps : minDps }
+            return axis.sign * dps / speedPeakDps
+        }
+        let step = Step(tilt: norm(cmdP, pitch), roll: norm(cmdR, roll), duration: duration)
+        pitch.lastCmdDeg = cmdP
+        roll.lastCmdDeg = cmdR
+        return step
     }
 }
 

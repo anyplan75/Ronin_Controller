@@ -382,6 +382,9 @@ class BleGimbal(private val context: Context) {
         linkedRssi = null
         handshakeDone = false
         loopbackEnabled = false
+        levelGen += 1
+        levelActive = false
+        attitude = null
         stick.set(floatArrayOf(0f, 0f, 0f))
         stickWasLive = false
         stopFramesLeft = 0
@@ -403,7 +406,27 @@ class BleGimbal(private val context: Context) {
     /** 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종). */
     @Volatile private var stopFramesLeft = 0
 
+    // 홈 뒤 수평 맞춤(OM6). 사람이 패드를 움직이면 바로 그만둠. 0 입력(손 뗌 반복)은 무시.
+    @Volatile private var levelGen = 0
+    @Volatile private var levelActive = false
+    @Volatile private var levelNote = "-"
+    @Volatile var attitude: OsmoAttitude? = null
+        private set
+    @Volatile private var attitudeAtMs = 0L
+
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
+        val live =
+            kotlin.math.abs(pan) > 0.001f ||
+                kotlin.math.abs(tilt) > 0.001f ||
+                kotlin.math.abs(roll) > 0.001f
+        if (levelActive) {
+            if (!live) return
+            cancelLevel("패드 조작으로 중단")
+        }
+        applyStick(pan, tilt, roll, allowFpv = true)
+    }
+
+    private fun applyStick(pan: Float, tilt: Float, roll: Float, allowFpv: Boolean) {
         stick.set(floatArrayOf(pan, tilt, roll))
         val live =
             kotlin.math.abs(pan) > 0.001f ||
@@ -421,7 +444,7 @@ class BleGimbal(private val context: Context) {
         stickWasLive = true
         stopFramesLeft = 0
         // 요(roll) 입력 시 FPV 한 번 보장 — Follow면 OM 롤 잠금. (Follow로 도는 기종은 제외)
-        if (kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured && adapter.driveMode == 2) {
+        if (allowFpv && kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured && adapter.driveMode == 2) {
             yawFpvEnsured = true
             enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
         }
@@ -439,6 +462,7 @@ class BleGimbal(private val context: Context) {
     fun deadman() = setStick(0f, 0f, 0f)
 
     fun panicStop() {
+        cancelLevel("패닉")
         deadman()
         enqueueOneShot(adapter.stopFrame(nextSeq()) ?: DumlFrame.deadman(nextSeq()))
         stopFramesLeft = adapter.stopBurstCount
@@ -448,12 +472,84 @@ class BleGimbal(private val context: Context) {
         notifyUi()
     }
 
+    /** 홈 = 04/4C FE 01 한 장(TF64와 같은 바이트). 남은 정지 프레임이 홈 동작을 끊지 않게 비움. */
     fun recenter() {
+        cancelLevel("-")
+        stopFramesLeft = 0
         enqueueOneShot(DumlFrame.recenter(nextSeq()))
-        // OM6 Follow면 홈이 위로 감(준). FPV(2) 유지·재전송으로 위쪽 자세 방지.
-        if (adapter.driveMode == 2) {
-            enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
+        if (adapter.levelsAfterRecenter) startLevel()
+    }
+
+    private fun cancelLevel(why: String) {
+        levelGen += 1
+        if (!levelActive) return
+        levelActive = false
+        levelNote = why
+        applyStick(0f, 0f, 0f, allowFpv = false)
+    }
+
+    /** 홈이 끝난 뒤 04/05 틸트·롤을 0으로. 알림이 없으면 아무것도 안 함(홈 한 장과 같음). */
+    private fun startLevel() {
+        levelGen += 1
+        val gen = levelGen
+        levelActive = true
+        levelNote = "대기"
+        publishDiag("level")
+        val pitch = OsmoLevel.Axis()
+        val roll = OsmoLevel.Axis()
+        var steps = 0
+
+        fun finish(why: String) {
+            if (gen != levelGen) return
+            levelActive = false
+            levelNote = why
+            publishDiag("level")
         }
+
+        lateinit var waitSample: (Long) -> Unit
+        fun step(a: OsmoAttitude) {
+            if (gen != levelGen) return
+            OsmoLevel.learn(pitch, a.pitch)
+            OsmoLevel.learn(roll, a.roll)
+            val s = OsmoLevel.plan(a.pitch, a.roll, pitch, roll, adapter.speedPeakDps)
+            if (s == null) {
+                finish("OK p%.1f r%.1f".format(a.pitch, a.roll))
+                return
+            }
+            steps += 1
+            levelNote = "p%.1f r%.1f".format(a.pitch, a.roll)
+            applyStick(0f, s.tilt, s.roll, allowFpv = false)
+            mainHandler.postDelayed({
+                if (gen != levelGen) return@postDelayed
+                applyStick(0f, 0f, 0f, allowFpv = false)
+                mainHandler.postDelayed({
+                    if (gen != levelGen) return@postDelayed
+                    if (steps >= OsmoLevel.MAX_STEPS) {
+                        val left = attitude?.let { "p%.1f r%.1f".format(it.pitch, it.roll) } ?: "-"
+                        finish("횟수 끝 $left")
+                    } else {
+                        waitSample(System.currentTimeMillis())
+                    }
+                }, OsmoLevel.SETTLE_AFTER_STOP_MS)
+            }, s.durationMs)
+        }
+        waitSample = { mark ->
+            val deadline = mark + OsmoLevel.SAMPLE_TIMEOUT_MS
+            lateinit var poll: Runnable
+            poll = Runnable {
+                if (gen != levelGen) return@Runnable
+                val a = attitude
+                when {
+                    a != null && attitudeAtMs > mark -> step(a)
+                    System.currentTimeMillis() > deadline -> finish("자세(04/05) 없음")
+                    else -> mainHandler.postDelayed(poll, 50L)
+                }
+            }
+            mainHandler.post(poll)
+        }
+        mainHandler.postDelayed({
+            if (gen == levelGen) waitSample(System.currentTimeMillis())
+        }, OsmoLevel.SETTLE_AFTER_RECENTER_MS)
     }
 
     /** 짐벌 알림 04/30 진행률(%). -1 = 이번 연결에서 아직 없음. 메인 스레드에서만 씀. */
@@ -571,6 +667,12 @@ class BleGimbal(private val context: Context) {
                 if (p != null) {
                     osmoPortrait = p
                     reconcilePortrait()
+                    continue
+                }
+                val att = DumlFrame.attitude(f)
+                if (att != null) {
+                    attitude = att
+                    attitudeAtMs = System.currentTimeMillis()
                     continue
                 }
                 val c = DumlFrame.calibrationProgress(f)
@@ -760,8 +862,10 @@ class BleGimbal(private val context: Context) {
         } else {
             "axis=%d/%d/%d Δ=%d/%d/%d".format(lastTiltAxis, lastRollAxis, lastPanAxis, dTilt, dRoll, dPan)
         }
+        // att = 짐벌 04/05 틸트/롤/방위(°, 틸트+ = 위) · lvl = 홈 뒤 수평 맞춤 결과.
+        val att = attitude?.let { "%.1f/%.1f/%.1f".format(it.pitch, it.roll, it.yaw) } ?: "-"
         diagLine =
-            "${linkedKind.title} · $hint · ori=${osmoPortrait?.let { if (it) "세로" else "가로" } ?: "-"} mtu=$mtu mode=$mode credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms lag=$lag ack=$ack " +
+            "${linkedKind.title} · $hint · ori=${osmoPortrait?.let { if (it) "세로" else "가로" } ?: "-"} mtu=$mtu mode=$mode att=$att lvl=$levelNote credit=$credit write=$lastWriteKind drop=$writeDropCount ka=${ka}ms lag=$lag ack=$ack " +
                 "tcp=%.2f/%.2f/%.2f %s tx=%s rx=%s".format(
                     lastTcpPan, lastTcpTilt, lastTcpRoll,
                     motion,
@@ -842,6 +946,7 @@ class BleGimbal(private val context: Context) {
             mainHandler.post {
                 handshakeDone = true
                 osmoPortrait = null
+                attitude = null
                 calibPercent = -1
                 calibState = -1
                 connectFailCount = 0

@@ -4,9 +4,9 @@ import Foundation
 ///
 /// 곡선: raw(-1…1) → gain으로 진입 가속 → expo(중앙 미세) → 단 천장. 축 부호 유지.
 /// 기종별 표:
-/// - 기본(v8) = **OM4 기준(golden)** · OM5·미확인. 천장 Δ480/520/660 · gain 1.0/1.8/4.0.
-/// - 넓힘 = OM6(·미확정). OM7은 느림만 별도 상향(0.07).
-///   그 상태에서 v8은 세 단 모두 천장 근처라 전부 빠름처럼 보였음(준 2026-12-12 실기).
+/// - 기본 = **OM4 기준(golden)** · OM5 · 이름 미확인(Osmo·DJI-xxxx). Camera도 미확인을 OM4와 같은 04/01 어댑터로 보냄.
+/// - 넓힘 = OM6(04/0C 속도). OM7은 느림만 별도 상향.
+///   v12~14는 미확인을 넓힘(느림 0.03·보통 0.15)으로 보내 Camera가 「Osmo」로 알린 OM4가 빠름에서만 움직였음(준 2026-12-13).
 enum OsmoStickSpeed {
     struct Tier: Equatable {
         /// 풀스틱일 때 보낼 값(1 = 기종 최대).
@@ -17,15 +17,16 @@ enum OsmoStickSpeed {
 
     static let peakDelta: Float = 660
 
-    /// OM4·OM5 Control 패드 3단. BLE 바이트(OM4 golden)와 별개 — 여기만 바꿈.
-    /// TF68: 0.20/0.50 느림·보통 무반응 → 0.40/0.70/1.0(≈Δ264/462/660). 준 2026-12-13.
+    /// OM4·OM5·미확인 Control 패드 3단. BLE 바이트(OM4 golden)와 별개 — 여기만 바꿈.
+    /// 느림 Δ396: TF36 풀스틱 Δ400으로 OM4가 움직인 실기 기준(그 아래는 실기 근거 없음).
+    /// 빠름은 Δ660(Assist 상한)이 끝이라 gain 4로 반 스틱부터 천장 = 더 빨리 붙음.
     static let baseTiers: [Tier] = [
-        Tier(ceiling: 0.40, gain: 1.0, expo: 1.2),
-        Tier(ceiling: 0.70, gain: 1.2, expo: 1.05),
-        Tier(ceiling: 1.0, gain: 2.0, expo: 1.0),
+        Tier(ceiling: 0.60, gain: 1.3, expo: 1.0),
+        Tier(ceiling: 0.80, gain: 1.8, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 4.0, expo: 1.0),
     ]
 
-    /// 짐벌 조이스틱 「빠름」 전제. **OM6**(·미확정). 풀스틱 ≈ 3.6 · 18 · 120°/s.
+    /// 짐벌 조이스틱 「빠름」 전제. **OM6**. 풀스틱 ≈ 3.6 · 18 · 120°/s.
     /// 기기 상한 120°/s — 빠름은 이미 천장.
     static let wideTiers: [Tier] = [
         Tier(ceiling: 0.03, gain: 1.0, expo: 1.5),
@@ -33,9 +34,10 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 1.5, expo: 1.0),
     ]
 
-    /// OM7: 느림만 상향(0.03→0.07 ≈ 8.4°/s). 보통·빠름은 wide와 동일해 단 차이 유지. 준 2026-12-13.
+    /// OM7: 느림만 상향 0.07 → 0.11(풀스틱 ≈ Δ73) · 곡선 1.0(반 스틱이 0에 가깝던 것 해소).
+    /// 보통·빠름은 wide와 같아 단 차이 유지. 준 2026-12-13 「느림 여전히 너무 느림」.
     static let om7Tiers: [Tier] = [
-        Tier(ceiling: 0.07, gain: 1.0, expo: 1.4),
+        Tier(ceiling: 0.11, gain: 1.0, expo: 1.0),
         Tier(ceiling: 0.15, gain: 1.0, expo: 1.2),
         Tier(ceiling: 1.0, gain: 1.5, expo: 1.0),
     ]
@@ -43,19 +45,29 @@ enum OsmoStickSpeed {
     static func tiers(for kind: OsmoMobileKind) -> [Tier] {
         switch kind {
         case .om7: return om7Tiers
-        case .om6, .osmoOther, .unknown: return wideTiers
-        case .om4, .om5: return baseTiers
+        case .om6: return wideTiers
+        case .om4, .om5, .osmoOther, .unknown: return baseTiers
         }
     }
 
+    /// Camera 디지털 줌 표. v12부터 실기에서 쓰던 값(넓힘 표) 그대로 — 기종 표 바꿔도 줌 속도는 안 바뀜.
+    static let zoomTiers: [Tier] = wideTiers
+
+    static func scaleZoom(tier: Int, raw: Float) -> Float {
+        apply(zoomTiers[max(0, min(2, tier))], raw)
+    }
+
     static let startTier: Int = 1
-    static let scaleVersion = 14
+    static let scaleVersion = 15
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {
+        apply(tiers(for: kind)[max(0, min(2, tier))], raw)
+    }
+
+    private static func apply(_ t: Tier, _ raw: Float) -> Float {
         let a = abs(raw)
         if a < 0.0001 { return 0 }
-        let t = tiers(for: kind)[max(0, min(2, tier))]
         let entered = min(1, a * t.gain)
         let curved = Foundation.pow(entered, t.expo)
         return (raw < 0 ? -curved : curved) * t.ceiling

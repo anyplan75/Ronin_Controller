@@ -177,6 +177,19 @@ object DumlFrame {
         return (raw[13].toInt() and 0x10) != 0
     }
 
+    /**
+     * 짐벌 자세 알림 0x04/0x05(약 1초마다). 페이로드 앞 int16 LE 셋 = 방위·롤·틸트(0.1°).
+     * OM6 Mimo HCI(2026-12-12): 가만히 틸트 -0.7° · 조이스틱 위로 +28.5 → +83.2°(위를 봄) · 세로(04/27)에서도 롤 0.
+     */
+    fun attitude(raw: ByteArray): OsmoAttitude? {
+        if (raw.size < 19 || !isValid(raw)) return null
+        if ((raw[4].toInt() and 0xFF) != RECV_GIMBAL) return null
+        if ((raw[9].toInt() and 0xFF) != 0x04 || (raw[10].toInt() and 0xFF) != 0x05) return null
+        if ((raw[8].toInt() and 0x80) != 0) return null
+        fun s16(i: Int) = ((raw[i].toInt() and 0xFF) or (raw[i + 1].toInt() shl 8)).toShort() / 10f
+        return OsmoAttitude(yaw = s16(11), roll = s16(13), pitch = s16(15))
+    }
+
     /** 0x04/0x3A 응답이면 결과 코드(0=성공), 아니면 null. */
     fun rotateAckResult(raw: ByteArray): Int? {
         if (!isValid(raw) || raw.size < 14) return null

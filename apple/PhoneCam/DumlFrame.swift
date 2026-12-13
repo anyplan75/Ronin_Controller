@@ -168,6 +168,15 @@ enum DumlFrame {
         return raw[13] & 0x10 != 0
     }
 
+    /// 짐벌 자세 알림 0x04/0x05(약 1초마다). 페이로드 앞 int16 LE 셋 = 방위·롤·틸트(0.1°).
+    /// OM6 Mimo HCI(2026-12-12): 가만히 있을 때 틸트 -0.7° · 조이스틱 위로 밀면 +28.5 → +83.2°(위를 봄) · 세로(04/27)에서도 롤 0.
+    static func attitude(_ raw: [UInt8]) -> OsmoAttitude? {
+        guard isValid(raw), raw.count >= 19, raw[4] == recvGimbal, raw[9] == 0x04, raw[10] == 0x05,
+              raw[8] & 0x80 == 0 else { return nil }
+        func s16(_ i: Int) -> Float { Float(Int16(bitPattern: UInt16(raw[i]) | (UInt16(raw[i + 1]) << 8))) / 10 }
+        return OsmoAttitude(yaw: s16(11), roll: s16(13), pitch: s16(15))
+    }
+
     /// 0x04/0x3A 응답이면 결과 코드(00=성공), 아니면 nil.
     static func rotateAckResult(_ raw: [UInt8]) -> UInt8? {
         guard isValid(raw), raw.count >= 14, raw[9] == 0x04, raw[10] == 0x3A,

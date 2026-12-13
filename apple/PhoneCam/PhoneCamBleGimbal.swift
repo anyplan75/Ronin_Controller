@@ -299,6 +299,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     func disconnect() {
         autoConnectLast = false
+        cancelLevel(note: "-")
+        attitude = nil
         // 점유 해제: Follow를 즉시 쓴 뒤 keepalive 중단·GATT 끊기(본체 조작 복귀).
         if let ch = writeChar, let p = peripheral {
             let frame = DumlFrame.mode(seq: nextSeq(), mode: 1)
@@ -346,13 +348,29 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     /// bleWriteQueue 전용. 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종).
     private var stopFramesLeft = 0
 
+    /// 홈 뒤 수평 맞춤(OM6). 사람이 패드를 움직이면 바로 그만둠. 0 입력(손 뗌 반복)은 무시.
+    private var levelGen = 0
+    private var levelActive = false
+    private var levelNote = "-"
+    @Published private(set) var attitude: OsmoAttitude?
+    private var attitudeAt = Date.distantPast
+
     func setStick(pan: Float, tilt: Float, roll: Float = 0) {
+        let live = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
+        if levelActive {
+            guard live else { return }
+            cancelLevel(note: "패드 조작으로 중단")
+        }
+        applyStick(pan: pan, tilt: tilt, roll: roll, allowFpv: true)
+    }
+
+    private func applyStick(pan: Float, tilt: Float, roll: Float, allowFpv: Bool) {
         stickLock.lock()
         stickPan = pan
         stickTilt = tilt
         stickRoll = roll
         let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
-        let needFpv = abs(roll) > 0.02 && !yawFpvEnsured && adapter.driveMode == 2
+        let needFpv = allowFpv && abs(roll) > 0.02 && !yawFpvEnsured && adapter.driveMode == 2
         if !kick { yawFpvEnsured = false }
         if needFpv { yawFpvEnsured = true }
         let released = !kick && stickWasLive
@@ -381,6 +399,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     }
 
     func panicStop() {
+        cancelLevel(note: "패닉")
         deadman()
         enqueueOneShot(adapter.stopFrame(seq: nextSeq()) ?? DumlFrame.deadman(seq: nextSeq()))
         let burst = adapter.stopBurstCount
@@ -394,14 +413,78 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
     }
 
+    /// 홈 = 04/4C FE 01 한 장(TF64와 같은 바이트). 남은 정지 프레임이 홈 동작을 끊지 않게 비움.
     func recenter() {
+        cancelLevel(note: "-")
+        bleWriteQueue.async { [weak self] in self?.stopFramesLeft = 0 }
         enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
-        // OM6 Follow면 홈이 위로 감(준). FPV(2) 유지·재전송으로 위쪽 자세 방지.
-        let mode = adapter.driveMode
-        if mode == 2 {
-            enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: mode))
-        }
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+        if adapter.levelsAfterRecenter { startLevel() }
+    }
+
+    private func cancelLevel(note: String) {
+        levelGen &+= 1
+        guard levelActive else { return }
+        levelActive = false
+        levelNote = note
+        applyStick(pan: 0, tilt: 0, roll: 0, allowFpv: false)
+    }
+
+    /// 홈이 끝난 뒤 04/05 틸트·롤을 0으로. 알림이 없으면 아무것도 안 함(홈 한 장과 같음).
+    private func startLevel() {
+        levelGen &+= 1
+        let gen = levelGen
+        levelActive = true
+        levelNote = "대기"
+        publishDiag(txHint: "level")
+        Task { @MainActor [weak self] in
+            var pitchAxis = OsmoLevel.Axis()
+            var rollAxis = OsmoLevel.Axis()
+            try? await Task.sleep(nanoseconds: UInt64(OsmoLevel.settleAfterRecenter * 1e9))
+            var mark = Date()
+            for _ in 0..<OsmoLevel.maxSteps {
+                guard let self, gen == self.levelGen else { return }
+                guard let a = await self.freshAttitude(after: mark, gen: gen) else {
+                    if gen == self.levelGen { self.finishLevel(note: "자세(04/05) 없음") }
+                    return
+                }
+                OsmoLevel.learn(&pitchAxis, newErr: a.pitch)
+                OsmoLevel.learn(&rollAxis, newErr: a.roll)
+                guard let step = OsmoLevel.plan(pitchErr: a.pitch, rollErr: a.roll,
+                                                pitch: &pitchAxis, roll: &rollAxis,
+                                                speedPeakDps: self.adapter.speedPeakDps) else {
+                    self.finishLevel(note: String(format: "OK p%.1f r%.1f", a.pitch, a.roll))
+                    return
+                }
+                self.levelNote = String(format: "p%.1f r%.1f", a.pitch, a.roll)
+                self.applyStick(pan: 0, tilt: step.tilt, roll: step.roll, allowFpv: false)
+                try? await Task.sleep(nanoseconds: UInt64(step.duration * 1e9))
+                guard gen == self.levelGen else { return }
+                self.applyStick(pan: 0, tilt: 0, roll: 0, allowFpv: false)
+                try? await Task.sleep(nanoseconds: UInt64(OsmoLevel.settleAfterStop * 1e9))
+                mark = Date()
+            }
+            guard let self, gen == self.levelGen else { return }
+            let left = self.attitude.map { String(format: "p%.1f r%.1f", $0.pitch, $0.roll) } ?? "-"
+            self.finishLevel(note: "횟수 끝 \(left)")
+        }
+    }
+
+    private func finishLevel(note: String) {
+        levelActive = false
+        levelNote = note
+        publishDiag(txHint: "level")
+    }
+
+    /// `after` 뒤에 온 자세 알림. 1초 간격이라 최대 `sampleTimeout` 기다림.
+    private func freshAttitude(after mark: Date, gen: Int) async -> OsmoAttitude? {
+        let deadline = mark.addingTimeInterval(OsmoLevel.sampleTimeout)
+        while Date() < deadline {
+            guard gen == levelGen else { return nil }
+            if attitudeAt > mark, let a = attitude { return a }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return nil
     }
 
     /// 자동 캘리브레이션(04/08). 짐벌을 평평한 곳에 내려놓고 손대지 않은 상태에서만.
@@ -497,6 +580,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             if let p = DumlFrame.portraitFromStatus(f) {
                 if osmoPortrait != p { osmoPortrait = p }
                 reconcilePortrait()
+            } else if let a = DumlFrame.attitude(f) {
+                attitude = a
+                attitudeAt = Date()
             } else if let c = DumlFrame.calibrationProgress(f) {
                 let next = OsmoCalibration(percent: c.percent, state: c.state)
                 if calibration != next { calibration = next }
@@ -612,12 +698,16 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             ? "cmd=0C spd=\(lastSpeedDeci.pan)/\(lastSpeedDeci.tilt)/\(lastSpeedDeci.roll)"
             : String(format: "axis=%u/%u/%u Δ=%d/%d/%d",
                      lastTiltAxis, lastRollAxis, lastPanAxis, dTilt, dRoll, dPan)
+        // att = 짐벌 04/05 틸트/롤/방위(°, 틸트+ = 위) · lvl = 홈 뒤 수평 맞춤 결과.
+        let att = attitude.map { String(format: "%.1f/%.1f/%.1f", $0.pitch, $0.roll, $0.yaw) } ?? "-"
         diagLine = String(
-            format: "%@ · %@ · ori=%@ mode=%@ credit=%d write=%@ drop=%d ka=%dms lag=%@ ack=%@ tcp=%.2f/%.2f/%.2f %@ tx=%@ rx=%@",
+            format: "%@ · %@ · ori=%@ mode=%@ att=%@ lvl=%@ credit=%d write=%@ drop=%d ka=%dms lag=%@ ack=%@ tcp=%.2f/%.2f/%.2f %@ tx=%@ rx=%@",
             linkedKind.title,
             tip,
             ori,
             mode,
+            att,
+            levelNote,
             credit,
             lastWriteKind,
             writeDropCount,
@@ -822,6 +912,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 self.handshakeDone = true
                 self.osmoPortrait = nil
+                self.attitude = nil
                 self.calibration = nil
                 self.connectFailCount = 0
                 self.phase = .ready

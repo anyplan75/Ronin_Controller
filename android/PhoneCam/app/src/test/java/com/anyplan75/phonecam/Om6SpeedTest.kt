@@ -23,15 +23,19 @@ class Om6SpeedTest {
         assertEquals("551504a90204070040040c00000000b0048003fb0f", hex(om6.stickFrame(7, 0f, 1f, 0f)))
     }
 
-    /** TF68: 롤 칸=팬 동일축 → 요는 pan+roll 합산, 롤 칸 0. */
+    /**
+     * TF69: 요 → 롤 칸만 · 팬 칸 0. TF68의 「요를 팬 칸에 합산」은 홈이 위를 본 상태의 착시였음
+     * (위를 보면 롤 회전이 화면에선 팬처럼 보임). 홈 수평은 OsmoLevel이 맞춤.
+     */
     @Test
-    fun om6YawMergesIntoPanChannel() {
-        // roll -0.5 → 팬 칸 -600(0.1°/s), 롤 칸 0.
-        assertArrayEquals(intArrayOf(-600, 0, 0), DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, -0.5f)))
+    fun om6YawDrivesRollChannelOnly() {
+        assertArrayEquals(intArrayOf(0, 0, -600), DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, -0.5f)))
+        assertArrayEquals(intArrayOf(0, 0, 1200), DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, 1f)))
+        // 팬만 → 롤 칸 0(요가 팬에 끌려가지 않음).
         assertArrayEquals(intArrayOf(1200, 0, 0), DumlFrame.speedValues(om6.stickFrame(7, 1f, 0f, 0f)))
-        // 요만 눌러도 롤 칸은 0 · 팬 칸만 움직임.
-        assertEquals(0, DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, 1f))!![2])
-        assertEquals(1200, DumlFrame.speedValues(om6.stickFrame(7, 0f, 0f, 1f))!![0])
+        assertArrayEquals(intArrayOf(1200, 0, -1200), DumlFrame.speedValues(om6.stickFrame(7, 1f, 0f, -1f)))
+        assertEquals(true, om6.levelsAfterRecenter)
+        assertEquals(false, om4.levelsAfterRecenter)
     }
 
     @Test

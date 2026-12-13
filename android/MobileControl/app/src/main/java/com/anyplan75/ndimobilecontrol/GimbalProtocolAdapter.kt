@@ -147,18 +147,21 @@ class OM5Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM5
 }
 
-/** OM6는 04/01을 ACK 00으로 받고도 안 움직임 → 속도 04/0C. 요=pan+roll·롤 칸 0. */
+/** OM6는 04/01을 ACK 00으로 받고도 안 움직임 → 속도 04/0C. 요=롤 칸만(팬에 안 섞음). */
 class OM6Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM6
     override val stickCommand get() = OsmoStickCommand.SPEED
     override val stickMinIntervalMs get() = 40L
     /** FPV(2)=롤 개방·홈/팬 정상(TF64). Follow(1)은 롤 잠금·홈 위쪽. 손 뗌은 정지 8장·2% 0. */
     override val driveMode get() = 2
-    /** TF68: 롤 칸=팬 동일축. 요는 pan+roll 합산·롤 칸 0. 팬·틸트 TF64. 2% 미만 0. */
+    /**
+     * 요는 롤 칸에만. TF64·67·69 합산 = 요가 팬과 같이 돎(준). 롤 부호는 TF68(−roll, 「요 반대」)의 반대.
+     * 팬·틸트 TF64. 2% 미만 0. 홈 뒤 수평 맞춤은 Camera 경유(04/05 자세 알림)에서만.
+     */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
         val m = maxStickDps
-        return Triple(u(pan + roll) * m, u(tilt) * m, 0f)
+        return Triple(u(pan) * m, u(tilt) * m, u(roll) * m)
     }
 }
 

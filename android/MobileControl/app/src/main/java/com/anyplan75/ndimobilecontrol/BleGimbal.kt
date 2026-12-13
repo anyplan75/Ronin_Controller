@@ -314,12 +314,10 @@ class BleGimbal(
         notifyUi()
     }
 
+    /** 홈 = 04/4C FE 01 한 장(TF64와 같은 바이트). 남은 정지 프레임이 홈 동작을 끊지 않게 비움. */
     fun recenter() {
+        stopFramesLeft = 0
         enqueueOneShot(DumlFrame.recenter(seq++))
-        // OM6 Follow면 홈이 위로 감(준). FPV(2) 유지·재전송으로 위쪽 자세 방지.
-        if (adapter.driveMode == 2) {
-            enqueueOneShot(DumlFrame.mode(seq++, 2))
-        }
     }
 
     /** 자동 캘리브레이션(04/08). 짐벌을 평평한 곳에 내려놓고 손대지 않은 상태에서만. */
