@@ -176,6 +176,22 @@ final class SubjectTrackingController {
             if abs(errX) < dz { errX = 0 }
             if abs(errY) < dz { errY = 0 }
 
+            if let r = targetRect {
+                lastTarget = SubjectTrackTarget(rect: r, locked: locked)
+            }
+
+            // 잠금 전(탐색/자동 표시만): 박스는 그리되 stick=0.
+            // 자동 인물(몸 중심이 화면 아래)을 따라 바로 움직이면 홈이 위로 밀림(준 TF74).
+            guard locked else {
+                emaYaw = 0
+                emaPitch = 0
+                hasPrevErr = false
+                return SubjectTrackOutput(
+                    yaw: 0, pitch: 0, phase: phase,
+                    target: lastTarget, errX: errX, errY: errY
+                )
+            }
+
             let dt = Float(max(1e-3, dtSeconds))
             let dErrX = hasPrevErr ? (errX - prevErrX) / dt : 0
             let dErrY = hasPrevErr ? (errY - prevErrY) / dt : 0
@@ -183,8 +199,9 @@ final class SubjectTrackingController {
             prevErrY = errY
             hasPrevErr = true
 
+            // 화면 Y는 아래가 +. 대상이 중앙보다 위(errY<0) → 카메라 위(tilt+) → pitch에 -errY.
             var yawCmd = settings.pGain * errX + settings.dGain * dErrX
-            var pitchCmd = settings.pGain * errY + settings.dGain * dErrY
+            var pitchCmd = settings.pGain * (-errY) + settings.dGain * (-dErrY)
 
             // 축 매핑
             if settings.portraitSwapAxes {
@@ -202,10 +219,6 @@ final class SubjectTrackingController {
             let a = clamp(settings.emaAlpha, 0, 0.95)
             emaYaw = a * emaYaw + (1 - a) * yawCmd
             emaPitch = a * emaPitch + (1 - a) * pitchCmd
-
-            if let r = targetRect {
-                lastTarget = SubjectTrackTarget(rect: r, locked: locked)
-            }
 
             if throttleOk {
                 lastEmitAt = now

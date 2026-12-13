@@ -724,6 +724,12 @@ class BleGimbal(private val context: Context) {
         setMode(adapter.driveMode)
     }
 
+    /** 추적 OFF 뒤 틸트·롤을 수평으로(홈 FE 01 없이 OsmoLevel만). OM6/OM7. */
+    fun restoreLevelAfterTrack() {
+        if (!adapter.levelsAfterRecenter) return
+        startLevel()
+    }
+
     fun registerConnectFail(reason: String) {
         connectFailCount += 1
         phase = Phase.FAILED

@@ -166,6 +166,15 @@ class SubjectTrackingController(
             val dz = max(0f, settings.deadzone)
             if (abs(errX) < dz) errX = 0f
             if (abs(errY) < dz) errY = 0f
+            if (rect != null) lastTarget = rect.copy(locked = locked)
+
+            // 잠금 전: 박스만 표시, stick=0. 자동 인물(몸 중심↓) 따라가면 홈이 위로 밀림(준 TF74).
+            if (!locked) {
+                emaYaw = 0f
+                emaPitch = 0f
+                hasPrevErr = false
+                return SubjectTrackOutput(0f, 0f, phase, lastTarget, errX, errY)
+            }
 
             val dt = max(1e-3, dtSeconds).toFloat()
             val dErrX = if (hasPrevErr) (errX - prevErrX) / dt else 0f
@@ -174,8 +183,9 @@ class SubjectTrackingController(
             prevErrY = errY
             hasPrevErr = true
 
+            // 화면 Y는 아래가 +. 대상이 위(errY<0) → 카메라 위(tilt+) → pitch에 -errY.
             var yawCmd = settings.pGain * errX + settings.dGain * dErrX
-            var pitchCmd = settings.pGain * errY + settings.dGain * dErrY
+            var pitchCmd = settings.pGain * (-errY) + settings.dGain * (-dErrY)
             if (settings.portraitSwapAxes) {
                 val t = yawCmd
                 yawCmd = pitchCmd
@@ -193,7 +203,6 @@ class SubjectTrackingController(
             val a = clamp(settings.emaAlpha, 0f, 0.95f)
             emaYaw = a * emaYaw + (1 - a) * yawCmd
             emaPitch = a * emaPitch + (1 - a) * pitchCmd
-            if (rect != null) lastTarget = rect.copy(locked = locked)
 
             if (nowMs - lastEmitAtMs >= (BLE_THROTTLE_SECONDS * 1000).toLong()) {
                 lastEmitAtMs = nowMs

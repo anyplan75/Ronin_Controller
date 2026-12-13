@@ -90,8 +90,13 @@ class SubjectTrackingService(
         output = controller.requestStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
         ble?.setStick(0f, 0f, 0f)
         ble?.requestTrackingStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
-        // 예전에 Follow로 바뀌었거나 모드가 어긋났으면 기종 기본(FPV)으로 복구.
+        finishTrackingRestore()
+    }
+
+    /** 추적 종료 공통 — FPV 복구 + OM6/OM7 수평(추적 중 위로 밀린 틸트). */
+    private fun finishTrackingRestore() {
         ble?.restoreDriveMode()
+        ble?.restoreLevelAfterTrack()
     }
 
     /**
@@ -125,6 +130,7 @@ class SubjectTrackingService(
             output = out
             if (out.phase == SubjectTrackPhase.IDLE) {
                 enabled = false
+                finishTrackingRestore()
             } else if (out.phase == SubjectTrackPhase.STOPPING) {
                 ble?.setStick(0f, 0f, 0f)
             } else {

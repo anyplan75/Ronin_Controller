@@ -84,9 +84,14 @@ final class SubjectTrackingService: ObservableObject {
         // OM4(joystick)는 stopFrame=nil → setStick(0) 3회로 정지 전달.
         ble?.setStick(pan: 0, tilt: 0, roll: 0)
         ble?.requestTrackingStopBurst(count: SubjectTrackingController.stopPacketCount)
-        // 예전에 Follow로 바뀌었거나 모드가 어긋났으면 기종 기본(FPV)으로 복구.
-        ble?.restoreDriveMode()
+        finishTrackingRestore()
         _ = reason
+    }
+
+    /// 추적 종료 공통 — FPV 복구 + OM6/OM7 수평(추적 중 위로 밀린 틸트).
+    private func finishTrackingRestore() {
+        ble?.restoreDriveMode()
+        ble?.restoreLevelAfterTrack()
     }
 
     /// NDI 캡처 콜백(백그라운드 큐)에서 호출 → 메인으로 hop.
@@ -124,6 +129,7 @@ final class SubjectTrackingService: ObservableObject {
 
         if out.phase == .idle {
             enabled = false
+            finishTrackingRestore()
             return
         }
         if out.phase == .stopping {
