@@ -394,7 +394,9 @@ struct NDIMobileCameraHostScreen: View {
                     output: session.subjectTracker.output,
                     settings: session.subjectTracker.settings,
                     showDeadzone: session.subjectTracker.showDeadzoneGuide,
-                    showDebug: session.subjectTracker.showDebugOverlay
+                    showDebug: session.subjectTracker.showDebugOverlay,
+                    // LIVE·1080p 헤더 아래(준 실기 겹침).
+                    debugTop: safeTop + (showHud ? 62 : 12)
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
                 .allowsHitTesting(false)
@@ -413,22 +415,24 @@ struct NDIMobileCameraHostScreen: View {
                             }
                     )
                     .allowsHitTesting(session.subjectTracking)
+                // 추적·튜닝: 가로에선 하단 IP/Osmo·REC 바와 안 겹치게 위로.
                 VStack {
                     Spacer().allowsHitTesting(false)
-                    HStack {
+                    HStack(spacing: 8) {
                         trackToggleChip
                         Button { showTrackTune = true } label: {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(ink)
-                                .frame(width: 36, height: 36)
+                                .frame(width: 40, height: 40)
                                 .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("추적 튜닝")
                         Spacer().allowsHitTesting(false)
                     }
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, showHud && geo.size.width > geo.size.height ? 96 : 14)
                 }
                 HStack {
                     Spacer(minLength: 0).allowsHitTesting(false)
@@ -1037,10 +1041,12 @@ private struct SubjectTrackOverlay: View {
     let settings: SubjectTrackingSettings
     let showDeadzone: Bool
     let showDebug: Bool
+    /// LIVE·해상도 헤더와 안 겹치게(포인트, 원점=뷰 상단).
+    var debugTop: CGFloat = 72
 
     var body: some View {
         GeometryReader { geo in
-            ZStack {
+            ZStack(alignment: .topLeading) {
                 if showDeadzone, output.phase != .idle {
                     let dz = CGFloat(settings.deadzone)
                     Rectangle()
@@ -1069,7 +1075,8 @@ private struct SubjectTrackOverlay: View {
                     .foregroundStyle(.white)
                     .padding(8)
                     .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .position(x: 90, y: 36)
+                    .padding(.leading, 12)
+                    .padding(.top, debugTop)
                 }
             }
         }
