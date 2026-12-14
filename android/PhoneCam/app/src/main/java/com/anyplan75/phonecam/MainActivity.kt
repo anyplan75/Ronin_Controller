@@ -313,9 +313,24 @@ class MainActivity : Activity() {
                 ).also { it.leftMargin = dp(8) },
             )
         }
-        // 탭은 크롬 오버레이에서 전달(viewfinder 위 투명 크롬이 터치를 가로채던 문제 · 준 TF75).
-        trackOverlay.isClickable = false
+        // 뷰파인더 위 박스 레이어에서도 탭 수신(크롬이 못 받을 때 대비 · 준 TF80).
+        trackOverlay.isClickable = true
         trackOverlay.isFocusable = false
+        trackOverlay.setOnTouchListener { v, e ->
+            if (!subjectTracker.enabled) return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_UP -> {
+                    val w = v.width.coerceAtLeast(1).toFloat()
+                    val h = v.height.coerceAtLeast(1).toFloat()
+                    subjectTracker.tap((e.x / w).coerceIn(0f, 1f), (e.y / h).coerceIn(0f, 1f))
+                    refreshTrackUi()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
+                else -> true
+            }
+        }
 
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)

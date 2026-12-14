@@ -368,6 +368,7 @@ struct NDIMobileCameraHostScreen: View {
                 #if os(iOS)
                 if let capture = session.ndi.captureSession {
                     // 로컬 라이브뷰 = 시스템 카메라 미리보기 레이어(방향은 AVFoundation이 화면 기준으로 맞춤).
+                    // UIViewRepresentable이 ZStack 위 터치를 가로채던 문제(준 TF80: 박스·움직임 없음) → 히트 끔.
                     PhoneCamCapturePreview(
                         session: capture,
                         fill: imageFill,
@@ -375,15 +376,18 @@ struct NDIMobileCameraHostScreen: View {
                     )
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()
+                    .allowsHitTesting(false)
                 } else {
                     Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
                         .font(.subheadline)
                         .foregroundStyle(muted)
+                        .allowsHitTesting(false)
                 }
                 #else
                 Text("미리보기는 iOS만")
                     .font(.subheadline)
                     .foregroundStyle(muted)
+                    .allowsHitTesting(false)
                 #endif
                 if showGrid {
                     PreviewRuleGrid()
@@ -400,21 +404,21 @@ struct NDIMobileCameraHostScreen: View {
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
                 .allowsHitTesting(false)
-                // 전체 화면 탭(추적 ON). 컨트롤은 아래 .overlay(alignment:)로만 — 풀프레임 VStack 히트 금지.
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onEnded { value in
-                                guard session.subjectTracking else { return }
-                                let p = CGPoint(
-                                    x: value.location.x / max(geo.size.width, 1),
-                                    y: value.location.y / max(geo.size.height, 1)
-                                )
-                                session.subjectTracker.tap(at: p)
-                            }
-                    )
-                    .allowsHitTesting(session.subjectTracking)
+                // 추적 ON 탭 레이어(프리뷰 히트 끔 + 이 레이어). 버튼 overlay가 위에 있어 칩은 그대로.
+                if session.subjectTracking {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onEnded { value in
+                                    let p = CGPoint(
+                                        x: value.location.x / max(geo.size.width, 1),
+                                        y: value.location.y / max(geo.size.height, 1)
+                                    )
+                                    session.subjectTracker.tap(at: p)
+                                }
+                        )
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
@@ -444,7 +448,7 @@ struct NDIMobileCameraHostScreen: View {
                 if showHud {
                     HStack(alignment: .top, spacing: 10) {
                         hudBadge
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 0).allowsHitTesting(false)
                         if showSettingsGear {
                             Button { showMore = true } label: {
                                 Image(systemName: "gearshape.fill")

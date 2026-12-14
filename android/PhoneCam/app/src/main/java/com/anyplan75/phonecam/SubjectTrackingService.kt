@@ -61,7 +61,13 @@ class SubjectTrackingService(
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             ble?.setStick(0f, 0f, 0f)
-            output = SubjectTrackOutput(0f, 0f, SubjectTrackPhase.HUNTING, null, 0f, 0f)
+            // ON 직후 탭 유도용 주황 박스(준 TF80: 박스 하나도 안 보임).
+            val guide = SubjectTrackRegionBox.seed(0.5f, 0.42f, settings.region)
+            output = SubjectTrackOutput(
+                0f, 0f, SubjectTrackPhase.HUNTING,
+                SubjectTrackTarget(guide.left, guide.top, guide.right, guide.bottom, false),
+                0f, 0f,
+            )
         } else {
             stopWithBurst()
         }
@@ -176,13 +182,18 @@ class SubjectTrackingService(
                 nowMs = now,
                 dtSeconds = dt,
             )
-            if (out.target == null && stickArmed) {
-                val keep = output.target ?: lock
-                output = if (keep != null) {
-                    out.copy(target = keep.copy(locked = true), phase = SubjectTrackPhase.LOCKED)
-                } else {
-                    out
-                }
+            // 잠금 중 타깃 유실해도 시드/직전 박스·위상 유지(준: 탭 후 박스 증발).
+            if (stickArmed) {
+                val keep = out.target ?: (output.target ?: lock)?.copy(locked = true)
+                val phase =
+                    if (out.phase == SubjectTrackPhase.IDLE || out.phase == SubjectTrackPhase.STOPPING) {
+                        out.phase
+                    } else {
+                        SubjectTrackPhase.LOCKED
+                    }
+                output = out.copy(target = keep, phase = phase)
+            } else if (out.target == null && output.target != null) {
+                output = out.copy(target = output.target, phase = SubjectTrackPhase.HUNTING)
             } else {
                 output = out
             }

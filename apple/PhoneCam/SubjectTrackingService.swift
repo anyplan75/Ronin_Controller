@@ -49,7 +49,13 @@ final class SubjectTrackingService: ObservableObject {
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             ble?.setStick(pan: 0, tilt: 0, roll: 0)
-            output = SubjectTrackOutput(yaw: 0, pitch: 0, phase: .hunting, target: nil, errX: 0, errY: 0)
+            // ON 직후에도 탭 유도용 주황 박스(준 TF80: 박스 하나도 안 보임).
+            let guide = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: settings.region)
+            output = SubjectTrackOutput(
+                yaw: 0, pitch: 0, phase: .hunting,
+                target: SubjectTrackTarget(rect: guide, locked: false),
+                errX: 0, errY: 0
+            )
         } else {
             stopWithBurst(reason: "끔")
         }
@@ -162,9 +168,20 @@ final class SubjectTrackingService: ObservableObject {
             dtSeconds: now.timeIntervalSince(lastProcessAt == .distantPast ? now.addingTimeInterval(-minInferInterval) : lastProcessAt)
         )
         lastProcessAt = now
-        if out.target == nil, stickArmed, let keep = output.target {
+        // 잠금 중 타깃 유실해도 시드/직전 박스·위상 유지(준: 탭 후 박스 증발).
+        if stickArmed {
+            let keep = out.target ?? output.target.map { SubjectTrackTarget(rect: $0.rect, locked: true) }
+            let yaw = out.yaw
+            let pitch = out.pitch
             output = SubjectTrackOutput(
-                yaw: out.yaw, pitch: out.pitch, phase: .locked,
+                yaw: yaw, pitch: pitch,
+                phase: (out.phase == .idle || out.phase == .stopping) ? out.phase : .locked,
+                target: keep,
+                errX: out.errX, errY: out.errY
+            )
+        } else if out.target == nil, let keep = output.target {
+            output = SubjectTrackOutput(
+                yaw: 0, pitch: 0, phase: .hunting,
                 target: keep, errX: out.errX, errY: out.errY
             )
         } else {
@@ -181,6 +198,7 @@ final class SubjectTrackingService: ObservableObject {
             ble?.setStick(pan: 0, tilt: 0, roll: 0)
             return
         }
+        // 데드존 안이면 yaw/pitch=0 — 그래도 박스는 유지. 오프센터면 즉시 stick.
         ble?.setStick(pan: out.yaw, tilt: out.pitch, roll: 0)
     }
 

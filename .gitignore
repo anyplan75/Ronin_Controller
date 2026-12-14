@@ -40,3 +40,6 @@ apple/Vendor/
 android/MobileControl/.gradle/
 android/MobileControl/local.properties
 android/MobileControl/app/build/
+
+# Kotlin daemon/errors
+**/.kotlin/
