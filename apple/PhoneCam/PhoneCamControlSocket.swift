@@ -15,6 +15,8 @@ final class PhoneCamControlSocket {
     var onLog: ((String) -> Void)?
     /// 재연결 시도 횟수(워치독·실패). 수동 connect 시 0으로 리셋.
     var onReconnectCount: ((Int) -> Void)?
+    /// Camera → Control 피사체추적 박스 미러.
+    var onSubjectTrackState: (([String: Any]) -> Void)?
 
     /// Control 칸 번호 — lastHost를 칸마다 분리(전역 몰아보내기 방지).
     let slotIndex: Int
@@ -119,6 +121,18 @@ final class PhoneCamControlSocket {
     func sendSubjectTrack(_ on: Bool) {
         queue.async {
             self.send(PhoneCamMessage.subjectTrack(on))
+        }
+    }
+
+    func sendSubjectTrackTap(nx: Double, ny: Double) {
+        queue.async {
+            self.send(PhoneCamMessage.subjectTrackTap(nx: nx, ny: ny))
+        }
+    }
+
+    func sendSubjectTrackRegion(_ region: String) {
+        queue.async {
+            self.send(PhoneCamMessage.subjectTrackRegion(region))
         }
     }
 
@@ -302,6 +316,11 @@ final class PhoneCamControlSocket {
                 }
             }
             publishStatus(batt: batt, tempC: temp, rttMs: nil)
+        case "subjectTrackState":
+            let fields = msg.fields
+            DispatchQueue.main.async {
+                self.onSubjectTrackState?(fields)
+            }
         case "err":
             let m = msg.fields["msg"] as? String ?? "오류"
             onLog?(m)

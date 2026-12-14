@@ -21,6 +21,8 @@ class ControlClient(
     private val onStatus: (String) -> Unit,
     private val onHello: ((gimbal: String, ble: String, ndi: String) -> Unit)? = null,
 ) {
+    /** Camera `subjectTrackState` 박스 미러. */
+    @Volatile var onSubjectTrackState: ((JSONObject) -> Unit)? = null
     companion object {
         const val PORT = 9091
         const val VERSION = 1
@@ -175,6 +177,9 @@ class ControlClient(
                         onHello?.invoke(remoteGimbal, remoteBle, remoteNdi)
                     }
                 }
+                "subjectTrackState" -> {
+                    onSubjectTrackState?.invoke(obj)
+                }
             }
         } catch (_: Exception) {
         }
@@ -295,6 +300,31 @@ class ControlClient(
                     .put("op", "subjectTrack")
                     .put("v", VERSION)
                     .put("on", on)
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    fun sendSubjectTrackTap(nx: Float, ny: Float) {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "subjectTrackTap")
+                    .put("v", VERSION)
+                    .put("nx", nx.toDouble())
+                    .put("ny", ny.toDouble())
+                    .put("ts", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    fun sendSubjectTrackRegion(region: String) {
+        exec.execute {
+            sendRaw(
+                JSONObject()
+                    .put("op", "subjectTrackRegion")
+                    .put("v", VERSION)
+                    .put("region", region)
                     .put("ts", System.currentTimeMillis()),
             )
         }

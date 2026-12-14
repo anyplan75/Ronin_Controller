@@ -132,14 +132,46 @@ class MainActivity : Activity() {
         ndi = NdiBridge(this, deviceId)
         subjectTracker = SubjectTrackingService(this)
         subjectTracker.attach(ble, ndi)
-        subjectTracker.onUi = { ui.post { refreshTrackUi() } }
+        subjectTracker.onUi = {
+            ui.post {
+                refreshTrackUi()
+                pushTrackStateToControl(force = false)
+            }
+        }
         ndi.onTrackingFrame = { image, rot, portrait ->
             subjectTracker.onCameraFrame(image, rot, portrait)
         }
         host = ControlHost(this, deviceId, displayName)
         host.attach(ble, wake, ndi)
-        host.onSubjectTrack = { on -> ui.post { subjectTracker.applyRemote(on); refreshTrackUi() } }
-        host.onManualStick = { p, t, r -> subjectTracker.noteManualStick(p, t, r) }
+        host.onSubjectTrack = { on ->
+            ui.post {
+                subjectTracker.applyRemote(on)
+                refreshTrackUi()
+                pushTrackStateToControl(force = true)
+            }
+        }
+        host.onSubjectTrackTap = { nx, ny ->
+            ui.post {
+                subjectTracker.tap(nx, ny)
+                refreshTrackUi()
+                pushTrackStateToControl(force = true)
+            }
+        }
+        host.onSubjectTrackRegion = { raw ->
+            ui.post {
+                val region = SubjectTrackRegion.entries.find { it.key == raw } ?: SubjectTrackRegion.UPPER_BODY
+                subjectTracker.applyRegion(region)
+                refreshTrackUi()
+                pushTrackStateToControl(force = true)
+            }
+        }
+        host.onManualStick = { p, t, r ->
+            subjectTracker.noteManualStick(p, t, r)
+            ui.post {
+                refreshTrackUi()
+                pushTrackStateToControl(force = true)
+            }
+        }
 
         preview = TextureView(this)
         trackOverlay = SubjectTrackOverlayView(this)
@@ -901,6 +933,24 @@ class MainActivity : Activity() {
                 debugTop,
             )
         }
+    }
+
+    /** Camera Vision 박스 → Control `subjectTrackState`. */
+    private fun pushTrackStateToControl(force: Boolean) {
+        if (!::host.isInitialized || !::subjectTracker.isInitialized) return
+        val out = subjectTracker.output
+        val t = out.target
+        host.broadcastSubjectTrackState(
+            on = subjectTracker.enabled,
+            phase = out.phase.name.lowercase(),
+            locked = t?.locked == true,
+            left = t?.left,
+            top = t?.top,
+            right = t?.right,
+            bottom = t?.bottom,
+            region = subjectTracker.settings.region.key,
+            force = force,
+        )
     }
 
     private fun refreshUi() {

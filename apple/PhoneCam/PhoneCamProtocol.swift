@@ -252,6 +252,50 @@ struct PhoneCamMessage {
             "ts": Int(Date().timeIntervalSince1970 * 1000)
         ])
     }
+
+    /// Control → Camera: 미리보기 탭(정규화 0…1, 원점=좌상단).
+    static func subjectTrackTap(nx: Double, ny: Double) -> PhoneCamMessage {
+        PhoneCamMessage(op: "subjectTrackTap", fields: [
+            "nx": nx,
+            "ny": ny,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
+    }
+
+    /// Control → Camera: 추적 구역(head / upperBody / fullBody).
+    static func subjectTrackRegion(_ region: String) -> PhoneCamMessage {
+        PhoneCamMessage(op: "subjectTrackRegion", fields: [
+            "region": region,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
+    }
+
+    /// Camera → Control: 박스·단계 미러(정규화 l/t/r/b).
+    static func subjectTrackState(
+        on: Bool,
+        phase: String,
+        locked: Bool,
+        left: Double?,
+        top: Double?,
+        right: Double?,
+        bottom: Double?,
+        region: String
+    ) -> PhoneCamMessage {
+        var f: [String: Any] = [
+            "on": on,
+            "phase": phase,
+            "locked": locked,
+            "region": region,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ]
+        if let left, let top, let right, let bottom {
+            f["l"] = left
+            f["t"] = top
+            f["r"] = right
+            f["b"] = bottom
+        }
+        return PhoneCamMessage(op: "subjectTrackState", fields: f)
+    }
 }
 
 /// Latest-Value-Wins. 키마다 최신 값 하나만.

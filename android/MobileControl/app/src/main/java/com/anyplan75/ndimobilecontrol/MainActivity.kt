@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -544,7 +545,16 @@ class MainActivity : Activity() {
         private val heldLabel = TextView(this@MainActivity)
         private val preview = object : View(this@MainActivity) {
             private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f * resources.displayMetrics.density
+            }
+            private val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG)
             private val dst = RectF()
+            private val regionKeys = arrayOf("head", "upperBody", "fullBody")
+            private val regionLabels = arrayOf("머리", "상반신", "몸전체")
+            private val chipRects = Array(3) { RectF() }
+
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val w = MeasureSpec.getSize(widthMeasureSpec)
                 val h = (w * 9f / 16f).toInt()
@@ -560,18 +570,70 @@ class MainActivity : Activity() {
                         paint.textSize = 13f * resources.displayMetrics.density
                         canvas.drawText("오프라인 · 카메라 신호 없음", width / 2f, height / 2f, paint)
                     }
-                    return
+                } else {
+                    val aspect = bmp.width.toFloat() / max(bmp.height, 1).toFloat()
+                    val byW = width / max(aspect, 0.01f)
+                    val drawH = if (byW <= height) byW else height.toFloat()
+                    val drawW = drawH * aspect
+                    val left = (width - drawW) / 2f
+                    val top = (height - drawH) / 2f
+                    dst.set(left, top, left + drawW, top + drawH)
+                    paint.isFilterBitmap = false
+                    canvas.drawBitmap(bmp, null, dst, paint)
                 }
-                val aspect = bmp.width.toFloat() / max(bmp.height, 1).toFloat()
-                val byW = width / max(aspect, 0.01f)
-                val drawH = if (byW <= height) byW else height.toFloat()
-                val drawW = drawH * aspect
-                val left = (width - drawW) / 2f
-                val top = (height - drawH) / 2f
-                dst.set(left, top, left + drawW, top + drawH)
-                paint.isFilterBitmap = false
-                canvas.drawBitmap(bmp, null, dst, paint)
+                // 추적 박스·구역 칩(미리보기 안 오버레이 · 아래 패드 레이아웃 유지).
+                if (!session.subjectTracking) return
+                if (session.trackHasBox && session.trackPhase != "idle") {
+                    boxPaint.color = if (session.trackLocked) 0xFF22C55E.toInt() else 0xFFFF9800.toInt()
+                    val l = session.trackL * width
+                    val t = session.trackT * height
+                    val r = session.trackR * width
+                    val b = session.trackB * height
+                    canvas.drawRoundRect(l, t, r, b, 4f * density, 4f * density, boxPaint)
+                }
+                val dens = resources.displayMetrics.density
+                val chipH = 22f * dens
+                val chipPad = 4f * dens
+                val totalW = width * 0.72f
+                val chipW = (totalW - chipPad * 2) / 3f
+                val startX = (width - totalW) / 2f
+                val chipTop = height - chipH - 6f * dens
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = 11f * dens
+                for (i in 0..2) {
+                    val left = startX + i * (chipW + chipPad)
+                    chipRects[i].set(left, chipTop, left + chipW, chipTop + chipH)
+                    val on = session.trackRegion == regionKeys[i]
+                    chipPaint.color = if (on) 0xFF2E9E61.toInt() else 0x8C000000.toInt()
+                    canvas.drawRoundRect(chipRects[i], 6f * dens, 6f * dens, chipPaint)
+                    paint.color = Color.WHITE
+                    canvas.drawText(
+                        regionLabels[i],
+                        chipRects[i].centerX(),
+                        chipRects[i].centerY() + 4f * dens,
+                        paint,
+                    )
+                }
             }
+
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                if (!session.subjectTracking) return false
+                if (event.action != MotionEvent.ACTION_UP) return true
+                for (i in chipRects.indices) {
+                    if (chipRects[i].contains(event.x, event.y)) {
+                        session.setSubjectTrackRegion(regionKeys[i])
+                        invalidate()
+                        return true
+                    }
+                }
+                val nx = (event.x / max(width, 1)).coerceIn(0f, 1f)
+                val ny = (event.y / max(height, 1)).coerceIn(0f, 1f)
+                session.subjectTrackTap(nx, ny)
+                invalidate()
+                return true
+            }
+
+            private val density get() = resources.displayMetrics.density
         }
         private val driveStatus = TextView(this@MainActivity)
         private val osmoLine = TextView(this@MainActivity)

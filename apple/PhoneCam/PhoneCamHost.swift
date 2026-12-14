@@ -13,6 +13,10 @@ final class PhoneCamHost {
     var onCtrlApplied: ((Float, Float, Float, Int) -> Void)?
     /// Control → Vision 피사체 추적 ON/OFF.
     var onSubjectTrack: ((Bool) -> Void)?
+    /// Control → Vision 탭 잠금(정규화 0…1).
+    var onSubjectTrackTap: ((Double, Double) -> Void)?
+    /// Control → Vision 구역(head/upperBody/fullBody).
+    var onSubjectTrackRegion: ((String) -> Void)?
     /// 수동 stick이 들어오면 추적 양보.
     var onManualStick: ((Float, Float, Float) -> Void)?
 
@@ -27,6 +31,9 @@ final class PhoneCamHost {
     private weak var ndi: PhoneCamNdiBridge?
     private let ctrlQueue = PhoneCamLatestQueue()
     private var applyTimer: DispatchSourceTimer?
+    /// subjectTrackState 스로틀(초). Control 오버레이용 ~12Hz.
+    private var lastTrackStateAt: TimeInterval = 0
+    private var lastTrackStateSig = ""
 
     init(deviceId: String, displayName: String) {
         self.deviceId = deviceId
@@ -95,6 +102,41 @@ final class PhoneCamHost {
             gimbal: gimbal,
             ble: bleSt,
             gimbalKind: ready ? Self.gimbalKindCode(ble) : ""
+        )
+        workQueue.async {
+            for c in self.connections.values { c.send(msg) }
+        }
+    }
+
+    /// Vision 박스·단계를 Control에 미러. 강제(탭/ON) 또는 ~12Hz 스로틀.
+    @MainActor
+    func broadcastSubjectTrackState(
+        on: Bool,
+        phase: String,
+        locked: Bool,
+        rect: CGRect?,
+        region: String,
+        force: Bool = false
+    ) {
+        let l = rect.map { Double($0.minX) }
+        let t = rect.map { Double($0.minY) }
+        let r = rect.map { Double($0.maxX) }
+        let b = rect.map { Double($0.maxY) }
+        let sig = "\(on)|\(phase)|\(locked)|\(l ?? -1)|\(t ?? -1)|\(r ?? -1)|\(b ?? -1)|\(region)"
+        let now = Date().timeIntervalSince1970
+        if !force {
+            if sig == lastTrackStateSig, now - lastTrackStateAt < 0.08 { return }
+            if now - lastTrackStateAt < 0.08, sig.split(separator: "|").prefix(3)
+                .elementsEqual(lastTrackStateSig.split(separator: "|").prefix(3)) {
+                // 박스만 미세 이동 — 스로틀 유지하되 너무 잦으면 스킵.
+                if now - lastTrackStateAt < 0.08 { return }
+            }
+        }
+        lastTrackStateAt = now
+        lastTrackStateSig = sig
+        let msg = PhoneCamMessage.subjectTrackState(
+            on: on, phase: phase, locked: locked,
+            left: l, top: t, right: r, bottom: b, region: region
         )
         workQueue.async {
             for c in self.connections.values { c.send(msg) }
@@ -344,6 +386,19 @@ final class PhoneCamHost {
                 // Follow(1) 금지 — SubjectTrackingService가 FPV 유지·OFF 시 restoreDriveMode.
                 self.onSubjectTrack?(on)
                 self.onLog?(on ? "Control → 피사체추적 ON" : "Control → 피사체추적 끔")
+            }
+        case "subjectTrackTap":
+            let nx = Double(Self.floatVal(msg.fields["nx"]))
+            let ny = Double(Self.floatVal(msg.fields["ny"]))
+            Task { @MainActor in
+                self.onSubjectTrackTap?(nx, ny)
+                self.onLog?(String(format: "Control → 추적탭 %.2f,%.2f", nx, ny))
+            }
+        case "subjectTrackRegion":
+            let region = (msg.fields["region"] as? String) ?? "upperBody"
+            Task { @MainActor in
+                self.onSubjectTrackRegion?(region)
+                self.onLog?("Control → 추적구역 \(region)")
             }
         case "bleEnsure":
             Task { @MainActor in

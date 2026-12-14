@@ -32,8 +32,14 @@ class ControlHost(
     @Volatile var onLog: ((String) -> Unit)? = null
     /** Control → Vision 피사체 추적. */
     @Volatile var onSubjectTrack: ((Boolean) -> Unit)? = null
+    /** Control → Vision 탭(정규화 0…1). */
+    @Volatile var onSubjectTrackTap: ((Float, Float) -> Unit)? = null
+    /** Control → Vision 구역(head/upperBody/fullBody). */
+    @Volatile var onSubjectTrackRegion: ((String) -> Unit)? = null
     /** 수동 stick → 추적 양보. */
     @Volatile var onManualStick: ((Float, Float, Float) -> Unit)? = null
+    @Volatile private var lastTrackStateMs = 0L
+    @Volatile private var lastTrackStateSig = ""
 
     private var ble: BleGimbal? = null
     private var wake: WakeLockHelper? = null
@@ -225,6 +231,17 @@ class ControlHost(
                 onSubjectTrack?.invoke(on)
                 log(if (on) "Control → 피사체추적 ON" else "Control → 피사체추적 끔")
             }
+            "subjectTrackTap" -> {
+                val nx = msg.optDouble("nx", 0.5).toFloat()
+                val ny = msg.optDouble("ny", 0.5).toFloat()
+                onSubjectTrackTap?.invoke(nx, ny)
+                log("Control → 추적탭 %.2f,%.2f".format(nx, ny))
+            }
+            "subjectTrackRegion" -> {
+                val region = msg.optString("region", "upperBody")
+                onSubjectTrackRegion?.invoke(region)
+                log("Control → 추적구역 $region")
+            }
             "bleEnsure" -> {
                 val g = ble
                 when {
@@ -264,6 +281,51 @@ class ControlHost(
         val line = statusJson(gimbal, bleSt, ndiName, gimbalKind)
         // 메인 스레드 소켓 쓰기는 NetworkOnMainThread로 조용히 실패 → 작업 스레드에서.
         if (!running) return
+        try {
+            hostExec.execute { clients.values.forEach { it.send(line) } }
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Vision 박스·단계 → Control 오버레이.
+     * force=탭/ON/구역 · 아니면 ~12Hz 스로틀.
+     */
+    fun broadcastSubjectTrackState(
+        on: Boolean,
+        phase: String,
+        locked: Boolean,
+        left: Float?,
+        top: Float?,
+        right: Float?,
+        bottom: Float?,
+        region: String,
+        force: Boolean = false,
+    ) {
+        if (!running) return
+        val sig = "$on|$phase|$locked|${left ?: -1}|${top ?: -1}|${right ?: -1}|${bottom ?: -1}|$region"
+        val now = System.currentTimeMillis()
+        if (!force) {
+            if (sig == lastTrackStateSig && now - lastTrackStateMs < 80L) return
+            if (now - lastTrackStateMs < 80L) return
+        }
+        lastTrackStateMs = now
+        lastTrackStateSig = sig
+        val o = JSONObject()
+            .put("v", PhoneCamProto.VERSION)
+            .put("op", "subjectTrackState")
+            .put("on", on)
+            .put("phase", phase)
+            .put("locked", locked)
+            .put("region", region)
+            .put("ts", now)
+        if (left != null && top != null && right != null && bottom != null) {
+            o.put("l", left.toDouble())
+            o.put("t", top.toDouble())
+            o.put("r", right.toDouble())
+            o.put("b", bottom.toDouble())
+        }
+        val line = o.toString()
         try {
             hostExec.execute { clients.values.forEach { it.send(line) } }
         } catch (_: Exception) {

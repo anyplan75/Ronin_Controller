@@ -235,6 +235,7 @@ struct NdiControlSlotView: View {
     }
 
     /// 가로 16:9 틀 고정. 영상 비율에 맞춰 잘림·레터박스 없이 채움(틀=16:9).
+    /// 추적 ON이면 Camera와 같은 박스·탭·구역(오버레이, 틀 밖 레이아웃 안 침범).
     private var ndiPreview: some View {
         GeometryReader { geo in
             ZStack {
@@ -256,8 +257,55 @@ struct NdiControlSlotView: View {
                     }
                     .foregroundColor(Color.white.opacity(0.55))
                 }
+                if slot.session.subjectTracking {
+                    ControlSubjectTrackOverlay(
+                        phase: slot.session.remoteTrackPhase,
+                        target: slot.session.remoteTrackTarget
+                    )
+                    .allowsHitTesting(false)
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onEnded { value in
+                                    let p = CGPoint(
+                                        x: value.location.x / max(geo.size.width, 1),
+                                        y: value.location.y / max(geo.size.height, 1)
+                                    )
+                                    slot.session.subjectTrackTap(at: p)
+                                }
+                        )
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .overlay(alignment: .bottom) {
+                if slot.session.subjectTracking {
+                    HStack(spacing: 4) {
+                        ForEach(SubjectTrackRegion.allCases, id: \.self) { region in
+                            Button {
+                                slot.session.setSubjectTrackRegion(region)
+                            } label: {
+                                Text(region.titleKo)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(
+                                        slot.session.remoteTrackRegion == region
+                                        ? Color.white : ink.opacity(0.85)
+                                    )
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .fill(slot.session.remoteTrackRegion == region
+                                                  ? Color(red: 0.18, green: 0.62, blue: 0.38)
+                                                  : Color.black.opacity(0.55))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.bottom, 6)
+                }
+            }
         }
     }
 
@@ -579,6 +627,29 @@ struct NdiControlSlotView: View {
         case .online: return Color(red: 0.35, green: 0.82, blue: 0.45)
         case .connecting, .reconnecting, .discovering: return Color(red: 0.95, green: 0.78, blue: 0.28)
         case .offline: return Color.gray.opacity(0.55)
+        }
+    }
+}
+
+/// Control NDI 미리보기용 추적 박스(Camera SubjectTrackOverlay와 동일 색).
+private struct ControlSubjectTrackOverlay: View {
+    let phase: SubjectTrackPhase
+    let target: SubjectTrackTarget?
+
+    var body: some View {
+        GeometryReader { geo in
+            if let t = target, phase != .idle {
+                let r = CGRect(
+                    x: t.rect.origin.x * geo.size.width,
+                    y: t.rect.origin.y * geo.size.height,
+                    width: t.rect.width * geo.size.width,
+                    height: t.rect.height * geo.size.height
+                )
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .stroke(t.locked ? Color(red: 0.13, green: 0.77, blue: 0.37) : Color.orange, lineWidth: 2)
+                    .frame(width: max(8, r.width), height: max(8, r.height))
+                    .position(x: r.midX, y: r.midY)
+            }
         }
     }
 }
