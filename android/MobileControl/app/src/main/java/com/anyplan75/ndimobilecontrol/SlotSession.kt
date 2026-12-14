@@ -71,6 +71,12 @@ class SlotSession(
         // Control은 Osmo에 직접 BLE 하지 않음 — 로컬 연결이 붙어도 경로로 쓰지 않음.
         b.onChange = { main.post { onUi() } }
     }
+    init {
+        client.onSubjectTrackState = { obj ->
+            applyRemoteTrackState(obj)
+            main.post { onUi() }
+        }
+    }
     /** hello로 받은 원격 Camera NDI — 칸 TCP 검증용. */
     @Volatile private var remoteNdiName: String = ""
     private var phoneCamBinder: PhoneCamBinder? = null
@@ -88,6 +94,16 @@ class SlotSession(
     @Volatile var selectedMode: Int = 1
     /** 피사체 추적(가운데 기준 → Follow). */
     @Volatile var subjectTracking: Boolean = false
+    /** Camera subjectTrackState 미러. */
+    @Volatile var trackPhase: String = "idle"
+    @Volatile var trackLocked: Boolean = false
+    @Volatile var trackHasBox: Boolean = false
+    @Volatile var trackL: Float = 0f
+    @Volatile var trackT: Float = 0f
+    @Volatile var trackR: Float = 0f
+    @Volatile var trackB: Float = 0f
+    /** head / upperBody / fullBody */
+    @Volatile var trackRegion: String = "upperBody"
     /** 뮤뱅 프리셋: 첫 탭으로 강조만 된 칸(3초 안에 같은 칸 다시 탭 = 실행). 저장 안 함. */
     @Volatile var armedComboId: String? = null
         private set
@@ -352,10 +368,13 @@ class SlotSession(
         }
     }
 
-    /** 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 Camera가 알려 준 이름으로 감지. */
-    fun osmoKind(): OsmoMobileKind =
-        if (driveKind == DriveKind.OSMO) ble.linkedKind
-        else OsmoMobileKind.detect(client.remoteGimbal.ifBlank { gimbalName }) ?: OsmoMobileKind.UNKNOWN
+    /** 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 gimbalKind 우선·이름 감지. */
+    fun osmoKind(): OsmoMobileKind {
+        if (driveKind == DriveKind.OSMO) return ble.linkedKind
+        client.remoteGimbalKind?.let { return it }
+        return OsmoMobileKind.detect(client.remoteGimbal.ifBlank { gimbalName })
+            ?: OsmoMobileKind.UNKNOWN
+    }
 
     fun applySpeedTier(tier: Int) {
         speedTier = tier.coerceIn(0, 2)
@@ -685,11 +704,99 @@ class SlotSession(
                     client.setSubjectTrack(on)
                     // setMode(Follow) 보내지 않음 — OM6/OM7 홈이 위로 감.
                 }
+                if (on) {
+                    // 첫 state 전 주황 가이드(Camera와 동일 UX).
+                    trackPhase = "hunting"
+                    trackLocked = false
+                    seedGuideBox()
+                } else {
+                    clearTrackBox()
+                }
                 linkNote = if (on) "피사체추적 ON · 탭으로 잠금" else "피사체추적 끔 · Camera에 요청"
             }
             else -> linkNote = "추적은 Osmo·폰경유만"
         }
         onUi()
+    }
+
+    /** Control NDI 미리보기 탭 → Camera Vision. */
+    fun subjectTrackTap(nx: Float, ny: Float) {
+        if (!subjectTracking) return
+        if (!(driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP)) return
+        val x = nx.coerceIn(0f, 1f)
+        val y = ny.coerceIn(0f, 1f)
+        if (client.online && isPhoneCamNdi()) {
+            client.sendSubjectTrackTap(x, y)
+        }
+        trackPhase = "locked"
+        trackLocked = true
+        seedBoxAround(x, y)
+        linkNote = "추적 탭 · Camera에 보냄"
+        onUi()
+    }
+
+    fun setSubjectTrackRegion(region: String) {
+        trackRegion = when (region) {
+            "head", "upperBody", "fullBody" -> region
+            else -> "upperBody"
+        }
+        if (client.online && isPhoneCamNdi()) {
+            client.sendSubjectTrackRegion(trackRegion)
+        }
+        if (subjectTracking) {
+            seedGuideBox()
+        }
+        linkNote = "추적구역 $trackRegion"
+        onUi()
+    }
+
+    private fun applyRemoteTrackState(obj: JSONObject) {
+        val on = obj.optBoolean("on", obj.optInt("on", 0) != 0)
+        subjectTracking = on
+        trackPhase = obj.optString("phase", if (on) "hunting" else "idle")
+        trackLocked = obj.optBoolean("locked", obj.optInt("locked", 0) != 0)
+        val region = obj.optString("region", "")
+        if (region == "head" || region == "upperBody" || region == "fullBody") {
+            trackRegion = region
+        }
+        if (obj.has("l") && obj.has("t") && obj.has("r") && obj.has("b")) {
+            val l = obj.optDouble("l").toFloat()
+            val t = obj.optDouble("t").toFloat()
+            val r = obj.optDouble("r").toFloat()
+            val b = obj.optDouble("b").toFloat()
+            if (r > l && b > t) {
+                trackL = l
+                trackT = t
+                trackR = r
+                trackB = b
+                trackHasBox = true
+            }
+        } else if (!on) {
+            clearTrackBox()
+        }
+    }
+
+    private fun clearTrackBox() {
+        trackPhase = "idle"
+        trackLocked = false
+        trackHasBox = false
+    }
+
+    private fun seedGuideBox() {
+        seedBoxAround(0.5f, 0.42f)
+    }
+
+    private fun seedBoxAround(nx: Float, ny: Float) {
+        val (hw, hh) = when (trackRegion) {
+            "head" -> 0.07f to 0.10f
+            "fullBody" -> 0.13f to 0.36f
+            else -> 0.11f to 0.22f
+        }
+        trackL = (nx - hw).coerceIn(0f, 1f)
+        trackT = (ny - hh * 0.35f).coerceIn(0f, 1f)
+        trackR = (nx + hw).coerceIn(0f, 1f)
+        trackB = (ny + hh * 0.65f).coerceIn(0f, 1f)
+        trackHasBox = true
     }
 
     fun nudgeZoom(delta: Float) {

@@ -10,9 +10,13 @@ final class PhoneCamControlSocket {
     var onSendPortrait: ((Bool) -> Void)?
     var onCalibration: ((OsmoCalibration?) -> Void)?
     var onHello: ((_ deviceId: String, _ name: String, _ ndiName: String, _ gimbal: String, _ ble: String) -> Void)?
+    /** Camera `gimbalKind`(OM4/OM6/OM7). 속도 3단 표 선택용. */
+    private(set) var remoteGimbalKind: String = ""
     var onLog: ((String) -> Void)?
     /// 재연결 시도 횟수(워치독·실패). 수동 connect 시 0으로 리셋.
     var onReconnectCount: ((Int) -> Void)?
+    /// Camera → Control 피사체추적 박스 미러.
+    var onSubjectTrackState: (([String: Any]) -> Void)?
 
     /// Control 칸 번호 — lastHost를 칸마다 분리(전역 몰아보내기 방지).
     let slotIndex: Int
@@ -117,6 +121,18 @@ final class PhoneCamControlSocket {
     func sendSubjectTrack(_ on: Bool) {
         queue.async {
             self.send(PhoneCamMessage.subjectTrack(on))
+        }
+    }
+
+    func sendSubjectTrackTap(nx: Double, ny: Double) {
+        queue.async {
+            self.send(PhoneCamMessage.subjectTrackTap(nx: nx, ny: ny))
+        }
+    }
+
+    func sendSubjectTrackRegion(_ region: String) {
+        queue.async {
+            self.send(PhoneCamMessage.subjectTrackRegion(region))
         }
     }
 
@@ -231,6 +247,11 @@ final class PhoneCamControlSocket {
             let ndi = msg.fields["ndiName"] as? String ?? ""
             let gimbal = msg.fields["gimbal"] as? String ?? ""
             let ble = msg.fields["ble"] as? String ?? ""
+            if let gk = msg.fields["gimbalKind"] as? String {
+                remoteGimbalKind = gk
+            } else if gimbal.isEmpty {
+                remoteGimbalKind = ""
+            }
             setState(.online, detail: "\(name.isEmpty ? host : name)")
             saveLast()
             // Camera Osmo 이미 연결이면 유지 · 아니면 smartConnect.
@@ -253,6 +274,11 @@ final class PhoneCamControlSocket {
             let hasBle = msg.fields["ble"] != nil
             let gimbal = msg.fields["gimbal"] as? String ?? ""
             let ble = msg.fields["ble"] as? String ?? ""
+            if let gk = msg.fields["gimbalKind"] as? String {
+                remoteGimbalKind = gk
+            } else if hasGimbal && gimbal.isEmpty {
+                remoteGimbalKind = ""
+            }
             // pong에도 ndiName이 있으면 넘김(빈 문자열로 remoteNdi를 지워 교차 거절 유발 금지).
             let ndi = msg.fields["ndiName"] as? String ?? ""
             if hasGimbal || hasBle || !ndi.isEmpty {
@@ -279,12 +305,22 @@ final class PhoneCamControlSocket {
             let gimbal = msg.fields["gimbal"] as? String ?? ""
             let ble = msg.fields["ble"] as? String ?? ""
             let ndi = msg.fields["ndiName"] as? String ?? ""
+            if let gk = msg.fields["gimbalKind"] as? String {
+                remoteGimbalKind = gk
+            } else if hasGimbal && gimbal.isEmpty {
+                remoteGimbalKind = ""
+            }
             if hasGimbal || hasBle || !ndi.isEmpty {
                 DispatchQueue.main.async {
                     self.onHello?("", "", ndi, gimbal, ble)
                 }
             }
             publishStatus(batt: batt, tempC: temp, rttMs: nil)
+        case "subjectTrackState":
+            let fields = msg.fields
+            DispatchQueue.main.async {
+                self.onSubjectTrackState?(fields)
+            }
         case "err":
             let m = msg.fields["msg"] as? String ?? "오류"
             onLog?(m)

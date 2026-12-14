@@ -53,9 +53,13 @@ class SubjectVisionTracker {
     }
 
     fun tapToTrack(nx: Float, ny: Float) {
-        tapX = nx.coerceIn(0f, 1f)
-        tapY = ny.coerceIn(0f, 1f)
-        lockedRect = null
+        val x = nx.coerceIn(0f, 1f)
+        val y = ny.coerceIn(0f, 1f)
+        tapX = x
+        tapY = y
+        // 즉시 시드 잠금 — 다음 프레임 전에도 stick/박스가 동작(준: 탭 후 무반응).
+        val seedRect = SubjectTrackRegionBox.seed(x, y, region)
+        lockedRect = SubjectTrackTarget(seedRect.left, seedRect.top, seedRect.right, seedRect.bottom, true)
     }
 
     private fun toRegion(d: Detection): Detection {

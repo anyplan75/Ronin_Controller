@@ -299,6 +299,8 @@ class BleGimbal(private val context: Context) {
         adapter = GimbalProtocolAdapters.make(item.kind)
         pendingConnectAddress = item.address
         pendingConnectAttempts = 0
+        holdReconnectAttempts = 0
+        cancelCccdWait()
         // 이미 이 주소로 앱이 점유 중이면 재연결 생략(실기에서 close→즉시 connectGatt 실패 많음).
         val currentAddr = gatt?.device?.address
         if (isDriveReady && currentAddr != null &&
@@ -316,10 +318,16 @@ class BleGimbal(private val context: Context) {
 
     private var pendingConnectAddress: String? = null
     private var pendingConnectAttempts: Int = 0
+    /** READY 뒤 예기치 않은 끊김 재붙임(갤럭시 GATT 레이스 대비). */
+    private var holdReconnectAttempts: Int = 0
+    /** CCCD 쓰기 콜백 기다리기 — Galaxy에서 descriptor·페어킥·핸드셰이크 동시 쓰기면 133 끊김. */
+    @Volatile private var awaitingCccd = false
+    private var cccdFallback: Runnable? = null
 
     /** close 직후 즉시 connectGatt 실패(133) 대비 — 지연·재시도. */
     private fun scheduleConnectGatt(device: BluetoothDevice, delayMs: Long) {
         try {
+            cancelCccdWait()
             try {
                 gatt?.disconnect()
                 gatt?.close()
@@ -351,6 +359,72 @@ class BleGimbal(private val context: Context) {
         }
     }
 
+    private fun cancelCccdWait() {
+        awaitingCccd = false
+        cccdFallback?.let { mainHandler.removeCallbacks(it) }
+        cccdFallback = null
+    }
+
+    /**
+     * 스캔 광고명이 비어 Galaxy가 Osmo(미확인)로만 잡힌 경우 —
+     * 연결 뒤 `BluetoothDevice.name`으로 OM4/6/7을 다시 읽음(Control 속도표·Adapter).
+     */
+    private fun refineLinkedFromDevice(device: BluetoothDevice?) {
+        val n = try {
+            device?.name?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        if (n.isEmpty()) return
+        val vagueName =
+            linkedName.isBlank() ||
+                linkedName.startsWith("FFF0-", ignoreCase = true) ||
+                linkedName.startsWith("DJI-", ignoreCase = true) ||
+                linkedName.equals("Osmo", ignoreCase = true)
+        if (vagueName) linkedName = n
+        val detected = OsmoMobileKind.detect(n) ?: return
+        if (linkedKind == OsmoMobileKind.OSMO_OTHER || linkedKind == OsmoMobileKind.UNKNOWN) {
+            linkedKind = detected
+            adapter = GimbalProtocolAdapters.make(detected)
+        }
+    }
+
+    /** CCCD 켠 뒤(또는 스킵) 페어킥 → 핸드셰이크. 한 번에 하나만 씀. */
+    private fun afterNotifyEnabled(g: BluetoothGatt) {
+        if (gatt !== g || phase == Phase.IDLE || phase == Phase.FAILED) return
+        val n = notifyChar
+        val canWriteNotify =
+            n != null &&
+                (n.properties and
+                    (BluetoothGattCharacteristic.PROPERTY_WRITE or
+                        BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0
+        if (canWriteNotify) {
+            try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    g.writeCharacteristic(
+                        n!!,
+                        byteArrayOf(0x01, 0x00),
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    n!!.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    @Suppress("DEPRECATION")
+                    n.value = byteArrayOf(0x01, 0x00)
+                    @Suppress("DEPRECATION")
+                    g.writeCharacteristic(n)
+                }
+            } catch (_: Exception) {
+            }
+            // 페어킥과 핸드셰이크가 겹치지 않게 짧게 쉼.
+            mainHandler.postDelayed({
+                if (gatt === g) finishReady()
+            }, 80L)
+        } else {
+            finishReady()
+        }
+    }
+
     private fun persistLast(address: String, name: String) {
         lastSavedAddress = address
         prefs.edit()
@@ -361,6 +435,9 @@ class BleGimbal(private val context: Context) {
 
     fun disconnect() {
         // 점유 해제: Follow(1)로 잠금 풀고 루프 중단 후 GATT 끊기.
+        holdReconnectAttempts = 0
+        pendingConnectAddress = null
+        cancelCccdWait()
         if (writeChar != null && gatt != null) {
             try {
                 writeFrame(DumlFrame.mode(nextSeq(), 1), requeueOnFail = false)
@@ -399,8 +476,6 @@ class BleGimbal(private val context: Context) {
         lastTcpRoll = roll
         publishDiag("tcp")
     }
-
-    @Volatile private var lastPriorityBoostMs = 0L
 
     @Volatile private var yawFpvEnsured = false
     /** 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종). */
@@ -448,14 +523,7 @@ class BleGimbal(private val context: Context) {
             yawFpvEnsured = true
             enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
         }
-        val now = System.currentTimeMillis()
-        if (now - lastPriorityBoostMs >= 2000L) {
-            lastPriorityBoostMs = now
-            try {
-                gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-            } catch (_: Exception) {
-            }
-        }
+        // HIGH는 연결 시 1회만 — Galaxy에서 stick마다 priority 요청하면 끊김 보고 있음.
         writeExec.execute { tickWrite() }
     }
 
@@ -778,35 +846,36 @@ class BleGimbal(private val context: Context) {
 
     /**
      * iOS `tickWriteLocked`와 동일 순서:
-     * 1) one-shot(홈·모드) 우선(단 stick 중 keepalive는 큐에서 제거)
-     * 2) 조작 없으면 keepalive
-     * 3) 조작 중 stick만(keepalive가 대각 틱 가로채지 않음)
+     * 1) 조작 중 = stick 우선(하트비트·one-shot이 틱을 가로채 멈칫하지 않게)
+     * 2) 조작 없으면 one-shot(홈·모드) → keepalive
      */
     private fun tickWrite() {
         if (writeChar == null && !loopbackEnabled) return
         if (writeChar != null && !writeCredit) return
-        val nowBeat = System.currentTimeMillis()
-        if (writeChar != null && heartbeatAtMs > 0L && nowBeat - heartbeatAtMs >= 1000L) {
-            heartbeatAtMs = nowBeat
-            val (beat, _) = adapter.heartbeatFrames(seqGen.getAndAdd(8) and 0xFFFF)
-            if (beat.isNotEmpty()) synchronized(pendingOneShots) { beat.forEach { pendingOneShots.addLast(it) } }
-        }
         val s = stick.get()
         val stickLive =
             kotlin.math.abs(s[0]) > 0.001f ||
                 kotlin.math.abs(s[1]) > 0.001f ||
                 kotlin.math.abs(s[2]) > 0.001f
+        val nowBeat = System.currentTimeMillis()
+        // stick 중엔 하트비트 큐잉 금지 — OM6 묶음이 stick 틱을 훔쳐 멈칫함(준 2026-12-14).
+        if (!stickLive && writeChar != null && heartbeatAtMs > 0L && nowBeat - heartbeatAtMs >= 1000L) {
+            heartbeatAtMs = nowBeat
+            val (beat, _) = adapter.heartbeatFrames(seqGen.getAndAdd(8) and 0xFFFF)
+            if (beat.isNotEmpty()) synchronized(pendingOneShots) { beat.forEach { pendingOneShots.addLast(it) } }
+        }
         if (stickLive) {
             synchronized(pendingOneShots) {
                 pendingOneShots.removeAll { DumlFrame.isKeepalive(it) }
             }
-        }
-        val one = synchronized(pendingOneShots) {
-            if (pendingOneShots.isNotEmpty()) pendingOneShots.removeFirst() else null
-        }
-        if (one != null) {
-            if (!writeFrame(one, requeueOnFail = true)) return
-            return
+        } else {
+            val one = synchronized(pendingOneShots) {
+                if (pendingOneShots.isNotEmpty()) pendingOneShots.removeFirst() else null
+            }
+            if (one != null) {
+                if (!writeFrame(one, requeueOnFail = true)) return
+                return
+            }
         }
         if (!stickLive && stopFramesLeft > 0) {
             val now = System.currentTimeMillis()
@@ -964,6 +1033,9 @@ class BleGimbal(private val context: Context) {
     }
 
     private fun finishReady() {
+        cancelCccdWait()
+        refineLinkedFromDevice(gatt?.device)
+        // 기종 재감지 뒤 핸드셰이크(OM6는 04/0C·하트비트 준비 프레임이 다름).
         val (frames, _) = adapter.handshakeFrames(seqGen.getAndAdd(8) and 0xFFFF)
         writeExec.execute {
             synchronized(pendingOneShots) { frames.forEach { pendingOneShots.addLast(it) } }
@@ -972,6 +1044,7 @@ class BleGimbal(private val context: Context) {
             tickWrite()
             mainHandler.post {
                 handshakeDone = true
+                holdReconnectAttempts = 0
                 osmoPortrait = null
                 attitude = null
                 calibPercent = -1
@@ -1042,6 +1115,7 @@ class BleGimbal(private val context: Context) {
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
+                refineLinkedFromDevice(g.device)
                 note = "서비스 FFF0 검색"
                 notifyUi()
                 try {
@@ -1061,6 +1135,9 @@ class BleGimbal(private val context: Context) {
                     g.discoverServices()
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                cancelCccdWait()
+                val wasHeld =
+                    handshakeDone || phase == Phase.READY || phase == Phase.WRITING
                 stopWriteLoop()
                 writeChar = null
                 notifyChar = null
@@ -1081,6 +1158,26 @@ class BleGimbal(private val context: Context) {
                     scheduleConnectGatt(device, delayMs = 600L * pendingConnectAttempts.coerceAtLeast(1))
                     return
                 }
+                // READY 뒤 갑자기 끊김(Galaxy CCCD 레이스 등) → 같은 MAC으로 1~2회만 재붙임.
+                if (wasHeld && device != null && holdReconnectAttempts < 2) {
+                    holdReconnectAttempts += 1
+                    phase = Phase.CONNECTING
+                    note = "유지 재연결 ${holdReconnectAttempts}/2"
+                    notifyUi()
+                    try {
+                        g.close()
+                    } catch (_: Exception) {
+                    }
+                    gatt = null
+                    pendingConnectAttempts = 0
+                    scheduleConnectGatt(device, delayMs = 700L * holdReconnectAttempts)
+                    return
+                }
+                try {
+                    g.close()
+                } catch (_: Exception) {
+                }
+                if (gatt === g) gatt = null
                 phase = if (status == BluetoothGatt.GATT_SUCCESS) Phase.IDLE else Phase.FAILED
                 note = if (status == BluetoothGatt.GATT_SUCCESS) "BLE 끊김" else "BLE 오류 $status"
                 notifyUi()
@@ -1098,6 +1195,7 @@ class BleGimbal(private val context: Context) {
                 registerConnectFail("서비스 검색 실패 $status")
                 return
             }
+            refineLinkedFromDevice(g.device)
             val service = g.getService(svcUuid)
             if (service == null) {
                 registerConnectFail("FFF0 없음")
@@ -1114,31 +1212,48 @@ class BleGimbal(private val context: Context) {
                 g.setCharacteristicNotification(n, true)
                 val desc = n.getDescriptor(cccd)
                 if (desc != null) {
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        g.writeDescriptor(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        desc.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                        @Suppress("DEPRECATION")
-                        g.writeDescriptor(desc)
+                    cancelCccdWait()
+                    awaitingCccd = true
+                    val fallback = Runnable {
+                        if (awaitingCccd && gatt === g) {
+                            awaitingCccd = false
+                            afterNotifyEnabled(g)
+                        }
                     }
-                }
-                // 페어 트리거 [0x01, 0x00] — iOS와 동일
-                try {
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        g.writeCharacteristic(n, byteArrayOf(0x01, 0x00), BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        n.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                        @Suppress("DEPRECATION")
-                        n.value = byteArrayOf(0x01, 0x00)
-                        @Suppress("DEPRECATION")
-                        g.writeCharacteristic(n)
+                    cccdFallback = fallback
+                    mainHandler.postDelayed(fallback, 900L)
+                    val wrote = try {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            g.writeDescriptor(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
+                                BluetoothGatt.GATT_SUCCESS
+                        } else {
+                            @Suppress("DEPRECATION")
+                            desc.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                            @Suppress("DEPRECATION")
+                            g.writeDescriptor(desc)
+                        }
+                    } catch (_: Exception) {
+                        false
                     }
-                } catch (_: Exception) {
+                    if (!wrote) {
+                        cancelCccdWait()
+                        afterNotifyEnabled(g)
+                    }
+                    return
                 }
             }
-            finishReady()
+            afterNotifyEnabled(g)
+        }
+
+        override fun onDescriptorWrite(
+            g: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int,
+        ) {
+            if (descriptor.uuid != cccd) return
+            if (!awaitingCccd || gatt !== g) return
+            cancelCccdWait()
+            afterNotifyEnabled(g)
         }
 
         override fun onCharacteristicWrite(

@@ -1,4 +1,5 @@
 import Combine
+import CoreGraphics
 import Foundation
 
 /// 컨트롤러 측 상태머신 + UI 모델. 기존 Studio/보드 소켓과 분리.
@@ -11,6 +12,8 @@ final class PhoneCamSession: ObservableObject {
     @Published var rttMs: Int?
     @Published var blackout = false
     @Published var gimbalName = ""
+    /// Camera `gimbalKind` 코드(OM4/OM6/OM7). 속도 3단 표.
+    @Published var remoteGimbalKind = ""
     @Published var bleStatus = ""
     @Published var ndiName = ""
     @Published var deviceName = ""
@@ -22,6 +25,10 @@ final class PhoneCamSession: ObservableObject {
     @Published var selectedMode = 1
     /// 피사체추적 ON(UI 녹색). Vision→TrackingController→BLE.
     @Published private(set) var subjectTracking = false
+    /// Control: Camera `subjectTrackState` 미러(박스·단계).
+    @Published private(set) var remoteTrackPhase: SubjectTrackPhase = .idle
+    @Published private(set) var remoteTrackTarget: SubjectTrackTarget?
+    @Published var remoteTrackRegion: SubjectTrackRegion = .upperBody
     /// Camera 호스트용 추적 서비스(Control 칸 Session에도 두지만 relayOnly면 원격만).
     let subjectTracker = SubjectTrackingService()
     @Published var lastCommandNote = ""
@@ -110,7 +117,7 @@ final class PhoneCamSession: ObservableObject {
             guard let self else { return }
             self.subjectTracker.ingestFrame(pb, portrait: portrait, front: false, zoom: Float(self.ndi.zoomFactor))
         }
-        // 유실·정지 후 enabled=false가 UI 토글에 반영.
+        // 유실·정지 후 enabled=false가 UI 토글에 반영 + Control에 박스 미러.
         subjectTracker.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -118,6 +125,7 @@ final class PhoneCamSession: ObservableObject {
                 if self.subjectTracking != self.subjectTracker.enabled {
                     self.subjectTracking = self.subjectTracker.enabled
                 }
+                self.pushTrackStateToControl(force: false)
                 self.objectWillChange.send()
             }
             .store(in: &trackBag)
@@ -170,15 +178,69 @@ final class PhoneCamSession: ObservableObject {
                 // 빈 gimbal/ble도 반영(idle로 내리기 · online으로 올리기).
                 self.gimbalName = gimbal
                 self.bleStatus = ble
+                self.remoteGimbalKind = self.socket.remoteGimbalKind
             }
         }
         socket.onLog = { [weak self] line in
             Task { @MainActor in self?.logLine = line }
         }
+        socket.onSubjectTrackState = { [weak self] fields in
+            Task { @MainActor in self?.applyRemoteTrackState(fields) }
+        }
         if let last = socket.storedLastHost {
             let port = socket.storedLastPort
             ipDraft = port == PhoneCamProto.controlPort ? last : "\(last):\(port)"
         }
+    }
+
+    /// Camera `subjectTrackState` → Control 오버레이.
+    private func applyRemoteTrackState(_ fields: [String: Any]) {
+        let on = (fields["on"] as? Bool) ?? ((fields["on"] as? Int).map { $0 != 0 } ?? false)
+        subjectTracking = on
+        let phaseRaw = (fields["phase"] as? String) ?? "idle"
+        remoteTrackPhase = SubjectTrackPhase(rawValue: phaseRaw) ?? (on ? .hunting : .idle)
+        if let regionRaw = fields["region"] as? String,
+           let region = SubjectTrackRegion(rawValue: regionRaw) {
+            remoteTrackRegion = region
+        }
+        let locked = (fields["locked"] as? Bool) ?? ((fields["locked"] as? Int).map { $0 != 0 } ?? false)
+        if let l = Self.cgFloatVal(fields["l"]),
+           let t = Self.cgFloatVal(fields["t"]),
+           let r = Self.cgFloatVal(fields["r"]),
+           let b = Self.cgFloatVal(fields["b"]),
+           r > l, b > t {
+            remoteTrackTarget = SubjectTrackTarget(
+                rect: CGRect(x: l, y: t, width: r - l, height: b - t),
+                locked: locked
+            )
+        } else if !on {
+            remoteTrackTarget = nil
+            remoteTrackPhase = .idle
+        }
+    }
+
+    private static func cgFloatVal(_ any: Any?) -> CGFloat? {
+        if let f = any as? CGFloat { return f }
+        if let d = any as? Double { return CGFloat(d) }
+        if let f = any as? Float { return CGFloat(f) }
+        if let n = any as? NSNumber { return CGFloat(n.doubleValue) }
+        if let i = any as? Int { return CGFloat(i) }
+        return nil
+    }
+
+    /// Camera Host → Control 박스 push.
+    private func pushTrackStateToControl(force: Bool) {
+        guard hostMode, let host else { return }
+        let out = subjectTracker.output
+        let region = subjectTracker.settings.region.rawValue
+        host.broadcastSubjectTrackState(
+            on: subjectTracker.enabled,
+            phase: out.phase.rawValue,
+            locked: out.target?.locked ?? false,
+            rect: out.target?.rect,
+            region: region,
+            force: force
+        )
     }
 
     /// Control 칸이 읽는 @Published 값으로 Osmo 상태를 바로 미러.
@@ -286,6 +348,7 @@ final class PhoneCamSession: ObservableObject {
         detail = "끊음"
         // 칸 Osmo 잔여 표시 제거(끊긴 뒤에도 기종·online이 남던 버그).
         gimbalName = ""
+        remoteGimbalKind = ""
         bleStatus = ""
         remoteNdiName = ""
         deviceName = ""
@@ -530,6 +593,7 @@ final class PhoneCamSession: ObservableObject {
             subjectTracker.setEnabled(on)
             subjectTracking = subjectTracker.enabled
             socket.sendSubjectTrack(on)
+            pushTrackStateToControl(force: true)
             lastCommandNote = on
                 ? "피사체추적 ON · 탭으로 잠금"
                 : "피사체추적 끔 · 정지×3"
@@ -537,8 +601,58 @@ final class PhoneCamSession: ObservableObject {
             // Control → Camera TCP (mode Follow 보내지 않음)
             subjectTracking = on
             socket.sendSubjectTrack(on)
+            if on {
+                // 첫 state 오기 전 주황 가이드(Camera와 동일 UX).
+                remoteTrackPhase = .hunting
+                let seed = SubjectTrackRegionBox.seed(
+                    around: CGPoint(x: 0.5, y: 0.42),
+                    region: remoteTrackRegion
+                )
+                remoteTrackTarget = SubjectTrackTarget(rect: seed, locked: false)
+            } else {
+                remoteTrackPhase = .idle
+                remoteTrackTarget = nil
+            }
             lastCommandNote = on ? "피사체추적 ON · Camera에 요청" : "피사체추적 끔 · Camera에 요청"
         }
+    }
+
+    /// Control NDI 미리보기 탭 → Camera Vision 잠금.
+    func subjectTrackTap(at normalized: CGPoint) {
+        let nx = min(1, max(0, normalized.x))
+        let ny = min(1, max(0, normalized.y))
+        if drivesLocalBle || hostMode {
+            subjectTracker.tap(at: CGPoint(x: nx, y: ny))
+            pushTrackStateToControl(force: true)
+            lastCommandNote = "추적 탭 · 잠금"
+            return
+        }
+        guard subjectTracking else { return }
+        socket.sendSubjectTrackTap(nx: Double(nx), ny: Double(ny))
+        let seed = SubjectTrackRegionBox.seed(around: CGPoint(x: nx, y: ny), region: remoteTrackRegion)
+        remoteTrackPhase = .locked
+        remoteTrackTarget = SubjectTrackTarget(rect: seed, locked: true)
+        lastCommandNote = "추적 탭 · Camera에 보냄"
+    }
+
+    /// Control/Camera 구역(머리·상반신·몸전체).
+    func setSubjectTrackRegion(_ region: SubjectTrackRegion) {
+        remoteTrackRegion = region
+        if drivesLocalBle || hostMode {
+            subjectTracker.applyRegion(region)
+            pushTrackStateToControl(force: true)
+            lastCommandNote = "추적구역 \(region.titleKo)"
+            return
+        }
+        socket.sendSubjectTrackRegion(region.rawValue)
+        if subjectTracking {
+            let seed = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: region)
+            remoteTrackTarget = SubjectTrackTarget(
+                rect: seed,
+                locked: remoteTrackPhase == .locked
+            )
+        }
+        lastCommandNote = "추적구역 \(region.titleKo) · Camera"
     }
 
     static func parseHostPort(_ text: String) -> (host: String?, port: Int) {
@@ -610,7 +724,25 @@ final class PhoneCamSession: ObservableObject {
                 guard let self else { return }
                 self.subjectTracker.applyRemote(on: on)
                 self.subjectTracking = self.subjectTracker.enabled
+                self.pushTrackStateToControl(force: true)
                 self.lastCommandNote = on ? "Control → 피사체추적 ON" : "Control → 피사체추적 끔"
+            }
+        }
+        h.onSubjectTrackTap = { [weak self] nx, ny in
+            Task { @MainActor in
+                guard let self else { return }
+                self.subjectTracker.tap(at: CGPoint(x: nx, y: ny))
+                self.subjectTracking = self.subjectTracker.enabled
+                self.pushTrackStateToControl(force: true)
+            }
+        }
+        h.onSubjectTrackRegion = { [weak self] raw in
+            Task { @MainActor in
+                guard let self else { return }
+                let region = SubjectTrackRegion(rawValue: raw) ?? .upperBody
+                self.remoteTrackRegion = region
+                self.subjectTracker.applyRegion(region)
+                self.pushTrackStateToControl(force: true)
             }
         }
         h.onManualStick = { [weak self] pan, tilt, roll in
@@ -619,6 +751,7 @@ final class PhoneCamSession: ObservableObject {
                 if self?.subjectTracker.enabled == false {
                     self?.subjectTracking = false
                 }
+                self?.pushTrackStateToControl(force: true)
             }
         }
         h.start()

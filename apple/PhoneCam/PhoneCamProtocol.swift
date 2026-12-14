@@ -93,15 +93,24 @@ struct PhoneCamMessage {
         ])
     }
 
-    static func helloOk(deviceId: String, name: String, ndiName: String, gimbal: String, ble: String) -> PhoneCamMessage {
-        PhoneCamMessage(op: "helloOk", fields: [
+    static func helloOk(
+        deviceId: String,
+        name: String,
+        ndiName: String,
+        gimbal: String,
+        ble: String,
+        gimbalKind: String = ""
+    ) -> PhoneCamMessage {
+        var f: [String: Any] = [
             "deviceId": deviceId,
             "name": name,
             "ndiName": ndiName,
             "gimbal": gimbal,
             "ble": ble,
             "ts": Int(Date().timeIntervalSince1970 * 1000)
-        ])
+        ]
+        if !gimbalKind.isEmpty { f["gimbalKind"] = gimbalKind }
+        return PhoneCamMessage(op: "helloOk", fields: f)
     }
 
     static func ping() -> PhoneCamMessage {
@@ -119,7 +128,8 @@ struct PhoneCamMessage {
         ndiName: String? = nil,
         blackout: Bool? = nil,
         sendPortrait: Bool? = nil,
-        calibration: OsmoCalibration? = nil
+        calibration: OsmoCalibration? = nil,
+        gimbalKind: String? = nil
     ) -> PhoneCamMessage {
         var f: [String: Any] = [
             "ts": echoTs,
@@ -130,6 +140,7 @@ struct PhoneCamMessage {
         // 빈 gimbal/ble도 실어 Control이 idle↔online을 갱신.
         if let gimbal { f["gimbal"] = gimbal }
         if let ble { f["ble"] = ble }
+        if let gimbalKind, !gimbalKind.isEmpty { f["gimbalKind"] = gimbalKind }
         if let ndiName, !ndiName.isEmpty { f["ndiName"] = ndiName }
         if let blackout { f["blackout"] = blackout }
         if let sendPortrait { f["sendPortrait"] = sendPortrait }
@@ -155,7 +166,8 @@ struct PhoneCamMessage {
         blackout: Bool,
         ndiName: String,
         gimbal: String,
-        ble: String
+        ble: String,
+        gimbalKind: String = ""
     ) -> PhoneCamMessage {
         var f: [String: Any] = [
             "awake": awake,
@@ -165,6 +177,7 @@ struct PhoneCamMessage {
             "ble": ble,
             "ts": Int(Date().timeIntervalSince1970 * 1000)
         ]
+        if !gimbalKind.isEmpty { f["gimbalKind"] = gimbalKind }
         if let batt { f["batt"] = batt }
         if let tempC { f["tempC"] = tempC }
         return PhoneCamMessage(op: "status", fields: f)
@@ -238,6 +251,50 @@ struct PhoneCamMessage {
             "on": on,
             "ts": Int(Date().timeIntervalSince1970 * 1000)
         ])
+    }
+
+    /// Control → Camera: 미리보기 탭(정규화 0…1, 원점=좌상단).
+    static func subjectTrackTap(nx: Double, ny: Double) -> PhoneCamMessage {
+        PhoneCamMessage(op: "subjectTrackTap", fields: [
+            "nx": nx,
+            "ny": ny,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
+    }
+
+    /// Control → Camera: 추적 구역(head / upperBody / fullBody).
+    static func subjectTrackRegion(_ region: String) -> PhoneCamMessage {
+        PhoneCamMessage(op: "subjectTrackRegion", fields: [
+            "region": region,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
+    }
+
+    /// Camera → Control: 박스·단계 미러(정규화 l/t/r/b).
+    static func subjectTrackState(
+        on: Bool,
+        phase: String,
+        locked: Bool,
+        left: Double?,
+        top: Double?,
+        right: Double?,
+        bottom: Double?,
+        region: String
+    ) -> PhoneCamMessage {
+        var f: [String: Any] = [
+            "on": on,
+            "phase": phase,
+            "locked": locked,
+            "region": region,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ]
+        if let left, let top, let right, let bottom {
+            f["l"] = left
+            f["t"] = top
+            f["r"] = right
+            f["b"] = bottom
+        }
+        return PhoneCamMessage(op: "subjectTrackState", fields: f)
     }
 }
 

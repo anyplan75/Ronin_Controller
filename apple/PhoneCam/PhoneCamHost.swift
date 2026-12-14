@@ -13,6 +13,10 @@ final class PhoneCamHost {
     var onCtrlApplied: ((Float, Float, Float, Int) -> Void)?
     /// Control → Vision 피사체 추적 ON/OFF.
     var onSubjectTrack: ((Bool) -> Void)?
+    /// Control → Vision 탭 잠금(정규화 0…1).
+    var onSubjectTrackTap: ((Double, Double) -> Void)?
+    /// Control → Vision 구역(head/upperBody/fullBody).
+    var onSubjectTrackRegion: ((String) -> Void)?
     /// 수동 stick이 들어오면 추적 양보.
     var onManualStick: ((Float, Float, Float) -> Void)?
 
@@ -27,6 +31,9 @@ final class PhoneCamHost {
     private weak var ndi: PhoneCamNdiBridge?
     private let ctrlQueue = PhoneCamLatestQueue()
     private var applyTimer: DispatchSourceTimer?
+    /// subjectTrackState 스로틀(초). Control 오버레이용 ~12Hz.
+    private var lastTrackStateAt: TimeInterval = 0
+    private var lastTrackStateSig = ""
 
     init(deviceId: String, displayName: String) {
         self.deviceId = deviceId
@@ -70,6 +77,15 @@ final class PhoneCamHost {
         return kind.isEmpty ? "Osmo" : kind
     }
 
+    /// 속도표용 고정 코드(OM4/OM6/OM7). 미확인은 빈 문자열.
+    @MainActor static func gimbalKindCode(_ g: PhoneCamBleGimbal?) -> String {
+        guard let g else { return "" }
+        switch g.linkedKind {
+        case .om4, .om5, .om6, .om7: return g.linkedKind.title
+        default: return ""
+        }
+    }
+
     /// 앱 GATT 점유·끊김 직후 Control에 즉시 status push(다음 ping 대기 금지).
     @MainActor
     func broadcastBleStatus() {
@@ -84,7 +100,43 @@ final class PhoneCamHost {
             blackout: wake?.blackout == true,
             ndiName: ndiName,
             gimbal: gimbal,
-            ble: bleSt
+            ble: bleSt,
+            gimbalKind: ready ? Self.gimbalKindCode(ble) : ""
+        )
+        workQueue.async {
+            for c in self.connections.values { c.send(msg) }
+        }
+    }
+
+    /// Vision 박스·단계를 Control에 미러. 강제(탭/ON) 또는 ~12Hz 스로틀.
+    @MainActor
+    func broadcastSubjectTrackState(
+        on: Bool,
+        phase: String,
+        locked: Bool,
+        rect: CGRect?,
+        region: String,
+        force: Bool = false
+    ) {
+        let l = rect.map { Double($0.minX) }
+        let t = rect.map { Double($0.minY) }
+        let r = rect.map { Double($0.maxX) }
+        let b = rect.map { Double($0.maxY) }
+        let sig = "\(on)|\(phase)|\(locked)|\(l ?? -1)|\(t ?? -1)|\(r ?? -1)|\(b ?? -1)|\(region)"
+        let now = Date().timeIntervalSince1970
+        if !force {
+            if sig == lastTrackStateSig, now - lastTrackStateAt < 0.08 { return }
+            if now - lastTrackStateAt < 0.08, sig.split(separator: "|").prefix(3)
+                .elementsEqual(lastTrackStateSig.split(separator: "|").prefix(3)) {
+                // 박스만 미세 이동 — 스로틀 유지하되 너무 잦으면 스킵.
+                if now - lastTrackStateAt < 0.08 { return }
+            }
+        }
+        lastTrackStateAt = now
+        lastTrackStateSig = sig
+        let msg = PhoneCamMessage.subjectTrackState(
+            on: on, phase: phase, locked: locked,
+            left: l, top: t, right: r, bottom: b, region: region
         )
         workQueue.async {
             for c in self.connections.values { c.send(msg) }
@@ -228,7 +280,8 @@ final class PhoneCamHost {
                     name: ndiName,
                     ndiName: ndiName,
                     gimbal: gimbal,
-                    ble: bleSt
+                    ble: bleSt,
+                    gimbalKind: ready ? Self.gimbalKindCode(self.ble) : ""
                 ))
                 // 자동 smartConnect 금지 — Camera 목록 선택·점유 후 Control에 표시.
             }
@@ -248,7 +301,8 @@ final class PhoneCamHost {
                     ndiName: ndiName,
                     blackout: self.wake?.blackout == true,
                     sendPortrait: self.ndi?.sendPortrait == true,
-                    calibration: self.ble?.calibration
+                    calibration: self.ble?.calibration,
+                    gimbalKind: ready ? Self.gimbalKindCode(self.ble) : nil
                 ))
             }
         case "ctrl":
@@ -332,6 +386,19 @@ final class PhoneCamHost {
                 // Follow(1) 금지 — SubjectTrackingService가 FPV 유지·OFF 시 restoreDriveMode.
                 self.onSubjectTrack?(on)
                 self.onLog?(on ? "Control → 피사체추적 ON" : "Control → 피사체추적 끔")
+            }
+        case "subjectTrackTap":
+            let nx = Double(Self.floatVal(msg.fields["nx"]))
+            let ny = Double(Self.floatVal(msg.fields["ny"]))
+            Task { @MainActor in
+                self.onSubjectTrackTap?(nx, ny)
+                self.onLog?(String(format: "Control → 추적탭 %.2f,%.2f", nx, ny))
+            }
+        case "subjectTrackRegion":
+            let region = (msg.fields["region"] as? String) ?? "upperBody"
+            Task { @MainActor in
+                self.onSubjectTrackRegion?(region)
+                self.onLog?("Control → 추적구역 \(region)")
             }
         case "bleEnsure":
             Task { @MainActor in

@@ -61,7 +61,13 @@ class SubjectTrackingService(
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             ble?.setStick(0f, 0f, 0f)
-            output = SubjectTrackOutput(0f, 0f, SubjectTrackPhase.HUNTING, null, 0f, 0f)
+            // ON 직후 탭 유도용 주황 박스(준 TF80: 박스 하나도 안 보임).
+            val guide = SubjectTrackRegionBox.seed(0.5f, 0.42f, settings.region)
+            output = SubjectTrackOutput(
+                0f, 0f, SubjectTrackPhase.HUNTING,
+                SubjectTrackTarget(guide.left, guide.top, guide.right, guide.bottom, false),
+                0f, 0f,
+            )
         } else {
             stopWithBurst()
         }
@@ -77,9 +83,8 @@ class SubjectTrackingService(
         stickArmed = true
         vision.region = settings.region
         vision.tapToTrack(nx, ny)
-        if (output.phase == SubjectTrackPhase.IDLE || output.phase == SubjectTrackPhase.STOPPING) {
-            controller.start(hunting = false)
-        }
+        // 탭마다 컨트롤러 재시작 — STOPPING/유실 잔여 상태 제거.
+        controller.start(hunting = false)
         // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
         val seed = SubjectTrackRegionBox.seed(nx, ny, settings.region)
         output = SubjectTrackOutput(
@@ -159,23 +164,36 @@ class SubjectTrackingService(
             val det = vision.process(image, rotationDegrees)
             val dt = if (lastProcessMs == 0L) 1.0 / 18.0 else (now - lastProcessMs) / 1000.0
             lastProcessMs = now
-            // stick은 탭 잠금 후에만. 자동 인물 박스는 그리되 짐벌은 움직이지 않음.
-            val locked = stickArmed && vision.lockedRect != null && det != null
+            // 탭 잠금 후 얼굴 유실이어도 시드/잠금 박스로 조준(준: 박스만 있고 안 움직임).
+            val lock = vision.lockedRect ?: output.target?.takeIf { stickArmed }
+            val aimX = det?.midX ?: lock?.let { (it.left + it.right) * 0.5f }
+            val aimY = det?.midY ?: lock?.let { (it.top + it.bottom) * 0.5f }
+            val locked = stickArmed && (det != null || lock != null)
+            val rect = when {
+                det != null -> det.asTarget(locked)
+                lock != null && stickArmed -> lock.copy(locked = true)
+                else -> null
+            }
             val out = controller.update(
-                centerX = det?.midX,
-                centerY = det?.midY,
-                rect = det?.asTarget(locked),
+                centerX = aimX,
+                centerY = aimY,
+                rect = rect,
                 locked = locked,
                 nowMs = now,
                 dtSeconds = dt,
             )
-            if (out.target == null && stickArmed) {
-                val keep = output.target
-                output = if (keep != null) {
-                    out.copy(target = keep)
-                } else {
-                    out
-                }
+            // 잠금 중 타깃 유실해도 시드/직전 박스·위상 유지(준: 탭 후 박스 증발).
+            if (stickArmed) {
+                val keep = out.target ?: (output.target ?: lock)?.copy(locked = true)
+                val phase =
+                    if (out.phase == SubjectTrackPhase.IDLE || out.phase == SubjectTrackPhase.STOPPING) {
+                        out.phase
+                    } else {
+                        SubjectTrackPhase.LOCKED
+                    }
+                output = out.copy(target = keep, phase = phase)
+            } else if (out.target == null && output.target != null) {
+                output = out.copy(target = output.target, phase = SubjectTrackPhase.HUNTING)
             } else {
                 output = out
             }

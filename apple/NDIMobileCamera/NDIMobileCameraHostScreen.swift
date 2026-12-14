@@ -368,6 +368,7 @@ struct NDIMobileCameraHostScreen: View {
                 #if os(iOS)
                 if let capture = session.ndi.captureSession {
                     // 로컬 라이브뷰 = 시스템 카메라 미리보기 레이어(방향은 AVFoundation이 화면 기준으로 맞춤).
+                    // UIViewRepresentable이 ZStack 위 터치를 가로채던 문제(준 TF80: 박스·움직임 없음) → 히트 끔.
                     PhoneCamCapturePreview(
                         session: capture,
                         fill: imageFill,
@@ -375,15 +376,18 @@ struct NDIMobileCameraHostScreen: View {
                     )
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()
+                    .allowsHitTesting(false)
                 } else {
                     Text(session.ndi.sending ? "송출 준비…" : "미리보기 대기")
                         .font(.subheadline)
                         .foregroundStyle(muted)
+                        .allowsHitTesting(false)
                 }
                 #else
                 Text("미리보기는 iOS만")
                     .font(.subheadline)
                     .foregroundStyle(muted)
+                    .allowsHitTesting(false)
                 #endif
                 if showGrid {
                     PreviewRuleGrid()
@@ -400,73 +404,66 @@ struct NDIMobileCameraHostScreen: View {
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
                 .allowsHitTesting(false)
-                // 탭 레이어를 버튼보다 아래·장식 Spacer보다 위에 — Spacer가 탭을 가로채던 문제(준 TF75).
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onEnded { value in
-                                guard session.subjectTracking else { return }
-                                let p = CGPoint(
-                                    x: value.location.x / max(geo.size.width, 1),
-                                    y: value.location.y / max(geo.size.height, 1)
-                                )
-                                session.subjectTracker.tap(at: p)
-                            }
-                    )
-                    .allowsHitTesting(session.subjectTracking)
-                // 추적·튜닝: 가로에선 하단 IP/Osmo·REC 바와 안 겹치게 위로.
-                VStack {
-                    Spacer().allowsHitTesting(false)
-                    HStack(spacing: 8) {
-                        trackToggleChip
-                        Button { showTrackTune = true } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(ink)
-                                .frame(width: 40, height: 40)
-                                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("추적 튜닝")
-                        Spacer().allowsHitTesting(false)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, showHud && geo.size.width > geo.size.height ? 96 : 14)
-                }
-                HStack {
-                    Spacer(minLength: 0).allowsHitTesting(false)
-                    AudioMeterBars(left: audioMeter.left, right: audioMeter.right, green: green, red: red)
-                        .frame(width: 16, height: min(120, geo.size.height * 0.35))
-                        .padding(.trailing, 10)
-                        .allowsHitTesting(false)
-                }
-                .allowsHitTesting(false)
-                if showHud {
-                    VStack {
-                        HStack(alignment: .top, spacing: 10) {
-                            hudBadge
-                            Spacer(minLength: 0).allowsHitTesting(false)
-                            if showSettingsGear {
-                                Button { showMore = true } label: {
-                                    Image(systemName: "gearshape.fill")
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(ink)
-                                        .frame(width: 36, height: 36)
-                                        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                // 추적 ON 탭 레이어(프리뷰 히트 끔 + 이 레이어). 버튼 overlay가 위에 있어 칩은 그대로.
+                if session.subjectTracking {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onEnded { value in
+                                    let p = CGPoint(
+                                        x: value.location.x / max(geo.size.width, 1),
+                                        y: value.location.y / max(geo.size.height, 1)
+                                    )
+                                    session.subjectTracker.tap(at: p)
                                 }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.top, safeTop + 6)
-                        Spacer(minLength: 0).allowsHitTesting(false)
-                    }
+                        )
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
-            .contentShape(Rectangle())
+            .overlay(alignment: .trailing) {
+                AudioMeterBars(left: audioMeter.left, right: audioMeter.right, green: green, red: red)
+                    .frame(width: 16, height: min(120, geo.size.height * 0.35))
+                    .padding(.trailing, 10)
+                    .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 8) {
+                    trackToggleChip
+                    Button { showTrackTune = true } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(ink)
+                            .frame(width: 40, height: 40)
+                            .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("추적 튜닝")
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, showHud && geo.size.width > geo.size.height ? 96 : 14)
+            }
+            .overlay(alignment: .top) {
+                if showHud {
+                    HStack(alignment: .top, spacing: 10) {
+                        hudBadge
+                        Spacer(minLength: 0).allowsHitTesting(false)
+                        if showSettingsGear {
+                            Button { showMore = true } label: {
+                                Image(systemName: "gearshape.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(ink)
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, safeTop + 6)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil)
         .clipped()

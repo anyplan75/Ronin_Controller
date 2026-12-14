@@ -132,14 +132,46 @@ class MainActivity : Activity() {
         ndi = NdiBridge(this, deviceId)
         subjectTracker = SubjectTrackingService(this)
         subjectTracker.attach(ble, ndi)
-        subjectTracker.onUi = { ui.post { refreshTrackUi() } }
+        subjectTracker.onUi = {
+            ui.post {
+                refreshTrackUi()
+                pushTrackStateToControl(force = false)
+            }
+        }
         ndi.onTrackingFrame = { image, rot, portrait ->
             subjectTracker.onCameraFrame(image, rot, portrait)
         }
         host = ControlHost(this, deviceId, displayName)
         host.attach(ble, wake, ndi)
-        host.onSubjectTrack = { on -> ui.post { subjectTracker.applyRemote(on); refreshTrackUi() } }
-        host.onManualStick = { p, t, r -> subjectTracker.noteManualStick(p, t, r) }
+        host.onSubjectTrack = { on ->
+            ui.post {
+                subjectTracker.applyRemote(on)
+                refreshTrackUi()
+                pushTrackStateToControl(force = true)
+            }
+        }
+        host.onSubjectTrackTap = { nx, ny ->
+            ui.post {
+                subjectTracker.tap(nx, ny)
+                refreshTrackUi()
+                pushTrackStateToControl(force = true)
+            }
+        }
+        host.onSubjectTrackRegion = { raw ->
+            ui.post {
+                val region = SubjectTrackRegion.entries.find { it.key == raw } ?: SubjectTrackRegion.UPPER_BODY
+                subjectTracker.applyRegion(region)
+                refreshTrackUi()
+                pushTrackStateToControl(force = true)
+            }
+        }
+        host.onManualStick = { p, t, r ->
+            subjectTracker.noteManualStick(p, t, r)
+            ui.post {
+                refreshTrackUi()
+                pushTrackStateToControl(force = true)
+            }
+        }
 
         preview = TextureView(this)
         trackOverlay = SubjectTrackOverlayView(this)
@@ -313,9 +345,24 @@ class MainActivity : Activity() {
                 ).also { it.leftMargin = dp(8) },
             )
         }
-        // 탭은 크롬 오버레이에서 전달(viewfinder 위 투명 크롬이 터치를 가로채던 문제 · 준 TF75).
-        trackOverlay.isClickable = false
+        // 뷰파인더 위 박스 레이어에서도 탭 수신(크롬이 못 받을 때 대비 · 준 TF80).
+        trackOverlay.isClickable = true
         trackOverlay.isFocusable = false
+        trackOverlay.setOnTouchListener { v, e ->
+            if (!subjectTracker.enabled) return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_UP -> {
+                    val w = v.width.coerceAtLeast(1).toFloat()
+                    val h = v.height.coerceAtLeast(1).toFloat()
+                    subjectTracker.tap((e.x / w).coerceIn(0f, 1f), (e.y / h).coerceIn(0f, 1f))
+                    refreshTrackUi()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
+                else -> true
+            }
+        }
 
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -886,6 +933,24 @@ class MainActivity : Activity() {
                 debugTop,
             )
         }
+    }
+
+    /** Camera Vision 박스 → Control `subjectTrackState`. */
+    private fun pushTrackStateToControl(force: Boolean) {
+        if (!::host.isInitialized || !::subjectTracker.isInitialized) return
+        val out = subjectTracker.output
+        val t = out.target
+        host.broadcastSubjectTrackState(
+            on = subjectTracker.enabled,
+            phase = out.phase.name.lowercase(),
+            locked = t?.locked == true,
+            left = t?.left,
+            top = t?.top,
+            right = t?.right,
+            bottom = t?.bottom,
+            region = subjectTracker.settings.region.key,
+            force = force,
+        )
     }
 
     private fun refreshUi() {

@@ -49,7 +49,13 @@ final class SubjectTrackingService: ObservableObject {
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             ble?.setStick(pan: 0, tilt: 0, roll: 0)
-            output = SubjectTrackOutput(yaw: 0, pitch: 0, phase: .hunting, target: nil, errX: 0, errY: 0)
+            // ON 직후에도 탭 유도용 주황 박스(준 TF80: 박스 하나도 안 보임).
+            let guide = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: settings.region)
+            output = SubjectTrackOutput(
+                yaw: 0, pitch: 0, phase: .hunting,
+                target: SubjectTrackTarget(rect: guide, locked: false),
+                errX: 0, errY: 0
+            )
         } else {
             stopWithBurst(reason: "끔")
         }
@@ -69,9 +75,8 @@ final class SubjectTrackingService: ObservableObject {
         stickArmed = true
         vision.region = settings.region
         vision.tapToTrack(at: normalized)
-        if output.phase == .idle || output.phase == .stopping {
-            controller.start(hunting: false)
-        }
+        // 탭마다 컨트롤러 재시작 — STOPPING/유실 잔여 상태 제거.
+        controller.start(hunting: false)
         // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
         let seed = SubjectTrackRegionBox.seed(around: normalized, region: settings.region)
         output = SubjectTrackOutput(
@@ -146,21 +151,37 @@ final class SubjectTrackingService: ObservableObject {
         guard let small = downscaleIfNeeded(pixelBuffer) else { return }
         vision.region = settings.region
         let det = vision.process(pixelBuffer: small)
-        let center: CGPoint? = det.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
-        // stick은 탭 잠금 후에만. 자동 인물 박스는 그리되 짐벌은 움직이지 않음.
-        let locked = stickArmed && vision.lockedRect != nil && det != nil
+        // 탭 잠금 후 얼굴 유실이어도 시드/잠금 박스로 조준(준: 박스·움직임 없음).
+        let lockRect = vision.lockedRect ?? (stickArmed ? output.target?.rect : nil)
+        let center: CGPoint? = {
+            if let d = det { return CGPoint(x: d.rect.midX, y: d.rect.midY) }
+            if let r = lockRect { return CGPoint(x: r.midX, y: r.midY) }
+            return nil
+        }()
+        let locked = stickArmed && center != nil
+        let targetRect: CGRect? = det?.rect ?? lockRect
         let out = controller.update(
             targetCenter: center,
-            targetRect: det?.rect,
+            targetRect: targetRect,
             locked: locked,
             now: now,
             dtSeconds: now.timeIntervalSince(lastProcessAt == .distantPast ? now.addingTimeInterval(-minInferInterval) : lastProcessAt)
         )
         lastProcessAt = now
-        // 탭 직후 시드 박스가 다음 프레임 유실로 안 지워지게 — 감지 없으면 직전 잠금 박스 유지.
-        if out.target == nil, stickArmed, let keep = output.target {
+        // 잠금 중 타깃 유실해도 시드/직전 박스·위상 유지(준: 탭 후 박스 증발).
+        if stickArmed {
+            let keep = out.target ?? output.target.map { SubjectTrackTarget(rect: $0.rect, locked: true) }
+            let yaw = out.yaw
+            let pitch = out.pitch
             output = SubjectTrackOutput(
-                yaw: out.yaw, pitch: out.pitch, phase: out.phase,
+                yaw: yaw, pitch: pitch,
+                phase: (out.phase == .idle || out.phase == .stopping) ? out.phase : .locked,
+                target: keep,
+                errX: out.errX, errY: out.errY
+            )
+        } else if out.target == nil, let keep = output.target {
+            output = SubjectTrackOutput(
+                yaw: 0, pitch: 0, phase: .hunting,
                 target: keep, errX: out.errX, errY: out.errY
             )
         } else {
@@ -177,7 +198,7 @@ final class SubjectTrackingService: ObservableObject {
             ble?.setStick(pan: 0, tilt: 0, roll: 0)
             return
         }
-        // yaw→pan(요), pitch→tilt. roll=0.
+        // 데드존 안이면 yaw/pitch=0 — 그래도 박스는 유지. 오프센터면 즉시 stick.
         ble?.setStick(pan: out.yaw, tilt: out.pitch, roll: 0)
     }
 

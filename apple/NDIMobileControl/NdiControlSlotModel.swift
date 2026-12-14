@@ -441,9 +441,16 @@ final class NdiControlSlotModel: ObservableObject {
         isPhoneCamConnected && session.linkState == .online && session.remoteBleOnline
     }
 
-    /// 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 Camera가 알려 준 이름으로 감지.
+    /// 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 gimbalKind 우선·이름 감지.
     var osmoKind: OsmoMobileKind {
         if driveKind == .osmoBle { return session.ble.linkedKind }
+        switch session.remoteGimbalKind.uppercased() {
+        case "OM4": return .om4
+        case "OM5": return .om5
+        case "OM6": return .om6
+        case "OM7": return .om7
+        default: break
+        }
         return OsmoMobileKind.detect(name: session.gimbalName) ?? .unknown
     }
 
