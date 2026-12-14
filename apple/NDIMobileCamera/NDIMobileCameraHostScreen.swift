@@ -394,10 +394,13 @@ struct NDIMobileCameraHostScreen: View {
                     output: session.subjectTracker.output,
                     settings: session.subjectTracker.settings,
                     showDeadzone: session.subjectTracker.showDeadzoneGuide,
-                    showDebug: session.subjectTracker.showDebugOverlay
+                    showDebug: session.subjectTracker.showDebugOverlay,
+                    // LIVE·1080p 헤더 아래(준 실기 겹침).
+                    debugTop: safeTop + (showHud ? 62 : 12)
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
                 .allowsHitTesting(false)
+                // 탭 레이어를 버튼보다 아래·장식 Spacer보다 위에 — Spacer가 탭을 가로채던 문제(준 TF75).
                 Color.clear
                     .contentShape(Rectangle())
                     .gesture(
@@ -411,34 +414,39 @@ struct NDIMobileCameraHostScreen: View {
                                 session.subjectTracker.tap(at: p)
                             }
                     )
+                    .allowsHitTesting(session.subjectTracking)
+                // 추적·튜닝: 가로에선 하단 IP/Osmo·REC 바와 안 겹치게 위로.
                 VStack {
-                    Spacer()
-                    HStack {
+                    Spacer().allowsHitTesting(false)
+                    HStack(spacing: 8) {
                         trackToggleChip
                         Button { showTrackTune = true } label: {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(ink)
-                                .frame(width: 36, height: 36)
+                                .frame(width: 40, height: 40)
                                 .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        Spacer()
+                        .accessibilityLabel("추적 튜닝")
+                        Spacer().allowsHitTesting(false)
                     }
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, showHud && geo.size.width > geo.size.height ? 96 : 14)
                 }
                 HStack {
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 0).allowsHitTesting(false)
                     AudioMeterBars(left: audioMeter.left, right: audioMeter.right, green: green, red: red)
                         .frame(width: 16, height: min(120, geo.size.height * 0.35))
                         .padding(.trailing, 10)
+                        .allowsHitTesting(false)
                 }
+                .allowsHitTesting(false)
                 if showHud {
                     VStack {
                         HStack(alignment: .top, spacing: 10) {
                             hudBadge
-                            Spacer(minLength: 0)
+                            Spacer(minLength: 0).allowsHitTesting(false)
                             if showSettingsGear {
                                 Button { showMore = true } label: {
                                     Image(systemName: "gearshape.fill")
@@ -452,7 +460,7 @@ struct NDIMobileCameraHostScreen: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.top, safeTop + 6)
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 0).allowsHitTesting(false)
                     }
                 }
             }
@@ -789,14 +797,14 @@ struct NDIMobileCameraHostScreen: View {
                 Section("추적 영역") {
                     Picker("영역", selection: Binding(
                         get: { session.subjectTracker.settings.region },
-                        set: { session.subjectTracker.settings.region = $0 }
+                        set: { session.subjectTracker.applyRegion($0) }
                     )) {
                         ForEach(SubjectTrackRegion.allCases, id: \.self) { r in
                             Text(r.titleKo).tag(r)
                         }
                     }
                     .pickerStyle(.segmented)
-                    Text("탭하면 선택한 구역(머리·상반신·몸전체) 박스가 보입니다.")
+                    Text("추적 ON 후 화면을 탭하면 박스가 잠깁니다. 영역을 바꾸면 가운데에 미리보기가 나옵니다.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -1033,10 +1041,12 @@ private struct SubjectTrackOverlay: View {
     let settings: SubjectTrackingSettings
     let showDeadzone: Bool
     let showDebug: Bool
+    /// LIVE·해상도 헤더와 안 겹치게(포인트, 원점=뷰 상단).
+    var debugTop: CGFloat = 72
 
     var body: some View {
         GeometryReader { geo in
-            ZStack {
+            ZStack(alignment: .topLeading) {
                 if showDeadzone, output.phase != .idle {
                     let dz = CGFloat(settings.deadzone)
                     Rectangle()
@@ -1065,7 +1075,8 @@ private struct SubjectTrackOverlay: View {
                     .foregroundStyle(.white)
                     .padding(8)
                     .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .position(x: 90, y: 36)
+                    .padding(.leading, 12)
+                    .padding(.top, debugTop)
                 }
             }
         }

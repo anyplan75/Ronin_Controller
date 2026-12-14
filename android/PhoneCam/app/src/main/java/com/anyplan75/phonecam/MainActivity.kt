@@ -53,6 +53,8 @@ class MainActivity : Activity() {
     private lateinit var ndi: NdiBridge
     private lateinit var subjectTracker: SubjectTrackingService
     private lateinit var trackBtn: TextView
+    private lateinit var trackTuneBtn: TextView
+    private lateinit var trackBar: LinearLayout
     private lateinit var trackOverlay: SubjectTrackOverlayView
 
     private lateinit var root: FrameLayout
@@ -288,20 +290,32 @@ class MainActivity : Activity() {
                 refreshTrackUi()
             }
         }
-        // DOWN에서 true를 돌려줘야 UP이 이 뷰로 온다.
-        trackOverlay.setOnTouchListener { v, e ->
-            if (!subjectTracker.enabled) return@setOnTouchListener false
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> true
-                MotionEvent.ACTION_UP -> {
-                    val nx = e.x / v.width.coerceAtLeast(1)
-                    val ny = e.y / v.height.coerceAtLeast(1)
-                    subjectTracker.tap(nx, ny)
-                    true
-                }
-                else -> true
-            }
+        trackTuneBtn = TextView(this).apply {
+            text = "튜닝"
+            contentDescription = "추적 튜닝"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = roundRect(0x73000000, 10)
+            setOnClickListener { showTrackTuneSheet() }
         }
+        trackBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(trackBtn)
+            addView(
+                trackTuneBtn,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).also { it.leftMargin = dp(8) },
+            )
+        }
+        // 탭은 크롬 오버레이에서 전달(viewfinder 위 투명 크롬이 터치를 가로채던 문제 · 준 TF75).
+        trackOverlay.isClickable = false
+        trackOverlay.isFocusable = false
 
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -389,6 +403,8 @@ class MainActivity : Activity() {
         detach(stopBtn)
         detach(meterView)
         detach(trackBtn)
+        detach(trackTuneBtn)
+        detach(trackBar)
         // statusCard 재사용 뷰 — parent 잔재 제거.
         detach(ipValue)
         detach(osmoValue)
@@ -406,15 +422,17 @@ class MainActivity : Activity() {
                 it.rightMargin = dp(10)
             },
         )
+        // 가로: 하단 IP/Osmo·REC 바와 안 겹치게. 세로: 컨트롤 바 위.
+        val trackBottom = if (landscape) dp(100) else dp(88)
         overlay.addView(
-            trackBtn,
+            trackBar,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.START or Gravity.BOTTOM,
             ).also {
                 it.leftMargin = dp(12)
-                it.bottomMargin = dp(88)
+                it.bottomMargin = trackBottom
             },
         )
 
@@ -476,6 +494,26 @@ class MainActivity : Activity() {
         root.addView(overlay, matchParentFrame())
         root.addView(blackoutLayer, matchParentFrame())
         root.setBackgroundColor(Color.BLACK)
+        // 자식 버튼(추적·설정 등)이 안 받으면 미리보기 탭으로 전달.
+        overlay.isClickable = false
+        overlay.setOnTouchListener { v, e ->
+            if (!subjectTracker.enabled) return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val w = (v.width - v.paddingLeft - v.paddingRight).coerceAtLeast(1)
+                    val h = (v.height - v.paddingTop - v.paddingBottom).coerceAtLeast(1)
+                    val nx = ((e.x - v.paddingLeft) / w).coerceIn(0f, 1f)
+                    val ny = ((e.y - v.paddingTop) / h).coerceIn(0f, 1f)
+                    if (e.actionMasked == MotionEvent.ACTION_UP) {
+                        subjectTracker.tap(nx, ny)
+                        refreshTrackUi()
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
         overlay.requestApplyInsets()
         viewfinderHost.post { ndi.refreshPreviewTransform() }
     }
@@ -838,11 +876,14 @@ class MainActivity : Activity() {
         trackBtn.setBackgroundColor(if (on) green else 0x73000000)
         trackBtn.background = roundRect(if (on) green else 0x73000000, 10)
         if (::trackOverlay.isInitialized) {
+            // LIVE·1080p 헤더(~56dp) + 오버레이 상단 패딩 아래.
+            val debugTop = overlay.paddingTop + dp(56)
             trackOverlay.bind(
                 subjectTracker.output,
                 subjectTracker.settings,
                 subjectTracker.showDeadzoneGuide,
                 subjectTracker.showDebugOverlay,
+                debugTop,
             )
         }
     }
@@ -1420,8 +1461,7 @@ class MainActivity : Activity() {
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(6), dp(10), dp(6), dp(10))
                 setOnClickListener {
-                    val s = subjectTracker.settings.copy(region = region)
-                    subjectTracker.settings = s
+                    subjectTracker.applyRegion(region)
                     refreshButtons()
                     refreshTrackUi()
                 }
@@ -1686,6 +1726,8 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
     private var settings = SubjectTrackingSettings()
     private var showDeadzone = false
     private var showDebug = true
+    /** LIVE·해상도 헤더와 안 겹치게(px, 원점=뷰 상단). */
+    private var debugTopPx = 120f
     private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f
@@ -1700,17 +1742,23 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
         color = Color.WHITE
         textSize = 28f
     }
+    private val debugBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x80000000.toInt()
+        style = Paint.Style.FILL
+    }
 
     fun bind(
         out: SubjectTrackOutput,
         st: SubjectTrackingSettings,
         deadzone: Boolean,
         debug: Boolean,
+        debugTop: Int = 120,
     ) {
         output = out
         settings = st
         showDeadzone = deadzone
         showDebug = debug
+        debugTopPx = debugTop.toFloat()
         invalidate()
     }
 
@@ -1729,13 +1777,23 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
             canvas.drawRect(t.left * w, t.top * h, t.right * w, t.bottom * h, boxPaint)
         }
         if (showDebug && output.phase != SubjectTrackPhase.IDLE) {
-            canvas.drawText(output.phase.name, 24f, 40f, textPaint)
-            canvas.drawText(
-                "Yaw %.2f  Pitch %.2f".format(output.yaw, output.pitch),
-                24f,
-                72f,
-                textPaint,
+            val line1 = output.phase.name
+            val line2 = "Yaw %.2f  Pitch %.2f".format(output.yaw, output.pitch)
+            val pad = 16f
+            val textW = max(textPaint.measureText(line1), textPaint.measureText(line2))
+            val top = debugTopPx
+            val left = 16f
+            canvas.drawRoundRect(
+                left,
+                top,
+                left + textW + pad * 2,
+                top + 64f,
+                16f,
+                16f,
+                debugBgPaint,
             )
+            canvas.drawText(line1, left + pad, top + 28f, textPaint)
+            canvas.drawText(line2, left + pad, top + 54f, textPaint)
         }
     }
 }

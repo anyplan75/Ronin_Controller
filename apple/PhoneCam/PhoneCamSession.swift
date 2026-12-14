@@ -515,7 +515,7 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = "모드 \(name)(\(m)) 보냄"
     }
 
-    /// 피사체추적 토글. 녹색=ON(UI). Vision 추적 + Follow(1). Lock(0) 금지.
+    /// 피사체추적 토글. 녹색=ON(UI). Vision→stick. Follow(1) 금지(홈 위 밀림).
     func toggleSubjectTracking() {
         if subjectTracking {
             setSubjectTracking(false)
@@ -525,19 +525,18 @@ final class PhoneCamSession: ObservableObject {
     }
 
     func setSubjectTracking(_ on: Bool) {
-        selectedMode = 1
+        // Follow(1)로 바꾸지 않음 — OM6/OM7 홈이 위로 감(준 TF75).
         if drivesLocalBle || hostMode {
             subjectTracker.setEnabled(on)
             subjectTracking = subjectTracker.enabled
             socket.sendSubjectTrack(on)
             lastCommandNote = on
-                ? "피사체추적 ON · Vision→BLE"
+                ? "피사체추적 ON · 탭으로 잠금"
                 : "피사체추적 끔 · 정지×3"
         } else {
-            // Control → Camera TCP
+            // Control → Camera TCP (mode Follow 보내지 않음)
             subjectTracking = on
             socket.sendSubjectTrack(on)
-            socket.sendMode(1)
             lastCommandNote = on ? "피사체추적 ON · Camera에 요청" : "피사체추적 끔 · Camera에 요청"
         }
     }

@@ -35,6 +35,8 @@ class SubjectTrackingService(
     @Volatile var showDeadzoneGuide = false
     @Volatile var showDebugOverlay = true
     @Volatile private var manualOverride = false
+    /** 탭으로 잠그기 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75). */
+    @Volatile private var stickArmed = false
     @Volatile private var lastInferMs = 0L
     private var lastProcessMs = 0L
 
@@ -52,11 +54,13 @@ class SubjectTrackingService(
         if (on) {
             enabled = true
             manualOverride = false
+            stickArmed = false
             controller.settings = settings
             controller.start(hunting = true)
             vision.clearLock()
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
+            ble?.setStick(0f, 0f, 0f)
             output = SubjectTrackOutput(0f, 0f, SubjectTrackPhase.HUNTING, null, 0f, 0f)
         } else {
             stopWithBurst()
@@ -70,6 +74,7 @@ class SubjectTrackingService(
 
     fun tap(nx: Float, ny: Float) {
         if (!enabled) return
+        stickArmed = true
         vision.region = settings.region
         vision.tapToTrack(nx, ny)
         if (output.phase == SubjectTrackPhase.IDLE || output.phase == SubjectTrackPhase.STOPPING) {
@@ -78,10 +83,31 @@ class SubjectTrackingService(
         // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
         val seed = SubjectTrackRegionBox.seed(nx, ny, settings.region)
         output = SubjectTrackOutput(
-            output.yaw,
-            output.pitch,
+            0f,
+            0f,
             SubjectTrackPhase.LOCKED,
             SubjectTrackTarget(seed.left, seed.top, seed.right, seed.bottom, true),
+            0f,
+            0f,
+        )
+        ble?.setStick(0f, 0f, 0f)
+        onUi?.invoke()
+    }
+
+    /** 튜닝에서 영역(머리/상반신/몸전체) 바꿀 때 중앙에 미리보기 박스. */
+    fun applyRegion(region: SubjectTrackRegion) {
+        settings = settings.copy(region = region)
+        vision.region = region
+        if (!enabled) {
+            onUi?.invoke()
+            return
+        }
+        val seed = SubjectTrackRegionBox.seed(0.5f, 0.42f, region)
+        output = SubjectTrackOutput(
+            0f,
+            0f,
+            if (stickArmed) SubjectTrackPhase.LOCKED else SubjectTrackPhase.HUNTING,
+            SubjectTrackTarget(seed.left, seed.top, seed.right, seed.bottom, stickArmed),
             0f,
             0f,
         )
@@ -98,6 +124,7 @@ class SubjectTrackingService(
 
     private fun stopWithBurst() {
         enabled = false
+        stickArmed = false
         vision.clearLock()
         output = controller.requestStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
         ble?.setStick(0f, 0f, 0f)
@@ -132,19 +159,31 @@ class SubjectTrackingService(
             val det = vision.process(image, rotationDegrees)
             val dt = if (lastProcessMs == 0L) 1.0 / 18.0 else (now - lastProcessMs) / 1000.0
             lastProcessMs = now
+            // stick은 탭 잠금 후에만. 자동 인물 박스는 그리되 짐벌은 움직이지 않음.
+            val locked = stickArmed && vision.lockedRect != null && det != null
             val out = controller.update(
                 centerX = det?.midX,
                 centerY = det?.midY,
-                rect = det?.asTarget(det.locked || vision.lockedRect != null),
-                locked = det?.locked == true || vision.lockedRect != null,
+                rect = det?.asTarget(locked),
+                locked = locked,
                 nowMs = now,
                 dtSeconds = dt,
             )
-            output = out
+            if (out.target == null && stickArmed) {
+                val keep = output.target
+                output = if (keep != null) {
+                    out.copy(target = keep)
+                } else {
+                    out
+                }
+            } else {
+                output = out
+            }
             if (out.phase == SubjectTrackPhase.IDLE) {
                 enabled = false
+                stickArmed = false
                 finishTrackingRestore()
-            } else if (out.phase == SubjectTrackPhase.STOPPING) {
+            } else if (out.phase == SubjectTrackPhase.STOPPING || !stickArmed) {
                 ble?.setStick(0f, 0f, 0f)
             } else {
                 ble?.setStick(out.yaw, out.pitch, 0f)
