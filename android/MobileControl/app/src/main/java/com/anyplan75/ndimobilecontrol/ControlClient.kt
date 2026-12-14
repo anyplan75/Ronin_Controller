@@ -43,6 +43,8 @@ class ControlClient(
     @Volatile var remoteBle: String = ""
         private set
     @Volatile var remoteGimbal: String = ""
+    /** Camera가 보낸 고정 기종 코드(OM4/OM6/OM7). 속도 3단 표 선택용. */
+    @Volatile var remoteGimbalKind: OsmoMobileKind? = null
         private set
     @Volatile var remoteNdi: String = ""
         private set
@@ -149,6 +151,18 @@ class ControlClient(
                     // ble/gimbal은 빈 문자열도 반영(idle로 내릴 때 · 점유 직후 online).
                     if (obj.has("gimbal")) remoteGimbal = g
                     if (obj.has("ble")) remoteBle = b
+                    if (obj.has("gimbalKind")) {
+                        val code = obj.optString("gimbalKind").trim().uppercase()
+                        remoteGimbalKind = when (code) {
+                            "OM4" -> OsmoMobileKind.OM4
+                            "OM5" -> OsmoMobileKind.OM5
+                            "OM6" -> OsmoMobileKind.OM6
+                            "OM7" -> OsmoMobileKind.OM7
+                            else -> null
+                        }
+                    } else if (obj.has("gimbal") && g.isBlank()) {
+                        remoteGimbalKind = null
+                    }
                     if (n.isNotEmpty()) remoteNdi = n
                     if (obj.has("blackout")) remoteBlackout = obj.optBoolean("blackout")
                     if (obj.has("sendPortrait")) remoteSendPortrait = obj.optBoolean("sendPortrait")
@@ -172,6 +186,7 @@ class ControlClient(
         // 칸 Osmo 잔여 표시 제거(끊긴 뒤 remoteBle/gimbal 유지 금지).
         remoteBle = ""
         remoteGimbal = ""
+        remoteGimbalKind = null
         remoteNdi = ""
         remoteBlackout = null
         remoteSendPortrait = null

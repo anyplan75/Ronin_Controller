@@ -27,21 +27,20 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 4.0, expo: 1.0),
     ]
 
-    /// **OM6**(04/0C 속도, 1.0 = 120°/s). OM7과 같은 벌림: 0.035 · 0.25 · 1.0(빠름 gain 2), 셋 다 직선.
-    /// 느림은 Camera OM6 2% 데드존(0.02 미만 = 0) 위로 — 풀스틱 4.2°/s · 보통 30°/s · 빠름 반 스틱부터 120°/s.
-    /// v16(0.03 expo1.5 · 0.15 · gain1.5)은 단 차이가 작다는 실기(준 2026-12-13 TF78).
+    /// **OM6**(04/0C 속도, 1.0 = 120°/s). v19: 느림↓·보통 유지·빠름 gain↑(체감 간격).
+    /// 느림은 Camera OM6 2% 데드존(0.02 미만 = 0) 위 — 풀스틱 ≈2.6°/s · 보통 30°/s · 빠름 ⅓ 스틱부터 120°/s.
     static let wideTiers: [Tier] = [
-        Tier(ceiling: 0.035, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.022, gain: 1.0, expo: 1.0),
         Tier(ceiling: 0.25, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 2.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 3.0, expo: 1.0),
     ]
 
-    /// OM7(04/01 축값): 느림 0.02 · 보통 0.15(TF81/v17 0.45의 ⅓) · 빠름 1.0 gain 2 **유지**.
-    /// 빠름 풀스틱은 Δ660 = 04/01 상한이라 그 이상은 Mimo 짐벌 조이스틱 속도. 준 2026-12-13 TF81.
+    /// OM7(04/01 축값): v19 느림 0.01 · 보통 0.15(v18 유지) · 빠름 gain 3(반 스틱 이하 더 빨리 천장).
+    /// 빠름 풀스틱은 Δ660 = 04/01 상한. 준 2026-12-14: 단 차 약함 → 느림↓·빠름↑.
     static let om7Tiers: [Tier] = [
-        Tier(ceiling: 0.02, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.01, gain: 1.0, expo: 1.0),
         Tier(ceiling: 0.15, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 2.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 3.0, expo: 1.0),
     ]
 
     static func tiers(for kind: OsmoMobileKind) -> [Tier] {
@@ -64,7 +63,7 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    static let scaleVersion = 18
+    static let scaleVersion = 19
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

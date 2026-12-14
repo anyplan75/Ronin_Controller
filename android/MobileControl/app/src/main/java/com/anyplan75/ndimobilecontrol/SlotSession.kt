@@ -352,10 +352,13 @@ class SlotSession(
         }
     }
 
-    /** 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 Camera가 알려 준 이름으로 감지. */
-    fun osmoKind(): OsmoMobileKind =
-        if (driveKind == DriveKind.OSMO) ble.linkedKind
-        else OsmoMobileKind.detect(client.remoteGimbal.ifBlank { gimbalName }) ?: OsmoMobileKind.UNKNOWN
+    /** 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 gimbalKind 우선·이름 감지. */
+    fun osmoKind(): OsmoMobileKind {
+        if (driveKind == DriveKind.OSMO) return ble.linkedKind
+        client.remoteGimbalKind?.let { return it }
+        return OsmoMobileKind.detect(client.remoteGimbal.ifBlank { gimbalName })
+            ?: OsmoMobileKind.UNKNOWN
+    }
 
     fun applySpeedTier(tier: Int) {
         speedTier = tier.coerceIn(0, 2)

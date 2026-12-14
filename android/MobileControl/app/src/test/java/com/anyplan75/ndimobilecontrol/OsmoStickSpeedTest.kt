@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * 속도 3단 기종별 표.
- * OM4·OM5·미확인 = OM4 표 · OM6 = 넓힘 · OM7 = 느림만 상향.
+ * OM4·OM5·미확인 = OM4 표 · OM6 = 넓힘 · OM7 = 느림/빠름 벌림.
  */
 class OsmoStickSpeedTest {
     private fun full(kind: OsmoMobileKind) = (0..2).map { OsmoStickSpeed.scale(it, 1f, kind) }
@@ -45,33 +45,33 @@ class OsmoStickSpeedTest {
         assertEquals(-1f, OsmoStickSpeed.scaleZoom(2, -1f), 1e-6f)
     }
 
-    /** TF78: OM6도 OM7처럼 크게 벌림. 느림은 Camera 2% 데드존 위. */
+    /** v19: OM6 느림↓·보통 유지·빠름 gain 3. 느림은 Camera 2% 데드존 위. */
     @Test
     fun om6TiersClearlyApart() {
         val k = OsmoMobileKind.OM6
         val (s, n, f) = full(k)
-        assertEquals(0.035f, s, 1e-6f)
+        assertEquals(0.022f, s, 1e-6f)
         assertEquals(0.25f, n, 1e-6f)
         assertEquals(1f, f, 1e-6f)
         assertTrue("OM6 느림 풀스틱 > 데드존 0.02", s > 0.02f)
-        assertTrue("OM6 보통≥느림×6", n >= s * 6f)
+        assertTrue("OM6 보통≥느림×10", n >= s * 10f)
         val half = (0..2).map { OsmoStickSpeed.scale(it, 0.5f, k) }
         assertTrue("OM6 반 스틱 빠름≥보통×4", half[2] >= half[1] * 4f)
         assertEquals(-s, OsmoStickSpeed.scale(0, -1f, k), 1e-6f)
     }
 
-    /** TF81: OM7 느림·보통만 ⅓(0.06→0.02 · 0.45→0.15) · 빠름 gain 2 유지. */
+    /** v19: OM7 느림 0.01 · 보통 0.15 유지 · 빠름 gain 3. */
     @Test
     fun om7TiersClearlyApart() {
         val k = OsmoMobileKind.OM7
         val (s, n, f) = full(k)
-        assertEquals(0.02f, s, 1e-6f)
+        assertEquals(0.01f, s, 1e-6f)
         assertEquals(0.15f, n, 1e-6f)
         assertEquals(1f, f, 1e-6f)
         val half = (0..2).map { OsmoStickSpeed.scale(it, 0.5f, k) }
-        assertEquals("빠름 반 스틱 = 천장(이전 0.5의 2배)", 1f, half[2], 1e-6f)
-        assertEquals(0.01f, OsmoStickSpeed.scale(0, 0.5f, k), 1e-6f)
-        assertTrue("OM7 보통≥느림×7", n >= s * 7f)
+        assertEquals("빠름 반 스틱 = 천장(gain 3)", 1f, half[2], 1e-6f)
+        assertEquals(0.005f, OsmoStickSpeed.scale(0, 0.5f, k), 1e-6f)
+        assertTrue("OM7 보통≥느림×14", n >= s * 14f)
         assertTrue("OM7 빠름≥보통×6", f >= n * 6f)
         assertEquals(OsmoStickSpeed.OM7_TIERS, OsmoStickSpeed.tiers(k))
     }

@@ -93,15 +93,24 @@ struct PhoneCamMessage {
         ])
     }
 
-    static func helloOk(deviceId: String, name: String, ndiName: String, gimbal: String, ble: String) -> PhoneCamMessage {
-        PhoneCamMessage(op: "helloOk", fields: [
+    static func helloOk(
+        deviceId: String,
+        name: String,
+        ndiName: String,
+        gimbal: String,
+        ble: String,
+        gimbalKind: String = ""
+    ) -> PhoneCamMessage {
+        var f: [String: Any] = [
             "deviceId": deviceId,
             "name": name,
             "ndiName": ndiName,
             "gimbal": gimbal,
             "ble": ble,
             "ts": Int(Date().timeIntervalSince1970 * 1000)
-        ])
+        ]
+        if !gimbalKind.isEmpty { f["gimbalKind"] = gimbalKind }
+        return PhoneCamMessage(op: "helloOk", fields: f)
     }
 
     static func ping() -> PhoneCamMessage {
@@ -119,7 +128,8 @@ struct PhoneCamMessage {
         ndiName: String? = nil,
         blackout: Bool? = nil,
         sendPortrait: Bool? = nil,
-        calibration: OsmoCalibration? = nil
+        calibration: OsmoCalibration? = nil,
+        gimbalKind: String? = nil
     ) -> PhoneCamMessage {
         var f: [String: Any] = [
             "ts": echoTs,
@@ -130,6 +140,7 @@ struct PhoneCamMessage {
         // 빈 gimbal/ble도 실어 Control이 idle↔online을 갱신.
         if let gimbal { f["gimbal"] = gimbal }
         if let ble { f["ble"] = ble }
+        if let gimbalKind, !gimbalKind.isEmpty { f["gimbalKind"] = gimbalKind }
         if let ndiName, !ndiName.isEmpty { f["ndiName"] = ndiName }
         if let blackout { f["blackout"] = blackout }
         if let sendPortrait { f["sendPortrait"] = sendPortrait }
@@ -155,7 +166,8 @@ struct PhoneCamMessage {
         blackout: Bool,
         ndiName: String,
         gimbal: String,
-        ble: String
+        ble: String,
+        gimbalKind: String = ""
     ) -> PhoneCamMessage {
         var f: [String: Any] = [
             "awake": awake,
@@ -165,6 +177,7 @@ struct PhoneCamMessage {
             "ble": ble,
             "ts": Int(Date().timeIntervalSince1970 * 1000)
         ]
+        if !gimbalKind.isEmpty { f["gimbalKind"] = gimbalKind }
         if let batt { f["batt"] = batt }
         if let tempC { f["tempC"] = tempC }
         return PhoneCamMessage(op: "status", fields: f)

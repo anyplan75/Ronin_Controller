@@ -70,6 +70,15 @@ final class PhoneCamHost {
         return kind.isEmpty ? "Osmo" : kind
     }
 
+    /// 속도표용 고정 코드(OM4/OM6/OM7). 미확인은 빈 문자열.
+    @MainActor static func gimbalKindCode(_ g: PhoneCamBleGimbal?) -> String {
+        guard let g else { return "" }
+        switch g.linkedKind {
+        case .om4, .om5, .om6, .om7: return g.linkedKind.title
+        default: return ""
+        }
+    }
+
     /// 앱 GATT 점유·끊김 직후 Control에 즉시 status push(다음 ping 대기 금지).
     @MainActor
     func broadcastBleStatus() {
@@ -84,7 +93,8 @@ final class PhoneCamHost {
             blackout: wake?.blackout == true,
             ndiName: ndiName,
             gimbal: gimbal,
-            ble: bleSt
+            ble: bleSt,
+            gimbalKind: ready ? Self.gimbalKindCode(ble) : ""
         )
         workQueue.async {
             for c in self.connections.values { c.send(msg) }
@@ -228,7 +238,8 @@ final class PhoneCamHost {
                     name: ndiName,
                     ndiName: ndiName,
                     gimbal: gimbal,
-                    ble: bleSt
+                    ble: bleSt,
+                    gimbalKind: ready ? Self.gimbalKindCode(self.ble) : ""
                 ))
                 // 자동 smartConnect 금지 — Camera 목록 선택·점유 후 Control에 표시.
             }
@@ -248,7 +259,8 @@ final class PhoneCamHost {
                     ndiName: ndiName,
                     blackout: self.wake?.blackout == true,
                     sendPortrait: self.ndi?.sendPortrait == true,
-                    calibration: self.ble?.calibration
+                    calibration: self.ble?.calibration,
+                    gimbalKind: ready ? Self.gimbalKindCode(self.ble) : nil
                 ))
             }
         case "ctrl":

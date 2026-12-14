@@ -10,6 +10,8 @@ final class PhoneCamControlSocket {
     var onSendPortrait: ((Bool) -> Void)?
     var onCalibration: ((OsmoCalibration?) -> Void)?
     var onHello: ((_ deviceId: String, _ name: String, _ ndiName: String, _ gimbal: String, _ ble: String) -> Void)?
+    /** Camera `gimbalKind`(OM4/OM6/OM7). 속도 3단 표 선택용. */
+    private(set) var remoteGimbalKind: String = ""
     var onLog: ((String) -> Void)?
     /// 재연결 시도 횟수(워치독·실패). 수동 connect 시 0으로 리셋.
     var onReconnectCount: ((Int) -> Void)?
@@ -231,6 +233,11 @@ final class PhoneCamControlSocket {
             let ndi = msg.fields["ndiName"] as? String ?? ""
             let gimbal = msg.fields["gimbal"] as? String ?? ""
             let ble = msg.fields["ble"] as? String ?? ""
+            if let gk = msg.fields["gimbalKind"] as? String {
+                remoteGimbalKind = gk
+            } else if gimbal.isEmpty {
+                remoteGimbalKind = ""
+            }
             setState(.online, detail: "\(name.isEmpty ? host : name)")
             saveLast()
             // Camera Osmo 이미 연결이면 유지 · 아니면 smartConnect.
@@ -253,6 +260,11 @@ final class PhoneCamControlSocket {
             let hasBle = msg.fields["ble"] != nil
             let gimbal = msg.fields["gimbal"] as? String ?? ""
             let ble = msg.fields["ble"] as? String ?? ""
+            if let gk = msg.fields["gimbalKind"] as? String {
+                remoteGimbalKind = gk
+            } else if hasGimbal && gimbal.isEmpty {
+                remoteGimbalKind = ""
+            }
             // pong에도 ndiName이 있으면 넘김(빈 문자열로 remoteNdi를 지워 교차 거절 유발 금지).
             let ndi = msg.fields["ndiName"] as? String ?? ""
             if hasGimbal || hasBle || !ndi.isEmpty {
@@ -279,6 +291,11 @@ final class PhoneCamControlSocket {
             let gimbal = msg.fields["gimbal"] as? String ?? ""
             let ble = msg.fields["ble"] as? String ?? ""
             let ndi = msg.fields["ndiName"] as? String ?? ""
+            if let gk = msg.fields["gimbalKind"] as? String {
+                remoteGimbalKind = gk
+            } else if hasGimbal && gimbal.isEmpty {
+                remoteGimbalKind = ""
+            }
             if hasGimbal || hasBle || !ndi.isEmpty {
                 DispatchQueue.main.async {
                     self.onHello?("", "", ndi, gimbal, ble)

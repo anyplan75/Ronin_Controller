@@ -11,6 +11,8 @@ final class PhoneCamSession: ObservableObject {
     @Published var rttMs: Int?
     @Published var blackout = false
     @Published var gimbalName = ""
+    /// Camera `gimbalKind` 코드(OM4/OM6/OM7). 속도 3단 표.
+    @Published var remoteGimbalKind = ""
     @Published var bleStatus = ""
     @Published var ndiName = ""
     @Published var deviceName = ""
@@ -170,6 +172,7 @@ final class PhoneCamSession: ObservableObject {
                 // 빈 gimbal/ble도 반영(idle로 내리기 · online으로 올리기).
                 self.gimbalName = gimbal
                 self.bleStatus = ble
+                self.remoteGimbalKind = self.socket.remoteGimbalKind
             }
         }
         socket.onLog = { [weak self] line in
@@ -286,6 +289,7 @@ final class PhoneCamSession: ObservableObject {
         detail = "끊음"
         // 칸 Osmo 잔여 표시 제거(끊긴 뒤에도 기종·online이 남던 버그).
         gimbalName = ""
+        remoteGimbalKind = ""
         bleStatus = ""
         remoteNdiName = ""
         deviceName = ""

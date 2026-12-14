@@ -145,16 +145,16 @@ class ControlHost(
         when (msg.optString("op")) {
             "hello" -> {
                 // 앱이 GATT 점유한 뒤에만 기종·online. 시스템 BLE만 붙은 상태는 idle.
-                val (gimbal, bleSt) = bleSnapshot()
+                val (gimbal, bleSt, gimbalKind) = bleSnapshot()
                 val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
-                client.send(helloOkJson(gimbal, bleSt, ndiName))
+                client.send(helloOkJson(gimbal, bleSt, ndiName, gimbalKind))
                 // 자동 smartConnect 금지 — Camera 목록에서 선택·점유해야 Control에 뜸.
             }
             "ping" -> {
                 val echo = msg.optLong("ts", 0L)
-                val (gimbal, bleSt) = bleSnapshot()
+                val (gimbal, bleSt, gimbalKind) = bleSnapshot()
                 val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
-                client.send(pongJson(echo, batteryPercent(), gimbal, bleSt, ndiName))
+                client.send(pongJson(echo, batteryPercent(), gimbal, bleSt, ndiName, gimbalKind))
             }
             "ctrl" -> {
                 val keys = msg.optJSONObject("keys") ?: return
@@ -259,9 +259,9 @@ class ControlHost(
 
     /** 앱 GATT 점유 직후 Control이 다음 ping을 기다리지 않게 즉시 status push. */
     fun broadcastBleStatus() {
-        val (gimbal, bleSt) = bleSnapshot()
+        val (gimbal, bleSt, gimbalKind) = bleSnapshot()
         val ndiName = ndi?.sourceName ?: "RoninPhoneCam-$deviceId"
-        val line = statusJson(gimbal, bleSt, ndiName)
+        val line = statusJson(gimbal, bleSt, ndiName, gimbalKind)
         // 메인 스레드 소켓 쓰기는 NetworkOnMainThread로 조용히 실패 → 작업 스레드에서.
         if (!running) return
         try {
@@ -271,44 +271,61 @@ class ControlHost(
     }
 
     /** Control 표시용 — 점유 시 기종명 우선(이름만 비어도 기종은 보임). */
-    private fun bleSnapshot(): Pair<String, String> {
+    private fun bleSnapshot(): Triple<String, String, String> {
         val g = ble
         val ready = g?.isDriveReady == true
-        if (!ready) return "" to "idle"
-        val kind = g?.linkedKind?.title?.takeIf { it.isNotBlank() && it != "?" }
+        if (!ready) return Triple("", "idle", "")
+        val kindTitle = g?.linkedKind?.title?.takeIf { it.isNotBlank() && it != "?" }
         val name = g?.linkedName?.ifBlank { null }
         val gimbal = when {
-            kind != null && name != null && !name.equals(kind, ignoreCase = true) -> "$kind · $name"
+            kindTitle != null && name != null && !name.equals(kindTitle, ignoreCase = true) ->
+                "$kindTitle · $name"
             name != null -> name
-            kind != null -> kind
+            kindTitle != null -> kindTitle
             else -> "Osmo"
         }
-        return gimbal to (g?.bleStatusText ?: "online")
+        // Control 속도표용 고정 기종 코드(이름만으로는 OM6/OM7을 놓칠 수 있음).
+        val kindCode = when (g?.linkedKind) {
+            OsmoMobileKind.OM4, OsmoMobileKind.OM5, OsmoMobileKind.OM6, OsmoMobileKind.OM7 ->
+                g.linkedKind.title
+            else -> ""
+        }
+        return Triple(gimbal, g?.bleStatusText ?: "online", kindCode)
     }
 
-    fun helloOkJson(gimbal: String, ble: String, ndiName: String): String {
+    fun helloOkJson(gimbal: String, ble: String, ndiName: String, gimbalKind: String = ""): String {
         val ts = System.currentTimeMillis()
-        return """{"v":${PhoneCamProto.VERSION},"op":"helloOk","deviceId":"$deviceId","name":"$displayName","ndiName":"$ndiName","gimbal":"$gimbal","ble":"$ble","ts":$ts}"""
+        val gk = if (gimbalKind.isNotBlank()) ""","gimbalKind":${JSONObject.quote(gimbalKind)}""" else ""
+        return """{"v":${PhoneCamProto.VERSION},"op":"helloOk","deviceId":"$deviceId","name":"$displayName","ndiName":"$ndiName","gimbal":"$gimbal","ble":"$ble"$gk,"ts":$ts}"""
     }
 
-    fun pongJson(echoTs: Long, batt: Int?, gimbal: String = "", ble: String = "", ndiName: String = ""): String {
+    fun pongJson(
+        echoTs: Long,
+        batt: Int?,
+        gimbal: String = "",
+        ble: String = "",
+        ndiName: String = "",
+        gimbalKind: String = "",
+    ): String {
         val ts = System.currentTimeMillis()
         val b = if (batt != null) ""","batt":$batt""" else ""
         // gimbal/ble는 점유 여부와 무관하게 항상 실어 Control이 idle↔online을 갱신.
         val g = ""","gimbal":${JSONObject.quote(gimbal)}"""
         val bl = ""","ble":${JSONObject.quote(ble)}"""
+        val gk = if (gimbalKind.isNotBlank()) ""","gimbalKind":${JSONObject.quote(gimbalKind)}""" else ""
         val n = if (ndiName.isNotBlank()) ""","ndiName":${JSONObject.quote(ndiName)}""" else ""
         // Control 칸 상단 「절전」「가로/세로」 버튼 상태.
         val st = ""","blackout":${wake?.blackout == true},"sendPortrait":${ndi?.sendPortrait == true}"""
         // Osmo 자동 캘리브레이션 진행(04/30) — Control Osmo 시트에 「진행 중 n% / 완료」.
         val g2 = this.ble
         val cal = if (g2 != null && g2.calibState >= 0) ""","calibPct":${g2.calibPercent},"calibState":${g2.calibState}""" else ""
-        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl$n$st$cal}"""
+        return """{"v":${PhoneCamProto.VERSION},"op":"pong","ts":$echoTs,"serverTs":$ts$b$g$bl$gk$n$st$cal}"""
     }
 
-    fun statusJson(gimbal: String, ble: String, ndiName: String): String {
+    fun statusJson(gimbal: String, ble: String, ndiName: String, gimbalKind: String = ""): String {
         val ts = System.currentTimeMillis()
-        return """{"v":${PhoneCamProto.VERSION},"op":"status","deviceId":"$deviceId","ndiName":${JSONObject.quote(ndiName)},"gimbal":${JSONObject.quote(gimbal)},"ble":${JSONObject.quote(ble)},"ts":$ts}"""
+        val gk = if (gimbalKind.isNotBlank()) ""","gimbalKind":${JSONObject.quote(gimbalKind)}""" else ""
+        return """{"v":${PhoneCamProto.VERSION},"op":"status","deviceId":"$deviceId","ndiName":${JSONObject.quote(ndiName)},"gimbal":${JSONObject.quote(gimbal)},"ble":${JSONObject.quote(ble)}$gk,"ts":$ts}"""
     }
 
     private fun batteryPercent(): Int? {
