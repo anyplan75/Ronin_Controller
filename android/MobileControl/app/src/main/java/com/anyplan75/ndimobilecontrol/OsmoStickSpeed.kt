@@ -19,10 +19,8 @@ object OsmoStickSpeed {
     const val PEAK_DELTA = 660f
 
     /**
-     * OM4·OM5·미확인 Control 패드 3단. BLE 바이트(OM4 golden)와 별개 — 여기만 바꿈.
-     * 느림 Δ396: TF36 풀스틱 Δ400으로 OM4가 움직인 실기 기준(그 아래는 실기 근거 없음).
-     * 빠름은 Δ660(04/01 축값 상한)이 끝 — 앱으로 더 못 올림(gain 4로 ¼ 스틱부터 천장).
-     * 보통만 살짝 낮춰(0.80→0.72) 빠름과 차이를 키움. 그 이상은 Mimo 짐벌 조이스틱 속도 설정. 준 2026-12-13.
+     * OM5·미확인 Control 패드 3단(구 OM4 golden 유지).
+     * 느림 Δ396 · 보통 0.72 · 빠름 Δ660. OM4만 v20에서 한 단 올림.
      */
     val BASE_TIERS = listOf(
         Tier(0.60f, 1.3f, 1.0f),
@@ -31,28 +29,39 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM6**(04/0C 속도, 1.0 = 120°/s). v19: 느림↓·보통 유지·빠름 gain↑(체감 간격).
-     * 느림은 Camera OM6 2% 데드존(0.02 미만 = 0) 위 — 풀스틱 ≈2.6°/s · 보통 30°/s · 빠름 ⅓ 스틱부터 120°/s.
+     * **OM4만** v20: 전 단 한 단계↑(준: 보통=느림·빠름=보통 체감).
+     * 느림=구 보통 · 보통=구 빠름 · 빠름=같은 천장+gain↑(¼→⅙ 스틱에서 천장).
      */
-    val WIDE_TIERS = listOf(
-        Tier(0.022f, 1.0f, 1.0f),
-        Tier(0.25f, 1.0f, 1.0f),
-        Tier(1.0f, 3.0f, 1.0f),
+    val OM4_TIERS = listOf(
+        Tier(0.72f, 1.6f, 1.0f),
+        Tier(1.0f, 4.0f, 1.0f),
+        Tier(1.0f, 6.0f, 1.0f),
     )
 
     /**
-     * OM7(04/01 축값): v19 느림 0.01 · 보통 0.15(v18 유지) · 빠름 gain 3(반 스틱 이하 더 빨리 천장).
-     * 빠름 풀스틱은 Δ660 = 04/01 상한. 준 2026-12-14: 단 차 약함 → 느림↓·빠름↑.
+     * **OM6**(04/0C 속도, 1.0 = 120°/s). v20: OM7과 같게 느림=구 보통 · 빠름 gain↑.
+     * 느림 0.25(구 보통=30°/s) · 보통 0.50 · 빠름 gain 5. 데드존 0.02 위 유지.
+     */
+    val WIDE_TIERS = listOf(
+        Tier(0.25f, 1.0f, 1.0f),
+        Tier(0.50f, 1.0f, 1.0f),
+        Tier(1.0f, 5.0f, 1.0f),
+    )
+
+    /**
+     * OM7(04/01): v20 — 느림=구 보통(0.15) · 보통 0.40 · 빠름 gain 5.
+     * 준 2026-12-14: OM6·OM7 같이 느림=지금 보통, 빠름↑.
      */
     val OM7_TIERS = listOf(
-        Tier(0.01f, 1.0f, 1.0f),
         Tier(0.15f, 1.0f, 1.0f),
-        Tier(1.0f, 3.0f, 1.0f),
+        Tier(0.40f, 1.0f, 1.0f),
+        Tier(1.0f, 5.0f, 1.0f),
     )
 
     fun tiers(kind: OsmoMobileKind): List<Tier> = when (kind) {
         OsmoMobileKind.OM7 -> OM7_TIERS
         OsmoMobileKind.OM6 -> WIDE_TIERS
+        OsmoMobileKind.OM4 -> OM4_TIERS
         else -> BASE_TIERS
     }
 
@@ -64,7 +73,7 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    const val SCALE_VERSION = 19
+    const val SCALE_VERSION = 20
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =

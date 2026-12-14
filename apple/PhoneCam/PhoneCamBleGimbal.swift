@@ -869,12 +869,17 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         Task { @MainActor in self.canSendBlockedSince = nil }
     }
 
-    /// bleWriteQueue 전용. one-shot(홈·모드) 우선 → stick(조작 중) → keepalive. 크레딧 없으면 대기.
+    /// bleWriteQueue 전용. 조작 중 stick 우선 → (멈춤 시) one-shot → keepalive. 크레딧 없으면 대기.
     private func tickWriteLocked() {
         guard writeChar != nil || loopbackEnabled else { return }
         if writeChar != nil, !bleWriteCredit { return }
         let now = Date()
-        if writeChar != nil, now.timeIntervalSince(lastHeartbeatAt) >= 1.0 {
+        stickLock.lock()
+        let pan = stickPan, tilt = stickTilt, roll = stickRoll
+        stickLock.unlock()
+        let stickLive = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
+        // stick 중엔 하트비트·one-shot이 틱을 훔치지 않게(준 멈칫).
+        if !stickLive, writeChar != nil, now.timeIntervalSince(lastHeartbeatAt) >= 1.0 {
             lastHeartbeatAt = now
             stickLock.lock()
             var s = seq
@@ -883,16 +888,13 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             stickLock.unlock()
             pendingOneShots.append(contentsOf: beat)
         }
-        if !pendingOneShots.isEmpty {
+        if stickLive {
+            pendingOneShots.removeAll { DumlFrame.isKeepalive($0) }
+        } else if !pendingOneShots.isEmpty {
             let one = pendingOneShots.removeFirst()
             writeFrame(one, requeueOnFail: true)
             return
         }
-        stickLock.lock()
-        let pan = stickPan, tilt = stickTilt, roll = stickRoll
-        stickLock.unlock()
-        let stickLive = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
-        // 조작 중 stick 우선 — keepalive가 대각 프레임을 삼키지 않게.
         if !stickLive, stopFramesLeft > 0, let stop = adapter.stopFrame(seq: nextSeq()) {
             let gap = max(adapter.stickMinInterval, 0.02)
             if now.timeIntervalSince(lastStickEmitAt) < gap {

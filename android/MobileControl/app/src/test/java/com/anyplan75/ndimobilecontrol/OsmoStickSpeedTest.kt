@@ -6,38 +6,37 @@ import org.junit.Test
 
 /**
  * 속도 3단 기종별 표.
- * OM4·OM5·미확인 = OM4 표 · OM6 = 넓힘 · OM7 = 느림/빠름 벌림.
+ * OM4 = v20 한 단↑ · OM5·미확인 = 구 golden · OM6 = v19 · OM7 = v20.
  */
 class OsmoStickSpeedTest {
     private fun full(kind: OsmoMobileKind) = (0..2).map { OsmoStickSpeed.scale(it, 1f, kind) }
 
     @Test
-    fun om4BaseTiersMoveAtEveryTier() {
+    fun om4V20TiersOneStepUp() {
         val k = OsmoMobileKind.OM4
         val (s, n, f) = full(k)
-        assertEquals(0.60f, s, 1e-6f)
-        assertEquals(0.72f, n, 1e-6f)
+        assertEquals(0.72f, s, 1e-6f)
+        assertEquals(1f, n, 1e-6f)
         assertEquals(1f, f, 1e-6f)
-        assertTrue("OM4 빠름≥보통×1.35", f >= n * 1.35f)
-        // TF36: 풀스틱 Δ400에서 OM4가 움직임 → 느림 풀스틱도 그 근처 이상.
-        assertTrue("OM4 느림 풀스틱 Δ≥390", s * OsmoStickSpeed.PEAK_DELTA >= 390f)
+        assertEquals(OsmoStickSpeed.OM4_TIERS, OsmoStickSpeed.tiers(k))
+        assertTrue("OM4 느림 풀스틱 Δ≥470", s * OsmoStickSpeed.PEAK_DELTA >= 470f)
         assertTrue("OM4 보통>느림", n > s)
-        assertTrue("OM4 빠름>보통", f > n)
         val half = (0..2).map { OsmoStickSpeed.scale(it, 0.5f, k) }
-        assertTrue("OM4 반 스틱도 단마다 커짐", half[0] < half[1] && half[1] < half[2])
-        assertEquals("빠름은 반 스틱에서 이미 천장", 1f, half[2], 1e-6f)
+        assertTrue("OM4 반 스틱도 단마다 커짐", half[0] < half[1] && half[1] <= half[2])
+        assertEquals("보통 반 스틱=천장(gain 4)", 1f, half[1], 1e-6f)
+        assertEquals("빠름 ⅙ 근처 천장(gain 6)", 1f, OsmoStickSpeed.scale(2, 1f / 6f, k), 1e-5f)
+        assertTrue("빠름이 보통보다 먼저 천장", OsmoStickSpeed.scale(2, 0.2f, k) > OsmoStickSpeed.scale(1, 0.2f, k))
     }
 
-    /** v12~14 회귀: Camera가 「Osmo」로 알린 OM4가 넓힘 표로 가서 빠름에서만 움직였음. */
+    /** v12~14 회귀: 미확인은 구 OM4 표(넓힘 금지). */
     @Test
-    fun unrecognizedOsmoUsesOm4Table() {
+    fun unrecognizedOsmoUsesBaseTable() {
         for (k in listOf(OsmoMobileKind.OM5, OsmoMobileKind.OSMO_OTHER, OsmoMobileKind.UNKNOWN)) {
             assertEquals("$k", OsmoStickSpeed.BASE_TIERS, OsmoStickSpeed.tiers(k))
         }
         assertEquals(OsmoMobileKind.OSMO_OTHER, OsmoMobileKind.detect("Osmo · DJI-1A2B"))
     }
 
-    /** 줌은 기종 표를 바꿔도 v12~14와 같은 값(Camera 디지털 줌 속도 그대로). */
     @Test
     fun zoomSpeedUnchanged() {
         assertEquals(0.03f, OsmoStickSpeed.scaleZoom(0, 1f), 1e-6f)
@@ -45,34 +44,32 @@ class OsmoStickSpeedTest {
         assertEquals(-1f, OsmoStickSpeed.scaleZoom(2, -1f), 1e-6f)
     }
 
-    /** v19: OM6 느림↓·보통 유지·빠름 gain 3. 느림은 Camera 2% 데드존 위. */
+    /** OM6 v20: 느림=구 보통 · 보통 0.50 · 빠름 gain 5(OM7과 같은 방향). */
     @Test
-    fun om6TiersClearlyApart() {
+    fun om6V20SlowIsOldNormalFastSnappier() {
         val k = OsmoMobileKind.OM6
         val (s, n, f) = full(k)
-        assertEquals(0.022f, s, 1e-6f)
-        assertEquals(0.25f, n, 1e-6f)
+        assertEquals(0.25f, s, 1e-6f)
+        assertEquals(0.50f, n, 1e-6f)
         assertEquals(1f, f, 1e-6f)
-        assertTrue("OM6 느림 풀스틱 > 데드존 0.02", s > 0.02f)
-        assertTrue("OM6 보통≥느림×10", n >= s * 10f)
-        val half = (0..2).map { OsmoStickSpeed.scale(it, 0.5f, k) }
-        assertTrue("OM6 반 스틱 빠름≥보통×4", half[2] >= half[1] * 4f)
+        assertTrue("OM6 느림 > 데드존 0.02", s > 0.02f)
+        assertTrue("OM6 보통>느림", n > s)
+        assertEquals("빠름 ⅕=천장(gain 5)", 1f, OsmoStickSpeed.scale(2, 0.2f, k), 1e-5f)
         assertEquals(-s, OsmoStickSpeed.scale(0, -1f, k), 1e-6f)
     }
 
-    /** v19: OM7 느림 0.01 · 보통 0.15 유지 · 빠름 gain 3. */
+    /** OM7 v20: 느림=구 보통 · 보통 0.40 · 빠름 gain 5. */
     @Test
-    fun om7TiersClearlyApart() {
+    fun om7V20SlowIsOldNormalFastSnappier() {
         val k = OsmoMobileKind.OM7
         val (s, n, f) = full(k)
-        assertEquals(0.01f, s, 1e-6f)
-        assertEquals(0.15f, n, 1e-6f)
+        assertEquals(0.15f, s, 1e-6f)
+        assertEquals(0.40f, n, 1e-6f)
         assertEquals(1f, f, 1e-6f)
-        val half = (0..2).map { OsmoStickSpeed.scale(it, 0.5f, k) }
-        assertEquals("빠름 반 스틱 = 천장(gain 3)", 1f, half[2], 1e-6f)
-        assertEquals(0.005f, OsmoStickSpeed.scale(0, 0.5f, k), 1e-6f)
-        assertTrue("OM7 보통≥느림×14", n >= s * 14f)
-        assertTrue("OM7 빠름≥보통×6", f >= n * 6f)
+        assertTrue("OM7 보통>느림", n > s)
+        assertTrue("OM7 빠름>보통", f > n)
+        val fifth = OsmoStickSpeed.scale(2, 0.2f, k)
+        assertEquals("빠름 ⅕ 스틱=천장(gain 5)", 1f, fifth, 1e-5f)
         assertEquals(OsmoStickSpeed.OM7_TIERS, OsmoStickSpeed.tiers(k))
     }
 }

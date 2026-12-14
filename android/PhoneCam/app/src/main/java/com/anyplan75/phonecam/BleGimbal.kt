@@ -846,35 +846,36 @@ class BleGimbal(private val context: Context) {
 
     /**
      * iOS `tickWriteLocked`와 동일 순서:
-     * 1) one-shot(홈·모드) 우선(단 stick 중 keepalive는 큐에서 제거)
-     * 2) 조작 없으면 keepalive
-     * 3) 조작 중 stick만(keepalive가 대각 틱 가로채지 않음)
+     * 1) 조작 중 = stick 우선(하트비트·one-shot이 틱을 가로채 멈칫하지 않게)
+     * 2) 조작 없으면 one-shot(홈·모드) → keepalive
      */
     private fun tickWrite() {
         if (writeChar == null && !loopbackEnabled) return
         if (writeChar != null && !writeCredit) return
-        val nowBeat = System.currentTimeMillis()
-        if (writeChar != null && heartbeatAtMs > 0L && nowBeat - heartbeatAtMs >= 1000L) {
-            heartbeatAtMs = nowBeat
-            val (beat, _) = adapter.heartbeatFrames(seqGen.getAndAdd(8) and 0xFFFF)
-            if (beat.isNotEmpty()) synchronized(pendingOneShots) { beat.forEach { pendingOneShots.addLast(it) } }
-        }
         val s = stick.get()
         val stickLive =
             kotlin.math.abs(s[0]) > 0.001f ||
                 kotlin.math.abs(s[1]) > 0.001f ||
                 kotlin.math.abs(s[2]) > 0.001f
+        val nowBeat = System.currentTimeMillis()
+        // stick 중엔 하트비트 큐잉 금지 — OM6 묶음이 stick 틱을 훔쳐 멈칫함(준 2026-12-14).
+        if (!stickLive && writeChar != null && heartbeatAtMs > 0L && nowBeat - heartbeatAtMs >= 1000L) {
+            heartbeatAtMs = nowBeat
+            val (beat, _) = adapter.heartbeatFrames(seqGen.getAndAdd(8) and 0xFFFF)
+            if (beat.isNotEmpty()) synchronized(pendingOneShots) { beat.forEach { pendingOneShots.addLast(it) } }
+        }
         if (stickLive) {
             synchronized(pendingOneShots) {
                 pendingOneShots.removeAll { DumlFrame.isKeepalive(it) }
             }
-        }
-        val one = synchronized(pendingOneShots) {
-            if (pendingOneShots.isNotEmpty()) pendingOneShots.removeFirst() else null
-        }
-        if (one != null) {
-            if (!writeFrame(one, requeueOnFail = true)) return
-            return
+        } else {
+            val one = synchronized(pendingOneShots) {
+                if (pendingOneShots.isNotEmpty()) pendingOneShots.removeFirst() else null
+            }
+            if (one != null) {
+                if (!writeFrame(one, requeueOnFail = true)) return
+                return
+            }
         }
         if (!stickLive && stopFramesLeft > 0) {
             val now = System.currentTimeMillis()
