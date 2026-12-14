@@ -34,13 +34,15 @@ final class SubjectVisionTracker {
         #endif
     }
 
-    /// 프리뷰 탭(정규화 0…1). 다음 프레임에서 근처 인물/객체 잠금.
+    /// 프리뷰 탭(정규화 0…1). 즉시 시드 잠금 + 다음 프레임에서 근처 인물/객체 갱신.
     func tapToTrack(at normalized: CGPoint) {
-        tapPoint = CGPoint(
+        let p = CGPoint(
             x: min(1, max(0, normalized.x)),
             y: min(1, max(0, normalized.y))
         )
-        lockedRect = nil
+        tapPoint = p
+        // 즉시 시드 — 다음 프레임 전에도 stick/박스가 동작(준: 탭 후 무반응).
+        lockedRect = SubjectTrackRegionBox.seed(around: p, region: region)
         #if canImport(Vision)
         objectRequest = nil
         lastObservation = nil

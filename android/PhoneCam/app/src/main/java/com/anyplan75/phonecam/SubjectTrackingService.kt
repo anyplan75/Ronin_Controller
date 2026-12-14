@@ -77,9 +77,8 @@ class SubjectTrackingService(
         stickArmed = true
         vision.region = settings.region
         vision.tapToTrack(nx, ny)
-        if (output.phase == SubjectTrackPhase.IDLE || output.phase == SubjectTrackPhase.STOPPING) {
-            controller.start(hunting = false)
-        }
+        // 탭마다 컨트롤러 재시작 — STOPPING/유실 잔여 상태 제거.
+        controller.start(hunting = false)
         // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
         val seed = SubjectTrackRegionBox.seed(nx, ny, settings.region)
         output = SubjectTrackOutput(
@@ -159,20 +158,28 @@ class SubjectTrackingService(
             val det = vision.process(image, rotationDegrees)
             val dt = if (lastProcessMs == 0L) 1.0 / 18.0 else (now - lastProcessMs) / 1000.0
             lastProcessMs = now
-            // stick은 탭 잠금 후에만. 자동 인물 박스는 그리되 짐벌은 움직이지 않음.
-            val locked = stickArmed && vision.lockedRect != null && det != null
+            // 탭 잠금 후 얼굴 유실이어도 시드/잠금 박스로 조준(준: 박스만 있고 안 움직임).
+            val lock = vision.lockedRect ?: output.target?.takeIf { stickArmed }
+            val aimX = det?.midX ?: lock?.let { (it.left + it.right) * 0.5f }
+            val aimY = det?.midY ?: lock?.let { (it.top + it.bottom) * 0.5f }
+            val locked = stickArmed && (det != null || lock != null)
+            val rect = when {
+                det != null -> det.asTarget(locked)
+                lock != null && stickArmed -> lock.copy(locked = true)
+                else -> null
+            }
             val out = controller.update(
-                centerX = det?.midX,
-                centerY = det?.midY,
-                rect = det?.asTarget(locked),
+                centerX = aimX,
+                centerY = aimY,
+                rect = rect,
                 locked = locked,
                 nowMs = now,
                 dtSeconds = dt,
             )
             if (out.target == null && stickArmed) {
-                val keep = output.target
+                val keep = output.target ?: lock
                 output = if (keep != null) {
-                    out.copy(target = keep)
+                    out.copy(target = keep.copy(locked = true), phase = SubjectTrackPhase.LOCKED)
                 } else {
                     out
                 }

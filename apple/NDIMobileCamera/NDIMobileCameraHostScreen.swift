@@ -400,7 +400,7 @@ struct NDIMobileCameraHostScreen: View {
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
                 .allowsHitTesting(false)
-                // 탭 레이어를 버튼보다 아래·장식 Spacer보다 위에 — Spacer가 탭을 가로채던 문제(준 TF75).
+                // 전체 화면 탭(추적 ON). 컨트롤은 아래 .overlay(alignment:)로만 — 풀프레임 VStack 히트 금지.
                 Color.clear
                     .contentShape(Rectangle())
                     .gesture(
@@ -415,58 +415,51 @@ struct NDIMobileCameraHostScreen: View {
                             }
                     )
                     .allowsHitTesting(session.subjectTracking)
-                // 추적·튜닝: 가로에선 하단 IP/Osmo·REC 바와 안 겹치게 위로.
-                VStack {
-                    Spacer().allowsHitTesting(false)
-                    HStack(spacing: 8) {
-                        trackToggleChip
-                        Button { showTrackTune = true } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(ink)
-                                .frame(width: 40, height: 40)
-                                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("추적 튜닝")
-                        Spacer().allowsHitTesting(false)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, showHud && geo.size.width > geo.size.height ? 96 : 14)
-                }
-                HStack {
-                    Spacer(minLength: 0).allowsHitTesting(false)
-                    AudioMeterBars(left: audioMeter.left, right: audioMeter.right, green: green, red: red)
-                        .frame(width: 16, height: min(120, geo.size.height * 0.35))
-                        .padding(.trailing, 10)
-                        .allowsHitTesting(false)
-                }
-                .allowsHitTesting(false)
-                if showHud {
-                    VStack {
-                        HStack(alignment: .top, spacing: 10) {
-                            hudBadge
-                            Spacer(minLength: 0).allowsHitTesting(false)
-                            if showSettingsGear {
-                                Button { showMore = true } label: {
-                                    Image(systemName: "gearshape.fill")
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(ink)
-                                        .frame(width: 36, height: 36)
-                                        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.top, safeTop + 6)
-                        Spacer(minLength: 0).allowsHitTesting(false)
-                    }
-                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
-            .contentShape(Rectangle())
+            .overlay(alignment: .trailing) {
+                AudioMeterBars(left: audioMeter.left, right: audioMeter.right, green: green, red: red)
+                    .frame(width: 16, height: min(120, geo.size.height * 0.35))
+                    .padding(.trailing, 10)
+                    .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 8) {
+                    trackToggleChip
+                    Button { showTrackTune = true } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(ink)
+                            .frame(width: 40, height: 40)
+                            .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("추적 튜닝")
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, showHud && geo.size.width > geo.size.height ? 96 : 14)
+            }
+            .overlay(alignment: .top) {
+                if showHud {
+                    HStack(alignment: .top, spacing: 10) {
+                        hudBadge
+                        Spacer(minLength: 0)
+                        if showSettingsGear {
+                            Button { showMore = true } label: {
+                                Image(systemName: "gearshape.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(ink)
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, safeTop + 6)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil)
         .clipped()

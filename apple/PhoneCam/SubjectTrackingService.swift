@@ -69,9 +69,8 @@ final class SubjectTrackingService: ObservableObject {
         stickArmed = true
         vision.region = settings.region
         vision.tapToTrack(at: normalized)
-        if output.phase == .idle || output.phase == .stopping {
-            controller.start(hunting: false)
-        }
+        // 탭마다 컨트롤러 재시작 — STOPPING/유실 잔여 상태 제거.
+        controller.start(hunting: false)
         // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
         let seed = SubjectTrackRegionBox.seed(around: normalized, region: settings.region)
         output = SubjectTrackOutput(
@@ -146,21 +145,26 @@ final class SubjectTrackingService: ObservableObject {
         guard let small = downscaleIfNeeded(pixelBuffer) else { return }
         vision.region = settings.region
         let det = vision.process(pixelBuffer: small)
-        let center: CGPoint? = det.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
-        // stick은 탭 잠금 후에만. 자동 인물 박스는 그리되 짐벌은 움직이지 않음.
-        let locked = stickArmed && vision.lockedRect != nil && det != nil
+        // 탭 잠금 후 얼굴 유실이어도 시드/잠금 박스로 조준(준: 박스·움직임 없음).
+        let lockRect = vision.lockedRect ?? (stickArmed ? output.target?.rect : nil)
+        let center: CGPoint? = {
+            if let d = det { return CGPoint(x: d.rect.midX, y: d.rect.midY) }
+            if let r = lockRect { return CGPoint(x: r.midX, y: r.midY) }
+            return nil
+        }()
+        let locked = stickArmed && center != nil
+        let targetRect: CGRect? = det?.rect ?? lockRect
         let out = controller.update(
             targetCenter: center,
-            targetRect: det?.rect,
+            targetRect: targetRect,
             locked: locked,
             now: now,
             dtSeconds: now.timeIntervalSince(lastProcessAt == .distantPast ? now.addingTimeInterval(-minInferInterval) : lastProcessAt)
         )
         lastProcessAt = now
-        // 탭 직후 시드 박스가 다음 프레임 유실로 안 지워지게 — 감지 없으면 직전 잠금 박스 유지.
         if out.target == nil, stickArmed, let keep = output.target {
             output = SubjectTrackOutput(
-                yaw: out.yaw, pitch: out.pitch, phase: out.phase,
+                yaw: out.yaw, pitch: out.pitch, phase: .locked,
                 target: keep, errX: out.errX, errY: out.errY
             )
         } else {
@@ -177,7 +181,6 @@ final class SubjectTrackingService: ObservableObject {
             ble?.setStick(pan: 0, tilt: 0, roll: 0)
             return
         }
-        // yaw→pan(요), pitch→tilt. roll=0.
         ble?.setStick(pan: out.yaw, tilt: out.pitch, roll: 0)
     }
 
