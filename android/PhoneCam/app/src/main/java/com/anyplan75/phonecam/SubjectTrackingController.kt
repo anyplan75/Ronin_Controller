@@ -81,11 +81,12 @@ object SubjectTrackRegionBox {
 
 /** BLE 실시간 피사체 추적 — 오차→속도(순수 로직). */
 data class SubjectTrackingSettings(
-    // v5 TF90: 요 폭주 — 부호 반전 + 게인·천장·데드존 완화.
+    // v6: 데드존 6% · PD×기종배율(OsmoModelGain) · 이중 클램프 제거.
     var pGain: Float = 1.2f,
     var dGain: Float = 0.25f,
     var emaAlpha: Float = 0.30f,
-    var deadzone: Float = 0.035f,
+    /** 데드존 반폭 5–7%(기본 6%). 안이면 dX/dY·속도 0. */
+    var deadzone: Float = 0.06f,
     var maxSpeed: Float = 0.55f,
     var invertX: Boolean = false,
     var invertY: Boolean = false,
@@ -111,9 +112,10 @@ data class SubjectTrackingSettings(
     }
 
     companion object {
-        /** v5: TF90 요 폭주. */
-        const val KEY = "phonecam.subjectTrack.settings.v5"
+        /** v6: 데드존 6% · 기종 배율. */
+        const val KEY = "phonecam.subjectTrack.settings.v6"
         private val LEGACY_KEYS = listOf(
+            "phonecam.subjectTrack.settings.v5",
             "phonecam.subjectTrack.settings.v4",
             "phonecam.subjectTrack.settings.v3",
             "phonecam.subjectTrack.settings.v2",
@@ -147,7 +149,7 @@ data class SubjectTrackingSettings(
                         pGain = o.optDouble("pGain", 1.2).toFloat(),
                         dGain = o.optDouble("dGain", 0.25).toFloat(),
                         emaAlpha = o.optDouble("emaAlpha", 0.30).toFloat(),
-                        deadzone = o.optDouble("deadzone", 0.035).toFloat(),
+                        deadzone = o.optDouble("deadzone", 0.06).toFloat(),
                         maxSpeed = o.optDouble("maxSpeed", 0.55).toFloat(),
                         invertX = o.optBoolean("invertX", false),
                         invertY = o.optBoolean("invertY", false),
@@ -184,18 +186,21 @@ data class SubjectTrackOutput(
     val target: SubjectTrackTarget?,
     val errX: Float,
     val errY: Float,
+    val centerX: Float = 0.5f,
+    val centerY: Float = 0.5f,
+    val modelMul: Float = 1f,
 )
 
 /**
- * PD + EMA · 데드존 · 줌 스케일 · 축 매핑.
- * BLE ~40ms 쓰로틀 · 유실 1.5초 탐색 후 정지 · 정지 패킷 3회.
+ * PD + EMA · 데드존(5–7%) · 기종 배율(한곳) · 줌 스케일.
+ * BLE ~33ms(~30Hz) · 유실 1.5초 탐색 후 정지 · 정지 패킷 3회.
  */
 class SubjectTrackingController(
     var settings: SubjectTrackingSettings = SubjectTrackingSettings(),
 ) {
     companion object {
         const val LOST_SEARCH_SECONDS = 1.5
-        const val BLE_THROTTLE_SECONDS = 0.040
+        const val BLE_THROTTLE_SECONDS = 0.033
         const val STOP_PACKET_COUNT = 3
     }
 
@@ -235,7 +240,7 @@ class SubjectTrackingController(
         emaPitch = 0f
         hasPrevErr = false
         lastTarget = null
-        return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.STOPPING, null, 0f, 0f)
+        return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.STOPPING, null, 0f, 0f, 0.5f, 0.5f, 1f)
     }
 
     fun update(
@@ -245,7 +250,9 @@ class SubjectTrackingController(
         locked: Boolean,
         nowMs: Long = System.currentTimeMillis(),
         dtSeconds: Double = 1.0 / 18.0,
+        modelKind: OsmoMobileKind = OsmoMobileKind.UNKNOWN,
     ): SubjectTrackOutput {
+        val mul = OsmoModelGain.trackMultiplier(modelKind)
         if (pendingStopLeft > 0) {
             pendingStopLeft--
             val done = pendingStopLeft <= 0
@@ -253,11 +260,11 @@ class SubjectTrackingController(
             return SubjectTrackOutput(
                 0f, 0f,
                 if (done) SubjectTrackPhase.IDLE else SubjectTrackPhase.STOPPING,
-                null, 0f, 0f,
+                null, 0f, 0f, 0.5f, 0.5f, mul,
             )
         }
         if (phase == SubjectTrackPhase.IDLE) {
-            return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.IDLE, null, 0f, 0f)
+            return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.IDLE, null, 0f, 0f, 0.5f, 0.5f, mul)
         }
 
         if (centerX != null && centerY != null) {
@@ -265,6 +272,7 @@ class SubjectTrackingController(
             phase = if (locked) SubjectTrackPhase.LOCKED else SubjectTrackPhase.HUNTING
             var errX = centerX - 0.5f
             var errY = centerY - 0.5f
+            // 데드존 안 → OFF(0). 이중 클램프 없이 여기서만.
             val dz = max(0f, settings.deadzone)
             if (abs(errX) < dz) errX = 0f
             if (abs(errY) < dz) errY = 0f
@@ -275,7 +283,7 @@ class SubjectTrackingController(
                 emaYaw = 0f
                 emaPitch = 0f
                 hasPrevErr = false
-                return SubjectTrackOutput(0f, 0f, phase, lastTarget, errX, errY)
+                return SubjectTrackOutput(0f, 0f, phase, lastTarget, errX, errY, centerX, centerY, mul)
             }
 
             val dt = max(1e-3, dtSeconds).toFloat()
@@ -287,8 +295,9 @@ class SubjectTrackingController(
 
             // 화면 Y는 아래가 +. 대상이 위(errY<0) → 카메라 위(tilt+) → pitch에 -errY.
             // 요→roll 닫힌루프: +errX에 +roll이면 폭주(준 TF89). −errX로 중앙 복귀.
-            var yawCmd = settings.pGain * (-errX) + settings.dGain * (-dErrX)
-            var pitchCmd = settings.pGain * (-errY) + settings.dGain * (-dErrY)
+            // PD × 기종 배율(한곳). Adapter에서 다시 곱하지 않음.
+            var yawCmd = (settings.pGain * (-errX) + settings.dGain * (-dErrX)) * mul
+            var pitchCmd = (settings.pGain * (-errY) + settings.dGain * (-dErrY)) * mul
             if (settings.portraitSwapAxes) {
                 val t = yawCmd
                 yawCmd = pitchCmd
@@ -310,20 +319,20 @@ class SubjectTrackingController(
             if (nowMs - lastEmitAtMs >= (BLE_THROTTLE_SECONDS * 1000).toLong()) {
                 lastEmitAtMs = nowMs
             }
-            return SubjectTrackOutput(emaYaw, emaPitch, phase, lastTarget, errX, errY)
+            return SubjectTrackOutput(emaYaw, emaPitch, phase, lastTarget, errX, errY, centerX, centerY, mul)
         }
 
         if (lastSeenAtMs == 0L) {
             phase = SubjectTrackPhase.HUNTING
             emaYaw = 0f
             emaPitch = 0f
-            return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.HUNTING, null, 0f, 0f)
+            return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.HUNTING, null, 0f, 0f, 0.5f, 0.5f, mul)
         }
         val lost = (nowMs - lastSeenAtMs) / 1000.0
         if (lost < LOST_SEARCH_SECONDS) {
             phase = SubjectTrackPhase.SEARCHING
             lastTarget = lastTarget?.copy(locked = false)
-            return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.SEARCHING, lastTarget, 0f, 0f)
+            return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.SEARCHING, lastTarget, 0f, 0f, 0.5f, 0.5f, mul)
         }
         return requestStopBurst()
     }

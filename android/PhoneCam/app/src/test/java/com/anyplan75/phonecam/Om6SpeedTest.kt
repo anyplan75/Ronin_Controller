@@ -60,6 +60,8 @@ class Om6SpeedTest {
         assertEquals(OsmoStickCommand.JOYSTICK, om4.stickCommand)
         assertNull(om4.stopFrame(7))
         assertEquals(0L, om4.stickMinIntervalMs)
+        assertEquals(0L, om6.stickMinIntervalMs)
+        assertEquals(0L, GimbalProtocolAdapters.make(OsmoMobileKind.OM7).stickMinIntervalMs)
         assertEquals(2, om4.driveMode)
         assertEquals(2, DumlFrame.modeValue(om4.handshakeFrames(0).first.last()))
         assertEquals(0, om4.stopBurstCount)

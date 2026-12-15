@@ -258,6 +258,7 @@ class SubjectTrackingService(
             locked = locked,
             nowMs = now,
             dtSeconds = dt,
+            modelKind = ble?.linkedKind ?: OsmoMobileKind.UNKNOWN,
         )
         // 잠금 중 타깃 유실해도 시드/직전 박스·위상 유지(준: 탭 후 박스 증발).
         if (stickArmed) {

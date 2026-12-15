@@ -335,6 +335,19 @@ class MainActivity : Activity() {
             background = roundRect(0x73000000, 10)
             setOnClickListener { showTrackTuneSheet() }
         }
+        fun microModelBtn(label: String, kind: OsmoMobileKind): TextView = TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = roundRect(0x66000000, 8)
+            setOnClickListener {
+                ble.forceKind(kind)
+                refreshTrackUi()
+                refreshUi()
+            }
+        }
         trackBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -345,6 +358,21 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).also { it.leftMargin = dp(8) },
+            )
+            // 구석 소형 — 수동 OM4 / OM6·7 (검색·페어링 없음).
+            addView(
+                microModelBtn("OM4", OsmoMobileKind.OM4),
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).also { it.leftMargin = dp(6) },
+            )
+            addView(
+                microModelBtn("OM6·7", OsmoMobileKind.OM6),
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).also { it.leftMargin = dp(4) },
             )
         }
         // 뷰파인더 위 박스 레이어에서도 탭 수신(크롬이 못 받을 때 대비 · 준 TF80).
@@ -557,10 +585,13 @@ class MainActivity : Activity() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> true
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val w = (v.width - v.paddingLeft - v.paddingRight).coerceAtLeast(1)
-                    val h = (v.height - v.paddingTop - v.paddingBottom).coerceAtLeast(1)
-                    val nx = ((e.x - v.paddingLeft) / w).coerceIn(0f, 1f)
-                    val ny = ((e.y - v.paddingTop) / h).coerceIn(0f, 1f)
+                    // 보이는 FILL 픽셀 1:1(뷰 전체 stretch 금지 · 준 TF90/터치 1:1).
+                    val w = (v.width - v.paddingLeft - v.paddingRight).coerceAtLeast(1).toFloat()
+                    val h = (v.height - v.paddingTop - v.paddingBottom).coerceAtLeast(1).toFloat()
+                    val aspect = ndi.previewContentAspect()
+                    val (nx, ny) = PreviewNorm.viewToNorm(
+                        e.x - v.paddingLeft, e.y - v.paddingTop, w, h, aspect,
+                    )
                     if (e.actionMasked == MotionEvent.ACTION_UP) {
                         subjectTracker.tap(nx, ny)
                         refreshTrackUi()
@@ -951,6 +982,10 @@ class MainActivity : Activity() {
                 subjectTracker.showDebugOverlay,
                 debugTop,
                 ndi.previewContentAspect(),
+                bleName = ble.linkedName.ifBlank { "—" },
+                model = ble.linkedKind.title,
+                speedTierLabel = "—",
+                modelMul = OsmoModelGain.trackMultiplier(ble.linkedKind),
             )
         }
     }
@@ -1809,7 +1844,7 @@ class MainActivity : Activity() {
     )
 }
 
-/** 바운딩 박스(잠금 초록 / 탐색 주황) + 데드존 + 디버그. */
+/** 바운딩 박스(잠금 초록 / 탐색 주황) + 데드존 + 진단 오버레이. */
 private class SubjectTrackOverlayView(context: android.content.Context) : View(context) {
     private var output = SubjectTrackOutput(0f, 0f, SubjectTrackPhase.IDLE, null, 0f, 0f)
     private var settings = SubjectTrackingSettings()
@@ -1817,8 +1852,12 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
     private var showDebug = true
     /** LIVE·해상도 헤더와 안 겹치게(px, 원점=뷰 상단). */
     private var debugTopPx = 120f
-    /** FILL 매핑용 영상 종횡비. */
+    /** FILL 매핑용 영상 종횡비(보이는 픽셀 1:1). */
     private var imgAspect = 16f / 9f
+    private var bleName = "—"
+    private var model = "?"
+    private var speedTierLabel = "—"
+    private var modelMul = 1f
     private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f
@@ -1831,7 +1870,7 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 28f
+        textSize = 22f
     }
     private val debugBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x80000000.toInt()
@@ -1845,6 +1884,10 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
         debug: Boolean,
         debugTop: Int = 120,
         contentAspect: Float = 16f / 9f,
+        bleName: String = "—",
+        model: String = "?",
+        speedTierLabel: String = "—",
+        modelMul: Float = 1f,
     ) {
         output = out
         settings = st
@@ -1852,6 +1895,10 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
         showDebug = debug
         debugTopPx = debugTop.toFloat()
         imgAspect = contentAspect.coerceAtLeast(0.01f)
+        this.bleName = bleName
+        this.model = model
+        this.speedTierLabel = speedTierLabel
+        this.modelMul = modelMul
         invalidate()
     }
 
@@ -1879,10 +1926,19 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
         }
         if (showDebug && output.phase != SubjectTrackPhase.IDLE) {
             val landscape = w > h
-            val line1 = output.phase.name
-            val line2 = "Yaw %.2f  Pitch %.2f".format(output.yaw, output.pitch)
-            val pad = 16f
-            val textW = max(textPaint.measureText(line1), textPaint.measureText(line2))
+            val mul = if (output.modelMul != 1f) output.modelMul else modelMul
+            val lines = listOf(
+                output.phase.name,
+                "BLE $bleName · $model",
+                "단 $speedTierLabel · 배율 %.2f".format(mul),
+                "중심 %.2f/%.2f".format(output.centerX, output.centerY),
+                "dX %.3f dY %.3f".format(output.errX, output.errY),
+                "yaw %.2f pitch %.2f".format(output.yaw, output.pitch),
+            )
+            val pad = 12f
+            val lineH = 24f
+            val textW = lines.maxOf { textPaint.measureText(it) }
+            val boxH = pad * 2 + lineH * lines.size
             val top = if (landscape) max(12f, debugTopPx - 40f) else debugTopPx
             // 가로: LIVE(좌상)와 겹침 → 우상단(준 TF90).
             val left = if (landscape) w - textW - pad * 2 - 16f else 16f
@@ -1890,13 +1946,14 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
                 left,
                 top,
                 left + textW + pad * 2,
-                top + 64f,
-                16f,
-                16f,
+                top + boxH,
+                12f,
+                12f,
                 debugBgPaint,
             )
-            canvas.drawText(line1, left + pad, top + 28f, textPaint)
-            canvas.drawText(line2, left + pad, top + 54f, textPaint)
+            lines.forEachIndexed { i, line ->
+                canvas.drawText(line, left + pad, top + pad + lineH * (i + 0.75f), textPaint)
+            }
         }
     }
 }

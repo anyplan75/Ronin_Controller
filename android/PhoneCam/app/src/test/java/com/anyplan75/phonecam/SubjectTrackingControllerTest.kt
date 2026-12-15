@@ -31,6 +31,23 @@ class SubjectTrackingControllerTest {
     }
 
     @Test
+    fun modelMulAppliedOnceInPd() {
+        val base = SubjectTrackingController(
+            SubjectTrackingSettings(deadzone = 0.02f, emaAlpha = 0f, pGain = 1f, dGain = 0f, maxSpeed = 1f),
+        )
+        base.start()
+        val unk = base.update(0.8f, 0.5f, null, true, nowMs = 1_000L, modelKind = OsmoMobileKind.UNKNOWN).yaw
+        val om4 = SubjectTrackingController(
+            SubjectTrackingSettings(deadzone = 0.02f, emaAlpha = 0f, pGain = 1f, dGain = 0f, maxSpeed = 1f),
+        )
+        om4.start()
+        val y4 = om4.update(0.8f, 0.5f, null, true, nowMs = 1_000L, modelKind = OsmoMobileKind.OM4).yaw
+        assertEquals(unk * 2f, y4, 1e-3f)
+        assertEquals(2f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
+        assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM6), 1e-6f)
+    }
+
+    @Test
     fun invertXFlipsYaw() {
         val base = SubjectTrackingController(
             SubjectTrackingSettings(deadzone = 0.02f, emaAlpha = 0f, pGain = 1f, dGain = 0f, maxSpeed = 1f),

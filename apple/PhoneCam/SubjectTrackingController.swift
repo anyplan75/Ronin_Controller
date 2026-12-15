@@ -71,8 +71,8 @@ struct SubjectTrackingSettings: Equatable {
     var dGain: Float = 0.25
     /// EMA 스무딩(0=즉시 · 1=이전만).
     var emaAlpha: Float = 0.30
-    /// 데드존 반폭. 중앙 근처 미세 오차로 요 지속 회전 방지.
-    var deadzone: Float = 0.035
+    /// 데드존 반폭 5–7%(기본 6%). 안이면 dX/dY·속도 0.
+    var deadzone: Float = 0.06
     /// 정규화 최대 속도(|v|≤1). 추적 천장 낮춤(폭주 완화).
     var maxSpeed: Float = 0.55
     var invertX: Bool = false
@@ -86,9 +86,10 @@ struct SubjectTrackingSettings: Equatable {
     /// 머리 / 상반신 / 몸전체.
     var region: SubjectTrackRegion = .upperBody
 
-    /// v5: TF90 요 폭주 — 부호·게인·데드존·천장.
-    static let storageKey = "phonecam.subjectTrack.settings.v5"
+    /// v6: 데드존 6% · PD×기종배율.
+    static let storageKey = "phonecam.subjectTrack.settings.v6"
     private static let legacyKeys = [
+        "phonecam.subjectTrack.settings.v5",
         "phonecam.subjectTrack.settings.v4",
         "phonecam.subjectTrack.settings.v3",
         "phonecam.subjectTrack.settings.v2",
@@ -183,12 +184,15 @@ struct SubjectTrackOutput: Equatable {
     /// 디버그 오버레이용.
     var errX: Float
     var errY: Float
+    var centerX: Float = 0.5
+    var centerY: Float = 0.5
+    var modelMul: Float = 1
 }
 
-/// PD + EMA · 데드존 · 줌 스케일 · 축 매핑. Latest-value-wins(호출마다 최신 박스만).
+/// PD + EMA · 데드존(5–7%) · 기종 배율(한곳) · 줌 스케일.
 final class SubjectTrackingController {
     static let defaultLostSearchSeconds: TimeInterval = 1.5
-    static let bleThrottleSeconds: TimeInterval = 0.040
+    static let bleThrottleSeconds: TimeInterval = 0.033
     static let stopPacketCount = 3
 
     var settings: SubjectTrackingSettings
@@ -234,7 +238,10 @@ final class SubjectTrackingController {
         emaPitch = 0
         hasPrevErr = false
         lastTarget = nil
-        return SubjectTrackOutput(yaw: 0, pitch: 0, phase: .stopping, target: nil, errX: 0, errY: 0)
+        return SubjectTrackOutput(
+            yaw: 0, pitch: 0, phase: .stopping, target: nil,
+            errX: 0, errY: 0, centerX: 0.5, centerY: 0.5, modelMul: 1
+        )
     }
 
     /// 박스 중심(정규화) 또는 nil(유실). dtSeconds=프레임 간격.
@@ -243,8 +250,10 @@ final class SubjectTrackingController {
         targetRect: CGRect?,
         locked: Bool,
         now: Date = Date(),
-        dtSeconds: TimeInterval = 1.0 / 18.0
+        dtSeconds: TimeInterval = 1.0 / 18.0,
+        modelKind: OsmoMobileKind = .unknown
     ) -> SubjectTrackOutput {
+        let mul = OsmoModelGain.trackMultiplier(for: modelKind)
         if pendingStopLeft > 0 {
             pendingStopLeft -= 1
             let done = pendingStopLeft <= 0
@@ -252,15 +261,18 @@ final class SubjectTrackingController {
             return SubjectTrackOutput(
                 yaw: 0, pitch: 0,
                 phase: done ? .idle : .stopping,
-                target: nil, errX: 0, errY: 0
+                target: nil, errX: 0, errY: 0, centerX: 0.5, centerY: 0.5, modelMul: mul
             )
         }
 
         if phase == .idle {
-            return SubjectTrackOutput(yaw: 0, pitch: 0, phase: .idle, target: nil, errX: 0, errY: 0)
+            return SubjectTrackOutput(
+                yaw: 0, pitch: 0, phase: .idle, target: nil,
+                errX: 0, errY: 0, centerX: 0.5, centerY: 0.5, modelMul: mul
+            )
         }
 
-        // BLE ~40ms 쓰로틀 — 호출은 더 자주 와도 속도는 최신만 유지·출력 간격 제한.
+        // BLE ~33ms 쓰로틀 — 호출은 더 자주 와도 속도는 최신만 유지·출력 간격 제한.
         let throttleOk = now.timeIntervalSince(lastEmitAt) >= Self.bleThrottleSeconds
 
         if let c = targetCenter {
@@ -269,6 +281,7 @@ final class SubjectTrackingController {
             let cx = Float(c.x)
             let cy = Float(c.y)
             // 화면 오차(오른쪽 +, 아래 +). 닫힌루프 요는 아래에서 부호 반전.
+            // 데드존 안 → OFF(0). 이중 클램프 없이 여기서만.
             var errX = cx - 0.5
             var errY = cy - 0.5
             let dz = max(0, settings.deadzone)
@@ -287,7 +300,8 @@ final class SubjectTrackingController {
                 hasPrevErr = false
                 return SubjectTrackOutput(
                     yaw: 0, pitch: 0, phase: phase,
-                    target: lastTarget, errX: errX, errY: errY
+                    target: lastTarget, errX: errX, errY: errY,
+                    centerX: cx, centerY: cy, modelMul: mul
                 )
             }
 
@@ -300,9 +314,9 @@ final class SubjectTrackingController {
 
             // 요→roll 닫힌루프: 화면 오른쪽(+errX)에 +roll 넣으면 더 멀어져 빙글 폭주(준 TF89).
             // 부호 반전(−errX)으로 중앙으로 끌어옴. 패드 개루프 요 부호와 별개.
-            // 화면 Y 아래(+) → 카메라 위(tilt+)는 −errY.
-            var yawCmd = settings.pGain * (-errX) + settings.dGain * (-dErrX)
-            var pitchCmd = settings.pGain * (-errY) + settings.dGain * (-dErrY)
+            // PD × 기종 배율(한곳). Adapter에서 다시 곱하지 않음.
+            var yawCmd = (settings.pGain * (-errX) + settings.dGain * (-dErrX)) * mul
+            var pitchCmd = (settings.pGain * (-errY) + settings.dGain * (-dErrY)) * mul
 
             // 축 매핑
             if settings.portraitSwapAxes {
@@ -323,15 +337,11 @@ final class SubjectTrackingController {
 
             if throttleOk {
                 lastEmitAt = now
-                return SubjectTrackOutput(
-                    yaw: emaYaw, pitch: emaPitch, phase: phase,
-                    target: lastTarget, errX: errX, errY: errY
-                )
             }
-            // 쓰로틀 안쪽: 최신 EMA는 갱신했지만 속도 0이 아니라 **직전 속도 유지**(Latest-value-wins).
             return SubjectTrackOutput(
                 yaw: emaYaw, pitch: emaPitch, phase: phase,
-                target: lastTarget, errX: errX, errY: errY
+                target: lastTarget, errX: errX, errY: errY,
+                centerX: cx, centerY: cy, modelMul: mul
             )
         }
 
@@ -340,19 +350,20 @@ final class SubjectTrackingController {
             phase = .hunting
             emaYaw = 0
             emaPitch = 0
-            return SubjectTrackOutput(yaw: 0, pitch: 0, phase: .hunting, target: nil, errX: 0, errY: 0)
+            return SubjectTrackOutput(
+                yaw: 0, pitch: 0, phase: .hunting, target: nil,
+                errX: 0, errY: 0, centerX: 0.5, centerY: 0.5, modelMul: mul
+            )
         }
         let lost = now.timeIntervalSince(seen)
         if lost < Self.defaultLostSearchSeconds {
             phase = .searching
-            // 탐색 중에는 속도 0(흔들림 방지). 박스는 마지막 유지하지 않음.
             lastTarget = lastTarget.map { SubjectTrackTarget(rect: $0.rect, locked: false) }
             return SubjectTrackOutput(
                 yaw: 0, pitch: 0, phase: .searching,
-                target: lastTarget, errX: 0, errY: 0
+                target: lastTarget, errX: 0, errY: 0, centerX: 0.5, centerY: 0.5, modelMul: mul
             )
         }
-        // 1.5초 후 정지 패킷
         return requestStopBurst()
     }
 

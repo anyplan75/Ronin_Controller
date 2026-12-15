@@ -231,7 +231,8 @@ final class SubjectTrackingService: ObservableObject {
             targetRect: targetRect,
             locked: locked,
             now: now,
-            dtSeconds: now.timeIntervalSince(lastProcessAt == .distantPast ? now.addingTimeInterval(-minInferInterval) : lastProcessAt)
+            dtSeconds: now.timeIntervalSince(lastProcessAt == .distantPast ? now.addingTimeInterval(-minInferInterval) : lastProcessAt),
+            modelKind: ble?.linkedKind ?? .unknown
         )
         lastProcessAt = now
         // 잠금 중 타깃 유실해도 시드/직전 박스·위상 유지(준: 탭 후 박스 증발).
