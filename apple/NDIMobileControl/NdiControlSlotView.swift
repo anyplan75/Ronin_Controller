@@ -265,7 +265,7 @@ struct NdiControlSlotView: View {
                     .allowsHitTesting(false)
                     Color.clear
                         .contentShape(Rectangle())
-                        .gesture(
+                        .highPriorityGesture(
                             DragGesture(minimumDistance: 0)
                                 .onEnded { value in
                                     let p = CGPoint(

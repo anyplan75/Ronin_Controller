@@ -721,21 +721,28 @@ class SlotSession(
     fun toggleSubjectTracking() {
         when (driveKind) {
             DriveKind.OSMO, DriveKind.TCP -> {
-                val on = !subjectTracking
-                subjectTracking = on
-                if (client.online && isPhoneCamNdi()) {
-                    client.setSubjectTrack(on)
-                    // setMode(Follow) 보내지 않음 — OM6/OM7 홈이 위로 감.
-                }
-                if (on) {
-                    // 첫 state 전 주황 가이드(Camera와 동일 UX).
+                // OFF→ON(주황)→LOCKED(중앙 시드 탭)→OFF (준 TF85: 초록 전환 실패).
+                if (subjectTracking) {
+                    if (!trackLocked) {
+                        subjectTrackTap(0.5f, 0.42f)
+                        return
+                    }
+                    subjectTracking = false
+                    if (client.online && isPhoneCamNdi()) {
+                        client.setSubjectTrack(false)
+                    }
+                    clearTrackBox()
+                    linkNote = "피사체추적 끔 · Camera에 요청"
+                } else {
+                    subjectTracking = true
+                    if (client.online && isPhoneCamNdi()) {
+                        client.setSubjectTrack(true)
+                    }
                     trackPhase = "hunting"
                     trackLocked = false
                     seedGuideBox()
-                } else {
-                    clearTrackBox()
+                    linkNote = "피사체추적 ON · 인식·탭으로 잠금"
                 }
-                linkNote = if (on) "피사체추적 ON · 탭으로 잠금" else "피사체추적 끔 · Camera에 요청"
             }
             else -> linkNote = "추적은 Osmo·폰경유만"
         }

@@ -22,26 +22,25 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM4만** v23: 구 보통→느림 · 구 빠름→보통 · 새 빠름=구 빠름 gain×5(준 실기).
-     * 천장 1.0은 04/01 상한 — gain으로 부분 스틱 체감(느림 g16 · 보통 g28 · 빠름 g140).
+     * **OM4만** v24: 지금의 보통→새 느림 · 구 빠름→새 보통 · 새 빠름=지금 빠름 gain×3(준 확정).
+     * 천장 1.0은 04/01 상한 — gain으로 부분 스틱 체감(느림 g28 · 보통 g140 · 빠름 g420).
      */
     val OM4_TIERS = listOf(
-        Tier(1.0f, 16.0f, 1.0f),
         Tier(1.0f, 28.0f, 1.0f),
         Tier(1.0f, 140.0f, 1.0f),
+        Tier(1.0f, 420.0f, 1.0f),
     )
 
     /**
-     * **OM6=OM7** v23: 느림↓↓(준: 느림이 보통처럼 느껴짐) · 보통·빠름 유지.
-     * 느림 0.003 — v22 0.012의 ¼.
+     * **OM6=OM7** v24: 느림=지금÷5(0.003→0.0006) · 빠름 gain×1.3(5→6.5) · 보통 유지.
      */
     val WIDE_TIERS = listOf(
-        Tier(0.003f, 1.0f, 1.0f),
+        Tier(0.0006f, 1.0f, 1.0f),
         Tier(0.15f, 1.0f, 1.0f),
-        Tier(1.0f, 5.0f, 1.0f),
+        Tier(1.0f, 6.5f, 1.0f),
     )
 
-    /** OM7 = OM6와 동일 표(v23). */
+    /** OM7 = OM6와 동일 표(v24). */
     val OM7_TIERS = WIDE_TIERS
 
     fun tiers(kind: OsmoMobileKind): List<Tier> = when (kind) {
@@ -58,7 +57,7 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    const val SCALE_VERSION = 23
+    const val SCALE_VERSION = 24
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =

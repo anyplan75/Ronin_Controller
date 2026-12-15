@@ -30,8 +30,11 @@ final class SubjectTrackingService: ObservableObject {
     private var scaledBuffer: CVPixelBuffer?
     /// 수동 stick이 추적보다 우선 — Host가 알림.
     private(set) var manualOverrideActive = false
-    /// 탭으로 잠그기 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75).
+    /// 탭/자동시드 잠금 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75).
     private var stickArmed = false
+    /// 탐색 중 연속 인식 프레임 — 일정 횟수면 시드 자동 LOCKED(탭 실패·미탭 대비).
+    private var huntHitFrames = 0
+    private let autoLockAfterHits = 8
 
     /// Control TCP stick=0이 추적 aim을 덮어쓰지 않게 Host가 조회.
     var isStickArmed: Bool { stickArmed && enabled && !manualOverrideActive }
@@ -47,6 +50,7 @@ final class SubjectTrackingService: ObservableObject {
             enabled = true
             manualOverrideActive = false
             stickArmed = false
+            huntHitFrames = 0
             controller.settings = settings
             controller.start(hunting: true)
             vision.clearLock()
@@ -74,15 +78,56 @@ final class SubjectTrackingService: ObservableObject {
         setEnabled(on)
     }
 
+    /// 추적 ON + 미잠금이면 현재 주황 박스로 LOCKED. 이미 잠금이면 끔.
+    /// (준 TF85: 탭이 안 먹혀 초록 전환 실패 → 토글 2단으로 stickArmed 진입)
+    @discardableResult
+    func armOrDisable() -> Bool {
+        if !enabled {
+            setEnabled(true)
+            return true
+        }
+        if !stickArmed {
+            lockToCurrentOrCenter()
+            return true
+        }
+        setEnabled(false)
+        return false
+    }
+
+    /// 미리보기 탭. 주황 박스가 있으면 그 중심으로 시드(탭 좌표 빗나가도 LOCKED).
     func tap(at normalized: CGPoint) {
         guard enabled else { return }
+        if let t = output.target, output.phase == .hunting || !t.locked {
+            let c = CGPoint(x: t.rect.midX, y: t.rect.midY)
+            applyLockSeed(at: c)
+            return
+        }
+        applyLockSeed(at: normalized)
+    }
+
+    /// 현재 인식/가이드 박스 또는 화면 상단 중앙으로 즉시 LOCKED·stickArmed.
+    func lockToCurrentOrCenter() {
+        guard enabled else { return }
+        if let t = output.target {
+            applyLockSeed(at: CGPoint(x: t.rect.midX, y: t.rect.midY))
+        } else {
+            applyLockSeed(at: CGPoint(x: 0.5, y: 0.42))
+        }
+    }
+
+    private func applyLockSeed(at normalized: CGPoint) {
+        let p = CGPoint(
+            x: min(1, max(0, normalized.x)),
+            y: min(1, max(0, normalized.y))
+        )
         stickArmed = true
+        huntHitFrames = 0
         vision.region = settings.region
-        vision.tapToTrack(at: normalized)
+        vision.tapToTrack(at: p)
         // 탭마다 컨트롤러 재시작 — STOPPING/유실 잔여 상태 제거.
         controller.start(hunting: false)
         // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
-        let seed = SubjectTrackRegionBox.seed(around: normalized, region: settings.region)
+        let seed = SubjectTrackRegionBox.seed(around: p, region: settings.region)
         output = SubjectTrackOutput(
             yaw: 0, pitch: 0,
             phase: .locked,
@@ -117,6 +162,7 @@ final class SubjectTrackingService: ObservableObject {
     private func stopWithBurst(reason: String) {
         enabled = false
         stickArmed = false
+        huntHitFrames = 0
         vision.clearLock()
         let out = controller.requestStopBurst(count: SubjectTrackingController.stopPacketCount)
         output = out
@@ -155,6 +201,19 @@ final class SubjectTrackingService: ObservableObject {
         guard let small = downscaleIfNeeded(pixelBuffer) else { return }
         vision.region = settings.region
         let det = vision.process(pixelBuffer: small)
+        // 탐색 중 인식이 이어지면 시드 자동 LOCKED(준 TF85: 주황만·초록 전환 실패).
+        if !stickArmed {
+            if det != nil {
+                huntHitFrames += 1
+                if huntHitFrames >= autoLockAfterHits {
+                    let c = CGPoint(x: det!.rect.midX, y: det!.rect.midY)
+                    applyLockSeed(at: c)
+                    // 같은 프레임에서 stick까지 이어서 보냄.
+                }
+            } else {
+                huntHitFrames = 0
+            }
+        }
         // 탭 잠금 후 얼굴 유실이어도 시드/잠금 박스로 조준(준: 박스·움직임 없음).
         let lockRect = vision.lockedRect ?? (stickArmed ? output.target?.rect : nil)
         let center: CGPoint? = {

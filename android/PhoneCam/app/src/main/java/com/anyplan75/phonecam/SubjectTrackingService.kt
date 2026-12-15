@@ -35,8 +35,10 @@ class SubjectTrackingService(
     @Volatile var showDeadzoneGuide = false
     @Volatile var showDebugOverlay = true
     @Volatile private var manualOverride = false
-    /** 탭으로 잠그기 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75). */
+    /** 탭/자동시드 잠금 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75). */
     @Volatile private var stickArmed = false
+    @Volatile private var huntHitFrames = 0
+    private val autoLockAfterHits = 8
     @Volatile private var lastInferMs = 0L
     private var lastProcessMs = 0L
 
@@ -58,6 +60,7 @@ class SubjectTrackingService(
             enabled = true
             manualOverride = false
             stickArmed = false
+            huntHitFrames = 0
             controller.settings = settings
             controller.start(hunting = true)
             vision.clearLock()
@@ -79,17 +82,51 @@ class SubjectTrackingService(
 
     fun toggle() = setEnabled(!enabled)
 
+    /** OFF→ON→LOCKED→OFF. 미잠금 ON이면 현재 박스로 stickArmed. */
+    fun armOrDisable(): Boolean {
+        if (!enabled) {
+            setEnabled(true)
+            return true
+        }
+        if (!stickArmed) {
+            lockToCurrentOrCenter()
+            return true
+        }
+        setEnabled(false)
+        return false
+    }
+
     fun applyRemote(on: Boolean) = setEnabled(on)
 
     fun tap(nx: Float, ny: Float) {
         if (!enabled) return
+        val t = output.target
+        if (t != null && (output.phase == SubjectTrackPhase.HUNTING || !t.locked)) {
+            applyLockSeed((t.left + t.right) * 0.5f, (t.top + t.bottom) * 0.5f)
+            return
+        }
+        applyLockSeed(nx, ny)
+    }
+
+    fun lockToCurrentOrCenter() {
+        if (!enabled) return
+        val t = output.target
+        if (t != null) {
+            applyLockSeed((t.left + t.right) * 0.5f, (t.top + t.bottom) * 0.5f)
+        } else {
+            applyLockSeed(0.5f, 0.42f)
+        }
+    }
+
+    private fun applyLockSeed(nx: Float, ny: Float) {
+        val x = nx.coerceIn(0f, 1f)
+        val y = ny.coerceIn(0f, 1f)
         stickArmed = true
+        huntHitFrames = 0
         vision.region = settings.region
-        vision.tapToTrack(nx, ny)
-        // 탭마다 컨트롤러 재시작 — STOPPING/유실 잔여 상태 제거.
+        vision.tapToTrack(x, y)
         controller.start(hunting = false)
-        // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
-        val seed = SubjectTrackRegionBox.seed(nx, ny, settings.region, androidBoost = true)
+        val seed = SubjectTrackRegionBox.seed(x, y, settings.region, androidBoost = true)
         output = SubjectTrackOutput(
             0f,
             0f,
@@ -133,6 +170,7 @@ class SubjectTrackingService(
     private fun stopWithBurst() {
         enabled = false
         stickArmed = false
+        huntHitFrames = 0
         vision.clearLock()
         output = controller.requestStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
         ble?.setTrackingStick(0f, 0f, 0f)
@@ -189,6 +227,17 @@ class SubjectTrackingService(
 
     private fun applyDetection(det: SubjectVisionTracker.Detection?, dt: Double, now: Long) {
         if (!enabled || manualOverride) return
+        // 탐색 중 인식이 이어지면 시드 자동 LOCKED(준 TF85: 주황만·초록 전환 실패).
+        if (!stickArmed) {
+            if (det != null) {
+                huntHitFrames += 1
+                if (huntHitFrames >= autoLockAfterHits) {
+                    applyLockSeed(det.midX, det.midY)
+                }
+            } else {
+                huntHitFrames = 0
+            }
+        }
         // 탭 잠금 후 얼굴 유실이어도 시드/잠금 박스로 조준(준: 박스만 있고 안 움직임).
         val lock = vision.lockedRect ?: output.target?.takeIf { stickArmed }
         val aimX = det?.midX ?: lock?.let { (it.left + it.right) * 0.5f }

@@ -420,18 +420,18 @@ struct NDIMobileCameraHostScreen: View {
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
                 .allowsHitTesting(false)
-                // 추적 ON 탭 레이어(프리뷰 히트 끔 + 이 레이어). 버튼 overlay가 위에 있어 칩은 그대로.
+                // 추적 ON 탭 레이어. highPriority로 드래그 유실 줄임(준 TF85: 탭→LOCKED 실패).
                 if session.subjectTracking {
                     Color.clear
                         .contentShape(Rectangle())
-                        .gesture(
+                        .highPriorityGesture(
                             DragGesture(minimumDistance: 0)
                                 .onEnded { value in
                                     let p = CGPoint(
                                         x: value.location.x / max(geo.size.width, 1),
                                         y: value.location.y / max(geo.size.height, 1)
                                     )
-                                    session.subjectTracker.tap(at: p)
+                                    session.subjectTrackTap(at: p)
                                 }
                         )
                 }
@@ -806,13 +806,15 @@ struct NDIMobileCameraHostScreen: View {
         Button {
             session.toggleSubjectTracking()
         } label: {
-            Text(session.subjectTracking ? "추적 ON" : "추적")
+            let locked = session.subjectTracker.isStickArmed
+            Text(locked ? "잠금" : (session.subjectTracking ? "추적 ON" : "추적"))
                 .font(.caption.weight(.bold))
                 .foregroundStyle(session.subjectTracking ? Color.white : ink)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(
-                    session.subjectTracking ? green : Color.black.opacity(0.45),
+                    locked ? Color(hex: 0x22C55E)
+                        : (session.subjectTracking ? Color.orange.opacity(0.9) : Color.black.opacity(0.45)),
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
         }

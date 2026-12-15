@@ -212,7 +212,9 @@ final class PhoneCamSession: ObservableObject {
            let region = SubjectTrackRegion(rawValue: regionRaw) {
             remoteTrackRegion = region
         }
-        let locked = (fields["locked"] as? Bool) ?? ((fields["locked"] as? Int).map { $0 != 0 } ?? false)
+        var locked = (fields["locked"] as? Bool) ?? ((fields["locked"] as? Int).map { $0 != 0 } ?? false)
+        // phase=locked 인데 locked 플래그가 빠지면 주황으로 남는 문제 방지.
+        if remoteTrackPhase == .locked { locked = true }
         if let l = Self.cgFloatVal(fields["l"]),
            let t = Self.cgFloatVal(fields["t"]),
            let r = Self.cgFloatVal(fields["r"]),
@@ -225,6 +227,8 @@ final class PhoneCamSession: ObservableObject {
         } else if !on {
             remoteTrackTarget = nil
             remoteTrackPhase = .idle
+        } else if locked, remoteTrackTarget != nil {
+            remoteTrackTarget = SubjectTrackTarget(rect: remoteTrackTarget!.rect, locked: true)
         }
     }
 
@@ -245,7 +249,7 @@ final class PhoneCamSession: ObservableObject {
         host.broadcastSubjectTrackState(
             on: subjectTracker.enabled,
             phase: out.phase.rawValue,
-            locked: out.target?.locked ?? false,
+            locked: subjectTracker.isStickArmed || (out.target?.locked ?? false),
             rect: out.target?.rect,
             region: region,
             force: force
@@ -587,9 +591,28 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = "모드 \(name)(\(m)) 보냄"
     }
 
-    /// 피사체추적 토글. 녹색=ON(UI). Vision→stick. Follow(1) 금지(홈 위 밀림).
+    /// 피사체추적 토글. OFF→ON(주황)→LOCKED(초록·stickArmed)→OFF. Follow(1) 금지.
     func toggleSubjectTracking() {
+        if drivesLocalBle || hostMode {
+            let on = subjectTracker.armOrDisable()
+            subjectTracking = subjectTracker.enabled
+            socket.sendSubjectTrack(on)
+            pushTrackStateToControl(force: true)
+            if !subjectTracker.enabled {
+                lastCommandNote = "피사체추적 끔 · 정지×3"
+            } else if subjectTracker.isStickArmed {
+                lastCommandNote = "피사체추적 LOCKED · stick"
+            } else {
+                lastCommandNote = "피사체추적 ON · 인식되면 잠금"
+            }
+            return
+        }
+        // Control → Camera: ON일 때 한 번 더 누르면 화면 중앙 시드 탭(LOCKED).
         if subjectTracking {
+            if remoteTrackPhase != .locked {
+                subjectTrackTap(at: CGPoint(x: 0.5, y: 0.42))
+                return
+            }
             setSubjectTracking(false)
             return
         }
@@ -631,14 +654,26 @@ final class PhoneCamSession: ObservableObject {
         let nx = min(1, max(0, normalized.x))
         let ny = min(1, max(0, normalized.y))
         if drivesLocalBle || hostMode {
+            // 추적 OFF면 먼저 ON 후 잠금(탭 한 번에 stickArmed).
+            if !subjectTracker.enabled {
+                subjectTracker.setEnabled(true)
+            }
             subjectTracker.tap(at: CGPoint(x: nx, y: ny))
+            subjectTracking = subjectTracker.enabled
             pushTrackStateToControl(force: true)
-            lastCommandNote = "추적 탭 · 잠금"
+            lastCommandNote = "추적 탭 · LOCKED"
             return
         }
         guard subjectTracking else { return }
         socket.sendSubjectTrackTap(nx: Double(nx), ny: Double(ny))
-        let seed = SubjectTrackRegionBox.seed(around: CGPoint(x: nx, y: ny), region: remoteTrackRegion)
+        // 주황 박스가 있으면 그 자리를 시드로(빗나간 탭도 초록).
+        let seedCenter: CGPoint
+        if let t = remoteTrackTarget, !t.locked {
+            seedCenter = CGPoint(x: t.rect.midX, y: t.rect.midY)
+        } else {
+            seedCenter = CGPoint(x: nx, y: ny)
+        }
+        let seed = SubjectTrackRegionBox.seed(around: seedCenter, region: remoteTrackRegion)
         remoteTrackPhase = .locked
         remoteTrackTarget = SubjectTrackTarget(rect: seed, locked: true)
         lastCommandNote = "추적 탭 · Camera에 보냄"
@@ -743,9 +778,13 @@ final class PhoneCamSession: ObservableObject {
         h.onSubjectTrackTap = { [weak self] nx, ny in
             Task { @MainActor in
                 guard let self else { return }
+                if !self.subjectTracker.enabled {
+                    self.subjectTracker.setEnabled(true)
+                }
                 self.subjectTracker.tap(at: CGPoint(x: nx, y: ny))
                 self.subjectTracking = self.subjectTracker.enabled
                 self.pushTrackStateToControl(force: true)
+                self.lastCommandNote = "Control → 추적탭 LOCKED"
             }
         }
         h.onSubjectTrackRegion = { [weak self] raw in

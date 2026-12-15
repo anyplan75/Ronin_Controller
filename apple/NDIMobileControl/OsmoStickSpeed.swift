@@ -19,21 +19,21 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 4.0, expo: 1.0),
     ]
 
-    /// **OM4만** v23: 구 보통→느림 · 구 빠름→보통 · 새 빠름=구 빠름 gain×5(준 실기).
+    /// **OM4만** v24: 지금의 보통→새 느림 · 구 빠름→새 보통 · 새 빠름=지금 빠름 gain×3(준 확정).
     static let om4Tiers: [Tier] = [
-        Tier(ceiling: 1.0, gain: 16.0, expo: 1.0),
         Tier(ceiling: 1.0, gain: 28.0, expo: 1.0),
         Tier(ceiling: 1.0, gain: 140.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 420.0, expo: 1.0),
     ]
 
-    /// **OM6=OM7** v23: 느림↓↓(준: 느림이 보통처럼 느껴짐) · 보통·빠름 유지.
+    /// **OM6=OM7** v24: 느림=지금÷5 · 빠름 gain=지금×1.3 · 보통 유지(준 확정).
     static let wideTiers: [Tier] = [
-        Tier(ceiling: 0.003, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.0006, gain: 1.0, expo: 1.0),
         Tier(ceiling: 0.15, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 5.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 6.5, expo: 1.0),
     ]
 
-    /// OM7 = OM6와 동일 표(v23).
+    /// OM7 = OM6와 동일 표(v24).
     static let om7Tiers: [Tier] = wideTiers
 
     static func tiers(for kind: OsmoMobileKind) -> [Tier] {
@@ -56,7 +56,7 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    static let scaleVersion = 23
+    static let scaleVersion = 24
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

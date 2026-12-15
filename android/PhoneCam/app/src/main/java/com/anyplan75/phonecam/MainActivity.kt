@@ -153,6 +153,7 @@ class MainActivity : Activity() {
         }
         host.onSubjectTrackTap = { nx, ny ->
             ui.post {
+                if (!subjectTracker.enabled) subjectTracker.applyRemote(true)
                 subjectTracker.tap(nx, ny)
                 refreshTrackUi()
                 pushTrackStateToControl(force = true)
@@ -319,7 +320,7 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = roundRect(0x73000000, 10)
             setOnClickListener {
-                subjectTracker.toggle()
+                subjectTracker.armOrDisable()
                 refreshTrackUi()
             }
         }
@@ -924,9 +925,19 @@ class MainActivity : Activity() {
     private fun refreshTrackUi() {
         if (!::trackBtn.isInitialized || !::subjectTracker.isInitialized) return
         val on = subjectTracker.enabled
-        trackBtn.text = if (on) "추적 ON" else "추적"
-        trackBtn.setBackgroundColor(if (on) green else 0x73000000)
-        trackBtn.background = roundRect(if (on) green else 0x73000000, 10)
+        val locked = subjectTracker.isStickArmed()
+        trackBtn.text = when {
+            locked -> "잠금"
+            on -> "추적 ON"
+            else -> "추적"
+        }
+        val bg = when {
+            locked -> 0xFF22C55E.toInt()
+            on -> 0xFFE67E22.toInt()
+            else -> 0x73000000
+        }
+        trackBtn.setBackgroundColor(bg)
+        trackBtn.background = roundRect(bg, 10)
         if (::trackOverlay.isInitialized) {
             // LIVE·1080p 헤더(~56dp) + 오버레이 상단 패딩 아래.
             val debugTop = overlay.paddingTop + dp(56)
@@ -948,7 +959,7 @@ class MainActivity : Activity() {
         host.broadcastSubjectTrackState(
             on = subjectTracker.enabled,
             phase = out.phase.name.lowercase(),
-            locked = t?.locked == true,
+            locked = subjectTracker.isStickArmed() || t?.locked == true,
             left = t?.left,
             top = t?.top,
             right = t?.right,
@@ -1400,10 +1411,14 @@ class MainActivity : Activity() {
         })
         box.addView(section("피사체 추적"))
         box.addView(Button(this).apply {
-            fun label() = if (subjectTracker.enabled) "추적 ON" else "추적 OFF"
+            fun label() = when {
+                subjectTracker.isStickArmed() -> "잠금"
+                subjectTracker.enabled -> "추적 ON"
+                else -> "추적 OFF"
+            }
             text = label()
             setOnClickListener {
-                subjectTracker.toggle()
+                subjectTracker.armOrDisable()
                 text = label()
                 refreshTrackUi()
             }
