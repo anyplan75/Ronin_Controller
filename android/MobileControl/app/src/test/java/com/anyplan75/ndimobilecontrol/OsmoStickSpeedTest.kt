@@ -4,24 +4,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 속도 3단 — scaleVersion 25 (DB v22 + 준 공식 1회). */
+/** 속도 3단 — scaleVersion 27 (OM4 v25×2). */
 class OsmoStickSpeedTest {
     private fun full(kind: OsmoMobileKind) = (0..2).map { OsmoStickSpeed.scale(it, 1f, kind) }
 
     @Test
-    fun om4V25FromV22NormalAsSlowFastTimes3() {
+    fun om4V27DoublesV25Gains() {
         val k = OsmoMobileKind.OM4
         val (s, n, f) = full(k)
         assertEquals(1f, s, 1e-6f)
         assertEquals(1f, n, 1e-6f)
         assertEquals(1f, f, 1e-6f)
         assertEquals(OsmoStickSpeed.OM4_TIERS, OsmoStickSpeed.tiers(k))
-        // v22 보통(g16)=새 느림 · v22 빠름(g28)=새 보통 · 새 빠름 g84=g28×3.
-        assertEquals(16f, OsmoStickSpeed.OM4_TIERS[0].gain, 1e-6f)
-        assertEquals(28f, OsmoStickSpeed.OM4_TIERS[1].gain, 1e-6f)
-        assertEquals(84f, OsmoStickSpeed.OM4_TIERS[2].gain, 1e-6f)
-        assertTrue("보통이 느림보다 먼저 천장", OsmoStickSpeed.scale(1, 0.05f, k) > OsmoStickSpeed.scale(0, 0.05f, k))
-        assertTrue("빠름 부분스틱 >> 보통", OsmoStickSpeed.scale(2, 0.02f, k) > OsmoStickSpeed.scale(1, 0.02f, k))
+        // v25 g16/28/84 → ×2.
+        assertEquals(32f, OsmoStickSpeed.OM4_TIERS[0].gain, 1e-6f)
+        assertEquals(56f, OsmoStickSpeed.OM4_TIERS[1].gain, 1e-6f)
+        assertEquals(168f, OsmoStickSpeed.OM4_TIERS[2].gain, 1e-6f)
+        // gain↑로 0.05는 이미 천장 — 더 작은 raw로 단 차이 확인.
+        assertTrue("보통이 느림보다 먼저 천장", OsmoStickSpeed.scale(1, 0.02f, k) > OsmoStickSpeed.scale(0, 0.02f, k))
+        assertTrue("빠름 부분스틱 >> 보통", OsmoStickSpeed.scale(2, 0.01f, k) > OsmoStickSpeed.scale(1, 0.01f, k))
     }
 
     @Test

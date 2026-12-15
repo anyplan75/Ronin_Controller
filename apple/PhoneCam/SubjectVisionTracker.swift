@@ -56,7 +56,7 @@ final class SubjectVisionTracker {
         if let req = objectRequest {
             do {
                 try sequenceHandler.perform([req], on: pixelBuffer)
-                if let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence >= 0.18 {
+                if let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence >= 0.10 {
                     lastObservation = obs
                     let rect = visionToUI(obs.boundingBox)
                     lockedRect = rect
@@ -134,7 +134,8 @@ final class SubjectVisionTracker {
         let vRect = uiToVision(rectUI)
         let obs = VNDetectedObjectObservation(boundingBox: vRect)
         let req = VNTrackObjectRequest(detectedObjectObservation: obs)
-        req.trackingLevel = .accurate
+        // .fast: 폰에서 유실↓·따라감↑(.accurate는 부하로 인식 끊김·준 TF89).
+        req.trackingLevel = .fast
         objectRequest = req
         lastObservation = obs
         try? sequenceHandler.perform([req], on: pixelBuffer)

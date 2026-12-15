@@ -357,7 +357,10 @@ class MainActivity : Activity() {
                 MotionEvent.ACTION_UP -> {
                     val w = v.width.coerceAtLeast(1).toFloat()
                     val h = v.height.coerceAtLeast(1).toFloat()
-                    subjectTracker.tap((e.x / w).coerceIn(0f, 1f), (e.y / h).coerceIn(0f, 1f))
+                    // FILL(center-crop) 기준 — 뷰 전체 비율이면 탭이 어긋남(준 TF90).
+                    val aspect = ndi.previewContentAspect()
+                    val (nx, ny) = PreviewNorm.viewToNorm(e.x, e.y, w, h, aspect)
+                    subjectTracker.tap(nx, ny)
                     refreshTrackUi()
                     true
                 }
@@ -947,6 +950,7 @@ class MainActivity : Activity() {
                 subjectTracker.showDeadzoneGuide,
                 subjectTracker.showDebugOverlay,
                 debugTop,
+                ndi.previewContentAspect(),
             )
         }
     }
@@ -1813,6 +1817,8 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
     private var showDebug = true
     /** LIVE·해상도 헤더와 안 겹치게(px, 원점=뷰 상단). */
     private var debugTopPx = 120f
+    /** FILL 매핑용 영상 종횡비. */
+    private var imgAspect = 16f / 9f
     private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f
@@ -1838,12 +1844,14 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
         deadzone: Boolean,
         debug: Boolean,
         debugTop: Int = 120,
+        contentAspect: Float = 16f / 9f,
     ) {
         output = out
         settings = st
         showDeadzone = deadzone
         showDebug = debug
         debugTopPx = debugTop.toFloat()
+        imgAspect = contentAspect.coerceAtLeast(0.01f)
         invalidate()
     }
 
@@ -1851,23 +1859,33 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
+        val content = PreviewNorm.contentRect(w, h, imgAspect)
         if (showDeadzone && output.phase != SubjectTrackPhase.IDLE) {
             val dz = settings.deadzone
-            val bw = w * dz * 2f
-            val bh = h * dz * 2f
-            canvas.drawRect(w * 0.5f - bw / 2, h * 0.5f - bh / 2, w * 0.5f + bw / 2, h * 0.5f + bh / 2, dzPaint)
+            val bw = content.width() * dz * 2f
+            val bh = content.height() * dz * 2f
+            canvas.drawRect(
+                content.centerX() - bw / 2,
+                content.centerY() - bh / 2,
+                content.centerX() + bw / 2,
+                content.centerY() + bh / 2,
+                dzPaint,
+            )
         }
         output.target?.let { t ->
             boxPaint.color = if (t.locked) 0xFF22C55E.toInt() else 0xFFFFA500.toInt()
-            canvas.drawRect(t.left * w, t.top * h, t.right * w, t.bottom * h, boxPaint)
+            val box = PreviewNorm.normToView(t.left, t.top, t.right, t.bottom, w, h, imgAspect)
+            canvas.drawRect(box, boxPaint)
         }
         if (showDebug && output.phase != SubjectTrackPhase.IDLE) {
+            val landscape = w > h
             val line1 = output.phase.name
             val line2 = "Yaw %.2f  Pitch %.2f".format(output.yaw, output.pitch)
             val pad = 16f
             val textW = max(textPaint.measureText(line1), textPaint.measureText(line2))
-            val top = debugTopPx
-            val left = 16f
+            val top = if (landscape) max(12f, debugTopPx - 40f) else debugTopPx
+            // 가로: LIVE(좌상)와 겹침 → 우상단(준 TF90).
+            val left = if (landscape) w - textW - pad * 2 - 16f else 16f
             canvas.drawRoundRect(
                 left,
                 top,

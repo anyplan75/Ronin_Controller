@@ -415,8 +415,9 @@ struct NDIMobileCameraHostScreen: View {
                     settings: session.subjectTracker.settings,
                     showDeadzone: session.subjectTracker.showDeadzoneGuide,
                     showDebug: session.subjectTracker.showDebugOverlay,
-                    // LIVE·1080p 헤더 아래(준 실기 겹침).
-                    debugTop: safeTop + (showHud ? 62 : 12)
+                    // 세로: LIVE 헤더 아래. 가로: LIVE와 겹침 → 우상단(준 TF90).
+                    debugTop: safeTop + (showHud ? 62 : 12),
+                    landscape: geo.size.width > geo.size.height
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
                 .allowsHitTesting(false)
@@ -444,7 +445,7 @@ struct NDIMobileCameraHostScreen: View {
                     .padding(.trailing, 10)
                     .allowsHitTesting(false)
             }
-            // 가로: 왼쪽 IP/Osmo와 겹침 → 카메라뷰 오른쪽(준 TF88). 세로는 기존 좌하단.
+            // 가로: IP(좌)·송출/설정(우하)와 겹치지 않게 우하단·바 위(준 TF88·TF90).
             .overlay(alignment: geo.size.width > geo.size.height ? .bottomTrailing : .bottomLeading) {
                 HStack(spacing: 8) {
                     trackToggleChip
@@ -459,9 +460,9 @@ struct NDIMobileCameraHostScreen: View {
                     .accessibilityLabel("추적 튜닝")
                 }
                 .padding(.horizontal, 12)
-                // 가로: 하단 우측 송출·설정 줄 위로 올려 겹침 제거.
-                .padding(.bottom, showHud && geo.size.width > geo.size.height ? 110 : 14)
-                .padding(.trailing, geo.size.width > geo.size.height ? max(8, 12) : 0)
+                // 가로: 하단 타일(68) + 여유. 세로는 기존.
+                .padding(.bottom, showHud && geo.size.width > geo.size.height ? 96 : 14)
+                .padding(.trailing, geo.size.width > geo.size.height ? 10 : 0)
             }
             .overlay(alignment: .top) {
                 if showHud {
@@ -1074,8 +1075,10 @@ private struct SubjectTrackOverlay: View {
     let settings: SubjectTrackingSettings
     let showDeadzone: Bool
     let showDebug: Bool
-    /// LIVE·해상도 헤더와 안 겹치게(포인트, 원점=뷰 상단).
+    /// 세로: LIVE·해상도 헤더 아래(포인트).
     var debugTop: CGFloat = 72
+    /// 가로: LIVE(좌상)와 STOPPING 디버그가 겹치지 않게 우상단.
+    var landscape: Bool = false
 
     var body: some View {
         GeometryReader { geo in
@@ -1101,15 +1104,17 @@ private struct SubjectTrackOverlay: View {
                 }
                 if showDebug, output.phase != .idle {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(output.phase.rawValue)
+                        Text(output.phase.rawValue.uppercased())
                         Text(String(format: "Yaw %.2f  Pitch %.2f", output.yaw, output.pitch))
                     }
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.white)
                     .padding(8)
                     .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .padding(.leading, 12)
-                    .padding(.top, debugTop)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: landscape ? .topTrailing : .topLeading)
+                    .padding(.leading, landscape ? 0 : 12)
+                    .padding(.trailing, landscape ? 12 : 0)
+                    .padding(.top, landscape ? max(10, debugTop - 40) : debugTop)
                 }
             }
         }

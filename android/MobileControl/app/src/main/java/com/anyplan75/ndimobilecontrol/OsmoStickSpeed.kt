@@ -22,13 +22,12 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM4** v25: DB v22(보통 g16 · 빠름 g28)에 준 공식 1회.
-     * 느림=g16 · 보통=g28 · 빠름=g84(=g28×3). (v24 g420은 풀스틱 체감 0)
+     * **OM4** v27: v25(g16/28/84) 전체 ×2 — 준 TF89 「전체 속도 ×2」.
      */
     val OM4_TIERS = listOf(
-        Tier(1.0f, 16.0f, 1.0f),
-        Tier(1.0f, 28.0f, 1.0f),
-        Tier(1.0f, 84.0f, 1.0f),
+        Tier(1.0f, 32.0f, 1.0f),
+        Tier(1.0f, 56.0f, 1.0f),
+        Tier(1.0f, 168.0f, 1.0f),
     )
 
     /**
@@ -57,8 +56,8 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    /** v26: OM7 04/0C+기종 폴백과 함께 prefs 리셋(표 수치 v25 유지). */
-    const val SCALE_VERSION = 26
+    /** v27: OM4 전체 ×2 prefs 리셋. */
+    const val SCALE_VERSION = 27
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =

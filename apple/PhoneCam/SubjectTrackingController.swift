@@ -65,16 +65,16 @@ enum SubjectTrackRegionBox {
 }
 
 struct SubjectTrackingSettings: Equatable {
-    /// P 게인(오차 1.0 → 이 배율의 최대 속도). TF88: 1.6→2.6(초록인데 아주 작게·중앙 미정렬).
-    var pGain: Float = 2.6
+    /// P 게인. v5: 폭주 방지(2.6→1.2) · 부호 수정과 함께.
+    var pGain: Float = 1.2
     /// D 게인(오차 변화율 감쇠).
-    var dGain: Float = 0.40
-    /// EMA 스무딩(0=즉시 · 1=이전만). 낮출수록 중앙 추종↑.
-    var emaAlpha: Float = 0.18
-    /// 데드존 반폭(화면 비율). 너무 크면 중앙에 못 두고 멈춤.
-    var deadzone: Float = 0.015
-    /// 정규화 최대 속도(|v|≤1).
-    var maxSpeed: Float = 0.95
+    var dGain: Float = 0.25
+    /// EMA 스무딩(0=즉시 · 1=이전만).
+    var emaAlpha: Float = 0.30
+    /// 데드존 반폭. 중앙 근처 미세 오차로 요 지속 회전 방지.
+    var deadzone: Float = 0.035
+    /// 정규화 최대 속도(|v|≤1). 추적 천장 낮춤(폭주 완화).
+    var maxSpeed: Float = 0.55
     var invertX: Bool = false
     var invertY: Bool = false
     /// 세로 화면이면 X/Y 축을 바꿔 팬·틸트에 맞춤.
@@ -86,9 +86,11 @@ struct SubjectTrackingSettings: Equatable {
     /// 머리 / 상반신 / 몸전체.
     var region: SubjectTrackRegion = .upperBody
 
-    /// v3: TF88 게인/데드존 기본값 강제(옛 v1/v2 저장이 약한 추종을 유지하던 문제).
-    static let storageKey = "phonecam.subjectTrack.settings.v3"
+    /// v5: TF90 요 폭주 — 부호·게인·데드존·천장.
+    static let storageKey = "phonecam.subjectTrack.settings.v5"
     private static let legacyKeys = [
+        "phonecam.subjectTrack.settings.v4",
+        "phonecam.subjectTrack.settings.v3",
         "phonecam.subjectTrack.settings.v2",
         "phonecam.subjectTrack.settings.v1",
     ]
@@ -266,7 +268,7 @@ final class SubjectTrackingController {
             phase = locked ? .locked : .hunting
             let cx = Float(c.x)
             let cy = Float(c.y)
-            // 오차: 대상이 중앙보다 오른쪽(+X) → 짐벌 요(+)=오른쪽으로 따라감.
+            // 화면 오차(오른쪽 +, 아래 +). 닫힌루프 요는 아래에서 부호 반전.
             var errX = cx - 0.5
             var errY = cy - 0.5
             let dz = max(0, settings.deadzone)
@@ -296,8 +298,10 @@ final class SubjectTrackingController {
             prevErrY = errY
             hasPrevErr = true
 
-            // 화면 Y는 아래가 +. 대상이 중앙보다 위(errY<0) → 카메라 위(tilt+) → pitch에 -errY.
-            var yawCmd = settings.pGain * errX + settings.dGain * dErrX
+            // 요→roll 닫힌루프: 화면 오른쪽(+errX)에 +roll 넣으면 더 멀어져 빙글 폭주(준 TF89).
+            // 부호 반전(−errX)으로 중앙으로 끌어옴. 패드 개루프 요 부호와 별개.
+            // 화면 Y 아래(+) → 카메라 위(tilt+)는 −errY.
+            var yawCmd = settings.pGain * (-errX) + settings.dGain * (-dErrX)
             var pitchCmd = settings.pGain * (-errY) + settings.dGain * (-dErrY)
 
             // 축 매핑

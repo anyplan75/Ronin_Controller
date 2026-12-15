@@ -2,6 +2,7 @@ package com.anyplan75.phonecam
 
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.YuvImage
 import android.media.Image
@@ -18,8 +19,7 @@ import kotlin.math.roundToInt
 
 /**
  * ML Kit Face + Tap-to-Track.
- * iOS보다 인식률이 낮았던 원인: 풀해상도+80ms 타임아웃·FAST·minFace 기본(0.1).
- * → 긴 변 640 다운스케일 · ACCURATE · minFace 0.05 · 대기 150ms · 시드/IOU 완화.
+ * 박스는 **세운(upright) 영상** 정규화 — 미리보기·탭과 같은 좌표계(준 TF90 탭 어긋남).
  */
 class SubjectVisionTracker {
     data class Detection(
@@ -38,11 +38,11 @@ class SubjectVisionTracker {
 
     private val detector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
+            // ACCURATE + 여유 타임아웃 — FAST는 iOS 대비 인식↓(준 TF90).
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
-            // 기본 0.1 → 멀리/작은 얼굴도 잡음(준: Android 인식률 < iOS).
-            .setMinFaceSize(0.05f)
+            .setMinFaceSize(0.04f)
             .enableTracking()
             .build(),
     )
@@ -95,7 +95,18 @@ class SubjectVisionTracker {
 
     /** 다운스케일 Bitmap 경로(비동기 infer·테스트). */
     fun processBitmap(bmp: Bitmap, rotationDegrees: Int = 0): Detection? {
-        val input = InputImage.fromBitmap(bmp, rotationDegrees)
+        // 센서 버퍼를 세운 뒤 rotation=0으로 돌림 — 박스·탭·오버레이가 같은 UI 좌표.
+        val upright = ensureUpright(bmp, rotationDegrees)
+        val owned = upright !== bmp
+        try {
+            return processUpright(upright)
+        } finally {
+            if (owned && !upright.isRecycled) upright.recycle()
+        }
+    }
+
+    private fun processUpright(bmp: Bitmap): Detection? {
+        val input = InputImage.fromBitmap(bmp, 0)
         val faces = try {
             Tasks.await(detector.process(input), DETECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         } catch (_: Exception) {
@@ -173,7 +184,16 @@ class SubjectVisionTracker {
     companion object {
         /** Vision 입력 긴 변(iOS 480보다 약간 크게 — Android ML Kit 정밀도). */
         const val TARGET_LONG_EDGE = 640
-        const val DETECT_TIMEOUT_MS = 150L
+        /** ACCURATE가 150ms에 자주 타임아웃 → 인식↓. */
+        const val DETECT_TIMEOUT_MS = 350L
+
+        /** 센서 버퍼 → 화면과 같은 세운 Bitmap. */
+        fun ensureUpright(src: Bitmap, rotationDegrees: Int): Bitmap {
+            val deg = ((rotationDegrees % 360) + 360) % 360
+            if (deg == 0) return src
+            val m = Matrix().apply { postRotate(deg.toFloat()) }
+            return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+        }
 
         /** YUV_420_888 → JPEG → 스케일 Bitmap. 실패 시 null. */
         fun yuvToScaledBitmap(image: Image, longEdge: Int): Bitmap? {

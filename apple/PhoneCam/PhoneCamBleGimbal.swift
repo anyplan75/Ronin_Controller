@@ -377,6 +377,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     /// Latest만 보관. 논제로면 write 루프를 바로 깨워 홈과 같이 FFF5로 나가게 함.
     private var yawFpvEnsured = false
+    /// 추적 세션 동안 FPV 유지 — stick=0마다 yawFpvEnsured를 지우면 mode 폭주·끊김(준 TF89).
+    private var trackingFpvHold = false
     /// stickLock 안에서만. 손 뗌 순간(04/0C 정지 프레임) 감지용.
     private var stickWasLive = false
     /// bleWriteQueue 전용. 기종별 stick 최소 간격 확인용.
@@ -403,7 +405,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     /// LOCKED 진입 시 Follow→FPV. roll(요) stick 전에 모드를 열어 본체 무반응을 막음.
     func ensureTrackingFpv() {
         guard adapter.driveMode == 2 else { return }
+        let already = trackingFpvHold && yawFpvEnsured
+        trackingFpvHold = true
         yawFpvEnsured = true
+        // 이미 추적 FPV면 mode 재전송 안 함(폭주·자세 흔들림 방지).
+        guard !already else { return }
         enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: 2))
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
     }
@@ -436,7 +442,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         stickRoll = roll
         let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
         let needFpv = allowFpv && abs(roll) > 0.02 && !yawFpvEnsured && adapter.driveMode == 2
-        if !kick { yawFpvEnsured = false }
+        // 추적 hold 중엔 0 stick으로 FPV 플래그를 지우지 않음.
+        if !kick, !trackingFpvHold { yawFpvEnsured = false }
         if needFpv { yawFpvEnsured = true }
         let released = !kick && stickWasLive
         stickWasLive = kick
@@ -688,12 +695,16 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     /// 기종 기본 모드(대개 FPV=2). Follow(1)는 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
     func restoreDriveMode() {
+        trackingFpvHold = false
+        yawFpvEnsured = false
         setMode(adapter.driveMode)
     }
 
-    /// 추적 OFF 뒤 틸트·롤을 수평으로(홈 FE 01 없이 OsmoLevel만). OM6/OM7.
+    /// 추적 OFF 뒤 수평. 기본 OFF — prefs 켠 경우만(준 TF89: ON/OFF로 각도 누워짐 금지).
+    static let levelAfterTrackKey = "[로닌컨트롤]_osmo_level_after_track"
     func restoreLevelAfterTrack() {
         guard adapter.levelsAfterRecenter else { return }
+        guard UserDefaults.standard.bool(forKey: Self.levelAfterTrackKey) else { return }
         startLevel()
     }
 
@@ -956,6 +967,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
         if stickLive {
             pendingOneShots.removeAll { DumlFrame.isKeepalive($0) }
+            // 장시간 추적 stick이 keepalive를 막으면 BLE 세션이 끊김·표시만 끊김(화면은 남음).
+            if writeChar != nil, now.timeIntervalSince(lastKeepaliveAt) >= 2.0 {
+                lastKeepaliveAt = now
+                let frame = DumlFrame.keepalive(seq: nextSeq())
+                remember(frame)
+                writeFrame(frame, requeueOnFail: true)
+                return
+            }
         } else if !pendingOneShots.isEmpty {
             let one = pendingOneShots.removeFirst()
             writeFrame(one, requeueOnFail: true)

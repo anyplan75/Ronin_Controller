@@ -32,9 +32,9 @@ final class SubjectTrackingService: ObservableObject {
     private(set) var manualOverrideActive = false
     /// 탭/자동시드 잠금 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75).
     private var stickArmed = false
-    /// 탐색 중 연속 인식 프레임 — 일정 횟수면 시드 자동 LOCKED(탭 실패·미탭 대비).
+    /// 탐색 중 연속 인식(표시용). 자동 LOCKED는 끔 — ON만으로 요·자세가 움직이던 문제(준 TF89).
     private var huntHitFrames = 0
-    private let autoLockAfterHits = 8
+    private let autoLockAfterHits = Int.max
 
     /// Control TCP stick=0이 추적 aim을 덮어쓰지 않게 Host가 조회.
     var isStickArmed: Bool { stickArmed && enabled && !manualOverrideActive }
@@ -176,7 +176,7 @@ final class SubjectTrackingService: ObservableObject {
         _ = reason
     }
 
-    /// 추적 종료 공통 — FPV 복구 + OM6/OM7 수평(추적 중 위로 밀린 틸트).
+    /// 추적 종료 공통 — FPV 복구. 수평(level)은 prefs 켠 경우만(기본 OFF·준 TF89 누워짐 금지).
     private func finishTrackingRestore() {
         ble?.restoreDriveMode()
         ble?.restoreLevelAfterTrack()

@@ -62,6 +62,19 @@ class NdiBridge(
         private set
     @Volatile var captureHeight: Int = 1080
         private set
+
+    /** 세운 미리보기 종횡비(탭·박스 FILL 매핑용). */
+    fun previewContentAspect(): Float {
+        val sensorSwap = sensorOrientation % 180 != 0
+        val natW = if (sensorSwap) captureHeight.toFloat() else captureWidth.toFloat()
+        val natH = if (sensorSwap) captureWidth.toFloat() else captureHeight.toFloat()
+        val displayDeg = rotationToDegrees(displayRotation())
+        val displaySwap = displayDeg % 180 != 0
+        val shownW = if (displaySwap) natH else natW
+        val shownH = if (displaySwap) natW else natH
+        return (shownW / shownH.coerceAtLeast(1f)).coerceAtLeast(0.01f)
+    }
+
     /** 후면 센서 고정 각도(보통 90). 미리보기 Matrix에 사용. */
     @Volatile private var sensorOrientation: Int = 90
 

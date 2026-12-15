@@ -81,12 +81,12 @@ object SubjectTrackRegionBox {
 
 /** BLE 실시간 피사체 추적 — 오차→속도(순수 로직). */
 data class SubjectTrackingSettings(
-    // TF88: 초록인데 아주 작게·중앙 미정렬 → 게인↑·EMA↓·데드존↓.
-    var pGain: Float = 2.6f,
-    var dGain: Float = 0.40f,
-    var emaAlpha: Float = 0.18f,
-    var deadzone: Float = 0.015f,
-    var maxSpeed: Float = 0.95f,
+    // v5 TF90: 요 폭주 — 부호 반전 + 게인·천장·데드존 완화.
+    var pGain: Float = 1.2f,
+    var dGain: Float = 0.25f,
+    var emaAlpha: Float = 0.30f,
+    var deadzone: Float = 0.035f,
+    var maxSpeed: Float = 0.55f,
     var invertX: Boolean = false,
     var invertY: Boolean = false,
     var portraitSwapAxes: Boolean = false,
@@ -111,9 +111,11 @@ data class SubjectTrackingSettings(
     }
 
     companion object {
-        /** v3: TF88 게인/데드존 기본 강제. */
-        const val KEY = "phonecam.subjectTrack.settings.v3"
+        /** v5: TF90 요 폭주. */
+        const val KEY = "phonecam.subjectTrack.settings.v5"
         private val LEGACY_KEYS = listOf(
+            "phonecam.subjectTrack.settings.v4",
+            "phonecam.subjectTrack.settings.v3",
             "phonecam.subjectTrack.settings.v2",
             "phonecam.subjectTrack.settings.v1",
         )
@@ -142,11 +144,11 @@ data class SubjectTrackingSettings(
                     )
                 } else {
                     SubjectTrackingSettings(
-                        pGain = o.optDouble("pGain", 2.6).toFloat(),
-                        dGain = o.optDouble("dGain", 0.40).toFloat(),
-                        emaAlpha = o.optDouble("emaAlpha", 0.18).toFloat(),
-                        deadzone = o.optDouble("deadzone", 0.015).toFloat(),
-                        maxSpeed = o.optDouble("maxSpeed", 0.95).toFloat(),
+                        pGain = o.optDouble("pGain", 1.2).toFloat(),
+                        dGain = o.optDouble("dGain", 0.25).toFloat(),
+                        emaAlpha = o.optDouble("emaAlpha", 0.30).toFloat(),
+                        deadzone = o.optDouble("deadzone", 0.035).toFloat(),
+                        maxSpeed = o.optDouble("maxSpeed", 0.55).toFloat(),
                         invertX = o.optBoolean("invertX", false),
                         invertY = o.optBoolean("invertY", false),
                         region = SubjectTrackRegion.fromKey(o.optString("region", SubjectTrackRegion.UPPER_BODY.key)),
@@ -284,7 +286,8 @@ class SubjectTrackingController(
             hasPrevErr = true
 
             // 화면 Y는 아래가 +. 대상이 위(errY<0) → 카메라 위(tilt+) → pitch에 -errY.
-            var yawCmd = settings.pGain * errX + settings.dGain * dErrX
+            // 요→roll 닫힌루프: +errX에 +roll이면 폭주(준 TF89). −errX로 중앙 복귀.
+            var yawCmd = settings.pGain * (-errX) + settings.dGain * (-dErrX)
             var pitchCmd = settings.pGain * (-errY) + settings.dGain * (-dErrY)
             if (settings.portraitSwapAxes) {
                 val t = yawCmd

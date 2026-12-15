@@ -38,7 +38,8 @@ class SubjectTrackingService(
     /** 탭/자동시드 잠금 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75). */
     @Volatile private var stickArmed = false
     @Volatile private var huntHitFrames = 0
-    private val autoLockAfterHits = 8
+    /** 자동 LOCKED 끔 — ON만으로 요·자세 움직이던 문제(준 TF89). */
+    private val autoLockAfterHits = Int.MAX_VALUE
     @Volatile private var lastInferMs = 0L
     private var lastProcessMs = 0L
 

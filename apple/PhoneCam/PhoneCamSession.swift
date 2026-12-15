@@ -273,7 +273,9 @@ final class PhoneCamSession: ObservableObject {
             bleStatus = "실패"
             lastCommandNote = "실패 · 다시 스캔"
         case .idle:
-            bleStatus = "끊김"
+            // 캡처/화면은 살아 있는데 BLE만 잠깐 idle이면 「끊김」이 과함(준 TF89).
+            let previewAlive = ndi.sending || ndi.previewImage != nil || (ndi.captureSession?.isRunning == true)
+            bleStatus = previewAlive ? "재연결…" : "끊김"
         }
     }
 
@@ -603,7 +605,7 @@ final class PhoneCamSession: ObservableObject {
             } else if subjectTracker.isStickArmed {
                 lastCommandNote = "피사체추적 LOCKED · stick"
             } else {
-                lastCommandNote = "피사체추적 ON · 인식되면 잠금"
+                lastCommandNote = "피사체추적 ON · 탭/잠금으로 stick"
             }
             return
         }

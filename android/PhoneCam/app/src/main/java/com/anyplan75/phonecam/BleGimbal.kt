@@ -478,6 +478,8 @@ class BleGimbal(private val context: Context) {
     }
 
     @Volatile private var yawFpvEnsured = false
+    /** 추적 세션 동안 FPV 유지 — stick=0마다 플래그 지우면 mode 폭주·끊김(준 TF89). */
+    @Volatile private var trackingFpvHold = false
     /** 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종). */
     @Volatile private var stopFramesLeft = 0
 
@@ -504,7 +506,10 @@ class BleGimbal(private val context: Context) {
     /** LOCKED 진입 시 Follow→FPV. roll(요) stick 전에 모드를 연다. */
     fun ensureTrackingFpv() {
         if (adapter.driveMode != 2) return
+        val already = trackingFpvHold && yawFpvEnsured
+        trackingFpvHold = true
         yawFpvEnsured = true
+        if (already) return
         enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
         writeExec.execute { tickWrite() }
     }
@@ -537,7 +542,7 @@ class BleGimbal(private val context: Context) {
                 kotlin.math.abs(tilt) > 0.001f ||
                 kotlin.math.abs(roll) > 0.001f
         if (!live) {
-            yawFpvEnsured = false
+            if (!trackingFpvHold) yawFpvEnsured = false
             if (stickWasLive) {
                 stickWasLive = false
                 stopFramesLeft = adapter.stopBurstCount
@@ -821,12 +826,16 @@ class BleGimbal(private val context: Context) {
 
     /** 기종 기본 모드(대개 FPV=2). Follow(1)는 OM6/OM7에서 홈이 위로 감(준 2026-12-13). */
     fun restoreDriveMode() {
+        trackingFpvHold = false
+        yawFpvEnsured = false
         setMode(adapter.driveMode)
     }
 
-    /** 추적 OFF 뒤 틸트·롤을 수평으로(홈 FE 01 없이 OsmoLevel만). OM6/OM7. */
+    /** 추적 OFF 뒤 수평. 기본 OFF — prefs 켠 경우만(준 TF89 누워짐 금지). */
     fun restoreLevelAfterTrack() {
         if (!adapter.levelsAfterRecenter) return
+        val prefs = context.getSharedPreferences("phonecam", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(LEVEL_AFTER_TRACK_KEY, false)) return
         startLevel()
     }
 
@@ -899,6 +908,12 @@ class BleGimbal(private val context: Context) {
         if (stickLive) {
             synchronized(pendingOneShots) {
                 pendingOneShots.removeAll { DumlFrame.isKeepalive(it) }
+            }
+            // 장시간 추적 stick이 keepalive를 막으면 BLE 끊김·표시만 끊김(화면은 남음).
+            if (writeChar != null && nowBeat - lastKeepaliveMs >= 2000L) {
+                lastKeepaliveMs = nowBeat
+                writeFrame(DumlFrame.keepalive(nextSeq()), requeueOnFail = true)
+                return
             }
         } else {
             val one = synchronized(pendingOneShots) {
@@ -1105,6 +1120,8 @@ class BleGimbal(private val context: Context) {
         private const val PREFS = "[로닌컨트롤]_phonecam_osmo"
         private const val KEY_LAST_ADDR = "last_addr"
         private const val KEY_LAST_NAME = "last_name"
+        /** 추적 OFF 후 수평 — 기본 false(준 TF89). */
+        const val LEVEL_AFTER_TRACK_KEY = "[로닌컨트롤]_osmo_level_after_track"
         /** 회전 명령 뒤 04/27에 결과가 보일 때까지 기다리는 시간(실기 로그 약 0.9초). */
         private const val ROTATE_SETTLE_MS = 2500L
     }
