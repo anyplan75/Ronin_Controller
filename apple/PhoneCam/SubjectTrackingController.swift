@@ -69,10 +69,10 @@ struct SubjectTrackingSettings: Equatable {
     var pGain: Float = 1.6
     /// D 게인(오차 변화율 감쇠).
     var dGain: Float = 0.35
-    /// EMA 스무딩(0=즉시 · 1=이전만). 기본 0.35.
-    var emaAlpha: Float = 0.35
-    /// 데드존 반폭(화면 비율). 기본 7%.
-    var deadzone: Float = 0.07
+    /// EMA 스무딩(0=즉시 · 1=이전만). 인식↑ 떨림 완화 0.42.
+    var emaAlpha: Float = 0.42
+    /// 데드존 반폭(화면 비율). 인식↑ 오탐 완화 8%.
+    var deadzone: Float = 0.08
     /// 정규화 최대 속도(|v|≤1).
     var maxSpeed: Float = 0.55
     var invertX: Bool = false

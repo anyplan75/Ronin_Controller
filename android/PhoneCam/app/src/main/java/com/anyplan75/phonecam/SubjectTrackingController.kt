@@ -43,11 +43,13 @@ object SubjectTrackRegionBox {
         }
     }
 
-    fun seed(nx: Float, ny: Float, region: SubjectTrackRegion): Rect {
+    fun seed(nx: Float, ny: Float, region: SubjectTrackRegion, androidBoost: Boolean = false): Rect {
+        // androidBoost: iOS 대비 시드 한 단계↑(준: Android 인식·탭 히트 낮음).
+        val boost = if (androidBoost) 1.25f else 1f
         val (hw, hh) = when (region) {
-            SubjectTrackRegion.HEAD -> 0.07f to 0.10f
-            SubjectTrackRegion.UPPER_BODY -> 0.11f to 0.22f
-            SubjectTrackRegion.FULL_BODY -> 0.13f to 0.36f
+            SubjectTrackRegion.HEAD -> (0.07f * boost) to (0.10f * boost)
+            SubjectTrackRegion.UPPER_BODY -> (0.11f * boost) to (0.22f * boost)
+            SubjectTrackRegion.FULL_BODY -> (0.13f * boost) to (0.36f * boost)
         }
         return clamp(nx - hw, ny - hh * 0.35f, nx + hw, ny - hh * 0.35f + hh)
     }
@@ -81,8 +83,9 @@ object SubjectTrackRegionBox {
 data class SubjectTrackingSettings(
     var pGain: Float = 1.6f,
     var dGain: Float = 0.35f,
-    var emaAlpha: Float = 0.35f,
-    var deadzone: Float = 0.07f,
+    // 인식↑ 후 떨림 완화(준: 인식률 상향 시 EMA·데드존으로 균형).
+    var emaAlpha: Float = 0.42f,
+    var deadzone: Float = 0.08f,
     var maxSpeed: Float = 0.55f,
     var invertX: Boolean = false,
     var invertY: Boolean = false,
@@ -117,8 +120,8 @@ data class SubjectTrackingSettings(
                 SubjectTrackingSettings(
                     pGain = o.optDouble("pGain", 1.6).toFloat(),
                     dGain = o.optDouble("dGain", 0.35).toFloat(),
-                    emaAlpha = o.optDouble("emaAlpha", 0.35).toFloat(),
-                    deadzone = o.optDouble("deadzone", 0.07).toFloat(),
+                    emaAlpha = o.optDouble("emaAlpha", 0.42).toFloat(),
+                    deadzone = o.optDouble("deadzone", 0.08).toFloat(),
                     maxSpeed = o.optDouble("maxSpeed", 0.55).toFloat(),
                     invertX = o.optBoolean("invertX", false),
                     invertY = o.optBoolean("invertY", false),
@@ -313,13 +316,16 @@ object SubjectTrackPicker {
         return boxes.maxByOrNull { score(it) }
     }
 
-    fun nearest(boxes: List<Box>, x: Float, y: Float): Box? {
+    fun nearest(boxes: List<Box>, x: Float, y: Float, maxDist: Float = 0.45f): Box? {
         if (boxes.isEmpty()) return null
-        return boxes.minByOrNull {
+        val best = boxes.minByOrNull {
             val dx = it.midX - x
             val dy = it.midY - y
             sqrt(dx * dx + dy * dy)
-        }
+        } ?: return null
+        val dx = best.midX - x
+        val dy = best.midY - y
+        return if (sqrt(dx * dx + dy * dy) <= maxDist) best else null
     }
 
     private fun score(b: Box): Float {

@@ -87,6 +87,18 @@ final class PhoneCamNdiBridge: ObservableObject {
         }
     }
 
+    /// 짐벌 전환·방향 흔들림 뒤 캡처가 멈췄으면 다시 돌림(전체 teardown 없이).
+    func ensureCaptureRunning() {
+        refreshPreviewOrientationForDevice()
+        engine.ensureCaptureRunning()
+    }
+
+    /// OM4/6/7 장착·BLE 연결 뒤 송출이 죽었으면 전체 재송출(검정 화면 공통 복구).
+    func kickSendIfStalled() {
+        refreshPreviewOrientationForDevice()
+        engine.kickSendIfStalled()
+    }
+
     /// 호스트 켤 때 호출. 실제 송출 시작.
     func startPlaceholder() {
         startSending()
@@ -469,11 +481,20 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     private var recordURL: URL?
     private var recordStarted = false
     private var wantRecording = false
+    /// 송출 유지 의도 — 인터럽트 종료 시 자동 재개.
+    private var wantSending = false
+    private var captureObservers: [NSObjectProtocol] = []
 
     init(sourceName: String) {
         self.sourceName = sourceName
         super.init()
         snap.sdkLinked = PhoneCamNdi_isAvailable()
+    }
+
+    deinit {
+        for o in captureObservers {
+            NotificationCenter.default.removeObserver(o)
+        }
     }
 
     /// 앨범 동영상 저장 ON/OFF. NDI send와 독립.
@@ -505,6 +526,7 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     func startSending() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.wantSending = true
             self.stopRecvLocked()
             self.teardownCaptureLocked()
             self.destroySendLocked()
@@ -535,6 +557,46 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
                 self.destroySendLocked()
             }
             self.publish()
+        }
+    }
+
+    /// 인터럽트·짐벌 전환 뒤 세션이 멈췄으면 startRunning 또는 전체 재송출.
+    func ensureCaptureRunning() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.wantSending = true
+            if let session = self.captureSession {
+                if !session.isRunning {
+                    session.startRunning()
+                    self.snap.sending = session.isRunning
+                    self.snap.note = session.isRunning
+                        ? "NDI 송출 재개 · \(self.sourceName)"
+                        : "카메라 세션 재개 실패 · 다시 송출"
+                    self.publish()
+                    if !session.isRunning {
+                        self.startSending()
+                    }
+                }
+                return
+            }
+            self.startSending()
+        }
+    }
+
+    /// sending 표기와 실제 세션이 어긋나면(짐벌 장착 공통) 전체 재송출.
+    func kickSendIfStalled() {
+        queue.async { [weak self] in
+            guard let self, self.wantSending else { return }
+            let session = self.captureSession
+            let dead = session == nil || session?.isRunning != true || self.sendRef == nil
+            if dead {
+                self.snap.note = "카메라/NDI 정지 감지 · 재송출"
+                self.publish()
+                self.startSending()
+            } else if !self.snap.sending {
+                self.snap.sending = true
+                self.publish()
+            }
         }
     }
 
@@ -579,6 +641,7 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     func stopAll() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.wantSending = false
             self.wantRecording = false
             self.finishRecordingLocked(save: true)
             self.teardownCaptureLocked()
@@ -659,12 +722,60 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         session.startRunning()
         captureSession = session
         snap.captureSession = session
+        installCaptureObserversLocked(session)
         publish()
         // 재시작 시 기본 1×로 돌아가므로 Control 줌 pending 복구.
         applyPendingZoomLocked()
         frameCountWindow = 0
         fpsWindowStarted = Date()
         return session.isRunning
+    }
+
+    /// OM 클램프 회전·앱 인터럽트 뒤 캡처가 멈추면 자동 재개.
+    private func installCaptureObserversLocked(_ session: AVCaptureSession) {
+        for o in captureObservers {
+            NotificationCenter.default.removeObserver(o)
+        }
+        captureObservers.removeAll()
+        let center = NotificationCenter.default
+        let ended = center.addObserver(
+            forName: AVCaptureSession.interruptionEndedNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] _ in
+            self?.queue.async {
+                guard let self, self.wantSending else { return }
+                self.snap.note = "카메라 인터럽트 종료 · 재개"
+                self.publish()
+                self.ensureCaptureRunning()
+            }
+        }
+        let runtime = center.addObserver(
+            forName: AVCaptureSession.runtimeErrorNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] note in
+            self?.queue.async {
+                guard let self, self.wantSending else { return }
+                let err = (note.userInfo?[AVCaptureSessionErrorKey] as? NSError)?.localizedDescription ?? "runtime"
+                self.snap.note = "카메라 오류 · 재송출 · \(err)"
+                self.publish()
+                self.teardownCaptureLocked()
+                self.startSending()
+            }
+        }
+        let interrupted = center.addObserver(
+            forName: AVCaptureSession.wasInterruptedNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] _ in
+            self?.queue.async {
+                guard let self else { return }
+                self.snap.note = "카메라 인터럽트 · 짐벌 전환 후 복구 대기"
+                self.publish()
+            }
+        }
+        captureObservers = [ended, runtime, interrupted]
     }
 
     /// 캡처 각도 = 기기 방향(중력 똑바로). 송출 `sendPortrait`와 분리.
@@ -742,6 +853,10 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     }
 
     private func teardownCaptureLocked() {
+        for o in captureObservers {
+            NotificationCenter.default.removeObserver(o)
+        }
+        captureObservers.removeAll()
         captureSession?.stopRunning()
         captureSession = nil
         snap.captureSession = nil

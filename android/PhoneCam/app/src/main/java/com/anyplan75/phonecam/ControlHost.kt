@@ -38,6 +38,8 @@ class ControlHost(
     @Volatile var onSubjectTrackRegion: ((String) -> Unit)? = null
     /** 수동 stick → 추적 양보. */
     @Volatile var onManualStick: ((Float, Float, Float) -> Unit)? = null
+    /** 추적 stickArmed이면 TCP stick=0이 aim을 덮지 않음. */
+    @Volatile var trackingStickArmed: (() -> Boolean)? = null
     @Volatile private var lastTrackStateMs = 0L
     @Volatile private var lastTrackStateSig = ""
 
@@ -138,7 +140,14 @@ class ControlHost(
                 lastStickRoll = roll
                 onManualStick?.invoke(pan, tilt, roll)
                 ble?.noteTcpStick(pan, tilt, roll)
-                ble?.setStick(pan, tilt, roll)
+                // LOCKED 추적 중 Control deadman(0)이 aim stick을 0으로 덮지 않음.
+                val live = kotlin.math.abs(pan) > 0.02f ||
+                    kotlin.math.abs(tilt) > 0.02f ||
+                    kotlin.math.abs(roll) > 0.02f
+                val armed = trackingStickArmed?.invoke() == true
+                if (live || !armed) {
+                    ble?.setStick(pan, tilt, roll)
+                }
             }
             val zoom = snap.keys["zoom"]
             if (zoom != null) {

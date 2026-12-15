@@ -104,6 +104,8 @@ final class NdiControlSlotModel: ObservableObject {
     private var lastLinkState: PhoneCamLinkState = .offline
     /// 이 연결에서 프레임(receiving)을 한 번이라도 봤는지 — 첫 프레임 전엔 타임아웃으로 비우지 않음.
     private var sawPreview = false
+    /// TCP가 살아 있는 동안 NDI만 잠깐 끊겼을 때 같은 이름으로 재수신한 횟수(죽은 이름 고착 방지 상한).
+    private var softNdiRecoveries = 0
 
     private func startRecoveryWatch() {
         recoveryTimer?.invalidate()
@@ -131,6 +133,7 @@ final class NdiControlSlotModel: ObservableObject {
         ndiDownSince = nil
         tcpDownSince = nil
         sawPreview = false
+        softNdiRecoveries = 0
         lastLinkState = .offline
         session.logLine = name.isEmpty
             ? "칸\(index + 1) \(reason)"
@@ -163,10 +166,23 @@ final class NdiControlSlotModel: ObservableObject {
         if session.ndi.receiving {
             sawPreview = true
             ndiDownSince = nil
+            softNdiRecoveries = 0
         } else if sawPreview {
-            // 프레임을 받은 뒤 끊김(브리지 ~1–2초) → 칸 비움. 죽은 이름 재연결 금지.
+            // 프레임을 받은 뒤 끊김. TCP가 살아 있으면(짐벌 전환·캡처 인터럽트)
+            // 같은 이름으로 NDI만 다시 붙임. 죽은 이름 고착은 2회로 제한.
             ndiDownSince = ndiDownSince ?? now
-            if let t = ndiDownSince, now.timeIntervalSince(t) >= 2 {
+            let tcpAlive = isPhoneCamConnected && link == .online
+            let grace: TimeInterval = tcpAlive ? 4 : 2
+            if let t = ndiDownSince, now.timeIntervalSince(t) >= grace {
+                if tcpAlive, softNdiRecoveries < 2, !name.isEmpty {
+                    softNdiRecoveries += 1
+                    ndiDownSince = nil
+                    sawPreview = false
+                    session.ndi.stop()
+                    session.ndi.startReceiving(nameHint: name)
+                    session.logLine = "칸\(index + 1) NDI 재수신(\(softNdiRecoveries)) · \(name)"
+                    return
+                }
                 clearStaleConnection(reason: "신호 없음")
                 return
             }

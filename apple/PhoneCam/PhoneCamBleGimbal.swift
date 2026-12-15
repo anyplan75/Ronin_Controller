@@ -286,6 +286,16 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             phase = .failed
             return
         }
+        // 이미 같은 기기 점유 중이면 재연결 생략(Android와 동일).
+        if let cur = peripheral, cur.identifier == p.identifier, isDriveReady {
+            linkedName = item.name.isEmpty ? linkedName : item.name
+            note = "이미 점유 · \(linkedName.isEmpty ? item.kind.title : linkedName)"
+            return
+        }
+        // OM7→OM6 등 기종 전환: 이전 GATT·점유를 먼저 비움(잔존 연결이 Camera를 OM7 상태로 남김).
+        if let old = peripheral, old.identifier != p.identifier {
+            releasePreviousLink(old)
+        }
         linkedName = item.name
         linkedKind = item.kind
         linkedRssi = item.rssi
@@ -293,8 +303,34 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         peripheral = p
         p.delegate = self
         phase = .connecting
-        note = "GATT FFF0 연결 중"
-        central.connect(p, options: nil)
+        note = "GATT FFF0 연결 중 · \(item.kind.title)"
+        // 직전 cancel 직후 즉시 connect 실패 완화.
+        let targetId = p.identifier
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.phase == .connecting, self.peripheral?.identifier == targetId else { return }
+            self.central.connect(p, options: nil)
+        }
+    }
+
+    /// 다른 Osmo로 바꾸기 직전: Follow 해제·루프 중단·옛 peripheral 끊기.
+    private func releasePreviousLink(_ old: CBPeripheral) {
+        cancelLevel(note: "-")
+        attitude = nil
+        osmoPortrait = nil
+        alignPending = false
+        rotateTries = 0
+        if let ch = writeChar {
+            let frame = DumlFrame.mode(seq: nextSeq(), mode: 1)
+            let type: CBCharacteristicWriteType =
+                ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+            old.writeValue(Data(frame), for: ch, type: type)
+        }
+        stopWriteLoop()
+        writeChar = nil
+        notifyChar = nil
+        handshakeDone = false
+        central.cancelPeripheralConnection(old)
+        note = "이전 짐벌 점유 해제 · 전환 중"
     }
 
     func disconnect() {
@@ -544,6 +580,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     }
 
     /// 절대각: 세로 = +90°(Mimo와 같은 바이트) · 가로 = 0°. 04/27로 확인하고 안 바뀌면 같은 값을 한 번 더.
+    /// 미확인(04/27 없음) 상태에서는 04/3A를 보내지 않음 — OM7→OM6 전환 때 폰이 돌아가
+    /// 캡처/NDI 미리보기가 검정으로 남는 회귀 방지.
     private func reconcilePortrait() {
         guard alignPending, let want = wantPortrait, handshakeDone, writeChar != nil else { return }
         let now = Date()
@@ -558,16 +596,15 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             return
         }
         if osmoPortrait == nil {
-            if rotateTries == 0, now.timeIntervalSince(alignRequestedAt) < Self.rotateSettle {
+            // 방향 알림이 올 때까지 대기만. 강제 회전 금지.
+            if now.timeIntervalSince(alignRequestedAt) < Self.rotateSettle * 4 {
                 note = "Osmo 방향 확인 중(04/27)"
                 scheduleReconcilePortrait()
                 return
             }
-            if rotateTries > 0 {
-                alignPending = false
-                note = "Osmo \(label) 전환 보냄 · 방향 알림(04/27) 없음 · 확인 불가"
-                return
-            }
+            alignPending = false
+            note = "Osmo \(label) · 방향 알림(04/27) 없음 · 회전 보류"
+            return
         }
         let target = want ? DumlFrame.portraitDeciDeg : DumlFrame.landscapeDeciDeg
         let plan: [Int16] = [target, target]
@@ -953,8 +990,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 if let id = self.peripheral?.identifier {
                     self.persistLastDevice(id: id, name: self.linkedName)
                 }
-                if let want = self.wantPortrait {
-                    self.setPhonePortrait(want)
+                // OM4/6/7 공통: 연결 직후 04/3A 강제 회전 금지(캡처·NDI 검정 원인).
+                // wantPortrait만 남겨 두고, 04/27이 오면 reconcile이 필요할 때만 돌림.
+                if self.wantPortrait != nil {
+                    self.alignPending = true
+                    self.alignRequestedAt = Date()
+                    self.rotateTries = 0
+                    self.lastRotateAt = .distantPast
+                    self.scheduleReconcilePortrait()
                 }
             }
         }
@@ -1058,10 +1101,17 @@ extension PhoneCamBleGimbal: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
+            // 기종 전환 직후 옛 peripheral 끊김이 새 OM6 링크 상태를 지우지 않게.
+            guard self.peripheral == nil || self.peripheral?.identifier == peripheral.identifier else {
+                return
+            }
             stopWriteLoop()
             writeChar = nil
             notifyChar = nil
             handshakeDone = false
+            if self.peripheral?.identifier == peripheral.identifier {
+                self.peripheral = nil
+            }
             phase = error == nil ? .idle : .failed
             note = error?.localizedDescription ?? "BLE 끊김"
         }

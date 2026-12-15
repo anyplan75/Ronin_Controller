@@ -147,6 +147,9 @@ class SlotSession(
         main.postDelayed(recoveryTick, 3000L)
     }
 
+    /** TCP 살아 있는 동안 NDI만 잠깐 끊김 때 같은 이름 재수신 횟수. */
+    private var softNdiRecoveries = 0
+
     /** 앱 시작·프레임 타임아웃·TCP 끊김: NDI·TCP·Osmo를 즉시 비움(자동 재부착 없음). */
     fun clearStaleConnection(reason: String) {
         val name = ndiName.trim()
@@ -158,6 +161,7 @@ class SlotSession(
         linkNote = if (name.isEmpty()) reason else "$reason · 비움($name)"
         wasOnline = false
         sawFrame = false
+        softNdiRecoveries = 0
         ndiDownSince = 0L
         tcpDownSince = 0L
         lastFrameAtMs = 0L
@@ -182,16 +186,28 @@ class SlotSession(
             return
         }
         wasOnline = online
-        // 프레임을 받은 뒤 2초 끊기면 칸 비움. 아직 첫 프레임 전이면 기다림.
+        // 프레임을 받은 뒤 끊김. TCP 살아 있으면(짐벌 전환) 같은 이름으로 NDI만 재수신.
         if (sawFrame) {
-            val ndiDown = now - lastFrameAtMs > 2000L
+            val graceMs = if (phone && online) 4000L else 2000L
+            val ndiDown = now - lastFrameAtMs > graceMs
             ndiDownSince = if (ndiDown) (if (ndiDownSince == 0L) now else ndiDownSince) else 0L
-            if (ndiDownSince != 0L && now - ndiDownSince >= 2000L) {
+            if (ndiDownSince != 0L && now - ndiDownSince >= graceMs) {
+                if (phone && online && softNdiRecoveries < 2 && name.isNotEmpty()) {
+                    softNdiRecoveries += 1
+                    ndiDownSince = 0L
+                    sawFrame = false
+                    reconnectNdiSameName(name)
+                    linkNote = "NDI 재수신($softNdiRecoveries) · $name"
+                    bump()
+                    onUi()
+                    return
+                }
                 clearStaleConnection("신호 없음")
                 return
             }
         } else {
             ndiDownSince = 0L
+            if (lastFrameAtMs > 0L) softNdiRecoveries = 0
         }
         tcpDownSince = if (phone && !online) (if (tcpDownSince == 0L) now else tcpDownSince) else 0L
         if (tcpDownSince != 0L && now - tcpDownSince >= 3000L) {
@@ -273,6 +289,13 @@ class SlotSession(
         syncDriveToConnectedCam()
         bump()
         onUi()
+    }
+
+    /** TCP·칸 이름은 유지하고 NDI 수신만 다시 붙임(짐벌 전환·캡처 인터럽트). */
+    private fun reconnectNdiSameName(name: String) {
+        stopReceiving()
+        clearPreview("NDI 재수신")
+        startReceiving(name)
     }
 
     private fun tcpMatchesHint(hint: String): Boolean {

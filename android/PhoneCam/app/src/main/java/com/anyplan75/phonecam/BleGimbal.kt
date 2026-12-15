@@ -683,7 +683,11 @@ class BleGimbal(private val context: Context) {
         reconcilePortrait()
     }
 
-    /** 절대각: 세로 = +90°(Mimo와 같은 바이트) · 가로 = 0°. 04/27로 확인하고 안 바뀌면 같은 값을 한 번 더. */
+    /**
+     * 절대각: 세로 = +90°(Mimo와 같은 바이트) · 가로 = 0°.
+     * 미확인(04/27 없음) 상태에서는 04/3A를 보내지 않음 — OM7→OM6 전환 때 폰이 돌아가
+     * 캡처/NDI 미리보기가 검정으로 남는 회귀 방지.
+     */
     private fun reconcilePortrait() {
         val want = wantPortrait ?: return
         if (!alignPending || !handshakeDone || writeChar == null) return
@@ -703,18 +707,17 @@ class BleGimbal(private val context: Context) {
             return
         }
         if (cur == null) {
-            if (rotateTries == 0 && now - alignRequestedMs < ROTATE_SETTLE_MS) {
+            // 방향 알림이 올 때까지 대기만. 강제 회전 금지.
+            if (now - alignRequestedMs < ROTATE_SETTLE_MS * 4) {
                 note = "Osmo 방향 확인 중(04/27)"
                 notifyUi()
                 scheduleReconcilePortrait()
                 return
             }
-            if (rotateTries > 0) {
-                alignPending = false
-                note = "Osmo $label 전환 보냄 · 방향 알림(04/27) 없음 · 확인 불가"
-                notifyUi()
-                return
-            }
+            alignPending = false
+            note = "Osmo $label · 방향 알림(04/27) 없음 · 회전 보류"
+            notifyUi()
+            return
         }
         val target = if (want) DumlFrame.PORTRAIT_DECI_DEG else DumlFrame.LANDSCAPE_DECI_DEG
         val plan = intArrayOf(target, target)
@@ -1055,7 +1058,15 @@ class BleGimbal(private val context: Context) {
                 val addr = gatt?.device?.address
                 if (!addr.isNullOrBlank()) persistLast(addr, linkedName)
                 startWriteLoop()
-                wantPortrait?.let { setPhonePortrait(it) }
+                // OM4/6/7 공통: 연결 직후 04/3A 강제 회전 금지(캡처·NDI 검정 원인).
+                // wantPortrait만 남겨 두고, 04/27이 오면 reconcile이 필요할 때만 돌림.
+                if (wantPortrait != null) {
+                    alignPending = true
+                    alignRequestedMs = System.currentTimeMillis()
+                    rotateTries = 0
+                    lastRotateMs = 0L
+                    scheduleReconcilePortrait()
+                }
                 notifyUi()
             }
         }

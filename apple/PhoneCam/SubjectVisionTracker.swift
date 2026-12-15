@@ -56,7 +56,7 @@ final class SubjectVisionTracker {
         if let req = objectRequest {
             do {
                 try sequenceHandler.perform([req], on: pixelBuffer)
-                if let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence >= 0.25 {
+                if let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence >= 0.18 {
                     lastObservation = obs
                     let rect = visionToUI(obs.boundingBox)
                     lockedRect = rect
@@ -118,8 +118,7 @@ final class SubjectVisionTracker {
         for obs in face.results ?? [] {
             out.append(Detection(rect: visionToUI(obs.boundingBox), confidence: obs.confidence, isHuman: true))
         }
-        if !out.isEmpty { return out }
-
+        // 얼굴이 있어도 상반신/몸 폴백을 같이 모아 원거리·옆모습 인식↑(오탐은 IOU·스코어로 걸름).
         let human = VNDetectHumanRectanglesRequest()
         if #available(iOS 15.0, *) {
             human.upperBodyOnly = (region != .fullBody)
@@ -163,7 +162,7 @@ final class SubjectVisionTracker {
 
     private func bestMatch(to ref: CGRect, in boxes: [Detection]) -> Detection? {
         boxes.max { a, b in iou(a.rect, ref) < iou(b.rect, ref) }
-            .flatMap { iou($0.rect, ref) > 0.05 ? $0 : nil }
+            .flatMap { iou($0.rect, ref) > 0.03 ? $0 : nil }
     }
 
     private func dist(_ r: CGRect, _ p: CGPoint) -> CGFloat {

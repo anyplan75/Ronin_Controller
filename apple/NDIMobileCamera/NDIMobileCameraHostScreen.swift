@@ -22,6 +22,8 @@ struct NDIMobileCameraHostScreen: View {
     @State private var ipIndex = 0
     @State private var currentIp = PhoneCamLocalAddress.preferred()
     @State private var showGrid = true
+    /// Osmo 장착·BLE 뒤 캡처 사망 감시(OM4/6/7 공통).
+    @State private var previewWatchdog: Timer?
 
     private let bg = Color(hex: 0x0D0F12)
     private let panel = Color(hex: 0x15181E)
@@ -70,7 +72,12 @@ struct NDIMobileCameraHostScreen: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showMore) { moreSheet }
-        .sheet(isPresented: $showOsmo) { osmoSheet }
+        .sheet(isPresented: $showOsmo, onDismiss: {
+            // Osmo 시트·짐벌 장착 후 프리뷰 복구(OM4/6/7 공통).
+            session.ndi.refreshPreviewOrientationForDevice()
+            session.ndi.kickSendIfStalled()
+            ensureSendAlwaysOn()
+        }) { osmoSheet }
         .sheet(isPresented: $showTrackTune) { trackTuneSheet }
         .onAppear {
             #if os(iOS)
@@ -82,12 +89,14 @@ struct NDIMobileCameraHostScreen: View {
             session.ndi.setSendPortrait(false)
             session.ndi.refreshPreviewOrientationForDevice()
             ensureSendAlwaysOn()
+            startPreviewWatchdog()
         }
         .onChange(of: scenePhase) { phase in
             // 백그라운드 복귀 시 송출 재개 — 목록에서 아이폰 사라짐 방지.
             if phase == .active {
                 session.ndi.refreshPreviewOrientationForDevice()
                 ensureSendAlwaysOn()
+                session.ndi.kickSendIfStalled()
             }
         }
         .onChange(of: session.ndi.sending) { sending in
@@ -99,10 +108,17 @@ struct NDIMobileCameraHostScreen: View {
                 }
             }
         }
+        .onChange(of: session.ble.handshakeDone) { done in
+            guard done else { return }
+            session.ndi.ensureCaptureRunning()
+            session.ndi.kickSendIfStalled()
+        }
         .onDisappear {
             #if os(iOS)
             UIDevice.current.endGeneratingDeviceOrientationNotifications()
             #endif
+            previewWatchdog?.invalidate()
+            previewWatchdog = nil
             lanProbe.stop()
             audioMeter.stop()
         }
@@ -617,6 +633,21 @@ struct NDIMobileCameraHostScreen: View {
         }
         if !session.ndi.sending {
             session.ndi.startSending()
+        } else {
+            session.ndi.kickSendIfStalled()
+        }
+    }
+
+    private func startPreviewWatchdog() {
+        previewWatchdog?.invalidate()
+        previewWatchdog = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+            Task { @MainActor in
+                session.ndi.refreshPreviewOrientationForDevice()
+                session.ndi.kickSendIfStalled()
+                if !session.ndi.sending {
+                    ensureSendAlwaysOn()
+                }
+            }
         }
     }
 

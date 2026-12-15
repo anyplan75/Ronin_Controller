@@ -95,7 +95,7 @@ final class PhoneCamSession: ObservableObject {
         // Osmo BLE 연결·phase가 바뀌면 Session이 즉시 다시 알림(재진입/새로고침 없이).
         bleForward = Publishers.CombineLatest3(ble.$phase, ble.$linkedName, ble.$handshakeDone)
             .receive(on: RunLoop.main)
-            .sink { [weak self] phase, name, _ in
+            .sink { [weak self] phase, name, handshake in
                 guard let self else { return }
                 // Control(relayOnly): 로컬 BLE 미러가 TCP 원격 bleStatus(online)를
                 // 「끊김」으로 덮어 Osmo 기종 표시가 사라지는 버그 방지.
@@ -104,6 +104,15 @@ final class PhoneCamSession: ObservableObject {
                 }
                 if self.hostMode {
                     self.host?.broadcastBleStatus()
+                    // OM4/6/7 공통: BLE 준비·짐벌 장착 회전 뒤 캡처/NDI 재개(지연 재시도 포함).
+                    if handshake, phase == .ready || phase == .writing {
+                        self.ndi.ensureCaptureRunning()
+                        for delay in [0.5, 1.5, 3.0] {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                                self?.ndi.kickSendIfStalled()
+                            }
+                        }
+                    }
                 }
             }
         // 가로/세로 송출 토글 등 ndi @Published가 화면에 바로 안 보이던 원인.
@@ -719,6 +728,9 @@ final class PhoneCamSession: ObservableObject {
             Task { @MainActor in self?.hostClients = n }
         }
         h.attach(ble: ble, wake: wake, ndi: ndi)
+        h.trackingStickArmed = { [weak self] in
+            self?.subjectTracker.isStickArmed == true
+        }
         h.onSubjectTrack = { [weak self] on in
             Task { @MainActor in
                 guard let self else { return }

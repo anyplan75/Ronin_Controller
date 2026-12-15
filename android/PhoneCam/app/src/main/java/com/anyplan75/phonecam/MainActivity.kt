@@ -143,6 +143,7 @@ class MainActivity : Activity() {
         }
         host = ControlHost(this, deviceId, displayName)
         host.attach(ble, wake, ndi)
+        host.trackingStickArmed = { subjectTracker.isStickArmed() }
         host.onSubjectTrack = { on ->
             ui.post {
                 subjectTracker.applyRemote(on)
@@ -380,6 +381,10 @@ class MainActivity : Activity() {
             refreshUi()
             // Osmo 점유·끊김 즉시 Control TCP에 push(다음 ping 대기 금지).
             host.broadcastBleStatus()
+            // OM7→OM6 등 기종 전환 직후 캡처/NDI가 멈췄으면 재개.
+            if (ble.isDriveReady && !ndi.sending) {
+                ndi.start(preview)
+            }
         }
         ndi.onChange = { refreshUi() }
         host.onLog = { refreshUi() }

@@ -24,13 +24,17 @@ final class SubjectTrackingService: ObservableObject {
     private weak var ndi: PhoneCamNdiBridge?
 
     private var lastProcessAt = Date.distantPast
-    private let minInferInterval: TimeInterval = 1.0 / 18.0
+    /// ~22fps(Android와 맞춤). 480→640 다운스케일과 함께 인식 기회↑.
+    private let minInferInterval: TimeInterval = 1.0 / 22.0
     private var lastInferAt = Date.distantPast
     private var scaledBuffer: CVPixelBuffer?
     /// 수동 stick이 추적보다 우선 — Host가 알림.
     private(set) var manualOverrideActive = false
     /// 탭으로 잠그기 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75).
     private var stickArmed = false
+
+    /// Control TCP stick=0이 추적 aim을 덮어쓰지 않게 Host가 조회.
+    var isStickArmed: Bool { stickArmed && enabled && !manualOverrideActive }
 
     func attach(ble: PhoneCamBleGimbal, ndi: PhoneCamNdiBridge) {
         self.ble = ble
@@ -206,8 +210,9 @@ final class SubjectTrackingService: ObservableObject {
         let w = CVPixelBufferGetWidth(src)
         let h = CVPixelBufferGetHeight(src)
         let long = max(w, h)
-        if long <= 480 { return src }
-        let scale = 480.0 / CGFloat(long)
+        // Android ML Kit 640과 맞춤(예전 480보다 인식↑).
+        if long <= 640 { return src }
+        let scale = 640.0 / CGFloat(long)
         let nw = max(2, Int((CGFloat(w) * scale).rounded() / 2) * 2)
         let nh = max(2, Int((CGFloat(h) * scale).rounded() / 2) * 2)
         if scaledBuffer == nil

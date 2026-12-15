@@ -19,6 +19,8 @@ final class PhoneCamHost {
     var onSubjectTrackRegion: ((String) -> Void)?
     /// 수동 stick이 들어오면 추적 양보.
     var onManualStick: ((Float, Float, Float) -> Void)?
+    /// 추적 stickArmed이면 TCP stick=0이 aim을 덮지 않음.
+    var trackingStickArmed: (() -> Bool)?
 
     fileprivate let workQueue = DispatchQueue(label: PhoneCamProto.hostQueueLabel)
     private var listener: NWListener?
@@ -248,7 +250,12 @@ final class PhoneCamHost {
             if hasStick {
                 self.onManualStick?(pan, tilt, roll)
                 self.ble?.noteTcpStick(pan: pan, tilt: tilt, roll: roll)
-                self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
+                // LOCKED 추적 중 Control deadman(0)이 aim stick을 0으로 덮지 않음.
+                let live = abs(pan) > 0.02 || abs(tilt) > 0.02 || abs(roll) > 0.02
+                let armed = self.trackingStickArmed?() == true
+                if live || !armed {
+                    self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
+                }
                 self.onCtrlApplied?(pan, tilt, roll, seq)
             }
             if let zoom {
