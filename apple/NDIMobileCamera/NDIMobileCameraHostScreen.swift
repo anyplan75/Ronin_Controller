@@ -22,6 +22,8 @@ struct NDIMobileCameraHostScreen: View {
     @State private var ipIndex = 0
     @State private var currentIp = PhoneCamLocalAddress.preferred()
     @State private var showGrid = true
+    /// Osmo 장착·BLE 뒤 캡처 사망 감시(OM4/6/7 공통).
+    @State private var previewWatchdog: Timer?
 
     private let bg = Color(hex: 0x0D0F12)
     private let panel = Color(hex: 0x15181E)
@@ -70,7 +72,12 @@ struct NDIMobileCameraHostScreen: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showMore) { moreSheet }
-        .sheet(isPresented: $showOsmo) { osmoSheet }
+        .sheet(isPresented: $showOsmo, onDismiss: {
+            // Osmo 시트·짐벌 장착 후 프리뷰 복구(OM4/6/7 공통).
+            session.ndi.refreshPreviewOrientationForDevice()
+            session.ndi.kickSendIfStalled()
+            ensureSendAlwaysOn()
+        }) { osmoSheet }
         .sheet(isPresented: $showTrackTune) { trackTuneSheet }
         .onAppear {
             #if os(iOS)
@@ -82,12 +89,14 @@ struct NDIMobileCameraHostScreen: View {
             session.ndi.setSendPortrait(false)
             session.ndi.refreshPreviewOrientationForDevice()
             ensureSendAlwaysOn()
+            startPreviewWatchdog()
         }
         .onChange(of: scenePhase) { phase in
             // 백그라운드 복귀 시 송출 재개 — 목록에서 아이폰 사라짐 방지.
             if phase == .active {
                 session.ndi.refreshPreviewOrientationForDevice()
                 ensureSendAlwaysOn()
+                session.ndi.kickSendIfStalled()
             }
         }
         .onChange(of: session.ndi.sending) { sending in
@@ -99,10 +108,17 @@ struct NDIMobileCameraHostScreen: View {
                 }
             }
         }
+        .onChange(of: session.ble.handshakeDone) { done in
+            guard done else { return }
+            session.ndi.ensureCaptureRunning()
+            session.ndi.kickSendIfStalled()
+        }
         .onDisappear {
             #if os(iOS)
             UIDevice.current.endGeneratingDeviceOrientationNotifications()
             #endif
+            previewWatchdog?.invalidate()
+            previewWatchdog = nil
             lanProbe.stop()
             audioMeter.stop()
         }
@@ -399,23 +415,24 @@ struct NDIMobileCameraHostScreen: View {
                     settings: session.subjectTracker.settings,
                     showDeadzone: session.subjectTracker.showDeadzoneGuide,
                     showDebug: session.subjectTracker.showDebugOverlay,
-                    // LIVE·1080p 헤더 아래(준 실기 겹침).
-                    debugTop: safeTop + (showHud ? 62 : 12)
+                    // 세로: LIVE 헤더 아래. 가로: LIVE와 겹침 → 우상단(준 TF90).
+                    debugTop: safeTop + (showHud ? 62 : 12),
+                    landscape: geo.size.width > geo.size.height
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
                 .allowsHitTesting(false)
-                // 추적 ON 탭 레이어(프리뷰 히트 끔 + 이 레이어). 버튼 overlay가 위에 있어 칩은 그대로.
+                // 추적 ON 탭 레이어. highPriority로 드래그 유실 줄임(준 TF85: 탭→LOCKED 실패).
                 if session.subjectTracking {
                     Color.clear
                         .contentShape(Rectangle())
-                        .gesture(
+                        .highPriorityGesture(
                             DragGesture(minimumDistance: 0)
                                 .onEnded { value in
                                     let p = CGPoint(
                                         x: value.location.x / max(geo.size.width, 1),
                                         y: value.location.y / max(geo.size.height, 1)
                                     )
-                                    session.subjectTracker.tap(at: p)
+                                    session.subjectTrackTap(at: p)
                                 }
                         )
                 }
@@ -428,7 +445,8 @@ struct NDIMobileCameraHostScreen: View {
                     .padding(.trailing, 10)
                     .allowsHitTesting(false)
             }
-            .overlay(alignment: .bottomLeading) {
+            // 가로: IP(좌)·송출/설정(우하)와 겹치지 않게 우하단·바 위(준 TF88·TF90).
+            .overlay(alignment: geo.size.width > geo.size.height ? .bottomTrailing : .bottomLeading) {
                 HStack(spacing: 8) {
                     trackToggleChip
                     Button { showTrackTune = true } label: {
@@ -442,7 +460,9 @@ struct NDIMobileCameraHostScreen: View {
                     .accessibilityLabel("추적 튜닝")
                 }
                 .padding(.horizontal, 12)
+                // 가로: 하단 타일(68) + 여유. 세로는 기존.
                 .padding(.bottom, showHud && geo.size.width > geo.size.height ? 96 : 14)
+                .padding(.trailing, geo.size.width > geo.size.height ? 10 : 0)
             }
             .overlay(alignment: .top) {
                 if showHud {
@@ -617,6 +637,21 @@ struct NDIMobileCameraHostScreen: View {
         }
         if !session.ndi.sending {
             session.ndi.startSending()
+        } else {
+            session.ndi.kickSendIfStalled()
+        }
+    }
+
+    private func startPreviewWatchdog() {
+        previewWatchdog?.invalidate()
+        previewWatchdog = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+            Task { @MainActor in
+                session.ndi.refreshPreviewOrientationForDevice()
+                session.ndi.kickSendIfStalled()
+                if !session.ndi.sending {
+                    ensureSendAlwaysOn()
+                }
+            }
         }
     }
 
@@ -775,13 +810,15 @@ struct NDIMobileCameraHostScreen: View {
         Button {
             session.toggleSubjectTracking()
         } label: {
-            Text(session.subjectTracking ? "추적 ON" : "추적")
+            let locked = session.subjectTracker.isStickArmed
+            Text(locked ? "잠금" : (session.subjectTracking ? "추적 ON" : "추적"))
                 .font(.caption.weight(.bold))
                 .foregroundStyle(session.subjectTracking ? Color.white : ink)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(
-                    session.subjectTracking ? green : Color.black.opacity(0.45),
+                    locked ? Color(hex: 0x22C55E)
+                        : (session.subjectTracking ? Color.orange.opacity(0.9) : Color.black.opacity(0.45)),
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
         }
@@ -1038,8 +1075,10 @@ private struct SubjectTrackOverlay: View {
     let settings: SubjectTrackingSettings
     let showDeadzone: Bool
     let showDebug: Bool
-    /// LIVE·해상도 헤더와 안 겹치게(포인트, 원점=뷰 상단).
+    /// 세로: LIVE·해상도 헤더 아래(포인트).
     var debugTop: CGFloat = 72
+    /// 가로: LIVE(좌상)와 STOPPING 디버그가 겹치지 않게 우상단.
+    var landscape: Bool = false
 
     var body: some View {
         GeometryReader { geo in
@@ -1065,15 +1104,17 @@ private struct SubjectTrackOverlay: View {
                 }
                 if showDebug, output.phase != .idle {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(output.phase.rawValue)
+                        Text(output.phase.rawValue.uppercased())
                         Text(String(format: "Yaw %.2f  Pitch %.2f", output.yaw, output.pitch))
                     }
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.white)
                     .padding(8)
                     .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .padding(.leading, 12)
-                    .padding(.top, debugTop)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: landscape ? .topTrailing : .topLeading)
+                    .padding(.leading, landscape ? 0 : 12)
+                    .padding(.trailing, landscape ? 12 : 0)
+                    .padding(.top, landscape ? max(10, debugTop - 40) : debugTop)
                 }
             }
         }

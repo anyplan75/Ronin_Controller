@@ -20,7 +20,8 @@ enum PhoneCamProto {
     }
     static let pingInterval: TimeInterval = 1.0
     static let pongTimeout: TimeInterval = 3.0
-    static let missLimit = 3
+    /// Vision·추적 부하 중 pong 1~2회 놓쳐도 화면은 살아 있는데 「끊김」만 뜨던 것 완화.
+    static let missLimit = 6
     /// BLE write 주기(초). peakΔ 고정 · Android Wide와 맞춤(~62Hz).
     /// 보통·빠름 체감용 — 16→10ms. Assist Δ 천장과 별개(전송 레버).
     static let bleWriteInterval: TimeInterval = 0.010

@@ -43,11 +43,13 @@ object SubjectTrackRegionBox {
         }
     }
 
-    fun seed(nx: Float, ny: Float, region: SubjectTrackRegion): Rect {
+    fun seed(nx: Float, ny: Float, region: SubjectTrackRegion, androidBoost: Boolean = false): Rect {
+        // androidBoost: iOS 대비 시드 한 단계↑(준: Android 인식·탭 히트 낮음).
+        val boost = if (androidBoost) 1.25f else 1f
         val (hw, hh) = when (region) {
-            SubjectTrackRegion.HEAD -> 0.07f to 0.10f
-            SubjectTrackRegion.UPPER_BODY -> 0.11f to 0.22f
-            SubjectTrackRegion.FULL_BODY -> 0.13f to 0.36f
+            SubjectTrackRegion.HEAD -> (0.07f * boost) to (0.10f * boost)
+            SubjectTrackRegion.UPPER_BODY -> (0.11f * boost) to (0.22f * boost)
+            SubjectTrackRegion.FULL_BODY -> (0.13f * boost) to (0.36f * boost)
         }
         return clamp(nx - hw, ny - hh * 0.35f, nx + hw, ny - hh * 0.35f + hh)
     }
@@ -79,10 +81,11 @@ object SubjectTrackRegionBox {
 
 /** BLE 실시간 피사체 추적 — 오차→속도(순수 로직). */
 data class SubjectTrackingSettings(
-    var pGain: Float = 1.6f,
-    var dGain: Float = 0.35f,
-    var emaAlpha: Float = 0.35f,
-    var deadzone: Float = 0.07f,
+    // v5 TF90: 요 폭주 — 부호 반전 + 게인·천장·데드존 완화.
+    var pGain: Float = 1.2f,
+    var dGain: Float = 0.25f,
+    var emaAlpha: Float = 0.30f,
+    var deadzone: Float = 0.035f,
     var maxSpeed: Float = 0.55f,
     var invertX: Boolean = false,
     var invertY: Boolean = false,
@@ -108,22 +111,49 @@ data class SubjectTrackingSettings(
     }
 
     companion object {
-        const val KEY = "phonecam.subjectTrack.settings.v1"
+        /** v5: TF90 요 폭주. */
+        const val KEY = "phonecam.subjectTrack.settings.v5"
+        private val LEGACY_KEYS = listOf(
+            "phonecam.subjectTrack.settings.v4",
+            "phonecam.subjectTrack.settings.v3",
+            "phonecam.subjectTrack.settings.v2",
+            "phonecam.subjectTrack.settings.v1",
+        )
 
         fun load(prefs: SharedPreferences): SubjectTrackingSettings {
-            val raw = prefs.getString(KEY, null) ?: return SubjectTrackingSettings()
+            prefs.getString(KEY, null)?.let { return decode(it, migrateDefaults = false) }
+            for (legacy in LEGACY_KEYS) {
+                prefs.getString(legacy, null)?.let { raw ->
+                    val s = decode(raw, migrateDefaults = true)
+                    s.save(prefs)
+                    prefs.edit().remove(legacy).apply()
+                    return s
+                }
+            }
+            return SubjectTrackingSettings()
+        }
+
+        private fun decode(raw: String, migrateDefaults: Boolean): SubjectTrackingSettings {
             return try {
                 val o = JSONObject(raw)
-                SubjectTrackingSettings(
-                    pGain = o.optDouble("pGain", 1.6).toFloat(),
-                    dGain = o.optDouble("dGain", 0.35).toFloat(),
-                    emaAlpha = o.optDouble("emaAlpha", 0.35).toFloat(),
-                    deadzone = o.optDouble("deadzone", 0.07).toFloat(),
-                    maxSpeed = o.optDouble("maxSpeed", 0.55).toFloat(),
-                    invertX = o.optBoolean("invertX", false),
-                    invertY = o.optBoolean("invertY", false),
-                    region = SubjectTrackRegion.fromKey(o.optString("region", SubjectTrackRegion.UPPER_BODY.key)),
-                )
+                if (migrateDefaults) {
+                    SubjectTrackingSettings(
+                        invertX = o.optBoolean("invertX", false),
+                        invertY = o.optBoolean("invertY", false),
+                        region = SubjectTrackRegion.fromKey(o.optString("region", SubjectTrackRegion.UPPER_BODY.key)),
+                    )
+                } else {
+                    SubjectTrackingSettings(
+                        pGain = o.optDouble("pGain", 1.2).toFloat(),
+                        dGain = o.optDouble("dGain", 0.25).toFloat(),
+                        emaAlpha = o.optDouble("emaAlpha", 0.30).toFloat(),
+                        deadzone = o.optDouble("deadzone", 0.035).toFloat(),
+                        maxSpeed = o.optDouble("maxSpeed", 0.55).toFloat(),
+                        invertX = o.optBoolean("invertX", false),
+                        invertY = o.optBoolean("invertY", false),
+                        region = SubjectTrackRegion.fromKey(o.optString("region", SubjectTrackRegion.UPPER_BODY.key)),
+                    )
+                }
             } catch (_: Exception) {
                 SubjectTrackingSettings()
             }
@@ -256,7 +286,8 @@ class SubjectTrackingController(
             hasPrevErr = true
 
             // 화면 Y는 아래가 +. 대상이 위(errY<0) → 카메라 위(tilt+) → pitch에 -errY.
-            var yawCmd = settings.pGain * errX + settings.dGain * dErrX
+            // 요→roll 닫힌루프: +errX에 +roll이면 폭주(준 TF89). −errX로 중앙 복귀.
+            var yawCmd = settings.pGain * (-errX) + settings.dGain * (-dErrX)
             var pitchCmd = settings.pGain * (-errY) + settings.dGain * (-dErrY)
             if (settings.portraitSwapAxes) {
                 val t = yawCmd
@@ -313,13 +344,16 @@ object SubjectTrackPicker {
         return boxes.maxByOrNull { score(it) }
     }
 
-    fun nearest(boxes: List<Box>, x: Float, y: Float): Box? {
+    fun nearest(boxes: List<Box>, x: Float, y: Float, maxDist: Float = 0.45f): Box? {
         if (boxes.isEmpty()) return null
-        return boxes.minByOrNull {
+        val best = boxes.minByOrNull {
             val dx = it.midX - x
             val dy = it.midY - y
             sqrt(dx * dx + dy * dy)
-        }
+        } ?: return null
+        val dx = best.midX - x
+        val dy = best.midY - y
+        return if (sqrt(dx * dx + dy * dy) <= maxDist) best else null
     }
 
     private fun score(b: Box): Float {

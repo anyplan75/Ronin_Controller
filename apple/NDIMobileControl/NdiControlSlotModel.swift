@@ -104,6 +104,8 @@ final class NdiControlSlotModel: ObservableObject {
     private var lastLinkState: PhoneCamLinkState = .offline
     /// 이 연결에서 프레임(receiving)을 한 번이라도 봤는지 — 첫 프레임 전엔 타임아웃으로 비우지 않음.
     private var sawPreview = false
+    /// TCP가 살아 있는 동안 NDI만 잠깐 끊겼을 때 같은 이름으로 재수신한 횟수(죽은 이름 고착 방지 상한).
+    private var softNdiRecoveries = 0
 
     private func startRecoveryWatch() {
         recoveryTimer?.invalidate()
@@ -131,6 +133,7 @@ final class NdiControlSlotModel: ObservableObject {
         ndiDownSince = nil
         tcpDownSince = nil
         sawPreview = false
+        softNdiRecoveries = 0
         lastLinkState = .offline
         session.logLine = name.isEmpty
             ? "칸\(index + 1) \(reason)"
@@ -163,10 +166,23 @@ final class NdiControlSlotModel: ObservableObject {
         if session.ndi.receiving {
             sawPreview = true
             ndiDownSince = nil
+            softNdiRecoveries = 0
         } else if sawPreview {
-            // 프레임을 받은 뒤 끊김(브리지 ~1–2초) → 칸 비움. 죽은 이름 재연결 금지.
+            // 프레임을 받은 뒤 끊김. TCP가 살아 있으면(짐벌 전환·캡처 인터럽트)
+            // 같은 이름으로 NDI만 다시 붙임. 죽은 이름 고착은 2회로 제한.
             ndiDownSince = ndiDownSince ?? now
-            if let t = ndiDownSince, now.timeIntervalSince(t) >= 2 {
+            let tcpAlive = isPhoneCamConnected && link == .online
+            let grace: TimeInterval = tcpAlive ? 4 : 2
+            if let t = ndiDownSince, now.timeIntervalSince(t) >= grace {
+                if tcpAlive, softNdiRecoveries < 2, !name.isEmpty {
+                    softNdiRecoveries += 1
+                    ndiDownSince = nil
+                    sawPreview = false
+                    session.ndi.stop()
+                    session.ndi.startReceiving(nameHint: name)
+                    session.logLine = "칸\(index + 1) NDI 재수신(\(softNdiRecoveries)) · \(name)"
+                    return
+                }
                 clearStaleConnection(reason: "신호 없음")
                 return
             }
@@ -365,7 +381,7 @@ final class NdiControlSlotModel: ObservableObject {
     private func runCombo(_ id: String) {
         guard let combo = MusicBankCombo.byId(id), driveKind != .previewOnly else { return }
         cancelCombo()
-        // 홈(recenter) 금지 — 지금 화각에서 시작해 콤보 모양(합 0)으로 같은 화각에 돌아옴.
+        // recenter 점프 금지 — 콤보 궤적(합 0)이 시작점으로 자연 마무리(준 2026-12-15).
         // 패드를 막 놓은 직후면 정지 프레임이 다 나갈 때까지 잠깐 기다림.
         let settle = 0.35
         comboZoomStart = zoomFactor
@@ -392,7 +408,10 @@ final class NdiControlSlotModel: ObservableObject {
                 zFrom = step.z
             }
             guard let self, !Task.isCancelled else { return }
-            // 끝: 완전 정지 → 줌을 시작 배율로. 홈은 보내지 않음.
+            // 끝: 속도 0으로 자연 정지 → 줌만 시작 배율. recenter(홈 점프) 금지.
+            self.sendDeadman()
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
             self.sendDeadman()
             self.runningComboId = nil
             self.comboTask = nil
@@ -442,8 +461,13 @@ final class NdiControlSlotModel: ObservableObject {
     }
 
     /// 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 gimbalKind 우선·이름 감지.
+    /// 「OM7 · 광고명」처럼 라벨에 기종이 있으면 remoteGimbalKind가 비어도 wide 표를 씀(준 TF88 속도 변화 0).
     var osmoKind: OsmoMobileKind {
-        if driveKind == .osmoBle { return session.ble.linkedKind }
+        if driveKind == .osmoBle {
+            let linked = session.ble.linkedKind
+            if linked != .unknown { return linked }
+            return OsmoMobileKind.detect(name: session.ble.linkedName) ?? .unknown
+        }
         switch session.remoteGimbalKind.uppercased() {
         case "OM4": return .om4
         case "OM5": return .om5
@@ -451,7 +475,9 @@ final class NdiControlSlotModel: ObservableObject {
         case "OM7": return .om7
         default: break
         }
-        return OsmoMobileKind.detect(name: session.gimbalName) ?? .unknown
+        return OsmoMobileKind.detect(name: session.gimbalName)
+            ?? OsmoMobileKind.detect(name: session.remoteGimbalKind)
+            ?? .unknown
     }
 
     /// 점유(ready)면 기종명. TCP 온라인일 때만 — 끊긴 ble/gimbal 잔여 캐시 무시.

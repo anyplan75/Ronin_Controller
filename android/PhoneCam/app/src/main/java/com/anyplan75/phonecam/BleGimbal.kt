@@ -478,6 +478,8 @@ class BleGimbal(private val context: Context) {
     }
 
     @Volatile private var yawFpvEnsured = false
+    /** 추적 세션 동안 FPV 유지 — stick=0마다 플래그 지우면 mode 폭주·끊김(준 TF89). */
+    @Volatile private var trackingFpvHold = false
     /** 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종). */
     @Volatile private var stopFramesLeft = 0
 
@@ -501,6 +503,38 @@ class BleGimbal(private val context: Context) {
         applyStick(pan, tilt, roll, allowFpv = true)
     }
 
+    /** LOCKED 진입 시 Follow→FPV. roll(요) stick 전에 모드를 연다. */
+    fun ensureTrackingFpv() {
+        if (adapter.driveMode != 2) return
+        val already = trackingFpvHold && yawFpvEnsured
+        trackingFpvHold = true
+        yawFpvEnsured = true
+        if (already) return
+        enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
+        writeExec.execute { tickWrite() }
+    }
+
+    /** 피사체추적 전용. 수평=요 → roll 칸(FPV·Assist). 쓰기 루프를 즉시 깨워 BLE 실전송. */
+    fun setTrackingStick(pan: Float, tilt: Float, roll: Float) {
+        val live =
+            kotlin.math.abs(pan) > 0.001f ||
+                kotlin.math.abs(tilt) > 0.001f ||
+                kotlin.math.abs(roll) > 0.001f
+        if (levelActive && live) {
+            cancelLevel("추적으로 중단")
+        }
+        if (live && kotlin.math.abs(roll) > 0.001f && adapter.driveMode == 2 && !yawFpvEnsured) {
+            ensureTrackingFpv()
+        }
+        applyStick(pan, tilt, roll, allowFpv = true)
+        if (live) {
+            writeExec.execute {
+                stopFramesLeft = 0
+                tickWrite()
+            }
+        }
+    }
+
     private fun applyStick(pan: Float, tilt: Float, roll: Float, allowFpv: Boolean) {
         stick.set(floatArrayOf(pan, tilt, roll))
         val live =
@@ -508,7 +542,7 @@ class BleGimbal(private val context: Context) {
                 kotlin.math.abs(tilt) > 0.001f ||
                 kotlin.math.abs(roll) > 0.001f
         if (!live) {
-            yawFpvEnsured = false
+            if (!trackingFpvHold) yawFpvEnsured = false
             if (stickWasLive) {
                 stickWasLive = false
                 stopFramesLeft = adapter.stopBurstCount
@@ -683,7 +717,11 @@ class BleGimbal(private val context: Context) {
         reconcilePortrait()
     }
 
-    /** 절대각: 세로 = +90°(Mimo와 같은 바이트) · 가로 = 0°. 04/27로 확인하고 안 바뀌면 같은 값을 한 번 더. */
+    /**
+     * 절대각: 세로 = +90°(Mimo와 같은 바이트) · 가로 = 0°.
+     * 미확인(04/27 없음) 상태에서는 04/3A를 보내지 않음 — OM7→OM6 전환 때 폰이 돌아가
+     * 캡처/NDI 미리보기가 검정으로 남는 회귀 방지.
+     */
     private fun reconcilePortrait() {
         val want = wantPortrait ?: return
         if (!alignPending || !handshakeDone || writeChar == null) return
@@ -703,18 +741,17 @@ class BleGimbal(private val context: Context) {
             return
         }
         if (cur == null) {
-            if (rotateTries == 0 && now - alignRequestedMs < ROTATE_SETTLE_MS) {
+            // 방향 알림이 올 때까지 대기만. 강제 회전 금지.
+            if (now - alignRequestedMs < ROTATE_SETTLE_MS * 4) {
                 note = "Osmo 방향 확인 중(04/27)"
                 notifyUi()
                 scheduleReconcilePortrait()
                 return
             }
-            if (rotateTries > 0) {
-                alignPending = false
-                note = "Osmo $label 전환 보냄 · 방향 알림(04/27) 없음 · 확인 불가"
-                notifyUi()
-                return
-            }
+            alignPending = false
+            note = "Osmo $label · 방향 알림(04/27) 없음 · 회전 보류"
+            notifyUi()
+            return
         }
         val target = if (want) DumlFrame.PORTRAIT_DECI_DEG else DumlFrame.LANDSCAPE_DECI_DEG
         val plan = intArrayOf(target, target)
@@ -789,12 +826,16 @@ class BleGimbal(private val context: Context) {
 
     /** 기종 기본 모드(대개 FPV=2). Follow(1)는 OM6/OM7에서 홈이 위로 감(준 2026-12-13). */
     fun restoreDriveMode() {
+        trackingFpvHold = false
+        yawFpvEnsured = false
         setMode(adapter.driveMode)
     }
 
-    /** 추적 OFF 뒤 틸트·롤을 수평으로(홈 FE 01 없이 OsmoLevel만). OM6/OM7. */
+    /** 추적 OFF 뒤 수평. 기본 OFF — prefs 켠 경우만(준 TF89 누워짐 금지). */
     fun restoreLevelAfterTrack() {
         if (!adapter.levelsAfterRecenter) return
+        val prefs = context.getSharedPreferences("phonecam", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(LEVEL_AFTER_TRACK_KEY, false)) return
         startLevel()
     }
 
@@ -867,6 +908,12 @@ class BleGimbal(private val context: Context) {
         if (stickLive) {
             synchronized(pendingOneShots) {
                 pendingOneShots.removeAll { DumlFrame.isKeepalive(it) }
+            }
+            // 장시간 추적 stick이 keepalive를 막으면 BLE 끊김·표시만 끊김(화면은 남음).
+            if (writeChar != null && nowBeat - lastKeepaliveMs >= 2000L) {
+                lastKeepaliveMs = nowBeat
+                writeFrame(DumlFrame.keepalive(nextSeq()), requeueOnFail = true)
+                return
             }
         } else {
             val one = synchronized(pendingOneShots) {
@@ -1055,7 +1102,15 @@ class BleGimbal(private val context: Context) {
                 val addr = gatt?.device?.address
                 if (!addr.isNullOrBlank()) persistLast(addr, linkedName)
                 startWriteLoop()
-                wantPortrait?.let { setPhonePortrait(it) }
+                // OM4/6/7 공통: 연결 직후 04/3A 강제 회전 금지(캡처·NDI 검정 원인).
+                // wantPortrait만 남겨 두고, 04/27이 오면 reconcile이 필요할 때만 돌림.
+                if (wantPortrait != null) {
+                    alignPending = true
+                    alignRequestedMs = System.currentTimeMillis()
+                    rotateTries = 0
+                    lastRotateMs = 0L
+                    scheduleReconcilePortrait()
+                }
                 notifyUi()
             }
         }
@@ -1065,6 +1120,8 @@ class BleGimbal(private val context: Context) {
         private const val PREFS = "[로닌컨트롤]_phonecam_osmo"
         private const val KEY_LAST_ADDR = "last_addr"
         private const val KEY_LAST_NAME = "last_name"
+        /** 추적 OFF 후 수평 — 기본 false(준 TF89). */
+        const val LEVEL_AFTER_TRACK_KEY = "[로닌컨트롤]_osmo_level_after_track"
         /** 회전 명령 뒤 04/27에 결과가 보일 때까지 기다리는 시간(실기 로그 약 0.9초). */
         private const val ROTATE_SETTLE_MS = 2500L
     }

@@ -286,9 +286,11 @@ struct NdiControlPad: View {
             .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(session.subjectTracking
-                          ? Color(red: 0.18, green: 0.62, blue: 0.38)
-                          : Color.white.opacity(0.10))
+                    .fill(session.remoteTrackPhase == .locked
+                          ? Color(red: 0.13, green: 0.77, blue: 0.37)
+                          : (session.subjectTracking
+                             ? Color.orange.opacity(0.85)
+                             : Color.white.opacity(0.10)))
             )
         }
         .buttonStyle(.plain)

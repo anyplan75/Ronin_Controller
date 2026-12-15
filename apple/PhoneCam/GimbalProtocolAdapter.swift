@@ -353,11 +353,19 @@ struct OM7Adapter: GimbalProtocolAdapter {
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
     let hardTiltDeg: Float? = nil
+    /// OM6와 동일: 04/01(joystick)는 ACK만 나고 본체 미미 → 속도 04/0C(준 TF88 아주 작게).
+    let stickCommand: OsmoStickCommand = .speed
+    let stickMinInterval: TimeInterval = 0.040
+    let driveMode: UInt8 = 2
     /// 홈(04/4C FE 01) 뒤 짐벌 자세(04/05)로 틸트·롤을 0에 맞춤(OM6와 같은 OsmoLevel).
     /// 준 2026-12-13: OM7 홈이 아직 약간 위를 봄 → FE 01만으로는 부족.
     var levelsAfterRecenter: Bool { true }
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
-        commonHandshake(startingSeq: &startingSeq)
+        // OM6와 같이 Mimo 준비 + FPV. 04/0C 속도 경로 전제.
+        DumlFrame.Mimo.setup(seq: &startingSeq) + commonHandshake(startingSeq: &startingSeq)
+    }
+    func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] {
+        DumlFrame.Mimo.heartbeat(seq: &seq)
     }
     /// OM7: 순수 틸트만 팬 섞임 보정(pan≈0일 때 pan+=tilt).
     /// 팬·틸트 동시(대각)는 의도한 pan 유지 — pan+=tilt 하면 대각이 깨짐.

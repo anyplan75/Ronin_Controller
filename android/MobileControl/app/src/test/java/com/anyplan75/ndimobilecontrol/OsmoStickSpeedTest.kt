@@ -4,22 +4,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 속도 3단 — scaleVersion 22. */
+/** 속도 3단 — scaleVersion 27 (OM4 v25×2). */
 class OsmoStickSpeedTest {
     private fun full(kind: OsmoMobileKind) = (0..2).map { OsmoStickSpeed.scale(it, 1f, kind) }
 
     @Test
-    fun om4V22NormalAndFastMuchSnappier() {
+    fun om4V27DoublesV25Gains() {
         val k = OsmoMobileKind.OM4
         val (s, n, f) = full(k)
-        assertEquals(0.78f, s, 1e-6f)
+        assertEquals(1f, s, 1e-6f)
         assertEquals(1f, n, 1e-6f)
         assertEquals(1f, f, 1e-6f)
         assertEquals(OsmoStickSpeed.OM4_TIERS, OsmoStickSpeed.tiers(k))
-        assertTrue("보통이 느림보다 먼저 천장", OsmoStickSpeed.scale(1, 0.10f, k) > OsmoStickSpeed.scale(0, 0.10f, k))
-        assertEquals("빠름 ~3.6%에서 천장", 1f, OsmoStickSpeed.scale(2, 1f / 28f, k), 1e-4f)
-        assertTrue("보통 1/16에서 천장", OsmoStickSpeed.scale(1, 1f / 16f, k) >= 0.99f)
-        assertTrue("보통 부분스틱 >> v21 g8", OsmoStickSpeed.scale(1, 0.08f, k) > 0.9f)
+        // v25 g16/28/84 → ×2.
+        assertEquals(32f, OsmoStickSpeed.OM4_TIERS[0].gain, 1e-6f)
+        assertEquals(56f, OsmoStickSpeed.OM4_TIERS[1].gain, 1e-6f)
+        assertEquals(168f, OsmoStickSpeed.OM4_TIERS[2].gain, 1e-6f)
+        // gain↑로 0.05는 이미 천장 — 더 작은 raw로 단 차이 확인.
+        assertTrue("보통이 느림보다 먼저 천장", OsmoStickSpeed.scale(1, 0.02f, k) > OsmoStickSpeed.scale(0, 0.02f, k))
+        assertTrue("빠름 부분스틱 >> 보통", OsmoStickSpeed.scale(2, 0.01f, k) > OsmoStickSpeed.scale(1, 0.01f, k))
     }
 
     @Test
@@ -36,14 +39,15 @@ class OsmoStickSpeedTest {
     }
 
     @Test
-    fun om6AndOm7SameV22SlowWayDown() {
+    fun om6AndOm7SameV25FromV22SlowDiv5() {
         assertEquals(OsmoStickSpeed.WIDE_TIERS, OsmoStickSpeed.OM7_TIERS)
         for (k in listOf(OsmoMobileKind.OM6, OsmoMobileKind.OM7)) {
             val (s, n, f) = full(k)
-            assertEquals("$k slow", 0.012f, s, 1e-6f)
+            assertEquals("$k slow", 0.0024f, s, 1e-6f)
             assertEquals("$k normal", 0.15f, n, 1e-6f)
             assertEquals("$k fast", 1f, f, 1e-6f)
-            assertTrue("$k 느림 << v21", s < 0.02f)
+            assertEquals("빠름 gain×1.3", 6.5f, OsmoStickSpeed.WIDE_TIERS[2].gain, 1e-6f)
+            assertTrue("$k 느림 = v22/5", s < 0.012f)
             assertTrue("$k 보통>느림", n > s)
         }
     }

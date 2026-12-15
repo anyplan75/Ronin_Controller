@@ -24,13 +24,20 @@ final class SubjectTrackingService: ObservableObject {
     private weak var ndi: PhoneCamNdiBridge?
 
     private var lastProcessAt = Date.distantPast
-    private let minInferInterval: TimeInterval = 1.0 / 18.0
+    /// ~22fps(Android와 맞춤). 480→640 다운스케일과 함께 인식 기회↑.
+    private let minInferInterval: TimeInterval = 1.0 / 22.0
     private var lastInferAt = Date.distantPast
     private var scaledBuffer: CVPixelBuffer?
     /// 수동 stick이 추적보다 우선 — Host가 알림.
     private(set) var manualOverrideActive = false
-    /// 탭으로 잠그기 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75).
+    /// 탭/자동시드 잠금 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75).
     private var stickArmed = false
+    /// 탐색 중 연속 인식(표시용). 자동 LOCKED는 끔 — ON만으로 요·자세가 움직이던 문제(준 TF89).
+    private var huntHitFrames = 0
+    private let autoLockAfterHits = Int.max
+
+    /// Control TCP stick=0이 추적 aim을 덮어쓰지 않게 Host가 조회.
+    var isStickArmed: Bool { stickArmed && enabled && !manualOverrideActive }
 
     func attach(ble: PhoneCamBleGimbal, ndi: PhoneCamNdiBridge) {
         self.ble = ble
@@ -43,12 +50,13 @@ final class SubjectTrackingService: ObservableObject {
             enabled = true
             manualOverrideActive = false
             stickArmed = false
+            huntHitFrames = 0
             controller.settings = settings
             controller.start(hunting: true)
             vision.clearLock()
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
-            ble?.setStick(pan: 0, tilt: 0, roll: 0)
+            ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
             // ON 직후에도 탭 유도용 주황 박스(준 TF80: 박스 하나도 안 보임).
             let guide = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: settings.region)
             output = SubjectTrackOutput(
@@ -70,22 +78,66 @@ final class SubjectTrackingService: ObservableObject {
         setEnabled(on)
     }
 
+    /// 추적 ON + 미잠금이면 현재 주황 박스로 LOCKED. 이미 잠금이면 끔.
+    /// (준 TF85: 탭이 안 먹혀 초록 전환 실패 → 토글 2단으로 stickArmed 진입)
+    @discardableResult
+    func armOrDisable() -> Bool {
+        if !enabled {
+            setEnabled(true)
+            return true
+        }
+        if !stickArmed {
+            lockToCurrentOrCenter()
+            return true
+        }
+        setEnabled(false)
+        return false
+    }
+
+    /// 미리보기 탭. 주황 박스가 있으면 그 중심으로 시드(탭 좌표 빗나가도 LOCKED).
     func tap(at normalized: CGPoint) {
         guard enabled else { return }
+        if let t = output.target, output.phase == .hunting || !t.locked {
+            let c = CGPoint(x: t.rect.midX, y: t.rect.midY)
+            applyLockSeed(at: c)
+            return
+        }
+        applyLockSeed(at: normalized)
+    }
+
+    /// 현재 인식/가이드 박스 또는 화면 상단 중앙으로 즉시 LOCKED·stickArmed.
+    func lockToCurrentOrCenter() {
+        guard enabled else { return }
+        if let t = output.target {
+            applyLockSeed(at: CGPoint(x: t.rect.midX, y: t.rect.midY))
+        } else {
+            applyLockSeed(at: CGPoint(x: 0.5, y: 0.42))
+        }
+    }
+
+    private func applyLockSeed(at normalized: CGPoint) {
+        let p = CGPoint(
+            x: min(1, max(0, normalized.x)),
+            y: min(1, max(0, normalized.y))
+        )
         stickArmed = true
+        huntHitFrames = 0
         vision.region = settings.region
-        vision.tapToTrack(at: normalized)
+        vision.tapToTrack(at: p)
         // 탭마다 컨트롤러 재시작 — STOPPING/유실 잔여 상태 제거.
         controller.start(hunting: false)
         // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
-        let seed = SubjectTrackRegionBox.seed(around: normalized, region: settings.region)
+        let seed = SubjectTrackRegionBox.seed(around: p, region: settings.region)
         output = SubjectTrackOutput(
             yaw: 0, pitch: 0,
             phase: .locked,
             target: SubjectTrackTarget(rect: seed, locked: true),
             errX: 0, errY: 0
         )
-        ble?.setStick(pan: 0, tilt: 0, roll: 0)
+        // 0 stick 먼저 — applyStick(!kick)가 yawFpvEnsured를 지움. 그 다음 FPV.
+        ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
+        // Follow면 roll(요) 잠금 → yaw→roll stick이 본체를 못 돌림. LOCKED 진입 즉시 FPV.
+        ble?.ensureTrackingFpv()
     }
 
     /// 튜닝에서 영역(머리/상반신/몸전체) 바꿀 때 중앙에 미리보기 박스.
@@ -113,17 +165,18 @@ final class SubjectTrackingService: ObservableObject {
     private func stopWithBurst(reason: String) {
         enabled = false
         stickArmed = false
+        huntHitFrames = 0
         vision.clearLock()
         let out = controller.requestStopBurst(count: SubjectTrackingController.stopPacketCount)
         output = out
         // OM4(joystick)는 stopFrame=nil → setStick(0) 3회로 정지 전달.
-        ble?.setStick(pan: 0, tilt: 0, roll: 0)
+        ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
         ble?.requestTrackingStopBurst(count: SubjectTrackingController.stopPacketCount)
         finishTrackingRestore()
         _ = reason
     }
 
-    /// 추적 종료 공통 — FPV 복구 + OM6/OM7 수평(추적 중 위로 밀린 틸트).
+    /// 추적 종료 공통 — FPV 복구. 수평(level)은 prefs 켠 경우만(기본 OFF·준 TF89 누워짐 금지).
     private func finishTrackingRestore() {
         ble?.restoreDriveMode()
         ble?.restoreLevelAfterTrack()
@@ -151,6 +204,19 @@ final class SubjectTrackingService: ObservableObject {
         guard let small = downscaleIfNeeded(pixelBuffer) else { return }
         vision.region = settings.region
         let det = vision.process(pixelBuffer: small)
+        // 탐색 중 인식이 이어지면 시드 자동 LOCKED(준 TF85: 주황만·초록 전환 실패).
+        if !stickArmed {
+            if det != nil {
+                huntHitFrames += 1
+                if huntHitFrames >= autoLockAfterHits {
+                    let c = CGPoint(x: det!.rect.midX, y: det!.rect.midY)
+                    applyLockSeed(at: c)
+                    // 같은 프레임에서 stick까지 이어서 보냄.
+                }
+            } else {
+                huntHitFrames = 0
+            }
+        }
         // 탭 잠금 후 얼굴 유실이어도 시드/잠금 박스로 조준(준: 박스·움직임 없음).
         let lockRect = vision.lockedRect ?? (stickArmed ? output.target?.rect : nil)
         let center: CGPoint? = {
@@ -195,19 +261,20 @@ final class SubjectTrackingService: ObservableObject {
             return
         }
         if out.phase == .stopping || !stickArmed {
-            ble?.setStick(pan: 0, tilt: 0, roll: 0)
+            ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
             return
         }
-        // 데드존 안이면 yaw/pitch=0 — 그래도 박스는 유지. 오프센터면 즉시 stick.
-        ble?.setStick(pan: out.yaw, tilt: out.pitch, roll: 0)
+        // FPV·Assist: 요=roll 칸(Control 패드 yaw→roll과 동일). pan에만 넣으면 박스는 도는데 본체 요가 안 돎.
+        ble?.setTrackingStick(pan: 0, tilt: out.pitch, roll: out.yaw)
     }
 
     private func downscaleIfNeeded(_ src: CVPixelBuffer) -> CVPixelBuffer? {
         let w = CVPixelBufferGetWidth(src)
         let h = CVPixelBufferGetHeight(src)
         let long = max(w, h)
-        if long <= 480 { return src }
-        let scale = 480.0 / CGFloat(long)
+        // Android ML Kit 640과 맞춤(예전 480보다 인식↑).
+        if long <= 640 { return src }
+        let scale = 640.0 / CGFloat(long)
         let nw = max(2, Int((CGFloat(w) * scale).rounded() / 2) * 2)
         let nh = max(2, Int((CGFloat(h) * scale).rounded() / 2) * 2)
         if scaledBuffer == nil

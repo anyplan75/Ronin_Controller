@@ -87,6 +87,18 @@ final class PhoneCamNdiBridge: ObservableObject {
         }
     }
 
+    /// 짐벌 전환·방향 흔들림 뒤 캡처가 멈췄으면 다시 돌림(전체 teardown 없이).
+    func ensureCaptureRunning() {
+        refreshPreviewOrientationForDevice()
+        engine.ensureCaptureRunning()
+    }
+
+    /// OM4/6/7 장착·BLE 연결 뒤 송출이 죽었으면 전체 재송출(검정 화면 공통 복구).
+    func kickSendIfStalled() {
+        refreshPreviewOrientationForDevice()
+        engine.kickSendIfStalled()
+    }
+
     /// 호스트 켤 때 호출. 실제 송출 시작.
     func startPlaceholder() {
         startSending()
@@ -469,11 +481,25 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     private var recordURL: URL?
     private var recordStarted = false
     private var wantRecording = false
+    /// 송출 유지 의도 — 인터럽트 종료 시 자동 재개.
+    private var wantSending = false
+    private var captureObservers: [NSObjectProtocol] = []
+    /// 마지막 캡처 샘플 시각. isRunning이어도 프레임이 안 오면(검정) 강제 재송출.
+    private var lastCaptureFrameAt = Date.distantPast
+    /// 프레임 정체 강제 재시작 쿨다운(연타 방지).
+    private var lastForceRestartAt = Date.distantPast
+    private var frameWatchTimer: DispatchSourceTimer?
 
     init(sourceName: String) {
         self.sourceName = sourceName
         super.init()
         snap.sdkLinked = PhoneCamNdi_isAvailable()
+    }
+
+    deinit {
+        for o in captureObservers {
+            NotificationCenter.default.removeObserver(o)
+        }
     }
 
     /// 앨범 동영상 저장 ON/OFF. NDI send와 독립.
@@ -505,6 +531,9 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     func startSending() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.wantSending = true
+            self.startFrameWatchLocked()
+            self.lastCaptureFrameAt = .distantPast
             self.stopRecvLocked()
             self.teardownCaptureLocked()
             self.destroySendLocked()
@@ -536,6 +565,90 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             }
             self.publish()
         }
+    }
+
+    /// 인터럽트·짐벌 전환 뒤 세션이 멈췄거나 프레임이 멎었으면 재개/재송출.
+    func ensureCaptureRunning() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.wantSending = true
+            self.startFrameWatchLocked()
+            if self.captureNeedsForceRestartLocked() {
+                self.forceRestartCaptureLocked(reason: "캡처 프레임 정체 · 재송출")
+                return
+            }
+            if let session = self.captureSession {
+                if !session.isRunning {
+                    session.startRunning()
+                    self.snap.sending = session.isRunning
+                    self.snap.note = session.isRunning
+                        ? "NDI 송출 재개 · \(self.sourceName)"
+                        : "카메라 세션 재개 실패 · 다시 송출"
+                    self.publish()
+                    if !session.isRunning {
+                        self.forceRestartCaptureLocked(reason: "세션 재개 실패 · 전체 재송출")
+                    }
+                }
+                return
+            }
+            self.startSending()
+        }
+    }
+
+    /// sending 표기·세션·NDI·프레임이 어긋나면(짐벌 장착 공통) 전체 재송출.
+    func kickSendIfStalled() {
+        queue.async { [weak self] in
+            guard let self, self.wantSending else { return }
+            self.startFrameWatchLocked()
+            if self.captureNeedsForceRestartLocked() {
+                self.forceRestartCaptureLocked(reason: "카메라/NDI/프레임 정지 · 재송출")
+            } else if !self.snap.sending {
+                self.snap.sending = true
+                self.publish()
+            }
+        }
+    }
+
+    /// isRunning만으로는 검정(인터럽트·어댑터)을 못 봄 — 최근 프레임 필수.
+    private func captureNeedsForceRestartLocked() -> Bool {
+        let session = captureSession
+        if session == nil || session?.isRunning != true || sendRef == nil { return true }
+        // 송출 직후 1.2초는 첫 프레임 대기.
+        if lastCaptureFrameAt == .distantPast { return false }
+        return Date().timeIntervalSince(lastCaptureFrameAt) > 1.5
+    }
+
+    private func forceRestartCaptureLocked(reason: String) {
+        let now = Date()
+        guard now.timeIntervalSince(lastForceRestartAt) >= 2.0 else { return }
+        lastForceRestartAt = now
+        wantSending = true
+        snap.note = reason
+        // 미리보기 레이어가 죽은 세션을 붙잡고 있지 않게 한 번 비움.
+        snap.captureSession = nil
+        publish()
+        teardownCaptureLocked()
+        destroySendLocked()
+        startSending()
+    }
+
+    private func startFrameWatchLocked() {
+        guard frameWatchTimer == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 2.0, repeating: 2.0)
+        t.setEventHandler { [weak self] in
+            guard let self, self.wantSending else { return }
+            if self.captureNeedsForceRestartLocked() {
+                self.forceRestartCaptureLocked(reason: "프레임 워치독 · 재송출")
+            }
+        }
+        t.resume()
+        frameWatchTimer = t
+    }
+
+    private func stopFrameWatchLocked() {
+        frameWatchTimer?.cancel()
+        frameWatchTimer = nil
     }
 
     func startReceiving(nameHint: String?) {
@@ -579,11 +692,14 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     func stopAll() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.wantSending = false
             self.wantRecording = false
+            self.stopFrameWatchLocked()
             self.finishRecordingLocked(save: true)
             self.teardownCaptureLocked()
             self.destroySendLocked()
             self.stopRecvLocked()
+            self.lastCaptureFrameAt = .distantPast
             self.snap.sending = false
             self.snap.receiving = false
             self.snap.recording = false
@@ -659,12 +775,70 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         session.startRunning()
         captureSession = session
         snap.captureSession = session
+        installCaptureObserversLocked(session)
         publish()
         // 재시작 시 기본 1×로 돌아가므로 Control 줌 pending 복구.
         applyPendingZoomLocked()
         frameCountWindow = 0
         fpsWindowStarted = Date()
         return session.isRunning
+    }
+
+    /// OM 클램프 회전·앱 인터럽트 뒤 캡처가 멈추면 자동 재개.
+    private func installCaptureObserversLocked(_ session: AVCaptureSession) {
+        for o in captureObservers {
+            NotificationCenter.default.removeObserver(o)
+        }
+        captureObservers.removeAll()
+        let center = NotificationCenter.default
+        let ended = center.addObserver(
+            forName: AVCaptureSession.interruptionEndedNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] _ in
+            self?.queue.async {
+                guard let self, self.wantSending else { return }
+                self.snap.note = "카메라 인터럽트 종료 · 재개"
+                self.publish()
+                self.ensureCaptureRunning()
+            }
+        }
+        let runtime = center.addObserver(
+            forName: AVCaptureSession.runtimeErrorNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] note in
+            self?.queue.async {
+                guard let self, self.wantSending else { return }
+                let err = (note.userInfo?[AVCaptureSessionErrorKey] as? NSError)?.localizedDescription ?? "runtime"
+                self.snap.note = "카메라 오류 · 재송출 · \(err)"
+                self.publish()
+                self.teardownCaptureLocked()
+                self.startSending()
+            }
+        }
+        let interrupted = center.addObserver(
+            forName: AVCaptureSession.wasInterruptedNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] _ in
+            self?.queue.async {
+                guard let self else { return }
+                // isRunning이 true로 남아 검정이 되는 경우가 많음 — 프레임 시각을 과거로 밀어 워치독이 잡게 함.
+                self.lastCaptureFrameAt = Date().addingTimeInterval(-5)
+                self.snap.note = "카메라 인터럽트 · 복구 예약"
+                self.publish()
+                for delay in [0.6, 1.8, 3.5] {
+                    self.queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        guard let self, self.wantSending else { return }
+                        if self.captureNeedsForceRestartLocked() {
+                            self.forceRestartCaptureLocked(reason: "인터럽트 후 프레임 없음 · 재송출")
+                        }
+                    }
+                }
+            }
+        }
+        captureObservers = [ended, runtime, interrupted]
     }
 
     /// 캡처 각도 = 기기 방향(중력 똑바로). 송출 `sendPortrait`와 분리.
@@ -742,6 +916,10 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     }
 
     private func teardownCaptureLocked() {
+        for o in captureObservers {
+            NotificationCenter.default.removeObserver(o)
+        }
+        captureObservers.removeAll()
         captureSession?.stopRunning()
         captureSession = nil
         snap.captureSession = nil
@@ -1006,15 +1184,22 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
-        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer), let send = sendRef else { return }
+        // sendRef가 없어도 프레임 심박·추적은 유지(TF83: send 없으면 샘플 전부 검정+미추종).
+        lastCaptureFrameAt = Date()
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        tickFpsLocked()
+        let w = CVPixelBufferGetWidth(pb)
+        let h = CVPixelBufferGetHeight(pb)
+        // 피사체 추적: NDI 송출 실패와 분리 — 캡처만 살아 있으면 aim 유지.
+        if frameCountWindow % 2 == 0 {
+            onCaptureFrame?(pb, h > w)
+        }
+        guard let send = sendRef else { return }
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(pb) else { return }
-        let w = CVPixelBufferGetWidth(pb)
-        let h = CVPixelBufferGetHeight(pb)
         let stride = CVPixelBufferGetBytesPerRow(pb)
         let ptr = base.assumingMemoryBound(to: UInt8.self)
-        tickFpsLocked()
         let now = Date()
         if now.timeIntervalSince(lastAdaptEval) >= 1.0, let fps = measuredFps {
             lastAdaptEval = now
@@ -1054,10 +1239,6 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         PhoneCamNdi_sendBGRA(send, sendPtr, Int32(sendW), Int32(sendH), Int32(sendStride), fpsN, 1)
         if wantRecording {
             appendRecordingLocked(pixelBuffer: pb, sampleBuffer: sampleBuffer)
-        }
-        // 피사체 추적: 원본 버퍼(송출 스케일 전). 호출측이 fps·해상도 제한.
-        if frameCountWindow % 2 == 0 {
-            onCaptureFrame?(pb, h > w)
         }
         snap.sending = true
         snap.recording = wantRecording && assetWriter != nil

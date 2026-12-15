@@ -18,13 +18,14 @@ class SubjectTrackingControllerTest {
     }
 
     @Test
-    fun rightOfCenterPositiveYaw() {
+    fun rightOfCenterNegativeYawClosedLoop() {
+        // 화면 오른쪽 → −yaw(roll) — 닫힌루프 폭주 방지(준 TF90).
         val c = SubjectTrackingController(
             SubjectTrackingSettings(deadzone = 0.02f, emaAlpha = 0f, pGain = 1f, dGain = 0f, maxSpeed = 1f),
         )
         c.start()
         val out = c.update(0.8f, 0.5f, null, true, nowMs = 1_000L)
-        assertTrue(out.yaw > 0.2f)
+        assertTrue(out.yaw < -0.2f)
         assertEquals(0f, out.pitch, 1e-3f)
         assertEquals(SubjectTrackPhase.LOCKED, out.phase)
     }
@@ -43,7 +44,7 @@ class SubjectTrackingControllerTest {
         )
         inv.start()
         val b = inv.update(0.8f, 0.5f, null, true, nowMs = 1_000L).yaw
-        assertTrue(a > 0 && b < 0)
+        assertTrue(a < 0 && b > 0)
         assertEquals(a, -b, 1e-3f)
     }
 

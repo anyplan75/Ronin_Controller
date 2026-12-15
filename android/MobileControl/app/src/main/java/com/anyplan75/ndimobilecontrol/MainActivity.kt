@@ -564,6 +564,7 @@ class MainActivity : Activity() {
                 canvas.drawColor(Color.BLACK)
                 val bmp = session.preview
                 if (bmp == null || bmp.isRecycled) {
+                    dst.set(0f, 0f, 0f, 0f)
                     if (session.ndiName.isNotBlank()) {
                         paint.color = 0x8CFFFFFF.toInt()
                         paint.textAlign = Paint.Align.CENTER
@@ -583,12 +584,13 @@ class MainActivity : Activity() {
                 }
                 // 추적 박스·구역 칩(미리보기 안 오버레이 · 아래 패드 레이아웃 유지).
                 if (!session.subjectTracking) return
-                if (session.trackHasBox && session.trackPhase != "idle") {
+                if (session.trackHasBox && session.trackPhase != "idle" && dst.width() > 1f) {
                     boxPaint.color = if (session.trackLocked) 0xFF22C55E.toInt() else 0xFFFF9800.toInt()
-                    val l = session.trackL * width
-                    val t = session.trackT * height
-                    val r = session.trackR * width
-                    val b = session.trackB * height
+                    // 레터박스 dst 기준 — 뷰 전체 비율이면 박스·탭이 어긋남(준 TF90).
+                    val l = dst.left + session.trackL * dst.width()
+                    val t = dst.top + session.trackT * dst.height()
+                    val r = dst.left + session.trackR * dst.width()
+                    val b = dst.top + session.trackB * dst.height()
                     canvas.drawRoundRect(l, t, r, b, 4f * density, 4f * density, boxPaint)
                 }
                 val dens = resources.displayMetrics.density
@@ -626,8 +628,10 @@ class MainActivity : Activity() {
                         return true
                     }
                 }
-                val nx = (event.x / max(width, 1)).coerceIn(0f, 1f)
-                val ny = (event.y / max(height, 1)).coerceIn(0f, 1f)
+                // 비트맵 레터박스(dst) 기준 정규화 — 탭이 다른 곳에 잡히던 문제(준 TF90).
+                if (dst.width() <= 1f || dst.height() <= 1f) return true
+                val nx = ((event.x - dst.left) / dst.width()).coerceIn(0f, 1f)
+                val ny = ((event.y - dst.top) / dst.height()).coerceIn(0f, 1f)
                 session.subjectTrackTap(nx, ny)
                 invalidate()
                 return true

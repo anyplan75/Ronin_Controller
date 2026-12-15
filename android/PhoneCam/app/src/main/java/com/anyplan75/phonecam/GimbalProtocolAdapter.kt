@@ -294,6 +294,11 @@ class OM6Adapter : GimbalProtocolAdapter {
 class OM7Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM7
 
+    /** OM6와 동일: 04/01(joystick)는 본체 미미 → 속도 04/0C(준 TF88 아주 작게). */
+    override val stickCommand get() = OsmoStickCommand.SPEED
+    override val stickMinIntervalMs get() = 40L
+    override val driveMode get() = 2
+
     /**
      * 홈(04/4C FE 01) 뒤 짐벌 자세(04/05)로 틸트·롤을 0에 맞춤(OM6와 같은 OsmoLevel).
      * 준 2026-12-13: OM7 홈이 아직 약간 위를 봄 → FE 01만으로는 부족.
@@ -305,7 +310,7 @@ class OM7Adapter : GimbalProtocolAdapter {
      * 팬·틸트 동시(대각)는 의도 pan 유지 — 항상 pan+=tilt면 대각이 깨짐.
      */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
-        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
         val m = maxStickDps
         // 속도 3단은 Control `OsmoStickSpeed` 넓힘 표(짐벌 조이스틱 「빠름」 전제). 여기서 √ 등 곡선을 더하면 단 차이가 다시 줄어듦.
         val t = u(tilt)
@@ -313,6 +318,14 @@ class OM7Adapter : GimbalProtocolAdapter {
         val panOut = if (kotlin.math.abs(p) < 0.05f) u(p + t) else p
         return Triple(panOut * m, t * m, u(roll) * m)
     }
+
+    override fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
+        val (setup, next) = DumlFrame.Mimo.setup(startSeq)
+        val (common, end) = super.handshakeFrames(next)
+        return (setup + common) to end
+    }
+
+    override fun heartbeatFrames(startSeq: Int): Pair<List<ByteArray>, Int> = DumlFrame.Mimo.heartbeat(startSeq)
 }
 
 class OsmoOtherAdapter : GimbalProtocolAdapter {

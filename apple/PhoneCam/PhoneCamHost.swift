@@ -19,6 +19,8 @@ final class PhoneCamHost {
     var onSubjectTrackRegion: ((String) -> Void)?
     /// 수동 stick이 들어오면 추적 양보.
     var onManualStick: ((Float, Float, Float) -> Void)?
+    /// 추적 stickArmed이면 TCP stick=0이 aim을 덮지 않음.
+    var trackingStickArmed: (() -> Bool)?
 
     fileprivate let workQueue = DispatchQueue(label: PhoneCamProto.hostQueueLabel)
     private var listener: NWListener?
@@ -246,9 +248,15 @@ final class PhoneCamHost {
         Task { @MainActor in
             // 줌만 온 스냅샷이 stick을 0으로 덮어쓰지 않음(패드 유지).
             if hasStick {
-                self.onManualStick?(pan, tilt, roll)
-                self.ble?.noteTcpStick(pan: pan, tilt: tilt, roll: roll)
-                self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
+                let live = abs(pan) > 0.02 || abs(tilt) > 0.02 || abs(roll) > 0.02
+                let armed = self.trackingStickArmed?() == true
+                // 추적 중: TCP는 명확한 패드 조작(|v|>0.08)만 양보. deadman·잔여 노이즈는 BLE aim 유지.
+                let padOverride = live && (abs(pan) > 0.08 || abs(tilt) > 0.08 || abs(roll) > 0.08)
+                if !armed || padOverride {
+                    self.onManualStick?(pan, tilt, roll)
+                    self.ble?.noteTcpStick(pan: pan, tilt: tilt, roll: roll)
+                    self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
+                }
                 self.onCtrlApplied?(pan, tilt, roll, seq)
             }
             if let zoom {

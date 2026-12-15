@@ -147,6 +147,9 @@ class SlotSession(
         main.postDelayed(recoveryTick, 3000L)
     }
 
+    /** TCP 살아 있는 동안 NDI만 잠깐 끊김 때 같은 이름 재수신 횟수. */
+    private var softNdiRecoveries = 0
+
     /** 앱 시작·프레임 타임아웃·TCP 끊김: NDI·TCP·Osmo를 즉시 비움(자동 재부착 없음). */
     fun clearStaleConnection(reason: String) {
         val name = ndiName.trim()
@@ -158,6 +161,7 @@ class SlotSession(
         linkNote = if (name.isEmpty()) reason else "$reason · 비움($name)"
         wasOnline = false
         sawFrame = false
+        softNdiRecoveries = 0
         ndiDownSince = 0L
         tcpDownSince = 0L
         lastFrameAtMs = 0L
@@ -182,16 +186,28 @@ class SlotSession(
             return
         }
         wasOnline = online
-        // 프레임을 받은 뒤 2초 끊기면 칸 비움. 아직 첫 프레임 전이면 기다림.
+        // 프레임을 받은 뒤 끊김. TCP 살아 있으면(짐벌 전환) 같은 이름으로 NDI만 재수신.
         if (sawFrame) {
-            val ndiDown = now - lastFrameAtMs > 2000L
+            val graceMs = if (phone && online) 4000L else 2000L
+            val ndiDown = now - lastFrameAtMs > graceMs
             ndiDownSince = if (ndiDown) (if (ndiDownSince == 0L) now else ndiDownSince) else 0L
-            if (ndiDownSince != 0L && now - ndiDownSince >= 2000L) {
+            if (ndiDownSince != 0L && now - ndiDownSince >= graceMs) {
+                if (phone && online && softNdiRecoveries < 2 && name.isNotEmpty()) {
+                    softNdiRecoveries += 1
+                    ndiDownSince = 0L
+                    sawFrame = false
+                    reconnectNdiSameName(name)
+                    linkNote = "NDI 재수신($softNdiRecoveries) · $name"
+                    bump()
+                    onUi()
+                    return
+                }
                 clearStaleConnection("신호 없음")
                 return
             }
         } else {
             ndiDownSince = 0L
+            if (lastFrameAtMs > 0L) softNdiRecoveries = 0
         }
         tcpDownSince = if (phone && !online) (if (tcpDownSince == 0L) now else tcpDownSince) else 0L
         if (tcpDownSince != 0L && now - tcpDownSince >= 3000L) {
@@ -273,6 +289,13 @@ class SlotSession(
         syncDriveToConnectedCam()
         bump()
         onUi()
+    }
+
+    /** TCP·칸 이름은 유지하고 NDI 수신만 다시 붙임(짐벌 전환·캡처 인터럽트). */
+    private fun reconnectNdiSameName(name: String) {
+        stopReceiving()
+        clearPreview("NDI 재수신")
+        startReceiving(name)
     }
 
     private fun tcpMatchesHint(hint: String): Boolean {
@@ -370,8 +393,12 @@ class SlotSession(
 
     /** 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 gimbalKind 우선·이름 감지. */
     fun osmoKind(): OsmoMobileKind {
-        if (driveKind == DriveKind.OSMO) return ble.linkedKind
+        if (driveKind == DriveKind.OSMO) {
+            if (ble.linkedKind != OsmoMobileKind.UNKNOWN) return ble.linkedKind
+            return OsmoMobileKind.detect(ble.linkedName) ?: OsmoMobileKind.UNKNOWN
+        }
         client.remoteGimbalKind?.let { return it }
+        // 「OM7 · 이름」 라벨에서도 wide 표(준 TF88 속도 변화 0).
         return OsmoMobileKind.detect(client.remoteGimbal.ifBlank { gimbalName })
             ?: OsmoMobileKind.UNKNOWN
     }
@@ -628,7 +655,7 @@ class SlotSession(
         val combo = MusicBankCombo.byId(id) ?: return
         if (driveKind == DriveKind.PREVIEW) return
         cancelCombo()
-        // 홈(recenter) 금지 — 지금 화각에서 시작해 콤보 모양(합 0)으로 같은 화각에 돌아옴.
+        // recenter 점프 금지 — 콤보 궤적(합 0)이 시작점으로 자연 마무리(준 2026-12-15).
         // 패드를 막 놓은 직후면 정지 프레임이 다 나갈 때까지 잠깐 기다림.
         val settleMs = 350L
         comboZoomStart = zoomFactor
@@ -664,12 +691,15 @@ class SlotSession(
         main.postDelayed({ comboStep(token, combo, idx + 1, s.z) }, durMs)
     }
 
-    /** 콤보 끝: 완전 정지 → 줌을 시작 배율로. 홈은 보내지 않음. */
+    /** 콤보 끝: 속도 0으로 자연 정지 → 줌만 시작 배율. recenter(홈 점프) 금지. */
     private fun finishCombo() {
         sendDeadman()
-        runningComboId = null
-        sendComboZoom(1f)
-        onUi()
+        main.postDelayed({
+            sendDeadman()
+            runningComboId = null
+            sendComboZoom(1f)
+            onUi()
+        }, 200L)
     }
 
     /** 줌 배율 = 콤보 시작 배율 × mul. 매 틱 화면 갱신은 안 함(무거움). */
@@ -698,21 +728,28 @@ class SlotSession(
     fun toggleSubjectTracking() {
         when (driveKind) {
             DriveKind.OSMO, DriveKind.TCP -> {
-                val on = !subjectTracking
-                subjectTracking = on
-                if (client.online && isPhoneCamNdi()) {
-                    client.setSubjectTrack(on)
-                    // setMode(Follow) 보내지 않음 — OM6/OM7 홈이 위로 감.
-                }
-                if (on) {
-                    // 첫 state 전 주황 가이드(Camera와 동일 UX).
+                // OFF→ON(주황)→LOCKED(중앙 시드 탭)→OFF (준 TF85: 초록 전환 실패).
+                if (subjectTracking) {
+                    if (!trackLocked) {
+                        subjectTrackTap(0.5f, 0.42f)
+                        return
+                    }
+                    subjectTracking = false
+                    if (client.online && isPhoneCamNdi()) {
+                        client.setSubjectTrack(false)
+                    }
+                    clearTrackBox()
+                    linkNote = "피사체추적 끔 · Camera에 요청"
+                } else {
+                    subjectTracking = true
+                    if (client.online && isPhoneCamNdi()) {
+                        client.setSubjectTrack(true)
+                    }
                     trackPhase = "hunting"
                     trackLocked = false
                     seedGuideBox()
-                } else {
-                    clearTrackBox()
+                    linkNote = "피사체추적 ON · 인식·탭으로 잠금"
                 }
-                linkNote = if (on) "피사체추적 ON · 탭으로 잠금" else "피사체추적 끔 · Camera에 요청"
             }
             else -> linkNote = "추적은 Osmo·폰경유만"
         }

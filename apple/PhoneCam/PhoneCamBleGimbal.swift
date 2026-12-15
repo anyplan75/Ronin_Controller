@@ -286,6 +286,16 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             phase = .failed
             return
         }
+        // 이미 같은 기기 점유 중이면 재연결 생략(Android와 동일).
+        if let cur = peripheral, cur.identifier == p.identifier, isDriveReady {
+            linkedName = item.name.isEmpty ? linkedName : item.name
+            note = "이미 점유 · \(linkedName.isEmpty ? item.kind.title : linkedName)"
+            return
+        }
+        // OM7→OM6 등 기종 전환: 이전 GATT·점유를 먼저 비움(잔존 연결이 Camera를 OM7 상태로 남김).
+        if let old = peripheral, old.identifier != p.identifier {
+            releasePreviousLink(old)
+        }
         linkedName = item.name
         linkedKind = item.kind
         linkedRssi = item.rssi
@@ -293,8 +303,34 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         peripheral = p
         p.delegate = self
         phase = .connecting
-        note = "GATT FFF0 연결 중"
-        central.connect(p, options: nil)
+        note = "GATT FFF0 연결 중 · \(item.kind.title)"
+        // 직전 cancel 직후 즉시 connect 실패 완화.
+        let targetId = p.identifier
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.phase == .connecting, self.peripheral?.identifier == targetId else { return }
+            self.central.connect(p, options: nil)
+        }
+    }
+
+    /// 다른 Osmo로 바꾸기 직전: Follow 해제·루프 중단·옛 peripheral 끊기.
+    private func releasePreviousLink(_ old: CBPeripheral) {
+        cancelLevel(note: "-")
+        attitude = nil
+        osmoPortrait = nil
+        alignPending = false
+        rotateTries = 0
+        if let ch = writeChar {
+            let frame = DumlFrame.mode(seq: nextSeq(), mode: 1)
+            let type: CBCharacteristicWriteType =
+                ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+            old.writeValue(Data(frame), for: ch, type: type)
+        }
+        stopWriteLoop()
+        writeChar = nil
+        notifyChar = nil
+        handshakeDone = false
+        central.cancelPeripheralConnection(old)
+        note = "이전 짐벌 점유 해제 · 전환 중"
     }
 
     func disconnect() {
@@ -341,6 +377,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     /// Latest만 보관. 논제로면 write 루프를 바로 깨워 홈과 같이 FFF5로 나가게 함.
     private var yawFpvEnsured = false
+    /// 추적 세션 동안 FPV 유지 — stick=0마다 yawFpvEnsured를 지우면 mode 폭주·끊김(준 TF89).
+    private var trackingFpvHold = false
     /// stickLock 안에서만. 손 뗌 순간(04/0C 정지 프레임) 감지용.
     private var stickWasLive = false
     /// bleWriteQueue 전용. 기종별 stick 최소 간격 확인용.
@@ -364,6 +402,39 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         applyStick(pan: pan, tilt: tilt, roll: roll, allowFpv: true)
     }
 
+    /// LOCKED 진입 시 Follow→FPV. roll(요) stick 전에 모드를 열어 본체 무반응을 막음.
+    func ensureTrackingFpv() {
+        guard adapter.driveMode == 2 else { return }
+        let already = trackingFpvHold && yawFpvEnsured
+        trackingFpvHold = true
+        yawFpvEnsured = true
+        // 이미 추적 FPV면 mode 재전송 안 함(폭주·자세 흔들림 방지).
+        guard !already else { return }
+        enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: 2))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+    }
+
+    /// 피사체추적 전용 stick. 수평 오차=요 → **roll 칸**(FPV·Assist 요=roll, Control 패드와 동일).
+    /// levelActive 중이어도 aim을 반드시 apply·FFF5로 밀어 검지(박스만 움직이고 본체 정지)를 막음.
+    func setTrackingStick(pan: Float, tilt: Float, roll: Float) {
+        let live = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
+        if levelActive, live {
+            cancelLevel(note: "추적으로 중단")
+        }
+        // 추적 중 요(roll)는 임계 없이 FPV 유지(0.02 미만이면 Follow 잔존 → 본체 안 돔).
+        if live, abs(roll) > 0.001, adapter.driveMode == 2, !yawFpvEnsured {
+            ensureTrackingFpv()
+        }
+        applyStick(pan: pan, tilt: tilt, roll: roll, allowFpv: true)
+        // 논제로면 쓰기 루프를 즉시 깨워 keepalive가 stick을 가로채지 않게.
+        if live {
+            bleWriteQueue.async { [weak self] in
+                self?.stopFramesLeft = 0
+                self?.tickWriteLocked()
+            }
+        }
+    }
+
     private func applyStick(pan: Float, tilt: Float, roll: Float, allowFpv: Bool) {
         stickLock.lock()
         stickPan = pan
@@ -371,7 +442,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         stickRoll = roll
         let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
         let needFpv = allowFpv && abs(roll) > 0.02 && !yawFpvEnsured && adapter.driveMode == 2
-        if !kick { yawFpvEnsured = false }
+        // 추적 hold 중엔 0 stick으로 FPV 플래그를 지우지 않음.
+        if !kick, !trackingFpvHold { yawFpvEnsured = false }
         if needFpv { yawFpvEnsured = true }
         let released = !kick && stickWasLive
         stickWasLive = kick
@@ -544,6 +616,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     }
 
     /// 절대각: 세로 = +90°(Mimo와 같은 바이트) · 가로 = 0°. 04/27로 확인하고 안 바뀌면 같은 값을 한 번 더.
+    /// 미확인(04/27 없음) 상태에서는 04/3A를 보내지 않음 — OM7→OM6 전환 때 폰이 돌아가
+    /// 캡처/NDI 미리보기가 검정으로 남는 회귀 방지.
     private func reconcilePortrait() {
         guard alignPending, let want = wantPortrait, handshakeDone, writeChar != nil else { return }
         let now = Date()
@@ -558,16 +632,15 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             return
         }
         if osmoPortrait == nil {
-            if rotateTries == 0, now.timeIntervalSince(alignRequestedAt) < Self.rotateSettle {
+            // 방향 알림이 올 때까지 대기만. 강제 회전 금지.
+            if now.timeIntervalSince(alignRequestedAt) < Self.rotateSettle * 4 {
                 note = "Osmo 방향 확인 중(04/27)"
                 scheduleReconcilePortrait()
                 return
             }
-            if rotateTries > 0 {
-                alignPending = false
-                note = "Osmo \(label) 전환 보냄 · 방향 알림(04/27) 없음 · 확인 불가"
-                return
-            }
+            alignPending = false
+            note = "Osmo \(label) · 방향 알림(04/27) 없음 · 회전 보류"
+            return
         }
         let target = want ? DumlFrame.portraitDeciDeg : DumlFrame.landscapeDeciDeg
         let plan: [Int16] = [target, target]
@@ -622,12 +695,16 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
 
     /// 기종 기본 모드(대개 FPV=2). Follow(1)는 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
     func restoreDriveMode() {
+        trackingFpvHold = false
+        yawFpvEnsured = false
         setMode(adapter.driveMode)
     }
 
-    /// 추적 OFF 뒤 틸트·롤을 수평으로(홈 FE 01 없이 OsmoLevel만). OM6/OM7.
+    /// 추적 OFF 뒤 수평. 기본 OFF — prefs 켠 경우만(준 TF89: ON/OFF로 각도 누워짐 금지).
+    static let levelAfterTrackKey = "[로닌컨트롤]_osmo_level_after_track"
     func restoreLevelAfterTrack() {
         guard adapter.levelsAfterRecenter else { return }
+        guard UserDefaults.standard.bool(forKey: Self.levelAfterTrackKey) else { return }
         startLevel()
     }
 
@@ -890,6 +967,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
         if stickLive {
             pendingOneShots.removeAll { DumlFrame.isKeepalive($0) }
+            // 장시간 추적 stick이 keepalive를 막으면 BLE 세션이 끊김·표시만 끊김(화면은 남음).
+            if writeChar != nil, now.timeIntervalSince(lastKeepaliveAt) >= 2.0 {
+                lastKeepaliveAt = now
+                let frame = DumlFrame.keepalive(seq: nextSeq())
+                remember(frame)
+                writeFrame(frame, requeueOnFail: true)
+                return
+            }
         } else if !pendingOneShots.isEmpty {
             let one = pendingOneShots.removeFirst()
             writeFrame(one, requeueOnFail: true)
@@ -953,8 +1038,14 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 if let id = self.peripheral?.identifier {
                     self.persistLastDevice(id: id, name: self.linkedName)
                 }
-                if let want = self.wantPortrait {
-                    self.setPhonePortrait(want)
+                // OM4/6/7 공통: 연결 직후 04/3A 강제 회전 금지(캡처·NDI 검정 원인).
+                // wantPortrait만 남겨 두고, 04/27이 오면 reconcile이 필요할 때만 돌림.
+                if self.wantPortrait != nil {
+                    self.alignPending = true
+                    self.alignRequestedAt = Date()
+                    self.rotateTries = 0
+                    self.lastRotateAt = .distantPast
+                    self.scheduleReconcilePortrait()
                 }
             }
         }
@@ -1058,10 +1149,17 @@ extension PhoneCamBleGimbal: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
+            // 기종 전환 직후 옛 peripheral 끊김이 새 OM6 링크 상태를 지우지 않게.
+            guard self.peripheral == nil || self.peripheral?.identifier == peripheral.identifier else {
+                return
+            }
             stopWriteLoop()
             writeChar = nil
             notifyChar = nil
             handshakeDone = false
+            if self.peripheral?.identifier == peripheral.identifier {
+                self.peripheral = nil
+            }
             phase = error == nil ? .idle : .failed
             note = error?.localizedDescription ?? "BLE 끊김"
         }
