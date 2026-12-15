@@ -444,7 +444,8 @@ struct NDIMobileCameraHostScreen: View {
                     .padding(.trailing, 10)
                     .allowsHitTesting(false)
             }
-            .overlay(alignment: .bottomLeading) {
+            // 가로: 왼쪽 IP/Osmo와 겹침 → 카메라뷰 오른쪽(준 TF88). 세로는 기존 좌하단.
+            .overlay(alignment: geo.size.width > geo.size.height ? .bottomTrailing : .bottomLeading) {
                 HStack(spacing: 8) {
                     trackToggleChip
                     Button { showTrackTune = true } label: {
@@ -458,7 +459,9 @@ struct NDIMobileCameraHostScreen: View {
                     .accessibilityLabel("추적 튜닝")
                 }
                 .padding(.horizontal, 12)
-                .padding(.bottom, showHud && geo.size.width > geo.size.height ? 96 : 14)
+                // 가로: 하단 우측 송출·설정 줄 위로 올려 겹침 제거.
+                .padding(.bottom, showHud && geo.size.width > geo.size.height ? 110 : 14)
+                .padding(.trailing, geo.size.width > geo.size.height ? max(8, 12) : 0)
             }
             .overlay(alignment: .top) {
                 if showHud {

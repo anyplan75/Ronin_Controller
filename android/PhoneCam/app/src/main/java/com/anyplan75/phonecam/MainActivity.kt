@@ -475,16 +475,16 @@ class MainActivity : Activity() {
                 it.rightMargin = dp(10)
             },
         )
-        // 가로: 하단 IP/Osmo·REC 바와 안 겹치게. 세로: 컨트롤 바 위.
-        val trackBottom = if (landscape) dp(100) else dp(88)
+        // 가로: 왼쪽 IP와 겹침 → 오른쪽(준 TF88). 세로: 좌하단 유지.
+        val trackBottom = if (landscape) dp(110) else dp(88)
         overlay.addView(
             trackBar,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.START or Gravity.BOTTOM,
+                if (landscape) Gravity.END or Gravity.BOTTOM else Gravity.START or Gravity.BOTTOM,
             ).also {
-                it.leftMargin = dp(12)
+                if (landscape) it.rightMargin = dp(12) else it.leftMargin = dp(12)
                 it.bottomMargin = trackBottom
             },
         )

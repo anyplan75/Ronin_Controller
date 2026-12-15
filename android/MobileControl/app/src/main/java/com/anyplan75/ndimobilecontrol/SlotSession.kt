@@ -393,8 +393,12 @@ class SlotSession(
 
     /** 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 gimbalKind 우선·이름 감지. */
     fun osmoKind(): OsmoMobileKind {
-        if (driveKind == DriveKind.OSMO) return ble.linkedKind
+        if (driveKind == DriveKind.OSMO) {
+            if (ble.linkedKind != OsmoMobileKind.UNKNOWN) return ble.linkedKind
+            return OsmoMobileKind.detect(ble.linkedName) ?: OsmoMobileKind.UNKNOWN
+        }
         client.remoteGimbalKind?.let { return it }
+        // 「OM7 · 이름」 라벨에서도 wide 표(준 TF88 속도 변화 0).
         return OsmoMobileKind.detect(client.remoteGimbal.ifBlank { gimbalName })
             ?: OsmoMobileKind.UNKNOWN
     }
@@ -651,7 +655,7 @@ class SlotSession(
         val combo = MusicBankCombo.byId(id) ?: return
         if (driveKind == DriveKind.PREVIEW) return
         cancelCombo()
-        // 홈(recenter) 금지 — 지금 화각에서 시작해 콤보 모양(합 0)으로 같은 화각에 돌아옴.
+        // recenter 점프 금지 — 콤보 궤적(합 0)이 시작점으로 자연 마무리(준 2026-12-15).
         // 패드를 막 놓은 직후면 정지 프레임이 다 나갈 때까지 잠깐 기다림.
         val settleMs = 350L
         comboZoomStart = zoomFactor
@@ -687,12 +691,15 @@ class SlotSession(
         main.postDelayed({ comboStep(token, combo, idx + 1, s.z) }, durMs)
     }
 
-    /** 콤보 끝: 완전 정지 → 줌을 시작 배율로. 홈은 보내지 않음. */
+    /** 콤보 끝: 속도 0으로 자연 정지 → 줌만 시작 배율. recenter(홈 점프) 금지. */
     private fun finishCombo() {
         sendDeadman()
-        runningComboId = null
-        sendComboZoom(1f)
-        onUi()
+        main.postDelayed({
+            sendDeadman()
+            runningComboId = null
+            sendComboZoom(1f)
+            onUi()
+        }, 200L)
     }
 
     /** 줌 배율 = 콤보 시작 배율 × mul. 매 틱 화면 갱신은 안 함(무거움). */

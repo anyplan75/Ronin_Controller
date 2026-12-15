@@ -381,7 +381,7 @@ final class NdiControlSlotModel: ObservableObject {
     private func runCombo(_ id: String) {
         guard let combo = MusicBankCombo.byId(id), driveKind != .previewOnly else { return }
         cancelCombo()
-        // 홈(recenter) 금지 — 지금 화각에서 시작해 콤보 모양(합 0)으로 같은 화각에 돌아옴.
+        // recenter 점프 금지 — 콤보 궤적(합 0)이 시작점으로 자연 마무리(준 2026-12-15).
         // 패드를 막 놓은 직후면 정지 프레임이 다 나갈 때까지 잠깐 기다림.
         let settle = 0.35
         comboZoomStart = zoomFactor
@@ -408,7 +408,10 @@ final class NdiControlSlotModel: ObservableObject {
                 zFrom = step.z
             }
             guard let self, !Task.isCancelled else { return }
-            // 끝: 완전 정지 → 줌을 시작 배율로. 홈은 보내지 않음.
+            // 끝: 속도 0으로 자연 정지 → 줌만 시작 배율. recenter(홈 점프) 금지.
+            self.sendDeadman()
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
             self.sendDeadman()
             self.runningComboId = nil
             self.comboTask = nil
@@ -458,8 +461,13 @@ final class NdiControlSlotModel: ObservableObject {
     }
 
     /// 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 gimbalKind 우선·이름 감지.
+    /// 「OM7 · 광고명」처럼 라벨에 기종이 있으면 remoteGimbalKind가 비어도 wide 표를 씀(준 TF88 속도 변화 0).
     var osmoKind: OsmoMobileKind {
-        if driveKind == .osmoBle { return session.ble.linkedKind }
+        if driveKind == .osmoBle {
+            let linked = session.ble.linkedKind
+            if linked != .unknown { return linked }
+            return OsmoMobileKind.detect(name: session.ble.linkedName) ?? .unknown
+        }
         switch session.remoteGimbalKind.uppercased() {
         case "OM4": return .om4
         case "OM5": return .om5
@@ -467,7 +475,9 @@ final class NdiControlSlotModel: ObservableObject {
         case "OM7": return .om7
         default: break
         }
-        return OsmoMobileKind.detect(name: session.gimbalName) ?? .unknown
+        return OsmoMobileKind.detect(name: session.gimbalName)
+            ?? OsmoMobileKind.detect(name: session.remoteGimbalKind)
+            ?? .unknown
     }
 
     /// 점유(ready)면 기종명. TCP 온라인일 때만 — 끊긴 ble/gimbal 잔여 캐시 무시.

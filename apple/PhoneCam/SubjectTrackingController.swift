@@ -65,16 +65,16 @@ enum SubjectTrackRegionBox {
 }
 
 struct SubjectTrackingSettings: Equatable {
-    /// P 게인(오차 1.0 → 이 배율의 최대 속도).
-    var pGain: Float = 1.6
+    /// P 게인(오차 1.0 → 이 배율의 최대 속도). TF88: 1.6→2.6(초록인데 아주 작게·중앙 미정렬).
+    var pGain: Float = 2.6
     /// D 게인(오차 변화율 감쇠).
-    var dGain: Float = 0.35
-    /// EMA 스무딩(0=즉시 · 1=이전만). 박스 추종은 되되 stick이 죽지 않게 조금 낮춤.
-    var emaAlpha: Float = 0.28
-    /// 데드존 반폭(화면 비율). 옛 v1 저장값 0.07/0.08이면 박스는 따라가는데 stick=0(준 TF84·TF87).
-    var deadzone: Float = 0.025
+    var dGain: Float = 0.40
+    /// EMA 스무딩(0=즉시 · 1=이전만). 낮출수록 중앙 추종↑.
+    var emaAlpha: Float = 0.18
+    /// 데드존 반폭(화면 비율). 너무 크면 중앙에 못 두고 멈춤.
+    var deadzone: Float = 0.015
     /// 정규화 최대 속도(|v|≤1).
-    var maxSpeed: Float = 0.70
+    var maxSpeed: Float = 0.95
     var invertX: Bool = false
     var invertY: Bool = false
     /// 세로 화면이면 X/Y 축을 바꿔 팬·틸트에 맞춤.
@@ -86,32 +86,45 @@ struct SubjectTrackingSettings: Equatable {
     /// 머리 / 상반신 / 몸전체.
     var region: SubjectTrackRegion = .upperBody
 
-    /// v2: 옛 deadzone(0.07) 저장이 기본값 변경을 가로채 stick=0 만들던 문제 차단.
-    static let storageKey = "phonecam.subjectTrack.settings.v2"
-    private static let legacyStorageKey = "phonecam.subjectTrack.settings.v1"
+    /// v3: TF88 게인/데드존 기본값 강제(옛 v1/v2 저장이 약한 추종을 유지하던 문제).
+    static let storageKey = "phonecam.subjectTrack.settings.v3"
+    private static let legacyKeys = [
+        "phonecam.subjectTrack.settings.v2",
+        "phonecam.subjectTrack.settings.v1",
+    ]
 
     static func load() -> SubjectTrackingSettings {
         if let data = UserDefaults.standard.data(forKey: storageKey),
            let obj = try? JSONDecoder().decode(Stored.self, from: data) {
-            return fromStored(obj, migrateDeadzone: false)
+            return fromStored(obj, migrateDefaults: false)
         }
-        // v1 → v2: 게인 등은 유지하되 deadzone만 0.025로 교정(준 TF87 stick 미송신).
-        if let data = UserDefaults.standard.data(forKey: legacyStorageKey),
-           let obj = try? JSONDecoder().decode(Stored.self, from: data) {
-            let s = fromStored(obj, migrateDeadzone: true)
-            s.save()
-            UserDefaults.standard.removeObject(forKey: legacyStorageKey)
-            return s
+        for key in legacyKeys {
+            if let data = UserDefaults.standard.data(forKey: key),
+               let obj = try? JSONDecoder().decode(Stored.self, from: data) {
+                let s = fromStored(obj, migrateDefaults: true)
+                s.save()
+                UserDefaults.standard.removeObject(forKey: key)
+                return s
+            }
         }
         return SubjectTrackingSettings()
     }
 
-    private static func fromStored(_ obj: Stored, migrateDeadzone: Bool) -> SubjectTrackingSettings {
+    private static func fromStored(_ obj: Stored, migrateDefaults: Bool) -> SubjectTrackingSettings {
         var s = SubjectTrackingSettings()
+        if migrateDefaults {
+            // 영역·반전만 유지. 게인/데드존/속도는 TF88 기본으로 교체.
+            s.invertX = obj.invertX
+            s.invertY = obj.invertY
+            if let raw = obj.region, let r = SubjectTrackRegion(rawValue: raw) {
+                s.region = r
+            }
+            return s
+        }
         s.pGain = obj.pGain
         s.dGain = obj.dGain
         s.emaAlpha = obj.emaAlpha
-        s.deadzone = migrateDeadzone ? 0.025 : obj.deadzone
+        s.deadzone = obj.deadzone
         s.maxSpeed = obj.maxSpeed
         s.invertX = obj.invertX
         s.invertY = obj.invertY

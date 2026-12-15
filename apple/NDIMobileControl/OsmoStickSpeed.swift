@@ -58,7 +58,8 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    static let scaleVersion = 25
+    /// v26: OM7 04/0C+기종 폴백과 함께 prefs 리셋(표 수치 v25 유지).
+    static let scaleVersion = 26
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

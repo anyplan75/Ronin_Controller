@@ -81,12 +81,12 @@ object SubjectTrackRegionBox {
 
 /** BLE 실시간 피사체 추적 — 오차→속도(순수 로직). */
 data class SubjectTrackingSettings(
-    var pGain: Float = 1.6f,
-    var dGain: Float = 0.35f,
-    // 박스 추종은 유지하되 stick이 죽지 않게 EMA↓ · 데드존↓(준 TF84: 박스만·본체 정지).
-    var emaAlpha: Float = 0.28f,
-    var deadzone: Float = 0.025f,
-    var maxSpeed: Float = 0.70f,
+    // TF88: 초록인데 아주 작게·중앙 미정렬 → 게인↑·EMA↓·데드존↓.
+    var pGain: Float = 2.6f,
+    var dGain: Float = 0.40f,
+    var emaAlpha: Float = 0.18f,
+    var deadzone: Float = 0.015f,
+    var maxSpeed: Float = 0.95f,
     var invertX: Boolean = false,
     var invertY: Boolean = false,
     var portraitSwapAxes: Boolean = false,
@@ -111,35 +111,47 @@ data class SubjectTrackingSettings(
     }
 
     companion object {
-        /** v2: 옛 deadzone(0.07) 저장이 stick=0 만들던 문제 차단. */
-        const val KEY = "phonecam.subjectTrack.settings.v2"
-        private const val LEGACY_KEY = "phonecam.subjectTrack.settings.v1"
+        /** v3: TF88 게인/데드존 기본 강제. */
+        const val KEY = "phonecam.subjectTrack.settings.v3"
+        private val LEGACY_KEYS = listOf(
+            "phonecam.subjectTrack.settings.v2",
+            "phonecam.subjectTrack.settings.v1",
+        )
 
         fun load(prefs: SharedPreferences): SubjectTrackingSettings {
-            prefs.getString(KEY, null)?.let { return decode(it, migrateDeadzone = false) }
-            // v1 → v2: deadzone만 0.025로 교정(준 TF87 stick 미송신).
-            prefs.getString(LEGACY_KEY, null)?.let { raw ->
-                val s = decode(raw, migrateDeadzone = true)
-                s.save(prefs)
-                prefs.edit().remove(LEGACY_KEY).apply()
-                return s
+            prefs.getString(KEY, null)?.let { return decode(it, migrateDefaults = false) }
+            for (legacy in LEGACY_KEYS) {
+                prefs.getString(legacy, null)?.let { raw ->
+                    val s = decode(raw, migrateDefaults = true)
+                    s.save(prefs)
+                    prefs.edit().remove(legacy).apply()
+                    return s
+                }
             }
             return SubjectTrackingSettings()
         }
 
-        private fun decode(raw: String, migrateDeadzone: Boolean): SubjectTrackingSettings {
+        private fun decode(raw: String, migrateDefaults: Boolean): SubjectTrackingSettings {
             return try {
                 val o = JSONObject(raw)
-                SubjectTrackingSettings(
-                    pGain = o.optDouble("pGain", 1.6).toFloat(),
-                    dGain = o.optDouble("dGain", 0.35).toFloat(),
-                    emaAlpha = o.optDouble("emaAlpha", 0.28).toFloat(),
-                    deadzone = if (migrateDeadzone) 0.025f else o.optDouble("deadzone", 0.025).toFloat(),
-                    maxSpeed = o.optDouble("maxSpeed", 0.70).toFloat(),
-                    invertX = o.optBoolean("invertX", false),
-                    invertY = o.optBoolean("invertY", false),
-                    region = SubjectTrackRegion.fromKey(o.optString("region", SubjectTrackRegion.UPPER_BODY.key)),
-                )
+                if (migrateDefaults) {
+                    SubjectTrackingSettings(
+                        invertX = o.optBoolean("invertX", false),
+                        invertY = o.optBoolean("invertY", false),
+                        region = SubjectTrackRegion.fromKey(o.optString("region", SubjectTrackRegion.UPPER_BODY.key)),
+                    )
+                } else {
+                    SubjectTrackingSettings(
+                        pGain = o.optDouble("pGain", 2.6).toFloat(),
+                        dGain = o.optDouble("dGain", 0.40).toFloat(),
+                        emaAlpha = o.optDouble("emaAlpha", 0.18).toFloat(),
+                        deadzone = o.optDouble("deadzone", 0.015).toFloat(),
+                        maxSpeed = o.optDouble("maxSpeed", 0.95).toFloat(),
+                        invertX = o.optBoolean("invertX", false),
+                        invertY = o.optBoolean("invertY", false),
+                        region = SubjectTrackRegion.fromKey(o.optString("region", SubjectTrackRegion.UPPER_BODY.key)),
+                    )
+                }
             } catch (_: Exception) {
                 SubjectTrackingSettings()
             }
