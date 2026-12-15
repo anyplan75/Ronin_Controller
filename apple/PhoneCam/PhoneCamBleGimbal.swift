@@ -333,6 +333,15 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         note = "이전 짐벌 점유 해제 · 전환 중"
     }
 
+    /// 수동 기종 고정(검색·페어링 없음). Adapter·status gimbalKind만 바꿈.
+    func forceKind(_ kind: OsmoMobileKind) {
+        guard kind != .unknown else { return }
+        linkedKind = kind
+        adapter = GimbalProtocolAdapters.make(kind)
+        note = "수동 기종 · \(kind.title)"
+        publishDiag(txHint: "forceKind")
+    }
+
     func disconnect() {
         autoConnectLast = false
         cancelLevel(note: "-")
@@ -981,7 +990,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
             return
         }
         if !stickLive, stopFramesLeft > 0, let stop = adapter.stopFrame(seq: nextSeq()) {
-            let gap = max(adapter.stickMinInterval, 0.02)
+            let gap = max(adapter.stickMinInterval, PhoneCamProto.bleWriteInterval)
             if now.timeIntervalSince(lastStickEmitAt) < gap {
                 bleWriteQueue.asyncAfter(deadline: .now() + gap) { [weak self] in self?.tickWriteLocked() }
                 return

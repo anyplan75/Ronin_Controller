@@ -153,8 +153,21 @@ class BleGimbal(private val context: Context) {
         loopbackEnabled = true
         phase = Phase.READY
         handshakeDone = true
-        note = "루프백 · ${kind.title} · DUML 16ms"
+        note = "루프백 · ${kind.title} · DUML ${PhoneCamProto.BLE_WRITE_INTERVAL_MS}ms"
         startWriteLoop()
+        notifyUi()
+    }
+
+    /**
+     * 수동 기종 고정(검색·페어링 없음). Adapter·status gimbalKind만 바꿈.
+     * 오감지 시 Control 속도표·추적 배율이 틀어지는 문제 대비.
+     */
+    fun forceKind(kind: OsmoMobileKind) {
+        if (kind == OsmoMobileKind.UNKNOWN) return
+        linkedKind = kind
+        adapter = GimbalProtocolAdapters.make(kind)
+        note = "수동 기종 · ${kind.title}"
+        publishDiag("forceKind")
         notifyUi()
     }
 

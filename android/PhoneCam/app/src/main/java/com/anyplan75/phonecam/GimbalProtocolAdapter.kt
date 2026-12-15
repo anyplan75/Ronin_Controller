@@ -77,6 +77,22 @@ enum class OsmoMobileKind(val title: String) {
 /** 앱→짐벌 이동 명령 종류. JOYSTICK = 04/01 축값 · SPEED = 04/0C °/s. */
 enum class OsmoStickCommand { JOYSTICK, SPEED }
 
+/**
+ * 기종 배율 — 추적 PD·최종 stick에 **한 번만** 곱함(Control OsmoStickSpeed와 별개).
+ * OM4↑ / OM6·7↓ (준 2026-12-15).
+ */
+object OsmoModelGain {
+    fun trackMultiplier(kind: OsmoMobileKind): Float = when (kind) {
+        OsmoMobileKind.OM4 -> 2.0f
+        OsmoMobileKind.OM6, OsmoMobileKind.OM7 -> 0.35f
+        OsmoMobileKind.OM5 -> 1.0f
+        else -> 1.0f
+    }
+
+    /** SPEED 잔류 흐름 방지용 최소 입력(패드). 추적 데드존(5–7%)과 별개. */
+    const val SPEED_EPS = 0.02f
+}
+
 /** 짐벌이 알려 준 자세(04/05) — 방위·롤·틸트(°). 틸트 + = 위. */
 data class OsmoAttitude(val yaw: Float, val roll: Float, val pitch: Float)
 
@@ -172,7 +188,7 @@ interface GimbalProtocolAdapter {
     val stickCommand: OsmoStickCommand get() = OsmoStickCommand.JOYSTICK
     /** SPEED에서 입력 1.0의 °/s(OM 공개 상한 120). */
     val speedPeakDps: Float get() = 120f
-    /** stick 프레임 최소 간격(ms). 0 = 공통 BLE 간격. */
+    /** stick 프레임 최소 간격(ms). 0 = 공통 BLE 간격(~30Hz). */
     val stickMinIntervalMs: Long get() = 0L
     /** 연결 직후 04/4C 모드. 2 = FPV(OM4 기준: 요=roll 개방) · 1 = Follow. */
     val driveMode: Int get() = 2
@@ -256,11 +272,12 @@ class OM6Adapter : GimbalProtocolAdapter {
 
     /** OM6는 04/01을 ACK 00으로 받고도 안 움직임(2026-12-12 Galaxy·iPhone 둘 다). 속도 04/0C로 보냄. */
     override val stickCommand get() = OsmoStickCommand.SPEED
-    override val stickMinIntervalMs get() = 40L
+    /** 공통 BLE ~30Hz. 예전 40ms 이중 스로틀 제거. */
+    override val stickMinIntervalMs get() = 0L
 
     /**
      * FPV(2)=롤(요) 개방 · 홈·팬이 TF64에서 정상이던 모드.
-     * Follow(1)로 바꾸면 롤 잠금 + 홈이 위로 감(준 2026-12-13). 손 뗀 뒤 흐름은 정지 8장·2% 0으로 막음.
+     * Follow(1)로 바꾸면 롤 잠금 + 홈이 위로 감(준 2026-12-13). 손 뗀 뒤 흐름은 정지 8장·eps 0으로 막음.
      */
     override val driveMode get() = 2
 
@@ -271,12 +288,11 @@ class OM6Adapter : GimbalProtocolAdapter {
     override val levelsAfterRecenter get() = true
 
     /**
-     * 요(roll 입력)는 롤 칸에만 · 팬 칸에 섞지 않음. TF64·67·69 합산 = 요가 팬과 같이 돎(준).
-     * 롤 부호는 TF68(−roll, 「요 반대」)의 반대. 팬·틸트 부호는 TF64 그대로.
-     * 속도 명령은 작은 값도 계속 흐르므로 2% 미만은 0.
+     * 요(roll 입력)는 롤 칸에만 · 팬 칸에 섞지 않음. 축 매핑만(게인·단 배율 금지).
+     * 잔류 속도만 eps로 0 — 추적 데드존(5–7%)·Control 속도표와 중복 클램프 없음.
      */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
-        fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
+        fun u(v: Float) = if (kotlin.math.abs(v) < OsmoModelGain.SPEED_EPS) 0f else v.coerceIn(-1f, 1f)
         val m = maxStickDps
         return Triple(u(pan) * m, u(tilt) * m, u(roll) * m)
     }
@@ -296,7 +312,7 @@ class OM7Adapter : GimbalProtocolAdapter {
 
     /** OM6와 동일: 04/01(joystick)는 본체 미미 → 속도 04/0C(준 TF88 아주 작게). */
     override val stickCommand get() = OsmoStickCommand.SPEED
-    override val stickMinIntervalMs get() = 40L
+    override val stickMinIntervalMs get() = 0L
     override val driveMode get() = 2
 
     /**
@@ -307,12 +323,11 @@ class OM7Adapter : GimbalProtocolAdapter {
 
     /**
      * OM7: 순수 틸트(|pan|<0.05)만 pan+=tilt로 하드웨어 팬 섞임 상쇄.
-     * 팬·틸트 동시(대각)는 의도 pan 유지 — 항상 pan+=tilt면 대각이 깨짐.
+     * 속도 3단·기종 배율은 Control/PD 한곳만 — 여기서 √·게인 금지.
      */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
-        fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
+        fun u(v: Float) = if (kotlin.math.abs(v) < OsmoModelGain.SPEED_EPS) 0f else v.coerceIn(-1f, 1f)
         val m = maxStickDps
-        // 속도 3단은 Control `OsmoStickSpeed` 넓힘 표(짐벌 조이스틱 「빠름」 전제). 여기서 √ 등 곡선을 더하면 단 차이가 다시 줄어듦.
         val t = u(tilt)
         val p = u(pan)
         val panOut = if (kotlin.math.abs(p) < 0.05f) u(p + t) else p

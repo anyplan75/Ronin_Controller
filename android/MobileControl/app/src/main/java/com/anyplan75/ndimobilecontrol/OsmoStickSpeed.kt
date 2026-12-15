@@ -22,7 +22,7 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM4** v27: v25(g16/28/84) 전체 ×2 — 준 TF89 「전체 속도 ×2」.
+     * **OM4** v28: v27(g32/56/168) 유지 · OM4↑ 기준표.
      */
     val OM4_TIERS = listOf(
         Tier(1.0f, 32.0f, 1.0f),
@@ -31,15 +31,15 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM6=OM7** v25: DB v22 느림 0.012÷5 · 빠름 gain×1.3 · 보통 유지.
+     * **OM6=OM7** v28: 느림 더↓(0.0024→0.0015) · 보통 유지 · 빠름 gain 유지.
      */
     val WIDE_TIERS = listOf(
-        Tier(0.0024f, 1.0f, 1.0f),
+        Tier(0.0015f, 1.0f, 1.0f),
         Tier(0.15f, 1.0f, 1.0f),
         Tier(1.0f, 6.5f, 1.0f),
     )
 
-    /** OM7 = OM6와 동일 표(v25). */
+    /** OM7 = OM6와 동일 표(v28). */
     val OM7_TIERS = WIDE_TIERS
 
     fun tiers(kind: OsmoMobileKind): List<Tier> = when (kind) {
@@ -56,8 +56,8 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    /** v27: OM4 전체 ×2 prefs 리셋. */
-    const val SCALE_VERSION = 27
+    /** v28: OM6/7 느림↓ prefs 리셋. */
+    const val SCALE_VERSION = 28
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =

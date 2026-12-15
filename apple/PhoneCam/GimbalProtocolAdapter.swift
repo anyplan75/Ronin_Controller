@@ -94,6 +94,22 @@ enum OsmoStickCommand: Equatable {
     case speed
 }
 
+/// 기종 배율 — 추적 PD·최종 stick에 **한 번만** 곱함(Control OsmoStickSpeed와 별개).
+/// OM4↑ / OM6·7↓ (준 2026-12-15).
+enum OsmoModelGain {
+    static func trackMultiplier(for kind: OsmoMobileKind) -> Float {
+        switch kind {
+        case .om4: return 2.0
+        case .om6, .om7: return 0.35
+        case .om5: return 1.0
+        case .osmoOther, .unknown: return 1.0
+        }
+    }
+
+    /// SPEED 잔류 흐름 방지용 최소 입력(패드). 추적 데드존(5–7%)과 별개.
+    static let speedEps: Float = 0.02
+}
+
 /// 기종별 한계·핸드셰이크·축 매핑. 프레임 조립은 `DumlFrame` 공통.
 /// soft/hard ° 한계는 **미실측**이라 nil. 지어낸 숫자를 넣지 않음.
 /// 줌은 Osmo BLE가 아니라 **Camera 디지털 줌**(TCP `zoom` 키).
@@ -238,9 +254,10 @@ struct OM6Adapter: GimbalProtocolAdapter {
     let hardTiltDeg: Float? = nil
     /// OM6는 04/01을 ACK 00으로 받고도 안 움직임(2026-12-12 Galaxy·iPhone 둘 다) → 속도 04/0C.
     let stickCommand: OsmoStickCommand = .speed
-    let stickMinInterval: TimeInterval = 0.040
+    /// 공통 BLE ~30Hz. 예전 40ms 이중 스로틀 제거.
+    let stickMinInterval: TimeInterval = 0
     /// FPV(2)=롤(요) 개방 · 홈·팬이 TF64에서 정상이던 모드.
-    /// Follow(1)로 바꾸면 롤 잠금 + 홈이 위로 감(준 2026-12-13). 손 뗀 뒤 흐름은 정지 8장·2% 0으로 막음.
+    /// Follow(1)로 바꾸면 롤 잠금 + 홈이 위로 감(준 2026-12-13). 손 뗀 뒤 흐름은 정지 8장·eps 0으로 막음.
     let driveMode: UInt8 = 2
     /// Mimo 준비 순서를 공통 핸드셰이크 앞에 둠.
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
@@ -252,11 +269,10 @@ struct OM6Adapter: GimbalProtocolAdapter {
     /// 홈(04/4C FE 01) 뒤 짐벌 자세(04/05)를 읽어 틸트·롤을 0으로 맞춤.
     /// 준 TF67~69: 홈이 위를 봄(모드 Follow·FPV 모두). 위를 본 채면 렌즈축 회전(요)이 팬처럼 보임.
     var levelsAfterRecenter: Bool { true }
-    /// 요(roll 입력)는 롤 칸에만 · 팬 칸에 섞지 않음. TF64·67·69 합산 = 요가 팬과 같이 돎(준).
-    /// 롤 부호는 TF68(−roll, 「요 반대」)의 반대. 팬·틸트 부호는 TF64 그대로.
-    /// 속도 명령은 아주 작은 값도 계속 흐르므로 2% 미만은 0.
+    /// 요(roll 입력)는 롤 칸에만 · 팬 칸에 섞지 않음. 축 매핑만(게인·단 배율 금지).
+    /// 잔류 속도만 eps로 0 — 추적 데드존·Control 속도표와 중복 클램프 없음.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
-        func unit(_ v: Float) -> Float { abs(v) < 0.02 ? 0 : max(-1, min(1, v)) }
+        func unit(_ v: Float) -> Float { abs(v) < OsmoModelGain.speedEps ? 0 : max(-1, min(1, v)) }
         let m = maxStickDps
         return (unit(pan) * m, unit(tilt) * m, unit(roll) * m)
     }
@@ -355,7 +371,7 @@ struct OM7Adapter: GimbalProtocolAdapter {
     let hardTiltDeg: Float? = nil
     /// OM6와 동일: 04/01(joystick)는 ACK만 나고 본체 미미 → 속도 04/0C(준 TF88 아주 작게).
     let stickCommand: OsmoStickCommand = .speed
-    let stickMinInterval: TimeInterval = 0.040
+    let stickMinInterval: TimeInterval = 0
     let driveMode: UInt8 = 2
     /// 홈(04/4C FE 01) 뒤 짐벌 자세(04/05)로 틸트·롤을 0에 맞춤(OM6와 같은 OsmoLevel).
     /// 준 2026-12-13: OM7 홈이 아직 약간 위를 봄 → FE 01만으로는 부족.
@@ -368,18 +384,17 @@ struct OM7Adapter: GimbalProtocolAdapter {
         DumlFrame.Mimo.heartbeat(seq: &seq)
     }
     /// OM7: 순수 틸트만 팬 섞임 보정(pan≈0일 때 pan+=tilt).
-    /// 팬·틸트 동시(대각)는 의도한 pan 유지 — pan+=tilt 하면 대각이 깨짐.
+    /// 속도 3단·기종 배율은 Control/PD 한곳만 — 여기서 √·게인 금지.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
+            if abs(v) < OsmoModelGain.speedEps { return 0 }
             if v > 1 { return 1 }
             if v < -1 { return -1 }
             return v
         }
         let m = maxStickDps
-        // 속도 3단은 Control `OsmoStickSpeed` 넓힘 표(짐벌 조이스틱 「빠름」 전제). 여기서 √ 등 곡선을 더하면 단 차이가 다시 줄어듦.
         let t = unit(tilt)
         let p = unit(pan)
-        // |pan|<0.05 = 순수 틸트 → 하드웨어 팬 섞임 상쇄. 그 외(대각·순수팬)=입력 그대로.
         let panOut = abs(p) < 0.05 ? unit(p + t) : p
         return (panOut * m, t * m, unit(roll) * m)
     }

@@ -5,7 +5,7 @@ import kotlin.math.max
 
 /**
  * 미리보기 FILL(center-crop) ↔ 정규화(0…1) 변환.
- * TextureView·오버레이·탭이 같은 매핑을 써야 탭이 다른 곳에 안 잡힘(준 TF90).
+ * 보이는 영상 픽셀과 탭·박스가 1:1. TextureView·오버레이·탭 동일 매핑(준 TF90).
  */
 object PreviewNorm {
     /** 뷰 안에 영상(imgAspect=w/h)을 FILL로 그릴 때 대상 Rect. */

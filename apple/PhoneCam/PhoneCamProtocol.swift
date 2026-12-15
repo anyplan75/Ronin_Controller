@@ -22,11 +22,10 @@ enum PhoneCamProto {
     static let pongTimeout: TimeInterval = 3.0
     /// Vision·추적 부하 중 pong 1~2회 놓쳐도 화면은 살아 있는데 「끊김」만 뜨던 것 완화.
     static let missLimit = 6
-    /// BLE write 주기(초). peakΔ 고정 · Android Wide와 맞춤(~62Hz).
-    /// 보통·빠름 체감용 — 16→10ms. Assist Δ 천장과 별개(전송 레버).
-    static let bleWriteInterval: TimeInterval = 0.010
+    /// BLE stick WwR 주기 ~30Hz(25–30Hz). 10ms 폭주는 크레딧 wait·체감 단차 붕괴.
+    static let bleWriteInterval: TimeInterval = 0.033
     /// Control→Camera stick TCP flush. BLE와 맞춤.
-    static let stickFlushInterval: TimeInterval = 0.010
+    static let stickFlushInterval: TimeInterval = 0.033
     /// 제어권한 keepalive(0x04/0x10) 주기. 핸드셰이크 한 번만내면 stick이 무시되는 OM이 있음.
     static let bleKeepaliveInterval: TimeInterval = 1.0
     /// 지연 경고(ms). Soft/hard·NDI와 무관. Heartbeat RTT만.

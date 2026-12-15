@@ -417,7 +417,11 @@ struct NDIMobileCameraHostScreen: View {
                     showDebug: session.subjectTracker.showDebugOverlay,
                     // 세로: LIVE 헤더 아래. 가로: LIVE와 겹침 → 우상단(준 TF90).
                     debugTop: safeTop + (showHud ? 62 : 12),
-                    landscape: geo.size.width > geo.size.height
+                    landscape: geo.size.width > geo.size.height,
+                    bleName: session.ble.linkedName.isEmpty ? "—" : session.ble.linkedName,
+                    model: session.ble.linkedKind.title,
+                    speedTierLabel: "—",
+                    modelMul: OsmoModelGain.trackMultiplier(for: session.ble.linkedKind)
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
                 .allowsHitTesting(false)
@@ -458,6 +462,29 @@ struct NDIMobileCameraHostScreen: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("추적 튜닝")
+                    // 구석 소형 — 수동 OM4 / OM6·7 (검색·페어링 없음).
+                    Button {
+                        session.ble.forceKind(.om4)
+                    } label: {
+                        Text("OM4")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        session.ble.forceKind(.om6)
+                    } label: {
+                        Text("OM6·7")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 12)
                 // 가로: 하단 타일(68) + 여유. 세로는 기존.
@@ -1069,7 +1096,7 @@ private extension Color {
 }
 
 /// Canvas로 자기 프레임 안에만 3×3 점선 격자(Shape+stroke 바운드 유출 방지).
-/// 바운딩 박스(잠금 초록 / 탐색 주황) + 선택 데드존 + 디버그 Yaw/Pitch.
+/// 바운딩 박스(잠금 초록 / 탐색 주황) + 선택 데드존 + 진단 오버레이.
 private struct SubjectTrackOverlay: View {
     let output: SubjectTrackOutput
     let settings: SubjectTrackingSettings
@@ -1079,6 +1106,10 @@ private struct SubjectTrackOverlay: View {
     var debugTop: CGFloat = 72
     /// 가로: LIVE(좌상)와 STOPPING 디버그가 겹치지 않게 우상단.
     var landscape: Bool = false
+    var bleName: String = "—"
+    var model: String = "?"
+    var speedTierLabel: String = "—"
+    var modelMul: Float = 1
 
     var body: some View {
         GeometryReader { geo in
@@ -1103,9 +1134,14 @@ private struct SubjectTrackOverlay: View {
                         .position(x: r.midX, y: r.midY)
                 }
                 if showDebug, output.phase != .idle {
+                    let mul = output.modelMul != 1 ? output.modelMul : modelMul
                     VStack(alignment: .leading, spacing: 2) {
                         Text(output.phase.rawValue.uppercased())
-                        Text(String(format: "Yaw %.2f  Pitch %.2f", output.yaw, output.pitch))
+                        Text("BLE \(bleName) · \(model)")
+                        Text(String(format: "단 %@ · 배율 %.2f", speedTierLabel, mul))
+                        Text(String(format: "중심 %.2f/%.2f", output.centerX, output.centerY))
+                        Text(String(format: "dX %.3f dY %.3f", output.errX, output.errY))
+                        Text(String(format: "yaw %.2f pitch %.2f", output.yaw, output.pitch))
                     }
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.white)
