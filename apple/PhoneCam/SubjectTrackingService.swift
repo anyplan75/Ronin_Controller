@@ -134,7 +134,10 @@ final class SubjectTrackingService: ObservableObject {
             target: SubjectTrackTarget(rect: seed, locked: true),
             errX: 0, errY: 0
         )
+        // 0 stick 먼저 — applyStick(!kick)가 yawFpvEnsured를 지움. 그 다음 FPV.
         ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
+        // Follow면 roll(요) 잠금 → yaw→roll stick이 본체를 못 돌림. LOCKED 진입 즉시 FPV.
+        ble?.ensureTrackingFpv()
     }
 
     /// 튜닝에서 영역(머리/상반신/몸전체) 바꿀 때 중앙에 미리보기 박스.

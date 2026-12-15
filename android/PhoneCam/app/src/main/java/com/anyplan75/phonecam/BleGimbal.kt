@@ -501,6 +501,14 @@ class BleGimbal(private val context: Context) {
         applyStick(pan, tilt, roll, allowFpv = true)
     }
 
+    /** LOCKED 진입 시 Follow→FPV. roll(요) stick 전에 모드를 연다. */
+    fun ensureTrackingFpv() {
+        if (adapter.driveMode != 2) return
+        yawFpvEnsured = true
+        enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
+        writeExec.execute { tickWrite() }
+    }
+
     /** 피사체추적 전용. 수평=요 → roll 칸(FPV·Assist). 쓰기 루프를 즉시 깨워 BLE 실전송. */
     fun setTrackingStick(pan: Float, tilt: Float, roll: Float) {
         val live =
@@ -509,6 +517,9 @@ class BleGimbal(private val context: Context) {
                 kotlin.math.abs(roll) > 0.001f
         if (levelActive && live) {
             cancelLevel("추적으로 중단")
+        }
+        if (live && kotlin.math.abs(roll) > 0.001f && adapter.driveMode == 2 && !yawFpvEnsured) {
+            ensureTrackingFpv()
         }
         applyStick(pan, tilt, roll, allowFpv = true)
         if (live) {

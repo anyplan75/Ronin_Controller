@@ -71,7 +71,7 @@ struct SubjectTrackingSettings: Equatable {
     var dGain: Float = 0.35
     /// EMA 스무딩(0=즉시 · 1=이전만). 박스 추종은 되되 stick이 죽지 않게 조금 낮춤.
     var emaAlpha: Float = 0.28
-    /// 데드존 반폭(화면 비율). 0.08이면 박스는 따라가는데 |err|<8%라 stick=0 → 본체 정지(준 TF84).
+    /// 데드존 반폭(화면 비율). 옛 v1 저장값 0.07/0.08이면 박스는 따라가는데 stick=0(준 TF84·TF87).
     var deadzone: Float = 0.025
     /// 정규화 최대 속도(|v|≤1).
     var maxSpeed: Float = 0.70
@@ -86,17 +86,32 @@ struct SubjectTrackingSettings: Equatable {
     /// 머리 / 상반신 / 몸전체.
     var region: SubjectTrackRegion = .upperBody
 
-    static let storageKey = "phonecam.subjectTrack.settings.v1"
+    /// v2: 옛 deadzone(0.07) 저장이 기본값 변경을 가로채 stick=0 만들던 문제 차단.
+    static let storageKey = "phonecam.subjectTrack.settings.v2"
+    private static let legacyStorageKey = "phonecam.subjectTrack.settings.v1"
 
     static func load() -> SubjectTrackingSettings {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let obj = try? JSONDecoder().decode(Stored.self, from: data)
-        else { return SubjectTrackingSettings() }
+        if let data = UserDefaults.standard.data(forKey: storageKey),
+           let obj = try? JSONDecoder().decode(Stored.self, from: data) {
+            return fromStored(obj, migrateDeadzone: false)
+        }
+        // v1 → v2: 게인 등은 유지하되 deadzone만 0.025로 교정(준 TF87 stick 미송신).
+        if let data = UserDefaults.standard.data(forKey: legacyStorageKey),
+           let obj = try? JSONDecoder().decode(Stored.self, from: data) {
+            let s = fromStored(obj, migrateDeadzone: true)
+            s.save()
+            UserDefaults.standard.removeObject(forKey: legacyStorageKey)
+            return s
+        }
+        return SubjectTrackingSettings()
+    }
+
+    private static func fromStored(_ obj: Stored, migrateDeadzone: Bool) -> SubjectTrackingSettings {
         var s = SubjectTrackingSettings()
         s.pGain = obj.pGain
         s.dGain = obj.dGain
         s.emaAlpha = obj.emaAlpha
-        s.deadzone = obj.deadzone
+        s.deadzone = migrateDeadzone ? 0.025 : obj.deadzone
         s.maxSpeed = obj.maxSpeed
         s.invertX = obj.invertX
         s.invertY = obj.invertY

@@ -12,8 +12,8 @@ android {
         applicationId = "com.anyplan75.ndimobilecontrol"
         minSdk = 26
         targetSdk = 35
-        versionCode = 81
-        versionName = "3.60"
+        versionCode = 82
+        versionName = "3.61"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

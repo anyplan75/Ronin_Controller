@@ -135,7 +135,9 @@ class SubjectTrackingService(
             0f,
             0f,
         )
+        // 0 stick 먼저( yawFpv 플래그 리셋 ) → 그 다음 FPV(Follow면 roll 요 잠금).
         ble?.setTrackingStick(0f, 0f, 0f)
+        ble?.ensureTrackingFpv()
         onUi?.invoke()
     }
 

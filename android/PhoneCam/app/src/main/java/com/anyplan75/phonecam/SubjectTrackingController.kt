@@ -111,17 +111,30 @@ data class SubjectTrackingSettings(
     }
 
     companion object {
-        const val KEY = "phonecam.subjectTrack.settings.v1"
+        /** v2: 옛 deadzone(0.07) 저장이 stick=0 만들던 문제 차단. */
+        const val KEY = "phonecam.subjectTrack.settings.v2"
+        private const val LEGACY_KEY = "phonecam.subjectTrack.settings.v1"
 
         fun load(prefs: SharedPreferences): SubjectTrackingSettings {
-            val raw = prefs.getString(KEY, null) ?: return SubjectTrackingSettings()
+            prefs.getString(KEY, null)?.let { return decode(it, migrateDeadzone = false) }
+            // v1 → v2: deadzone만 0.025로 교정(준 TF87 stick 미송신).
+            prefs.getString(LEGACY_KEY, null)?.let { raw ->
+                val s = decode(raw, migrateDeadzone = true)
+                s.save(prefs)
+                prefs.edit().remove(LEGACY_KEY).apply()
+                return s
+            }
+            return SubjectTrackingSettings()
+        }
+
+        private fun decode(raw: String, migrateDeadzone: Boolean): SubjectTrackingSettings {
             return try {
                 val o = JSONObject(raw)
                 SubjectTrackingSettings(
                     pGain = o.optDouble("pGain", 1.6).toFloat(),
                     dGain = o.optDouble("dGain", 0.35).toFloat(),
                     emaAlpha = o.optDouble("emaAlpha", 0.28).toFloat(),
-                    deadzone = o.optDouble("deadzone", 0.025).toFloat(),
+                    deadzone = if (migrateDeadzone) 0.025f else o.optDouble("deadzone", 0.025).toFloat(),
                     maxSpeed = o.optDouble("maxSpeed", 0.70).toFloat(),
                     invertX = o.optBoolean("invertX", false),
                     invertY = o.optBoolean("invertY", false),

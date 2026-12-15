@@ -400,12 +400,24 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         applyStick(pan: pan, tilt: tilt, roll: roll, allowFpv: true)
     }
 
+    /// LOCKED 진입 시 Follow→FPV. roll(요) stick 전에 모드를 열어 본체 무반응을 막음.
+    func ensureTrackingFpv() {
+        guard adapter.driveMode == 2 else { return }
+        yawFpvEnsured = true
+        enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: 2))
+        bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
+    }
+
     /// 피사체추적 전용 stick. 수평 오차=요 → **roll 칸**(FPV·Assist 요=roll, Control 패드와 동일).
     /// levelActive 중이어도 aim을 반드시 apply·FFF5로 밀어 검지(박스만 움직이고 본체 정지)를 막음.
     func setTrackingStick(pan: Float, tilt: Float, roll: Float) {
         let live = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
         if levelActive, live {
             cancelLevel(note: "추적으로 중단")
+        }
+        // 추적 중 요(roll)는 임계 없이 FPV 유지(0.02 미만이면 Follow 잔존 → 본체 안 돔).
+        if live, abs(roll) > 0.001, adapter.driveMode == 2, !yawFpvEnsured {
+            ensureTrackingFpv()
         }
         applyStick(pan: pan, tilt: tilt, roll: roll, allowFpv: true)
         // 논제로면 쓰기 루프를 즉시 깨워 keepalive가 stick을 가로채지 않게.
