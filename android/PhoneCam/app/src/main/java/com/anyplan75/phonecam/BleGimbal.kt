@@ -501,6 +501,24 @@ class BleGimbal(private val context: Context) {
         applyStick(pan, tilt, roll, allowFpv = true)
     }
 
+    /** 피사체추적 전용. 수평=요 → roll 칸(FPV·Assist). 쓰기 루프를 즉시 깨워 BLE 실전송. */
+    fun setTrackingStick(pan: Float, tilt: Float, roll: Float) {
+        val live =
+            kotlin.math.abs(pan) > 0.001f ||
+                kotlin.math.abs(tilt) > 0.001f ||
+                kotlin.math.abs(roll) > 0.001f
+        if (levelActive && live) {
+            cancelLevel("추적으로 중단")
+        }
+        applyStick(pan, tilt, roll, allowFpv = true)
+        if (live) {
+            writeExec.execute {
+                stopFramesLeft = 0
+                tickWrite()
+            }
+        }
+    }
+
     private fun applyStick(pan: Float, tilt: Float, roll: Float, allowFpv: Boolean) {
         stick.set(floatArrayOf(pan, tilt, roll))
         val live =

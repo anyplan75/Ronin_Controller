@@ -63,7 +63,7 @@ class SubjectTrackingService(
             vision.clearLock()
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
-            ble?.setStick(0f, 0f, 0f)
+            ble?.setTrackingStick(0f, 0f, 0f)
             // ON 직후 탭 유도용 주황 박스(준 TF80: 박스 하나도 안 보임).
             val guide = SubjectTrackRegionBox.seed(0.5f, 0.42f, settings.region, androidBoost = true)
             output = SubjectTrackOutput(
@@ -98,7 +98,7 @@ class SubjectTrackingService(
             0f,
             0f,
         )
-        ble?.setStick(0f, 0f, 0f)
+        ble?.setTrackingStick(0f, 0f, 0f)
         onUi?.invoke()
     }
 
@@ -135,7 +135,7 @@ class SubjectTrackingService(
         stickArmed = false
         vision.clearLock()
         output = controller.requestStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
-        ble?.setStick(0f, 0f, 0f)
+        ble?.setTrackingStick(0f, 0f, 0f)
         ble?.requestTrackingStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
         finishTrackingRestore()
     }
@@ -227,10 +227,10 @@ class SubjectTrackingService(
             stickArmed = false
             finishTrackingRestore()
         } else if (out.phase == SubjectTrackPhase.STOPPING || !stickArmed) {
-            ble?.setStick(0f, 0f, 0f)
+            ble?.setTrackingStick(0f, 0f, 0f)
         } else {
-            // LOCKED·stickArmed → aim을 BLE로(Host TCP 0이 덮지 않게 isStickArmed 연동).
-            ble?.setStick(out.yaw, out.pitch, 0f)
+            // FPV·Assist: 요=roll 칸(Control 패드와 동일). pan만 넣으면 박스만 움직이고 본체 정지.
+            ble?.setTrackingStick(0f, out.pitch, out.yaw)
         }
         main.post { onUi?.invoke() }
     }

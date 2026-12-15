@@ -52,7 +52,7 @@ final class SubjectTrackingService: ObservableObject {
             vision.clearLock()
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
-            ble?.setStick(pan: 0, tilt: 0, roll: 0)
+            ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
             // ON 직후에도 탭 유도용 주황 박스(준 TF80: 박스 하나도 안 보임).
             let guide = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: settings.region)
             output = SubjectTrackOutput(
@@ -89,7 +89,7 @@ final class SubjectTrackingService: ObservableObject {
             target: SubjectTrackTarget(rect: seed, locked: true),
             errX: 0, errY: 0
         )
-        ble?.setStick(pan: 0, tilt: 0, roll: 0)
+        ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
     }
 
     /// 튜닝에서 영역(머리/상반신/몸전체) 바꿀 때 중앙에 미리보기 박스.
@@ -121,7 +121,7 @@ final class SubjectTrackingService: ObservableObject {
         let out = controller.requestStopBurst(count: SubjectTrackingController.stopPacketCount)
         output = out
         // OM4(joystick)는 stopFrame=nil → setStick(0) 3회로 정지 전달.
-        ble?.setStick(pan: 0, tilt: 0, roll: 0)
+        ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
         ble?.requestTrackingStopBurst(count: SubjectTrackingController.stopPacketCount)
         finishTrackingRestore()
         _ = reason
@@ -199,11 +199,11 @@ final class SubjectTrackingService: ObservableObject {
             return
         }
         if out.phase == .stopping || !stickArmed {
-            ble?.setStick(pan: 0, tilt: 0, roll: 0)
+            ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
             return
         }
-        // 데드존 안이면 yaw/pitch=0 — 그래도 박스는 유지. 오프센터면 즉시 stick.
-        ble?.setStick(pan: out.yaw, tilt: out.pitch, roll: 0)
+        // FPV·Assist: 요=roll 칸(Control 패드 yaw→roll과 동일). pan에만 넣으면 박스는 도는데 본체 요가 안 돎.
+        ble?.setTrackingStick(pan: 0, tilt: out.pitch, roll: out.yaw)
     }
 
     private func downscaleIfNeeded(_ src: CVPixelBuffer) -> CVPixelBuffer? {

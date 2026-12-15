@@ -69,12 +69,12 @@ struct SubjectTrackingSettings: Equatable {
     var pGain: Float = 1.6
     /// D 게인(오차 변화율 감쇠).
     var dGain: Float = 0.35
-    /// EMA 스무딩(0=즉시 · 1=이전만). 인식↑ 떨림 완화 0.42.
-    var emaAlpha: Float = 0.42
-    /// 데드존 반폭(화면 비율). 인식↑ 오탐 완화 8%.
-    var deadzone: Float = 0.08
+    /// EMA 스무딩(0=즉시 · 1=이전만). 박스 추종은 되되 stick이 죽지 않게 조금 낮춤.
+    var emaAlpha: Float = 0.28
+    /// 데드존 반폭(화면 비율). 0.08이면 박스는 따라가는데 |err|<8%라 stick=0 → 본체 정지(준 TF84).
+    var deadzone: Float = 0.025
     /// 정규화 최대 속도(|v|≤1).
-    var maxSpeed: Float = 0.55
+    var maxSpeed: Float = 0.70
     var invertX: Bool = false
     var invertY: Bool = false
     /// 세로 화면이면 X/Y 축을 바꿔 팬·틸트에 맞춤.

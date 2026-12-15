@@ -83,10 +83,10 @@ object SubjectTrackRegionBox {
 data class SubjectTrackingSettings(
     var pGain: Float = 1.6f,
     var dGain: Float = 0.35f,
-    // 인식↑ 후 떨림 완화(준: 인식률 상향 시 EMA·데드존으로 균형).
-    var emaAlpha: Float = 0.42f,
-    var deadzone: Float = 0.08f,
-    var maxSpeed: Float = 0.55f,
+    // 박스 추종은 유지하되 stick이 죽지 않게 EMA↓ · 데드존↓(준 TF84: 박스만·본체 정지).
+    var emaAlpha: Float = 0.28f,
+    var deadzone: Float = 0.025f,
+    var maxSpeed: Float = 0.70f,
     var invertX: Boolean = false,
     var invertY: Boolean = false,
     var portraitSwapAxes: Boolean = false,
@@ -120,9 +120,9 @@ data class SubjectTrackingSettings(
                 SubjectTrackingSettings(
                     pGain = o.optDouble("pGain", 1.6).toFloat(),
                     dGain = o.optDouble("dGain", 0.35).toFloat(),
-                    emaAlpha = o.optDouble("emaAlpha", 0.42).toFloat(),
-                    deadzone = o.optDouble("deadzone", 0.08).toFloat(),
-                    maxSpeed = o.optDouble("maxSpeed", 0.55).toFloat(),
+                    emaAlpha = o.optDouble("emaAlpha", 0.28).toFloat(),
+                    deadzone = o.optDouble("deadzone", 0.025).toFloat(),
+                    maxSpeed = o.optDouble("maxSpeed", 0.70).toFloat(),
                     invertX = o.optBoolean("invertX", false),
                     invertY = o.optBoolean("invertY", false),
                     region = SubjectTrackRegion.fromKey(o.optString("region", SubjectTrackRegion.UPPER_BODY.key)),

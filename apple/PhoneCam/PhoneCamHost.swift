@@ -250,8 +250,9 @@ final class PhoneCamHost {
             if hasStick {
                 let live = abs(pan) > 0.02 || abs(tilt) > 0.02 || abs(roll) > 0.02
                 let armed = self.trackingStickArmed?() == true
-                // 추적 armed + Control deadman(0): aim을 덮지도, 수동 양보로 끄지도 않음.
-                if live || !armed {
+                // 추적 중: TCP는 명확한 패드 조작(|v|>0.08)만 양보. deadman·잔여 노이즈는 BLE aim 유지.
+                let padOverride = live && (abs(pan) > 0.08 || abs(tilt) > 0.08 || abs(roll) > 0.08)
+                if !armed || padOverride {
                     self.onManualStick?(pan, tilt, roll)
                     self.ble?.noteTcpStick(pan: pan, tilt: tilt, roll: roll)
                     self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)

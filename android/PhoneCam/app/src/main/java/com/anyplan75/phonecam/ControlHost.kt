@@ -138,12 +138,17 @@ class ControlHost(
                 lastStickPan = pan
                 lastStickTilt = tilt
                 lastStickRoll = roll
-                // 추적 armed + Control deadman(0): aim 유지(덮어쓰기·수동 양보 금지).
+                // 추적 중: TCP는 명확한 패드(|v|>0.08)만 양보. deadman·노이즈는 BLE aim 유지.
                 val live = kotlin.math.abs(pan) > 0.02f ||
                     kotlin.math.abs(tilt) > 0.02f ||
                     kotlin.math.abs(roll) > 0.02f
                 val armed = trackingStickArmed?.invoke() == true
-                if (live || !armed) {
+                val padOverride = live && (
+                    kotlin.math.abs(pan) > 0.08f ||
+                        kotlin.math.abs(tilt) > 0.08f ||
+                        kotlin.math.abs(roll) > 0.08f
+                    )
+                if (!armed || padOverride) {
                     onManualStick?.invoke(pan, tilt, roll)
                     ble?.noteTcpStick(pan, tilt, roll)
                     ble?.setStick(pan, tilt, roll)
