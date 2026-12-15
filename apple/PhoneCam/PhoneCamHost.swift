@@ -248,12 +248,12 @@ final class PhoneCamHost {
         Task { @MainActor in
             // 줌만 온 스냅샷이 stick을 0으로 덮어쓰지 않음(패드 유지).
             if hasStick {
-                self.onManualStick?(pan, tilt, roll)
-                self.ble?.noteTcpStick(pan: pan, tilt: tilt, roll: roll)
-                // LOCKED 추적 중 Control deadman(0)이 aim stick을 0으로 덮지 않음.
                 let live = abs(pan) > 0.02 || abs(tilt) > 0.02 || abs(roll) > 0.02
                 let armed = self.trackingStickArmed?() == true
+                // 추적 armed + Control deadman(0): aim을 덮지도, 수동 양보로 끄지도 않음.
                 if live || !armed {
+                    self.onManualStick?(pan, tilt, roll)
+                    self.ble?.noteTcpStick(pan: pan, tilt: tilt, roll: roll)
                     self.ble?.setStick(pan: pan, tilt: tilt, roll: roll)
                 }
                 self.onCtrlApplied?(pan, tilt, roll, seq)
