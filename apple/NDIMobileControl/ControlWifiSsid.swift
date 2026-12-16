@@ -16,11 +16,17 @@ final class ControlWifiSsid: ObservableObject {
     @Published private(set) var note: String = ""
 
     private var timer: Timer?
-    #if canImport(CoreLocation) && os(iOS)
+    #if canImport(CoreLocation) && os(iOS) && !targetEnvironment(simulator)
     private let location = CLLocationManager()
     #endif
 
     func start() {
+        #if targetEnvironment(simulator)
+        // 시뮬: CLLocation/NEHotspot 가 위치 시트를 띄워 세로 UI 캡처를 가림 → SSID 생략.
+        ssid = ""
+        note = "시뮬"
+        return
+        #else
         #if canImport(CoreLocation) && os(iOS)
         // SSID 보조: Access Wi‑Fi Information만으로 안 되면 WhenInUse 위치.
         if location.authorizationStatus == .notDetermined {
@@ -32,6 +38,7 @@ final class ControlWifiSsid: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
+        #endif
     }
 
     func stop() {

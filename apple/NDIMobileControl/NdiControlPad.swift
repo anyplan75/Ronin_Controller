@@ -6,6 +6,7 @@ struct NdiControlPad: View {
     @ObservedObject var slot: NdiControlSlotModel
     @ObservedObject private var ble: PhoneCamBleGimbal
     @ObservedObject private var session: PhoneCamSession
+    @Environment(\.ndiControlLayoutChrome) private var chrome
     @State private var pan: Double = 0
     @State private var tilt: Double = 0
     @State private var yaw: Double = 0
@@ -14,6 +15,8 @@ struct NdiControlPad: View {
     @State private var stripHold: StripAxis?
     @State private var zoomHold: Int = 0
     @State private var zoomTimer: Timer?
+
+    private var isPhone: Bool { chrome.isPhonePortrait }
 
     init(slot: NdiControlSlotModel) {
         self.slot = slot
@@ -67,22 +70,31 @@ struct NdiControlPad: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            // Lock/Follow/FPV 제거 — 연결 후 패드만.
-            HStack(spacing: 8) {
-                radarPad
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                zoomColumn
-                    .frame(width: 44)
+        VStack(spacing: isPhone ? 4 : 6) {
+            // 아이폰: 조이스틱 ~82% + 줌 ~18%. 맥 열: 열 너비에 맞게(줌 고정 44 제거).
+            GeometryReader { geo in
+                let gap: CGFloat = isPhone ? 6 : 8
+                let zoomShare: CGFloat = isPhone ? 0.18 : 0.14
+                let zoomW = max(isPhone ? 40 : 44, min(geo.size.width * zoomShare, isPhone ? 72 : 64))
+                let padW = max(0, geo.size.width - zoomW - gap)
+                HStack(spacing: gap) {
+                    radarPad
+                        .frame(width: padW, height: geo.size.height)
+                    zoomColumn(width: zoomW)
+                        .frame(width: zoomW, height: geo.size.height)
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
+            // 아이폰: phoneLayout 12 + 여기 8 = 화면 가장자리 ~20. 느림·홈이 끝에 붙지 않게.
+            .padding(.horizontal, isPhone ? 8 : 8)
+            .padding(.top, isPhone ? 2 : 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             bottomBar
-                .padding(.horizontal, 8)
-                .padding(.bottom, 6)
+                .padding(.horizontal, isPhone ? 8 : 8)
+                .padding(.bottom, isPhone ? 10 : 6)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDisappear { stopZoomHold() }
     }
 
@@ -148,10 +160,10 @@ struct NdiControlPad: View {
 
     // MARK: - 세로 줌 슬라이더 (올리고 내리기 · 단순 +/- 버튼 아님)
 
-    private var zoomColumn: some View {
+    private func zoomColumn(width: CGFloat) -> some View {
         GeometryReader { geo in
-            let trackTop: CGFloat = 36
-            let trackBottom = max(trackTop + 8, geo.size.height - 36)
+            let trackTop: CGFloat = isPhone ? 28 : 36
+            let trackBottom = max(trackTop + 8, geo.size.height - (isPhone ? 28 : 36))
             let trackH = trackBottom - trackTop
             let t = min(1, max(0, CGFloat((slot.zoomFactor - 1) / 5)))
             let knobY = trackBottom - trackH * t
@@ -161,7 +173,7 @@ struct NdiControlPad: View {
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1))
                 VStack(spacing: 0) {
                     Text("줌")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: isPhone ? 9 : 10, weight: .bold))
                         .foregroundStyle(.secondary)
                         .padding(.top, 6)
                     Text("+")
@@ -170,14 +182,13 @@ struct NdiControlPad: View {
                         .padding(.top, 2)
                     Spacer(minLength: 0)
                     Text(String(format: "%.1fx", slot.zoomFactor))
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: isPhone ? 9 : 10, weight: .semibold))
                         .foregroundStyle(ink)
                     Text("−")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(ink.opacity(0.7))
                         .padding(.bottom, 6)
                 }
-                // 트랙
                 Capsule()
                     .fill(Color.white.opacity(0.12))
                     .frame(width: 10, height: trackH)
@@ -206,7 +217,7 @@ struct NdiControlPad: View {
                     }
             )
         }
-        .frame(width: 44)
+        .frame(width: width)
         .frame(maxHeight: .infinity)
         .opacity(slot.driveKind == .previewOnly ? 0.4 : 1)
         .disabled(slot.driveKind == .previewOnly)
@@ -222,15 +233,71 @@ struct NdiControlPad: View {
         }
     }
 
-    // MARK: - 하단 한 줄: 속도(왼) | 피사체추적·홈(가운데) | REC|PHOTO(오른)
-    // 자리가 모자라면 두 줄이 아니라 글자·여백을 줄인 한 줄(단계 0→1→2)로 맞춤. 글자 줄바꿈·잘림 없음.
+    // MARK: - 하단 바
+    // 아이폰: 2단(위 속도·추적·홈 / 아래 REC·PHOTO 큼). 맥 3열: 기존 1줄 압축.
 
     private var bottomBar: some View {
-        ViewThatFits(in: .horizontal) {
-            bottomRow(level: 0)
-            bottomRow(level: 1)
-            bottomRow(level: 2)
+        Group {
+            if isPhone {
+                phoneBottomBar
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    bottomRow(level: 0)
+                    bottomRow(level: 1)
+                    bottomRow(level: 2)
+                }
+            }
         }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// 아이폰 세로: 잘림 방지 2단. 좌우 12px는 상위 padding · 버튼이 끝에 붙지 않게.
+    private var phoneBottomBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                speedSegment(level: 1)
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
+                trackButton(level: 1)
+                homeButton(level: 1)
+            }
+            .frame(maxWidth: .infinity)
+            HStack(spacing: 8) {
+                phoneRecButton
+                phonePhotoButton
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var phoneRecButton: some View {
+        Button { session.toggleRemoteRecord() } label: {
+            Text(session.remoteRecording ? "STOP" : "REC")
+                .font(.system(size: 16, weight: .bold))
+                .lineLimit(1)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(session.remoteRecording ? stopRed : accent)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var phonePhotoButton: some View {
+        Button { session.captureStill() } label: {
+            Text("PHOTO")
+                .font(.system(size: 16, weight: .bold))
+                .lineLimit(1)
+                .foregroundStyle(ink)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.12)))
+        }
+        .buttonStyle(.plain)
     }
 
     private func bottomRow(level: Int) -> some View {

@@ -874,6 +874,7 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         }
     }
 
+    #if canImport(UIKit) && !os(macOS)
     private static func rotationAngle(from orient: UIInterfaceOrientation) -> CGFloat {
         switch orient {
         case .landscapeRight: return 0
@@ -882,6 +883,7 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         default: return 90
         }
     }
+    #endif
 
     /// 확정된 UI 방향만. unknown·bounds 추측으로 좌/우 가로를 섞지 않음(플리커·뒤집힘 원인).
     /// 메인 스레드에서만 호출.
