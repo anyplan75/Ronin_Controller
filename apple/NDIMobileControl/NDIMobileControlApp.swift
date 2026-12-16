@@ -11,9 +11,12 @@ struct NDIMobileControlApp: App {
     var body: some Scene {
         WindowGroup {
             NdiControlRootView()
+                // 맥·iPad: 창/화면 가로 100%(좌우 검은 여백 방지). 아이폰 분기는 Root 내부 chrome.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         #if os(macOS)
-        .defaultSize(width: 1280, height: 800)
+        .defaultSize(width: 1440, height: 900)
+        .windowResizability(.contentMinSize)
         #endif
     }
 }

@@ -20,32 +20,41 @@ struct NdiControlRootView: View {
     @State private var showClaimAlert = false
     @State private var tabEpoch = 0
     @State private var showSettings = false
+    /// 아이폰: 같은 탭 재탭 시 슬롯 NDI 시트를 연다(camBar 중복 제거).
+    @State private var phoneOpenNdiToken = 0
     @AppStorage(PhoneCamProto.shutterSoundKey) private var shutterSound = true
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let panel = Color(red: 0.06, green: 0.07, blue: 0.08)
+    private var chrome: NdiControlLayoutChrome { .current }
+
     var body: some View {
         ZStack {
             panel.ignoresSafeArea()
             VStack(spacing: 0) {
-                header
-                // iPhone=항상 1칸+탭. iPad(가로)=3열. VStack로 칸을 쌓지 않음.
+                // 아이폰=압축 1줄 헤더. 맥·iPad=기존 3대 헤더(풀폭).
+                if chrome.isPhonePortrait {
+                    phoneHeader
+                } else {
+                    desktopHeader
+                }
+                // iPhone=항상 1칸+탭. 맥·iPad=3열 풀폭. VStack로 칸을 쌓지 않음.
                 GeometryReader { geo in
                     Group {
-                        #if os(iOS)
-                        if UIDevice.current.userInterfaceIdiom == .phone {
+                        if chrome.isPhonePortrait {
                             phoneLayout
                         } else {
                             threeColumnLayout
                         }
-                        #else
-                        threeColumnLayout
-                        #endif
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.ndiControlLayoutChrome, chrome)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) { settingsSheet }
         .alert("새 장소로 저장", isPresented: $showNewPlace) {
@@ -150,37 +159,118 @@ struct NdiControlRootView: View {
         places.saveCurrent(from: slots.all)
     }
 
-    /// 제목 · 현재 장소(탭 → 목록·저장·새로 저장·지우기) · 전체녹화·전체사진·전체절전.
-    /// 넓으면(iPad 가로) 한 줄 — 전체 버튼 묶음은 가운데보다 살짝 오른쪽. 좁으면(iPhone) 두 줄.
-    private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                titleText
-                placeMenu
-                Spacer(minLength: 8)
-                statusAndTools
-            }
-            .overlay { allButtons.offset(x: 70) }
-            .frame(minWidth: 960)
-            VStack(spacing: 6) {
-                HStack(spacing: 8) {
-                    titleText
-                    Spacer(minLength: 4)
-                    statusAndTools
-                }
-                HStack(spacing: 8) {
-                    placeMenu
-                    Spacer(minLength: 4)
-                    allButtons
-                }
-            }
+    /// 맥·iPad 3대 헤더. 가로 100%(고정 maxWidth 없음) · 좌우 14px.
+    /// 한 줄: 제목·장소 | 전체 버튼(가운데보다 살짝 오른쪽) | Wi‑Fi·NDI·설정.
+    private var desktopHeader: some View {
+        HStack(spacing: 10) {
+            desktopTitleText
+            placeMenu
+            Spacer(minLength: 8)
+            statusAndTools
         }
-        .padding(.horizontal, 10)
+        .overlay { allButtons.offset(x: 70) }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .background(Color.black.opacity(0.4))
     }
 
-    private var titleText: some View {
+    /// 아이폰 전용 1줄 헤더: 좌 [NDI Control] · 우 [NDI]+[전체 제어 메뉴]+[설정].
+    private var phoneHeader: some View {
+        HStack(spacing: 8) {
+            Text("NDI Control")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 4)
+            phoneAllControlMenu
+            Button(ndiSources.scanning ? "NDI…" : "NDI") { ndiSources.start() }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel("설정")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(0.4))
+    }
+
+    /// 장소·전체녹화·전체사진·전체절전을 한 메뉴로(아이폰 헤더 압축).
+    private var phoneAllControlMenu: some View {
+        let live = livePhoneSessions
+        let anyRec = live.contains { $0.remoteRecording }
+        let allAsleep = !live.isEmpty && live.allSatisfy { $0.blackout }
+        return Menu {
+            Section("장소") {
+                placeMenuContent
+            }
+            Section("전체 제어") {
+                Button(anyRec ? "전체정지" : "전체녹화") { allRecToggle() }
+                    .disabled(live.isEmpty)
+                Button("전체사진") { allPhoto() }
+                    .disabled(live.isEmpty)
+                Button(allAsleep ? "절전해제" : "전체절전") { allSleepToggle() }
+                    .disabled(live.isEmpty)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.caption.weight(.bold))
+                Text("전체")
+                    .font(.subheadline.weight(.bold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(ink)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .accessibilityLabel("전체 제어 메뉴")
+    }
+
+    @ViewBuilder
+    private var placeMenuContent: some View {
+        ForEach(places.places) { place in
+            Button {
+                choosePlace(place)
+            } label: {
+                if place.id == places.currentPlaceId {
+                    Label(place.name, systemImage: "checkmark")
+                } else {
+                    Text(place.name)
+                }
+            }
+        }
+        Divider()
+        Button {
+            saveCurrentPlace()
+        } label: {
+            Label("저장", systemImage: "square.and.arrow.down")
+        }
+        Button {
+            newPlaceName = ""
+            showNewPlace = true
+        } label: {
+            Label("새로 저장", systemImage: "plus.square.on.square")
+        }
+        Button {
+            showDeletePlace = true
+        } label: {
+            Label("지우기", systemImage: "trash")
+        }
+        .disabled(places.currentPlace == nil || places.places.count < 2)
+    }
+
+    private var desktopTitleText: some View {
         Text("NDI Mobile Control")
             .font(.headline.weight(.bold))
             .foregroundStyle(ink)
@@ -188,41 +278,10 @@ struct NdiControlRootView: View {
             .fixedSize()
     }
 
-    /// 칸 위 카메라 이름 버튼과 같은 꼴: 이름 + ▾. 저장 직후 잠깐 결과 문구.
+    /// 칸 위 카메라 이름 버튼과 같은 꼴: 이름 + ▾. 저장 직후 잠깐 결과 문구. (맥·iPad 헤더)
     private var placeMenu: some View {
         Menu {
-            Section("장소 선택") {
-                ForEach(places.places) { place in
-                    Button {
-                        choosePlace(place)
-                    } label: {
-                        if place.id == places.currentPlaceId {
-                            Label(place.name, systemImage: "checkmark")
-                        } else {
-                            Text(place.name)
-                        }
-                    }
-                }
-            }
-            Section {
-                Button {
-                    saveCurrentPlace()
-                } label: {
-                    Label("저장", systemImage: "square.and.arrow.down")
-                }
-                Button {
-                    newPlaceName = ""
-                    showNewPlace = true
-                } label: {
-                    Label("새로 저장", systemImage: "plus.square.on.square")
-                }
-                Button {
-                    showDeletePlace = true
-                } label: {
-                    Label("지우기", systemImage: "trash")
-                }
-                .disabled(places.currentPlace == nil || places.places.count < 2)
-            }
+            Section("장소 선택") { placeMenuContent }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "mappin.and.ellipse")
@@ -430,8 +489,9 @@ struct NdiControlRootView: View {
         }
     }
 
+    /// 맥·iPad: 3열 1:1:1 균등 · 창 가로 100% · 좌우 14px. 리사이즈·전체화면 반응.
     private var threeColumnLayout: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             ForEach(0..<3, id: \.self) { index in
                 NdiControlSlotView(
                     slot: slots.slot(index),
@@ -441,30 +501,78 @@ struct NdiControlRootView: View {
                     onRequestNdi: { name in requestNdi(slotIndex: index, name: name) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
             }
         }
-        .padding(2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
     }
 
+    /// 아이폰: CAM 탭(이름+상태 점) + 1칸. 가로 Safe Area 100% · 좌우 12px.
     private var phoneLayout: some View {
         VStack(spacing: 0) {
-            Picker("칸", selection: $phoneSlot) {
-                ForEach(0..<3, id: \.self) { i in
-                    Text(slotTabTitle(i)).tag(i)
-                }
-            }
-            .id(tabEpoch)
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            phoneCamTabs
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
             NdiControlSlotView(
                 slot: slots.slot(phoneSlot),
                 index: phoneSlot,
                 ndiSources: ndiSources,
                 claims: claims,
+                openNdiToken: phoneOpenNdiToken,
                 onRequestNdi: { name in requestNdi(slotIndex: phoneSlot, name: name) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 아이폰 탭: 카메라 이름 + 링크 점. 같은 탭 재탭 → NDI 선택(중복 camBar 대체).
+    private var phoneCamTabs: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<3, id: \.self) { i in
+                let selected = phoneSlot == i
+                Button {
+                    if phoneSlot == i {
+                        phoneOpenNdiToken &+= 1
+                    } else {
+                        phoneSlot = i
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(phoneTabDot(i))
+                            .frame(width: 7, height: 7)
+                        Text(slotTabTitle(i))
+                            .font(.caption.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .foregroundStyle(ink)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill(selected ? Color.white.opacity(0.18) : Color.white.opacity(0.06))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .stroke(selected ? Color.cyan.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .id(tabEpoch)
+    }
+
+    private func phoneTabDot(_ index: Int) -> Color {
+        switch slots.slot(index).session.linkState {
+        case .online: return Color(red: 0.35, green: 0.82, blue: 0.45)
+        case .connecting, .reconnecting, .discovering: return Color(red: 0.95, green: 0.78, blue: 0.28)
+        case .offline: return Color.gray.opacity(0.55)
         }
     }
 

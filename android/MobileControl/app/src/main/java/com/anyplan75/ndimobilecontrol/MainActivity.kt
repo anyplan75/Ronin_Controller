@@ -87,9 +87,10 @@ class MainActivity : Activity() {
         browser = NdiSourceBrowser(this) { runOnUiThread { /* sheet refreshes on open */ } }
 
         val titleLabel = TextView(this).apply {
-            text = "NDI Mobile Control"
+            // 폰=압축 제목. 태블릿·와이드=기존.
+            text = if (isWide()) "NDI Mobile Control" else "NDI Control"
             setTextColor(ink)
-            textSize = 15f
+            textSize = if (isWide()) 15f else 16f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setSingleLine()
         }
@@ -136,13 +137,13 @@ class MainActivity : Activity() {
         header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF000000.toInt())
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(if (isWide()) dp(14) else dp(12), dp(6), if (isWide()) dp(14) else dp(12), dp(6))
             gravity = Gravity.CENTER_VERTICAL
         }
         allBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF000000.toInt())
-            setPadding(dp(10), dp(2), dp(10), dp(6))
+            setPadding(dp(12), dp(2), dp(12), dp(6))
             gravity = Gravity.CENTER_VERTICAL
         }
         layoutHeader()
@@ -151,18 +152,22 @@ class MainActivity : Activity() {
 
         phoneTabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
         }
         rootSlots = LinearLayout(this).apply {
             orientation = if (isWide()) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             setBackgroundColor(panel)
+            // 와이드: 좌우 14px · 폰: 12px — 창/화면 가로 100%.
+            val side = if (isWide()) dp(14) else dp(12)
+            setPadding(side, dp(4), side, dp(4))
         }
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(panel)
             addView(header)
-            addView(allBar)
+            // 폰은 1줄 헤더에 전체 메뉴를 넣으므로 allBar 숨김.
+            if (isWide()) addView(allBar)
             if (!isWide()) addView(phoneTabs)
             addView(rootSlots, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
@@ -246,18 +251,46 @@ class MainActivity : Activity() {
     private fun rebuildPhoneTabs() {
         phoneTabs.removeAllViews()
         for (i in 0 until 3) {
-            val title = slots[i].tabTitle()
-            val b = Button(this).apply {
-                text = title
-                textSize = 12f
-                isEnabled = phoneSlot != i
+            val selected = phoneSlot == i
+            val online = slots[i].client.online
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                setBackgroundColor(if (selected) 0x2EFFFFFF else 0x0FFFFFFF)
+                isClickable = true
+                isFocusable = true
                 setOnClickListener {
-                    phoneSlot = i
-                    rebuildPhoneTabs()
-                    rebuildSlotLayout()
+                    if (phoneSlot == i) {
+                        // 같은 탭 재탭 → NDI 시트(중복 camBar 대체)
+                        slotViews.getOrNull(i)?.openNdiSheet()
+                    } else {
+                        phoneSlot = i
+                        rebuildPhoneTabs()
+                        rebuildSlotLayout()
+                    }
                 }
+                val dot = View(this@MainActivity).apply {
+                    setBackgroundColor(
+                        when {
+                            online -> 0xFF59D173.toInt()
+                            else -> 0x8C888888.toInt()
+                        },
+                    )
+                }
+                addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)).also { it.rightMargin = dp(5) })
+                addView(TextView(this@MainActivity).apply {
+                    text = slots[i].tabTitle()
+                    setTextColor(ink)
+                    textSize = 11f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setSingleLine()
+                    maxLines = 1
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
-            phoneTabs.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            phoneTabs.addView(row, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
+                it.leftMargin = if (i == 0) 0 else dp(4)
+            })
         }
     }
 
@@ -308,8 +341,8 @@ class MainActivity : Activity() {
         }
 
     /**
-     * 넓으면(태블릿 가로) 한 줄: 제목·장소 | 전체 버튼(가운데보다 살짝 오른쪽) | Wi‑Fi·NDI·설정.
-     * 좁으면 두 줄: 제목 | Wi‑Fi·NDI·설정 / 장소 | 전체 버튼(오른쪽).
+     * 와이드(맥·태블릿): 한 줄 풀폭 — 제목·장소 | 전체 버튼 | Wi‑Fi·NDI·설정.
+     * 폰: 한 줄 압축 — 제목 | 전체 메뉴 | NDI | 설정 (장소는 전체 메뉴 안).
      */
     private fun layoutHeader() {
         for (v in listOf(headerTitle, placeBtn, allGroup, wifiSsidLabel, headerNdiBtn, headerSettingsBtn)) {
@@ -324,6 +357,7 @@ class MainActivity : Activity() {
         fun gap(weight: Float) = View(this).also {
             it.layoutParams = LinearLayout.LayoutParams(0, 1, weight)
         }
+        headerTitle.text = if (isWide()) "NDI Mobile Control" else "NDI Control"
         header.addView(headerTitle)
         if (isWide()) {
             header.addView(placeBtn, wrap(left = dp(10)))
@@ -331,16 +365,42 @@ class MainActivity : Activity() {
             header.addView(allGroup)
             header.addView(gap(0.7f))
             allBar.visibility = View.GONE
+            header.addView(wifiSsidLabel, wrap(right = dp(8)))
+            header.addView(headerNdiBtn)
+            header.addView(headerSettingsBtn)
         } else {
+            allBar.visibility = View.GONE
             header.addView(gap(1f))
-            allBar.addView(placeBtn)
-            allBar.addView(gap(1f))
-            allBar.addView(allGroup)
-            allBar.visibility = View.VISIBLE
+            val allMenu = headerBox("전체") { showPhoneAllMenu() }
+            header.addView(allMenu, wrap(right = dp(6)))
+            header.addView(headerNdiBtn)
+            header.addView(headerSettingsBtn)
         }
-        header.addView(wifiSsidLabel, wrap(right = dp(8)))
-        header.addView(headerNdiBtn)
-        header.addView(headerSettingsBtn)
+    }
+
+    /** 아이폰형: 장소 + 전체녹화/사진/절전을 한 메뉴로. */
+    private fun showPhoneAllMenu() {
+        val live = livePhoneSlots()
+        val anyRec = live.any { it.remoteRecording }
+        val allAsleep = live.isNotEmpty() && live.all { it.remoteBlackout }
+        val items = arrayOf(
+            "장소: ${places.currentName}",
+            if (anyRec) "전체정지" else "전체녹화",
+            "전체사진",
+            if (allAsleep) "절전해제" else "전체절전",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("전체 제어")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showPlaceMenu()
+                    1 -> { allRecToggle(); refreshAllButtons() }
+                    2 -> allPhoto()
+                    3 -> { allSleepToggle(); refreshAllButtons() }
+                }
+            }
+            .setNegativeButton("닫기", null)
+            .show()
     }
 
     /** 장소 목록(✓ 현재) + 저장 · 새로 저장 · 지우기. */
@@ -699,18 +759,25 @@ class MainActivity : Activity() {
                 textSize = 11f
                 visibility = View.GONE
             }
+            // 폰: 탭에 이름·점 → 중복「카메라 ∨」숨김. 송출/절전만.
+            val camChevron = TextView(this@MainActivity).apply {
+                text = "▾"
+                setTextColor(0xFFAAAAAA.toInt())
+            }
             val camBar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(0x59000000)
-                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setPadding(dp(10), if (isWide()) dp(8) else dp(4), dp(10), if (isWide()) dp(8) else dp(4))
                 gravity = Gravity.CENTER_VERTICAL
-                setOnClickListener { showNdiSheet() }
-                addView(linkDot, LinearLayout.LayoutParams(dp(8), dp(8)).also { it.rightMargin = dp(6) })
-                addView(camTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(TextView(this@MainActivity).apply {
-                    text = "▾"
-                    setTextColor(0xFFAAAAAA.toInt())
-                })
+                if (isWide()) {
+                    setOnClickListener { showNdiSheet() }
+                    addView(linkDot, LinearLayout.LayoutParams(dp(8), dp(8)).also { it.rightMargin = dp(6) })
+                    addView(camTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(camChevron)
+                } else {
+                    // 폰 utility 줄 — 이름 없음
+                    addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+                }
                 addView(heldLabel)
                 addView(orientBtn, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, dp(30),
@@ -881,65 +948,91 @@ class MainActivity : Activity() {
             val rightBox = FrameLayout(this@MainActivity).apply {
                 addView(recPhoto, FrameLayout.LayoutParams(wrap, wrap, Gravity.END or Gravity.CENTER_VERTICAL))
             }
+            // 폰: 2단(위 속도·추적·홈 / 아래 REC·PHOTO 큼). 와이드: 기존 1줄 압축.
             val bottomBar = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(6), dp(6), dp(6), dp(8))
-                addView(leftBox, LinearLayout.LayoutParams(0, wrap, 1f))
-                addView(centerBox, LinearLayout.LayoutParams(wrap, wrap).also {
-                    it.leftMargin = gap
-                    it.rightMargin = gap
-                })
-                addView(rightBox, LinearLayout.LayoutParams(0, wrap, 1f))
-            }
-            val speedBtns = (0..2).mapNotNull { speedLabel[it] }
-            fun applyLevel(level: Int) {
-                val sp = intArrayOf(10, 7, 5)[level]
-                speedBtns.forEach {
-                    it.textSize = if (level == 0) 13f else 12f
-                    it.setPadding(dp(sp), dp(10), dp(sp), dp(10))
-                }
-                trackBtn.text = if (level == 2) "추적" else "피사체 추적"
-                trackBtn.textSize = if (level == 0) 14f else 12f
-                val tp = intArrayOf(14, 9, 6)[level]
-                trackBtn.setPadding(dp(tp), dp(12), dp(tp), dp(12))
-                homeBtn.textSize = if (level == 0) 18f else 16f
-                val hp = intArrayOf(20, 12, 8)[level]
-                homeBtn.setPadding(dp(hp), dp(14), dp(hp), dp(14))
-                val rp = intArrayOf(12, 8, 6)[level]
-                listOf(recBtn, stillBtn).forEach {
-                    it.textSize = if (level == 0) 12f else 11f
-                    it.setPadding(dp(rp), dp(10), dp(rp), dp(10))
-                }
-            }
-            // 가운데를 화면 정중앙에 두려면 양옆 칸이 같은 폭 → 필요 폭 = 2×큰 옆칸 + 가운데.
-            fun needWidth(): Int {
-                val free = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                speedBar.measure(free, free)
-                centerBox.measure(free, free)
-                recPhoto.measure(free, free)
-                return 2 * max(speedBar.measuredWidth, recPhoto.measuredWidth) + centerBox.measuredWidth + gap * 2
-            }
-            var level = 0
-            var lastAvail = -1
-            applyLevel(0)
-            bottomBar.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
-                val avail = (r - l) - v.paddingLeft - v.paddingRight
-                if (avail <= 0 || avail == lastAvail) return@addOnLayoutChangeListener
-                lastAvail = avail
-                v.post {
-                    var pick = 2
-                    for (lv in 0..2) {
-                        applyLevel(lv)
-                        if (needWidth() <= avail) {
-                            pick = lv
-                            break
-                        }
+                if (!isWide()) {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, dp(4), 0, dp(6))
+                    val topRow = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        addView(speedBar, LinearLayout.LayoutParams(0, wrap, 1f))
+                        addView(trackBtn, LinearLayout.LayoutParams(wrap, wrap).also { it.leftMargin = gap })
+                        addView(homeBtn, LinearLayout.LayoutParams(wrap, wrap).also { it.leftMargin = gap })
                     }
-                    applyLevel(pick)
-                    if (pick != level) {
-                        level = pick
-                        v.requestLayout()
+                    recBtn.textSize = 16f
+                    stillBtn.textSize = 16f
+                    recBtn.setPadding(dp(12), dp(14), dp(12), dp(14))
+                    stillBtn.setPadding(dp(12), dp(14), dp(12), dp(14))
+                    val botRow = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, dp(6), 0, 0)
+                        addView(recBtn, LinearLayout.LayoutParams(0, wrap, 1f))
+                        addView(stillBtn, LinearLayout.LayoutParams(0, wrap, 1f).also { it.leftMargin = dp(8) })
+                    }
+                    addView(topRow)
+                    addView(botRow)
+                } else {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(6), dp(6), dp(6), dp(8))
+                    addView(leftBox, LinearLayout.LayoutParams(0, wrap, 1f))
+                    addView(centerBox, LinearLayout.LayoutParams(wrap, wrap).also {
+                        it.leftMargin = gap
+                        it.rightMargin = gap
+                    })
+                    addView(rightBox, LinearLayout.LayoutParams(0, wrap, 1f))
+                }
+            }
+            if (isWide()) {
+                val speedBtns = (0..2).mapNotNull { speedLabel[it] }
+                fun applyLevel(level: Int) {
+                    val sp = intArrayOf(10, 7, 5)[level]
+                    speedBtns.forEach {
+                        it.textSize = if (level == 0) 13f else 12f
+                        it.setPadding(dp(sp), dp(10), dp(sp), dp(10))
+                    }
+                    trackBtn.text = if (level == 2) "추적" else "피사체 추적"
+                    trackBtn.textSize = if (level == 0) 14f else 12f
+                    val tp = intArrayOf(14, 9, 6)[level]
+                    trackBtn.setPadding(dp(tp), dp(12), dp(tp), dp(12))
+                    homeBtn.textSize = if (level == 0) 18f else 16f
+                    val hp = intArrayOf(20, 12, 8)[level]
+                    homeBtn.setPadding(dp(hp), dp(14), dp(hp), dp(14))
+                    val rp = intArrayOf(12, 8, 6)[level]
+                    listOf(recBtn, stillBtn).forEach {
+                        it.textSize = if (level == 0) 12f else 11f
+                        it.setPadding(dp(rp), dp(10), dp(rp), dp(10))
+                    }
+                }
+                fun needWidth(): Int {
+                    val free = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                    speedBar.measure(free, free)
+                    centerBox.measure(free, free)
+                    recPhoto.measure(free, free)
+                    return 2 * max(speedBar.measuredWidth, recPhoto.measuredWidth) + centerBox.measuredWidth + gap * 2
+                }
+                var level = 0
+                var lastAvail = -1
+                applyLevel(0)
+                bottomBar.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
+                    val avail = (r - l) - v.paddingLeft - v.paddingRight
+                    if (avail <= 0 || avail == lastAvail) return@addOnLayoutChangeListener
+                    lastAvail = avail
+                    v.post {
+                        var pick = 2
+                        for (lv in 0..2) {
+                            applyLevel(lv)
+                            if (needWidth() <= avail) {
+                                pick = lv
+                                break
+                            }
+                        }
+                        applyLevel(pick)
+                        if (pick != level) {
+                            level = pick
+                            v.requestLayout()
+                        }
                     }
                 }
             }
@@ -1066,11 +1159,14 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(board)
                 val padH = padHeightPx()
+                // 폰: 조이스틱 ~82% + 줌 ~18%. 와이드: 열 너비 비율(줌 ~14%).
                 val padRow = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    setPadding(dp(6), 0, dp(6), 0)
-                    addView(pad, LinearLayout.LayoutParams(0, padH, 1f))
-                    addView(zoomFader, LinearLayout.LayoutParams(dp(44), padH).also {
+                    setPadding(if (isWide()) dp(6) else 0, 0, if (isWide()) dp(6) else 0, 0)
+                    val zoomWeight = if (isWide()) 0.14f else 0.18f
+                    val padWeight = 1f - zoomWeight
+                    addView(pad, LinearLayout.LayoutParams(0, padH, padWeight))
+                    addView(zoomFader, LinearLayout.LayoutParams(0, padH, zoomWeight).also {
                         it.leftMargin = dp(6)
                     })
                 }
@@ -1086,13 +1182,21 @@ class MainActivity : Activity() {
             bind()
         }
 
-        /** 폰 세로에서 패드가 Osmo 줄을 덮지 않도록 고정 높이. */
+        /** 폰 세로: 조이스틱을 크게. 와이드: 열 높이에 맞게. */
         private fun padHeightPx(): Int {
             val dm = resources.displayMetrics
-            val byScreen = (dm.heightPixels * 0.32f).toInt()
-            val byWidth = (dm.widthPixels * 0.55f).toInt()
-            return max(dp(180), min(byScreen, byWidth))
+            return if (isWide()) {
+                val byScreen = (dm.heightPixels * 0.28f).toInt()
+                val byWidth = ((dm.widthPixels / 3f) * 0.55f).toInt()
+                max(dp(160), min(byScreen, byWidth))
+            } else {
+                val byScreen = (dm.heightPixels * 0.36f).toInt()
+                val byWidth = (dm.widthPixels * 0.72f).toInt()
+                max(dp(200), min(byScreen, byWidth))
+            }
         }
+
+        fun openNdiSheet() = showNdiSheet()
 
         fun bind() {
             camTitle.text = session.tabTitle()
@@ -1160,9 +1264,10 @@ class MainActivity : Activity() {
             zoomFader.invalidate()
         }
 
-        /** 뮤뱅 프리셋 9칸. 탭 한 번 = 칸 강조만 · 같은 칸 다시 탭(3초 안) = 실행. */
+        /** 뮤뱅 프리셋 9칸. 폰=높이 ~34·글자 축소. 와이드=기존. */
         private fun rebuildPresets() {
             presetsGrid.removeAllViews()
+            val phone = !isWide()
             for (combo in MusicBankCombo.all) {
                 val armed = session.armedComboId == combo.id
                 val running = session.runningComboId == combo.id
@@ -1170,9 +1275,8 @@ class MainActivity : Activity() {
                     text = combo.title
                     gravity = Gravity.CENTER
                     setTextColor(ink)
-                    textSize = 12f
-                    // 컴팩트 3×3 — 가로 3칸에서 미리보기·패드를 안 먹음.
-                    setPadding(dp(4), dp(7), dp(4), dp(7))
+                    textSize = if (phone) 10f else 12f
+                    setPadding(dp(if (phone) 2 else 4), dp(if (phone) 0 else 7), dp(if (phone) 2 else 4), dp(if (phone) 0 else 7))
                     setBackgroundColor(
                         when {
                             armed -> 0x66FFFFFF
@@ -1184,9 +1288,9 @@ class MainActivity : Activity() {
                 }
                 val lp = GridLayout.LayoutParams().apply {
                     width = 0
-                    height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    height = if (phone) dp(34) else ViewGroup.LayoutParams.WRAP_CONTENT
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                    setMargins(dp(if (phone) 2 else 3), dp(if (phone) 2 else 3), dp(if (phone) 2 else 3), dp(if (phone) 2 else 3))
                 }
                 presetsGrid.addView(cell, lp)
             }
