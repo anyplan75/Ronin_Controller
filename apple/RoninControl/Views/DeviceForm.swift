@@ -44,7 +44,7 @@ struct DeviceForm: View {
             get: { device.wrappedValue.kind },
             set: { kind in
                 device.wrappedValue.kind = kind
-                device.wrappedValue.osmoModel = OsmoModel.choices(for: kind).first ?? .unknown
+                device.wrappedValue.osmoModel = OsmoModel.choices(for: kind, model: device.wrappedValue.osmoModel).first ?? .unknown
                 device.wrappedValue.port = kind.defaultPort
                 if kind == .gopro, device.wrappedValue.host.isEmpty {
                     device.wrappedValue.host = "10.5.5.9"
@@ -64,6 +64,8 @@ struct DeviceForm: View {
             Text(Honest.gopro).font(.caption).foregroundStyle(.secondary)
         case .goproAction5:
             Text(Honest.action5).font(.caption).foregroundStyle(.secondary)
+        case .goproBridge:
+            Text(Honest.bridge).font(.caption).foregroundStyle(.secondary)
         case .osmoAction:
             Text(Honest.osmo).font(.caption).foregroundStyle(.secondary)
         case .osmoNoAPI:
@@ -74,7 +76,7 @@ struct DeviceForm: View {
     @ViewBuilder private var osmoIdentity: some View {
         Section("오즈모 기종") {
             Picker("기종", selection: device.osmoModel) {
-                ForEach(OsmoModel.choices(for: device.wrappedValue.kind)) { model in
+                ForEach(OsmoModel.choices(for: device.wrappedValue.kind, model: device.wrappedValue.osmoModel)) { model in
                     Text(model.title).tag(model)
                 }
             }

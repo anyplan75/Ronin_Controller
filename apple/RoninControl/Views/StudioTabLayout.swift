@@ -66,10 +66,10 @@ struct DeviceThumbCard: View {
     var roleTone: RoleBadgeTone = .neutral
     var action: () -> Void
 
-    private let recordRed = Color(red: 0.86, green: 0.28, blue: 0.28)
-    private let moveAmber = Color(red: 0.95, green: 0.72, blue: 0.28)
-    private let okGreen = Color(red: 0.55, green: 0.85, blue: 0.55)
-    private let failOrange = Color(red: 0.95, green: 0.45, blue: 0.25)
+    private let recordRed = ProChrome.rec
+    private let moveAmber = ProChrome.warn
+    private let okGreen = ProChrome.online
+    private let failOrange = ProChrome.warn
 
     var body: some View {
         Button(action: action) {
@@ -93,7 +93,7 @@ struct DeviceThumbCard: View {
                     HStack(spacing: 6) {
                         Text(title)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color(red: 0.93, green: 0.94, blue: 0.95))
+                            .foregroundStyle(ProChrome.ink)
                             .lineLimit(1)
                         if let role {
                             RoleBadge(text: role, tone: roleTone)
@@ -101,36 +101,26 @@ struct DeviceThumbCard: View {
                     }
                     Text(subtitle)
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.78))
+                        .foregroundStyle(ProChrome.ink.opacity(0.78))
                         .lineLimit(1)
-                    Text(detail)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(ProChrome.mono(10, weight: .regular))
+                            .foregroundStyle(ProChrome.muted)
+                            .lineLimit(1)
+                    }
                     HStack(spacing: 6) {
                         if let online {
-                            statusDot(online ? okGreen : Color.white.opacity(0.45))
-                            Text(online ? "연결됨" : "오프라인")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(online ? okGreen : Color.white.opacity(0.5))
+                            ProStatusBadge(text: online ? "연결" : "오프", tone: online ? .online : .offline)
                         }
                         if moving {
-                            statusDot(moveAmber)
-                            Text("이동 중")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(moveAmber)
+                            ProStatusBadge(text: "이동", tone: .warn)
                         }
                         if recording {
-                            statusDot(recordRed)
-                            Text("녹화 중")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(recordRed)
+                            ProStatusBadge(text: "REC", tone: .rec)
                         }
                         if failed {
-                            statusDot(failOrange)
-                            Text("실패")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(failOrange)
+                            ProStatusBadge(text: "실패", tone: .warn)
                         }
                     }
                 }
@@ -157,15 +147,13 @@ struct DeviceThumbCard: View {
     }
 }
 
-/// 서류철 판·탭이 같은 색으로 이어지게 합니다.
+/// 서류철 판·탭이 같은 색으로 이어지게 합니다(프로 매트 다크).
 enum StudioFolderChrome {
-    /// 고른 탭·아래 판(한 몸). 비선택 탭보다 확실히 밝게.
-    static let board = Color(red: 0.30, green: 0.33, blue: 0.40)
-    /// 비선택 탭(로닌·고정·조명 등). 판보다 훨씬 어둡게.
-    static let idleTab = Color(red: 0.08, green: 0.09, blue: 0.11)
-    static let selectedInk = Color.white
-    static let idleInk = Color.white.opacity(0.42)
-    static let stroke = Color(red: 0.86, green: 0.89, blue: 0.95)
+    static let board = ProChrome.panel
+    static let idleTab = ProChrome.canvas
+    static let selectedInk = ProChrome.ink
+    static let idleInk = ProChrome.muted
+    static let stroke = ProChrome.hairline
 }
 
 /// 직사각 탭. 고른 탭은 아래가 열려 판과 붙고, 안 고른 탭만 떠 보이지 않게 판에 붙입니다.

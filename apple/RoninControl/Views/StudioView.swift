@@ -70,7 +70,7 @@ struct StudioView: View {
                     switch device.kind {
                     case .ronin:
                         RoninDeck(deviceId: id)
-                    case .gopro, .goproAction5:
+                    case .gopro, .goproAction5, .goproBridge:
                         GoProDeck(deviceId: id)
                     case .osmoAction, .osmoNoAPI:
                         OsmoDeck(radio: studio.radio, deviceId: id)
@@ -94,21 +94,26 @@ struct StudioView: View {
                     }
                 }
         case nil:
-            ContentUnavailableView("장치를 고르세요", systemImage: "video", description: Text("맥과 아이패드에서 장치를 만들고, 프리셋을 고치고, 컴패니언 페이지를 내보냅니다."))
+            VStack(spacing: 8) {
+                Image(systemName: "video").font(.largeTitle)
+                Text("장치를 고르세요").font(.headline)
+                Text("맥과 아이패드에서 장치를 만들고, 프리셋을 고칩니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem {
             Menu("장치 추가") {
-                ForEach(DeviceKind.allCases) { kind in
-                    Button(kind.title) { studio.addDevice(kind: kind) }
+                ForEach(DeviceProduct.allCases) { product in
+                    Button(product.label) { studio.addDevice(product) }
                 }
             }
             .disabled(studio.profile.devices.count >= StudioProfile.maxDevices)
-        }
-        ToolbarItem {
-            Button("프리셋 추가") { studio.addPreset() }
         }
         ToolbarItem {
             Menu("파일") {
@@ -144,6 +149,7 @@ struct StudioView: View {
         case .ronin: return "rotate.3d"
         case .gopro: return "camera"
         case .goproAction5: return "wifi.router"
+        case .goproBridge: return "antenna.radiowaves.left.and.right"
         case .osmoAction: return "camera.metering.spot"
         case .osmoNoAPI: return "questionmark.circle"
         }
