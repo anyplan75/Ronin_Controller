@@ -666,9 +666,7 @@ struct MusicBankPanel: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             if !enabled {
-                Text("왼쪽에서 PTZ 또는 로닌을 고르면 실행됩니다.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                ProStatusBadge(text: "기기 미선택", tone: .offline)
             }
             if recalling {
                 Text("실행 중…")
