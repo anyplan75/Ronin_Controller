@@ -8,22 +8,28 @@ struct NdiControlSlotView: View {
     let index: Int
     @ObservedObject var ndiSources: PhoneCamNdiSourceBrowser
     @ObservedObject var claims: NdiClaimBus
+    /// 아이폰: 탭 재탭 토큰이 바뀌면 NDI 시트를 연다. 맥·iPad는 0 유지.
+    var openNdiToken: Int = 0
     var onRequestNdi: (String) -> Void
+    @Environment(\.ndiControlLayoutChrome) private var chrome
     @State private var showNdiSheet = false
     @State private var showTcpAdvanced = false
     @State private var showDriveMenu = false
     @State private var openedReady = false
     @State private var confirmCalibrate = false
     @State private var calibNote = ""
+    @State private var presetsExpanded = true
 
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let board = Color(red: 0.12, green: 0.13, blue: 0.15)
+    private var isPhone: Bool { chrome.isPhonePortrait }
 
     init(
         slot: NdiControlSlotModel,
         index: Int,
         ndiSources: PhoneCamNdiSourceBrowser,
         claims: NdiClaimBus,
+        openNdiToken: Int = 0,
         onRequestNdi: @escaping (String) -> Void
     ) {
         self.slot = slot
@@ -31,6 +37,7 @@ struct NdiControlSlotView: View {
         self.index = index
         self.ndiSources = ndiSources
         self.claims = claims
+        self.openNdiToken = openNdiToken
         self.onRequestNdi = onRequestNdi
     }
 
@@ -43,8 +50,13 @@ struct NdiControlSlotView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            camBar
-            // 미리보기·프리셋 등 먼저. 패드는 남은 사각만.
+            // 아이폰: 탭에 이름·점 있음 → 중복「카메라 ∨」바 제거. 송출/절전만 얇은 줄.
+            if isPhone {
+                phoneUtilityBar
+            } else {
+                camBar
+            }
+            // 미리보기 16:9 · 열/화면 가로 100%.
             ndiPreview
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .frame(maxWidth: .infinity)
@@ -52,13 +64,16 @@ struct NdiControlSlotView: View {
                 .background(Color.black)
             Divider().overlay(Color.white.opacity(0.12))
             driveBar
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
+                .padding(.horizontal, isPhone ? 0 : 6)
+                .padding(.vertical, isPhone ? 2 : 4)
+                .frame(minHeight: isPhone ? 34 : nil)
+                .frame(maxWidth: .infinity)
             Divider().overlay(Color.white.opacity(0.12))
-            // 프리셋은 내용 높이만 · 패드를 밀어내지 않음(가로 3칸 비율 유지).
-            presetsBlock
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+            // 프리셋: 아이폰은 높이·글자 축소·접기. 맥 3열은 기존.
+            presetsSection
+                .padding(.horizontal, isPhone ? 0 : 6)
+                .padding(.vertical, isPhone ? 2 : 2)
+                .frame(maxWidth: .infinity)
                 .layoutPriority(-1)
             Divider().overlay(Color.white.opacity(0.12))
             // 남는 사각 = 패드(미리보기 위·조종 아래 구조 유지).
@@ -76,6 +91,7 @@ struct NdiControlSlotView: View {
                     .padding(.vertical, 4)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(board)
         .overlay(
             Rectangle()
@@ -85,6 +101,71 @@ struct NdiControlSlotView: View {
         .sheet(isPresented: $showDriveMenu) { drivePickSheet }
         .onAppear {
             scrubJunkHostFields()
+            if isPhone { presetsExpanded = false }
+        }
+        .onChange(of: openNdiToken) { _ in
+            guard isPhone, openNdiToken > 0 else { return }
+            showNdiSheet = true
+        }
+    }
+
+    /// 아이폰: 탭 아래 중복 카메라 바 대신 송출·절전만.
+    @ViewBuilder
+    private var phoneUtilityBar: some View {
+        if slot.isPhoneCamConnected {
+            HStack(spacing: 6) {
+                if let held = heldLabel {
+                    Text(held)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                camBarToggle(
+                    title: remotePortrait ? "세로" : "가로",
+                    systemImage: remotePortrait ? "iphone" : "iphone.landscape",
+                    on: true
+                ) { slot.session.setRemoteSendPortrait(!remotePortrait) }
+                camBarToggle(
+                    title: "절전",
+                    systemImage: slot.session.blackout ? "moon.fill" : "moon",
+                    on: slot.session.blackout
+                ) { slot.session.setBlackout(!slot.session.blackout) }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private var presetsSection: some View {
+        if isPhone {
+            VStack(spacing: 4) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        presetsExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("프리셋")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(ink.opacity(0.75))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: presetsExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if presetsExpanded {
+                    presetsBlock(compact: true)
+                }
+            }
+        } else {
+            presetsBlock(compact: false)
         }
     }
 
@@ -321,12 +402,14 @@ struct NdiControlSlotView: View {
         return CGSize(width: box.height * aspect, height: box.height)
     }
 
-    /// Osmo · PTZ · … · 상태 — 한 줄. 상태 칸이 남는 가로를 채움(높이 고정).
+    /// Osmo · PTZ · … · 상태 — 한 줄. 아이폰은 높이 32~36 · 가로 넘침 금지.
     private var driveBar: some View {
-        HStack(spacing: 6) {
-            driveChip(.osmoBle, "Osmo")
-            driveChip(.viscaPtz, "PTZ")
-            // 미리보기만·TCP 고급 — 「…」아이콘만이면 역할이 안 보임·히트도 작음.
+        let chipPadV: CGFloat = isPhone ? 4 : 6
+        let chipPadH: CGFloat = isPhone ? 6 : 12
+        let otherMinH: CGFloat = isPhone ? 30 : 36
+        return HStack(spacing: isPhone ? 4 : 6) {
+            driveChip(.osmoBle, "Osmo", padH: chipPadH, padV: chipPadV)
+            driveChip(.viscaPtz, "PTZ", padH: chipPadH, padV: chipPadV)
             Menu {
                 Button(slot.driveKind == .previewOnly ? "✓ 미리보기만" : "미리보기만") {
                     slot.setDriveKind(.previewOnly)
@@ -340,19 +423,21 @@ struct NdiControlSlotView: View {
                 }
             } label: {
                 Text("기타")
-                    .font(.caption.weight(.bold))
+                    .font((isPhone ? Font.caption2 : Font.caption).weight(.bold))
                     .foregroundStyle(ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .frame(minWidth: 44, minHeight: 36)
+                    .padding(.horizontal, isPhone ? 6 : 10)
+                    .padding(.vertical, isPhone ? 4 : 8)
+                    .frame(minWidth: isPhone ? 36 : 44, minHeight: otherMinH)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
             }
-            // 남는 가로를 상태 칩이 사용. 줄 높이 안 늘림.
+            .fixedSize()
             osmoStatusChip
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(-1)
                 .opacity(slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp ? 1 : 0)
                 .allowsHitTesting(slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp)
         }
+        .frame(maxWidth: .infinity)
     }
 
     /// 끊김/페어·경유 상태. 한 줄·말줄임 · 남는 폭 채움.
@@ -395,7 +480,12 @@ struct NdiControlSlotView: View {
         return Color.gray.opacity(0.55)
     }
 
-    private func driveChip(_ kind: NdiControlSlotModel.DriveKind, _ title: String) -> some View {
+    private func driveChip(
+        _ kind: NdiControlSlotModel.DriveKind,
+        _ title: String,
+        padH: CGFloat = 12,
+        padV: CGFloat = 6
+    ) -> some View {
         let on = slot.driveKind == kind
         return Button {
             slot.setDriveKind(kind)
@@ -403,8 +493,8 @@ struct NdiControlSlotView: View {
         } label: {
             Text(title)
                 .font(.caption.weight(.bold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.horizontal, padH)
+                .padding(.vertical, padV)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
                         .fill(on ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
@@ -469,7 +559,9 @@ struct NdiControlSlotView: View {
                     }
                 }
             }
+            #if os(iOS)
             .listStyle(.insetGrouped)
+            #endif
             .alert("자동 캘리브레이션", isPresented: $confirmCalibrate) {
                 Button("시작") { calibSent(slot.autoCalibrateOsmo(), "자동 캘리브레이션") }
                 Button("취소", role: .cancel) {}
@@ -545,10 +637,11 @@ struct NdiControlSlotView: View {
     }
 
     /// 뮤뱅 프리셋 3×3. 탭 한 번 = 칸 강조만 · 같은 칸 다시 탭(3초 안) = 실행.
-    private var presetsBlock: some View {
+    /// compact(아이폰): 칸 높이 ~34 · 글자 축소.
+    private func presetsBlock(compact: Bool) -> some View {
         LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(minimum: 40), spacing: 4), count: 3),
-            spacing: 4
+            columns: Array(repeating: GridItem(.flexible(minimum: compact ? 28 : 40), spacing: compact ? 3 : 4), count: 3),
+            spacing: compact ? 3 : 4
         ) {
             ForEach(MusicBankCombo.all) { combo in
                 NdiPresetCell(
@@ -556,10 +649,12 @@ struct NdiControlSlotView: View {
                     armed: slot.armedComboId == combo.id,
                     running: slot.runningComboId == combo.id,
                     ink: ink,
+                    compact: compact,
                     onTap: { slot.tapCombo(combo.id) }
                 )
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var tcpAdvancedBar: some View {
@@ -660,6 +755,7 @@ private struct NdiPresetCell: View {
     let armed: Bool
     let running: Bool
     let ink: Color
+    var compact: Bool = false
     let onTap: () -> Void
 
     private var fill: Color {
@@ -676,14 +772,15 @@ private struct NdiPresetCell: View {
 
     var body: some View {
         Text(title)
-            .font(.caption.weight(.semibold))
+            .font(compact ? .system(size: 10, weight: .semibold) : .caption.weight(.semibold))
             .multilineTextAlignment(.center)
             .foregroundStyle(ink)
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 8) // Control25 비율 · 3×3=9
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, compact ? 2 : 4)
+            .padding(.vertical, compact ? 0 : 8)
             .frame(maxWidth: .infinity)
+            .frame(height: compact ? 34 : nil)
             .background(RoundedRectangle(cornerRadius: 6).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(stroke, lineWidth: armed ? 2 : 1))
             .contentShape(Rectangle())
