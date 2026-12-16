@@ -94,7 +94,15 @@ struct StudioView: View {
                     }
                 }
         case nil:
-            ContentUnavailableView("장치를 고르세요", systemImage: "video", description: Text("맥과 아이패드에서 장치를 만들고, 프리셋을 고치고, 컴패니언 페이지를 내보냅니다."))
+            VStack(spacing: 8) {
+                Image(systemName: "video").font(.largeTitle)
+                Text("장치를 고르세요").font(.headline)
+                Text("맥과 아이패드에서 장치를 만들고, 프리셋을 고칩니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
