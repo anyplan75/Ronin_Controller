@@ -71,16 +71,16 @@ enum RoninTravel {
 }
 
 enum StagePalette {
-    static let paper = Color(red: 244 / 255, green: 239 / 255, blue: 230 / 255)
-    static let ink = Color(red: 28 / 255, green: 25 / 255, blue: 21 / 255)
-    static let rule = Color(red: 28 / 255, green: 25 / 255, blue: 21 / 255).opacity(0.12)
-    static let box = Color(red: 28 / 255, green: 25 / 255, blue: 21 / 255).opacity(0.72)
-    static let oxblood = Color(red: 122 / 255, green: 46 / 255, blue: 52 / 255)
-    static let brass = Color(red: 138 / 255, green: 106 / 255, blue: 50 / 255)
-    static let stageFill = Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255).opacity(0.12)
-    static let stageLine = Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255).opacity(0.5)
-    static let hitFill = Color(red: 28 / 255, green: 63 / 255, blue: 115 / 255)
-    static let hitLine = Color(red: 244 / 255, green: 239 / 255, blue: 230 / 255)
+    static let paper = ProChrome.canvas
+    static let ink = ProChrome.ink
+    static let rule = ProChrome.hairline
+    static let box = ProChrome.muted
+    static let oxblood = ProChrome.rec
+    static let brass = ProChrome.select
+    static let stageFill = ProChrome.select.opacity(0.12)
+    static let stageLine = ProChrome.select.opacity(0.5)
+    static let hitFill = ProChrome.select.opacity(0.85)
+    static let hitLine = ProChrome.ink
 }
 
 private struct StageCamera {
@@ -162,11 +162,7 @@ struct StageBoard: View {
             .clipped()
             .background(StagePalette.paper)
             .overlay(alignment: .bottomLeading) {
-                Text("빈 곳을 끌면 방이 돌아갑니다. 장치를 누르면 고릅니다.")
-                    .font(.caption2)
-                    .foregroundStyle(StagePalette.ink)
-                    .padding(6)
-                    .background(StagePalette.paper.opacity(0.88), in: RoundedRectangle(cornerRadius: 6))
+                ProStatusBadge(text: "끌기=회전 · 탭=선택", tone: .neutral)
                     .padding(6)
             }
             .onAppear {

@@ -7,8 +7,8 @@ import UIKit
 struct RoninControlApp: App {
     @StateObject private var studio = Studio()
     #if os(iOS)
-    /// 세로 금지 · 가로(landscape)만.
-    @UIApplicationDelegateAdaptor(LandscapeAppDelegate.self) private var appDelegate
+    /// 아이폰: 가로·세로. 아이패드: 가로만(기존 규칙 유지).
+    @UIApplicationDelegateAdaptor(RoninOrientationDelegate.self) private var appDelegate
     #endif
 
     var body: some Scene {
@@ -37,13 +37,16 @@ struct RootView: View {
 }
 
 #if os(iOS)
-/// iPad·아이폰 모두 가로만 허용합니다(세로 회전 없음).
-final class LandscapeAppDelegate: NSObject, UIApplicationDelegate {
+/// 아이폰은 세로·가로 모두, 아이패드는 가로만.
+final class RoninOrientationDelegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        .landscape
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            return .allButUpsideDown
+        }
+        return .landscape
     }
 }
 #endif

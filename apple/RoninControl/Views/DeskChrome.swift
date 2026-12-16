@@ -39,24 +39,24 @@ struct DeskButtonStyle: ButtonStyle {
     private func fill(_ pressed: Bool) -> Color {
         if pressed {
             switch tone {
-            case .record: return Color(red: 0.86, green: 0.22, blue: 0.22)
-            case .stop: return Color.white.opacity(0.28)
-            case .normal: return Color(red: 0.72, green: 0.58, blue: 0.28)
+            case .record: return ProChrome.rec
+            case .stop: return Color.white.opacity(0.22)
+            case .normal: return ProChrome.select.opacity(0.55)
             }
         }
-        if selected { return Color(red: 0.36, green: 0.28, blue: 0.12) }
-        return Color.white.opacity(0.06)
+        if selected { return ProChrome.select.opacity(0.22) }
+        return ProChrome.raised
     }
 
     private func line(_ pressed: Bool) -> Color {
-        if pressed || selected { return Color(red: 0.93, green: 0.78, blue: 0.42) }
+        if pressed || selected { return ProChrome.select }
         switch tone {
-        case .record: return Color(red: 0.86, green: 0.28, blue: 0.28)
-        case .stop, .normal: return Color.white.opacity(0.45)
+        case .record: return ProChrome.rec
+        case .stop, .normal: return ProChrome.hairline
         }
     }
 
     private func ink(_ pressed: Bool) -> Color {
-        pressed ? .white : Color(red: 0.93, green: 0.94, blue: 0.95)
+        pressed ? .white : ProChrome.ink
     }
 }
