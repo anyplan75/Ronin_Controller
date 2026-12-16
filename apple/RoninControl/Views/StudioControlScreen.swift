@@ -101,7 +101,9 @@ struct StudioControlScreen: View {
     /// 아이폰: 기기 목록 시트/드로어.
     @State private var showDeviceDrawer = false
     /// 아이폰 세로: 하단 세그먼트(맵 / 조종 / 기법).
-    @State private var phoneSegment = 0
+    @State private var phoneSegment = 1
+    /// 아이폰 가로 우측: 프리셋 / 기법 / 맵.
+    @State private var phoneSideSegment = 0
 
     private let ink = ProChrome.ink
     private let panel = ProChrome.panel
@@ -354,18 +356,36 @@ struct StudioControlScreen: View {
     }
 
     private func phoneLandscapeBody(workW: CGFloat, workH: CGFloat) -> some View {
+        // PTZ/로닌: 좌 55% 조이스틱·속도·줌 · 우 45% 프리셋|기법|맵.
         Group {
             switch sideTab {
             case .ptz, .ronin:
                 HStack(spacing: 0) {
-                    floor
+                    bottomStage
                         .frame(width: workW * 0.55)
                         .clipped()
                     Rectangle().fill(line).frame(width: 1)
                     VStack(spacing: 0) {
-                        phoneSegmentBar
-                        bottomStage
-                            .frame(maxHeight: .infinity)
+                        Picker("", selection: $phoneSideSegment) {
+                            Text("프리셋").tag(0)
+                            Text("기법").tag(1)
+                            Text("맵").tag(2)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        Group {
+                            switch phoneSideSegment {
+                            case 1:
+                                inspector
+                            case 2:
+                                floor
+                            default:
+                                phonePresetPanel
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
                     }
                     .frame(width: workW * 0.45)
                 }
@@ -398,29 +418,97 @@ struct StudioControlScreen: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
-            phoneSegmentBar
-                .padding(.bottom, 4)
+            Picker("", selection: $phoneSegment) {
+                if sideTab == .ptz || sideTab == .ronin {
+                    Text("맵").tag(0)
+                    Text("조종").tag(1)
+                    Text("기법").tag(2)
+                } else {
+                    Text("미리보기").tag(1)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .padding(.bottom, 4)
         }
         .onAppear {
             if sideTab == .ptz || sideTab == .ronin { phoneSegment = 1 }
         }
+        .onChange(of: sideTab) { _ in
+            phoneSegment = 1
+            phoneSideSegment = 0
+        }
     }
 
-    private var phoneSegmentBar: some View {
-        Picker("", selection: $phoneSegment) {
-            if sideTab == .ptz || sideTab == .ronin {
-                Text("맵").tag(0)
-                Text("조종").tag(1)
-                Text("기법").tag(2)
+    /// 아이폰 가로 우측「프리셋」칸.
+    @ViewBuilder
+    private var phonePresetPanel: some View {
+        switch sideTab {
+        case .ptz:
+            if case .ptz(let id) = pick,
+               let camera = studio.profile.ptzCameras.first(where: { $0.id == id }) {
+                let scenes = Array(PtzScene.ten(camera.scenes).prefix(9))
+                FixedPresetBesidePad(
+                    scenes: scenes,
+                    selectedScene: ptzSelectedScene[camera.id],
+                    twoStep: ptzTwoStep,
+                    volunteerLock: volunteerLock,
+                    enabled: true,
+                    onSelectScene: { ptzSelectedScene[camera.id] = $0 },
+                    onRecallScene: { recallPtzSelected(camera) },
+                    onSaveScene: volunteerLock ? nil : {
+                        let number = ptzSelectedScene[camera.id] ?? 1
+                        let current = ptzPose[camera.id] ?? PtzPose()
+                        Task { await studio.savePtzScene(camera.id, number: number, pan: current.yaw, tilt: current.pitch, zoom: current.zoom) }
+                    },
+                    onRenameScene: volunteerLock ? nil : { number, name in
+                        sceneRenameIsRonin = false
+                        askSceneRenameNumber = number
+                        sceneRenameDraft = name
+                    }
+                )
+                .padding(8)
             } else {
-                Text("미리보기").tag(1)
+                ProStatusBadge(text: "PTZ 미선택", tone: .offline)
+                    .padding(12)
             }
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .onChange(of: sideTab) { tab in
-            phoneSegment = 1
+        case .ronin:
+            if case .c3(let id) = pick,
+               studio.profile.c3Boards.contains(where: { $0.id == id && $0.duty == .ronin }) {
+                FixedPresetBesidePad(
+                    scenes: roninScenes,
+                    selectedScene: roninSelectedScene,
+                    twoStep: roninTwoStep,
+                    volunteerLock: volunteerLock,
+                    enabled: true,
+                    onSelectScene: { roninSelectedScene = $0 },
+                    onRecallScene: { recallRoninSelected() },
+                    onSaveScene: volunteerLock ? nil : {
+                        if let idx = roninScenes.firstIndex(where: { $0.number == roninSelectedScene }) {
+                            let clamped = StageAxisLimits.clampPose(pan: yaw, tilt: pitch)
+                            yaw = clamped.pan
+                            pitch = clamped.tilt
+                            roninScenes[idx].pan = clamped.pan
+                            roninScenes[idx].tilt = clamped.tilt
+                            roninScenes[idx].zoom = roninZoomSlider
+                            roninScenes[idx].saved = true
+                        }
+                    },
+                    onRenameScene: volunteerLock ? nil : { number, name in
+                        sceneRenameIsRonin = true
+                        askSceneRenameNumber = number
+                        sceneRenameDraft = name
+                    }
+                )
+                .padding(8)
+            } else {
+                ProStatusBadge(text: "로닌 미선택", tone: .offline)
+                    .padding(12)
+            }
+        default:
+            ProStatusBadge(text: "프리셋 없음", tone: .neutral)
+                .padding(12)
         }
     }
 
@@ -502,18 +590,19 @@ struct StudioControlScreen: View {
         .background(panel)
     }
 
-    /// 맥 1줄 커맨드 바: 로고+탭 | 녹화·씬 | 컨트롤러/설정/모드.
+    /// 맥 1줄 커맨드 바: 로고+탭 | ●전체녹화/■정지+씬A/B/C | 컨트롤러/설정/모드.
     private var macCommandBar: some View {
         HStack(alignment: .center, spacing: 8) {
             Text("로닌 컨트롤")
                 .font(.headline.weight(.bold))
                 .foregroundStyle(ink)
+                .fixedSize()
             StudioTabBar(tab: $sideTab)
-                .frame(maxWidth: 280)
+                .frame(maxWidth: 260)
                 .frame(height: 32)
-            Rectangle().fill(line).frame(width: 1, height: 22)
+            Spacer(minLength: 8)
             transportRecordCluster
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
             transportUtilityCluster
         }
         .padding(.horizontal, 10)
@@ -572,26 +661,32 @@ struct StudioControlScreen: View {
 
     private var transportRecordCluster: some View {
         HStack(spacing: 6) {
-            if link.state == .online {
-                ProStatusBadge(text: recordCount, tone: .rec)
+            Button {
+                Task { await batchRecord(group: "all", start: true) }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("●").foregroundStyle(ProChrome.rec)
+                    Text("전체녹화")
+                }
             }
-            Button("전체녹화") { Task { await batchRecord(group: "all", start: true) } }
-                .buttonStyle(DeskButtonStyle(tone: .record, fillHeader: true))
-                .disabled(volunteerLock)
-            Button("정지") { Task { await batchRecord(group: "all", start: false) } }
-                .buttonStyle(DeskButtonStyle(tone: .stop, fillHeader: true))
+            .buttonStyle(DeskButtonStyle(tone: .record, fillHeader: true))
+            .disabled(volunteerLock)
+            Button {
+                Task { await batchRecord(group: "all", start: false) }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "stop.fill").font(.caption2)
+                    Text("정지")
+                }
+            }
+            .buttonStyle(DeskButtonStyle(tone: .stop, fillHeader: true))
             ForEach(["A", "B", "C"], id: \.self) { name in
                 let count = studio.profile.cameraGroups[name]?.count ?? 0
                 let recCount = (studio.profile.cameraGroups[name] ?? []).filter { camRecording.contains($0) }.count
-                Button("씬\(name)") { Task { await batchRecord(group: name, start: true) } }
-                    .buttonStyle(DeskButtonStyle(selected: count > 0, tone: .record, fillHeader: true))
+                Button("씬 \(name)") { Task { await batchRecord(group: name, start: true) } }
+                    .buttonStyle(DeskButtonStyle(selected: count > 0 || recCount > 0, tone: .record, fillHeader: true))
                     .disabled(volunteerLock)
-                    .accessibilityLabel("\(name) 묶음 녹화")
-                if recCount > 0 {
-                    Text("●\(recCount)")
-                        .font(ProChrome.mono(10, weight: .bold))
-                        .foregroundStyle(record)
-                }
+                    .accessibilityLabel("씬 \(name) 녹화")
             }
             if !camRecordFailed.isEmpty {
                 ProStatusBadge(text: "실패 \(camRecordFailed.count)", tone: .warn)
@@ -612,14 +707,26 @@ struct StudioControlScreen: View {
                         .background(ProChrome.raised, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(line, lineWidth: 1))
                 }
-                Button("처음 연결") { showJoin = true }
-                    .buttonStyle(DeskButtonStyle())
+                Menu {
+                    Button("처음 연결") { showJoin = true }
+                    Button("지금 장소 저장") { studio.saveCurrentVenue() }
+                    Button("보드 등록") { askC3Job = true }
+                    Button("PTZ 등록") { showPtz = true }
+                    Toggle("세부 IP·MAC", isOn: $showTabDetails)
+                } label: {
+                    Label("설정", systemImage: "gearshape")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(ProChrome.raised, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(line, lineWidth: 1))
+                }
             }
-            Toggle("잠금", isOn: $volunteerLock)
+            Toggle("모드", isOn: $volunteerLock)
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .labelsHidden()
-                .accessibilityLabel("자원봉사자 잠금")
+                .accessibilityLabel("자원봉사자 잠금 모드")
             Text(volunteerLock ? "잠금" : "모드")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(volunteerLock ? ProChrome.warn : ProChrome.muted)
@@ -677,15 +784,48 @@ struct StudioControlScreen: View {
         return "온라인"
     }
 
-    /// 왼쪽: 폴더 판 안 장치 선택. 탭·판 테두리는 바깥 서류철이 담당.
+    /// 왼쪽: 기기 카드 + 톱니(등록/세부) 팝오버. 큰「등록」버튼 없음.
     private var tabRail: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !volunteerLock {
-                tabRegisterRow
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(sideTab.title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ink)
+                Spacer(minLength: 0)
+                if !volunteerLock {
+                    Menu {
+                        switch sideTab {
+                        case .ptz:
+                            Button("PTZ 등록") { showPtz = true }
+                        case .fixedCam:
+                            Button("올리멕스 등록") {
+                                studio.registerOlimex()
+                                pick = .olimex
+                            }
+                            .disabled(studio.profile.olimexRegistered)
+                        case .ronin:
+                            Button("로닌 보드 등록") { askC3Job = true }
+                        case .light:
+                            Button("조명 보드 등록") {
+                                studio.registerBoardSlot(.s3)
+                                if let board = studio.profile.c3Boards.first(where: { $0.boardSlot == .s3 }) {
+                                    pick = .c3(board.id)
+                                }
+                            }
+                        }
+                        Divider()
+                        Toggle("세부 IP·MAC", isOn: $showTabDetails)
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(ProChrome.muted)
+                            .frame(width: 28, height: 28)
+                            .background(ProChrome.raised, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(line, lineWidth: 1))
+                    }
+                }
             }
-            Toggle(showTabDetails ? "세부 숨기기" : "세부(IP·MAC)", isOn: $showTabDetails)
-                .toggleStyle(.button)
-                .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 2)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     switch sideTab {
@@ -706,39 +846,6 @@ struct StudioControlScreen: View {
         .padding(.top, 10)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var tabRegisterRow: some View {
-        HStack(spacing: 8) {
-            switch sideTab {
-            case .ptz:
-                Button("PTZ 등록") { showPtz = true }
-                    .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-            case .fixedCam:
-                VStack(alignment: .leading, spacing: 6) {
-                    Button("올리멕스 등록") {
-                        studio.registerOlimex()
-                        pick = .olimex
-                    }
-                    .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-                    .disabled(studio.profile.olimexRegistered)
-                    if showTabDetails {
-                        ProStatusBadge(text: "올리멕스 BLE", tone: .neutral)
-                    }
-                }
-            case .ronin:
-                Button("로닌 보드 등록") { askC3Job = true }
-                    .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-            case .light:
-                Button("조명 보드 등록") {
-                    studio.registerBoardSlot(.s3)
-                    if let board = studio.profile.c3Boards.first(where: { $0.boardSlot == .s3 }) {
-                        pick = .c3(board.id)
-                    }
-                }
-                .buttonStyle(DeskButtonStyle(selected: true, expand: true))
-            }
-        }
     }
 
     @ViewBuilder
@@ -1160,9 +1267,7 @@ struct StudioControlScreen: View {
                         ptzControlStage(camera)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
-                        Text("왼쪽에서 PTZ를 고르면 아래에 조종판이 열립니다.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        ProStatusBadge(text: "PTZ 미선택", tone: .offline)
                             .padding(12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
@@ -1179,9 +1284,7 @@ struct StudioControlScreen: View {
                         roninControlStage(board)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
-                        Text("왼쪽에서 로닌 보드를 고르면 아래에 조종판이 열립니다.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        ProStatusBadge(text: "로닌 미선택", tone: .offline)
                             .padding(12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
@@ -1198,9 +1301,7 @@ struct StudioControlScreen: View {
                            let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .light }) {
                             lightControlStage(board)
                         } else {
-                            Text("왼쪽에서 조명 보드를 고르면 아래에 울란지 제어가 열립니다.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            ProStatusBadge(text: "조명 미선택", tone: .offline)
                                 .padding(12)
                         }
                     }
@@ -1266,6 +1367,7 @@ struct StudioControlScreen: View {
         return HStack(alignment: .top, spacing: 8) {
             ptzPad(camera, status: status)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !FormFactor.phone {
             FixedPresetBesidePad(
                 scenes: scenes,
                 selectedScene: ptzSelectedScene[camera.id],
@@ -1287,6 +1389,7 @@ struct StudioControlScreen: View {
             )
             .frame(width: 220)
             .frame(maxHeight: .infinity)
+            }
         }
         .accessibilityLabel("PTZ 조종 \(camera.name) 팬 \(Int(pose.yaw)) 틸트 \(Int(pose.pitch))")
     }
@@ -1381,6 +1484,7 @@ struct StudioControlScreen: View {
         return HStack(alignment: .top, spacing: 8) {
             roninPad(board, status: status)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !FormFactor.phone {
             FixedPresetBesidePad(
                 scenes: roninScenes,
                 selectedScene: roninSelectedScene,
@@ -1412,6 +1516,7 @@ struct StudioControlScreen: View {
             )
             .frame(width: 220)
             .frame(maxHeight: .infinity)
+            }
         }
     }
 
@@ -1767,14 +1872,14 @@ struct StudioControlScreen: View {
                    let camera = studio.profile.ptzCameras.first(where: { $0.id == id }) {
                     ptzMusicBank(camera)
                 } else {
-                    bankPlaceholder("왼쪽에서 PTZ를 고르세요.")
+                    bankPlaceholder("PTZ 미선택")
                 }
             case .ronin:
                 if case .c3(let id) = pick,
                    let board = studio.profile.c3Boards.first(where: { $0.id == id && $0.duty == .ronin }) {
                     roninMusicBank(board)
                 } else {
-                    bankPlaceholder("왼쪽에서 로닌을 고르세요.")
+                    bankPlaceholder("로닌 미선택")
                 }
             case .fixedCam, .light:
                 // 맥: 고정·조명은 우측 기법 패널을 숨김(deskShell). 아이폰 시트에서만 여기로 옴.
@@ -1818,7 +1923,7 @@ struct StudioControlScreen: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("촬영기법")
                 .font(.headline.weight(.bold))
-            ProStatusBadge(text: text, tone: .neutral)
+            ProStatusBadge(text: text, tone: .offline)
             Spacer(minLength: 0)
             LogList()
         }
@@ -3489,33 +3594,30 @@ private struct FloorPlan: View {
         var icon = context.resolve(Image(systemName: mark))
         icon.shading = .color(chosen ? ProChrome.ink : ProChrome.muted)
         context.draw(icon, in: CGRect(x: at.x - side / 2, y: at.y - side / 2 - 2, width: side, height: side))
-        // 라벨 겹침 완화: 레인별로 위/아래/좌/우 오프셋. 선택만 풀네임, 비선택은 점·약호.
-        let laneOffset: CGPoint = {
-            switch labelLane % 4 {
-            case 1: return CGPoint(x: 0, y: -14)
-            case 2: return CGPoint(x: 18, y: 0)
-            case 3: return CGPoint(x: -18, y: 0)
-            default: return CGPoint(x: 0, y: 12)
-            }
-        }()
+        // 라벨 겹침 완화: 레인마다 위/아래+좌우 엇갈림. 선택만 풀네임.
+        let lane = labelLane % 6
+        let laneOffset = CGPoint(
+            x: CGFloat([-22, -8, 8, 22, -14, 14][lane]),
+            y: CGFloat([-18, 16, -22, 14, 20, -12][lane])
+        )
         if chosen {
             let state = recording ? "REC" : (online ? "ON" : "OFF")
             let stateColor: Color = recording ? ProChrome.rec : (online ? ProChrome.online : ProChrome.offline)
             context.draw(
                 Text(title).font(.system(size: 11, weight: .bold)).foregroundColor(ProChrome.ink),
-                at: CGPoint(x: at.x + laneOffset.x, y: box.minY - 6 + laneOffset.y),
+                at: CGPoint(x: at.x + laneOffset.x, y: box.minY - 8 + min(0, laneOffset.y)),
                 anchor: .bottom
             )
             context.draw(
                 Text(state).font(ProChrome.mono(9, weight: .bold)).foregroundColor(stateColor),
-                at: CGPoint(x: at.x, y: box.maxY + 3),
+                at: CGPoint(x: at.x + laneOffset.x * 0.3, y: box.maxY + 4),
                 anchor: .top
             )
         } else {
-            let short = String(title.prefix(4))
+            let short = String(title.prefix(5))
             context.draw(
-                Text(short).font(.system(size: 9, weight: .medium)).foregroundColor(ProChrome.muted),
-                at: CGPoint(x: at.x + laneOffset.x, y: box.maxY + 2 + abs(laneOffset.y) * 0.2),
+                Text(short).font(.system(size: 8, weight: .semibold)).foregroundColor(ProChrome.muted),
+                at: CGPoint(x: at.x + laneOffset.x, y: box.maxY + 3 + max(0, laneOffset.y) * 0.35),
                 anchor: .top
             )
         }
