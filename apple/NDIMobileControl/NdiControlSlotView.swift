@@ -67,11 +67,13 @@ struct NdiControlSlotView: View {
                 .padding(.horizontal, isPhone ? 0 : 6)
                 .padding(.vertical, isPhone ? 2 : 4)
                 .frame(minHeight: isPhone ? 34 : nil)
+                .frame(maxWidth: .infinity)
             Divider().overlay(Color.white.opacity(0.12))
             // 프리셋: 아이폰은 높이·글자 축소·접기. 맥 3열은 기존.
             presetsSection
                 .padding(.horizontal, isPhone ? 0 : 6)
                 .padding(.vertical, isPhone ? 2 : 2)
+                .frame(maxWidth: .infinity)
                 .layoutPriority(-1)
             Divider().overlay(Color.white.opacity(0.12))
             // 남는 사각 = 패드(미리보기 위·조종 아래 구조 유지).
@@ -145,14 +147,17 @@ struct NdiControlSlotView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text("모션 프리셋")
+                        Text("프리셋")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(ink.opacity(0.75))
+                            .lineLimit(1)
                         Spacer(minLength: 0)
                         Image(systemName: presetsExpanded ? "chevron.up" : "chevron.down")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.secondary)
                     }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 if presetsExpanded {
@@ -397,11 +402,11 @@ struct NdiControlSlotView: View {
         return CGSize(width: box.height * aspect, height: box.height)
     }
 
-    /// Osmo · PTZ · … · 상태 — 한 줄. 아이폰은 높이 32~36 · 글자 축소.
+    /// Osmo · PTZ · … · 상태 — 한 줄. 아이폰은 높이 32~36 · 가로 넘침 금지.
     private var driveBar: some View {
-        let chipPadV: CGFloat = isPhone ? 5 : 6
-        let chipPadH: CGFloat = isPhone ? 8 : 12
-        let otherMinH: CGFloat = isPhone ? 32 : 36
+        let chipPadV: CGFloat = isPhone ? 4 : 6
+        let chipPadH: CGFloat = isPhone ? 6 : 12
+        let otherMinH: CGFloat = isPhone ? 30 : 36
         return HStack(spacing: isPhone ? 4 : 6) {
             driveChip(.osmoBle, "Osmo", padH: chipPadH, padV: chipPadV)
             driveChip(.viscaPtz, "PTZ", padH: chipPadH, padV: chipPadV)
@@ -418,15 +423,17 @@ struct NdiControlSlotView: View {
                 }
             } label: {
                 Text("기타")
-                    .font(.caption.weight(.bold))
+                    .font((isPhone ? Font.caption2 : Font.caption).weight(.bold))
                     .foregroundStyle(ink)
-                    .padding(.horizontal, isPhone ? 8 : 10)
-                    .padding(.vertical, isPhone ? 5 : 8)
-                    .frame(minWidth: isPhone ? 40 : 44, minHeight: otherMinH)
+                    .padding(.horizontal, isPhone ? 6 : 10)
+                    .padding(.vertical, isPhone ? 4 : 8)
+                    .frame(minWidth: isPhone ? 36 : 44, minHeight: otherMinH)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
             }
+            .fixedSize()
             osmoStatusChip
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(-1)
                 .opacity(slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp ? 1 : 0)
                 .allowsHitTesting(slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp)
         }

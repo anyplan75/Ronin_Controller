@@ -52,6 +52,8 @@ struct NdiControlRootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // 아이폰: 홈 인디케이터·좌우 Safe Area 밖으로 버튼이 붙지 않게(배경만 풀블리드).
+            .padding(.bottom, chrome.isPhonePortrait ? 2 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.ndiControlLayoutChrome, chrome)
@@ -86,7 +88,10 @@ struct NdiControlRootView: View {
         .onAppear {
             #if canImport(UIKit) && !os(macOS)
             UIApplication.shared.isIdleTimerDisabled = true
+            // 시뮬: 사진 권한 시트가 세로 UI 캡처를 가리지 않게. 실기기는 기존처럼 미리 요청.
+            #if !targetEnvironment(simulator)
             PhoneCamMediaPermissions.requestEarlyIfNeeded()
+            #endif
             #endif
             wireSlots()
             places.applyCurrent(to: slots.all)
@@ -175,26 +180,33 @@ struct NdiControlRootView: View {
         .background(Color.black.opacity(0.4))
     }
 
-    /// 아이폰 전용 1줄 헤더: 좌 [NDI Control] · 우 [NDI]+[전체 제어 메뉴]+[설정].
+    /// 아이폰 전용 1줄 헤더: 좌 [NDI Control] · 우 [전체]+[NDI]+[설정]. 우측 잘림 금지.
     private var phoneHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Text("NDI Control")
-                .font(.headline.weight(.bold))
+                .font(.caption.weight(.bold))
                 .foregroundStyle(ink)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            Spacer(minLength: 4)
+                .minimumScaleFactor(0.7)
+                .layoutPriority(-1)
+            Spacer(minLength: 2)
             phoneAllControlMenu
-            Button(ndiSources.scanning ? "NDI…" : "NDI") { ndiSources.start() }
+                .fixedSize(horizontal: true, vertical: false)
+            // 스캔 중에도 「NDI」유지(…로 잘린 것처럼 보이지 않게).
+            Button("NDI") { ndiSources.start() }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.mini)
+                .fixedSize()
             Button {
                 showSettings = true
             } label: {
                 Image(systemName: "gearshape.fill")
+                    .font(.caption2.weight(.semibold))
+                    .frame(width: 18, height: 18)
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
+            .controlSize(.mini)
+            .fixedSize()
             .accessibilityLabel("설정")
         }
         .frame(maxWidth: .infinity)
@@ -221,18 +233,14 @@ struct NdiControlRootView: View {
                     .disabled(live.isEmpty)
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.caption.weight(.bold))
-                Text("전체")
-                    .font(.subheadline.weight(.bold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(ink)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
+            // 아이콘만 — 「전체」글자가 헤더 우측을 밀어 NDI·설정이 잘리지 않게.
+            Image(systemName: "slider.horizontal.3")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(ink)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
         }
         .accessibilityLabel("전체 제어 메뉴")
     }

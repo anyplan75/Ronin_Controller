@@ -85,13 +85,14 @@ struct NdiControlPad: View {
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
             }
-            .padding(.horizontal, isPhone ? 0 : 8)
+            // 아이폰: phoneLayout 12 + 여기 8 = 화면 가장자리 ~20. 느림·홈이 끝에 붙지 않게.
+            .padding(.horizontal, isPhone ? 8 : 8)
             .padding(.top, isPhone ? 2 : 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             bottomBar
-                .padding(.horizontal, isPhone ? 0 : 8)
-                .padding(.bottom, isPhone ? 4 : 6)
+                .padding(.horizontal, isPhone ? 8 : 8)
+                .padding(.bottom, isPhone ? 10 : 6)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDisappear { stopZoomHold() }
@@ -250,20 +251,24 @@ struct NdiControlPad: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// 아이폰 세로: 잘림 방지 2단.
+    /// 아이폰 세로: 잘림 방지 2단. 좌우 12px는 상위 padding · 버튼이 끝에 붙지 않게.
     private var phoneBottomBar: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
                 speedSegment(level: 1)
-                Spacer(minLength: 0)
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
                 trackButton(level: 1)
                 homeButton(level: 1)
             }
+            .frame(maxWidth: .infinity)
             HStack(spacing: 8) {
                 phoneRecButton
                 phonePhotoButton
             }
+            .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var phoneRecButton: some View {
