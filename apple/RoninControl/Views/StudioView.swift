@@ -108,9 +108,6 @@ struct StudioView: View {
             .disabled(studio.profile.devices.count >= StudioProfile.maxDevices)
         }
         ToolbarItem {
-            Button("프리셋 추가") { studio.addPreset() }
-        }
-        ToolbarItem {
             Menu("파일") {
                 Button("컴패니언 페이지") { prepareCompanion() }
                 Button("프로필 보내기") { prepareProfile() }
