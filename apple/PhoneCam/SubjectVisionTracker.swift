@@ -16,6 +16,8 @@ final class SubjectVisionTracker {
     }
 
     var region: SubjectTrackRegion = .upperBody
+    /// 세운 추적 영상 가로/세로. 시드 박스 픽셀 비율용.
+    var frameAspect: CGFloat = 16.0 / 9.0
 
     private(set) var lockedRect: CGRect?
     private var tapPoint: CGPoint?
@@ -42,7 +44,7 @@ final class SubjectVisionTracker {
         )
         tapPoint = p
         // 즉시 시드 — 다음 프레임 전에도 stick/박스가 동작(준: 탭 후 무반응).
-        lockedRect = SubjectTrackRegionBox.seed(around: p, region: region)
+        lockedRect = SubjectTrackRegionBox.seed(around: p, region: region, frameAspect: frameAspect)
         #if canImport(Vision)
         objectRequest = nil
         lastObservation = nil
@@ -84,7 +86,7 @@ final class SubjectVisionTracker {
                 return Detection(rect: regionRect, confidence: best.confidence, isHuman: true)
             }
             // 인물 없으면 탭 주변 구역 시드
-            let seed = SubjectTrackRegionBox.seed(around: tap, region: region)
+            let seed = SubjectTrackRegionBox.seed(around: tap, region: region, frameAspect: frameAspect)
             if seed.width > 0.02, seed.height > 0.02 {
                 startObjectTrack(pixelBuffer: pixelBuffer, rectUI: seed)
                 lockedRect = seed

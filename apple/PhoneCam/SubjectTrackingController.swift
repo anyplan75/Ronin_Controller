@@ -36,15 +36,25 @@ enum SubjectTrackRegionBox {
     }
 
     /// 탭 직후 바로 그릴 시드 박스(감지 전).
-    static func seed(around p: CGPoint, region: SubjectTrackRegion) -> CGRect {
-        let (hw, hh): (CGFloat, CGFloat) = {
+    /// `frameAspect`는 세운 영상 가로/세로. 시드 숫자는 가로 16:9 기준이라 세로에서는 픽셀 비율을 맞춘다.
+    static func seed(around p: CGPoint, region: SubjectTrackRegion, frameAspect: CGFloat = 16.0 / 9.0) -> CGRect {
+        let (hw0, hh0): (CGFloat, CGFloat) = {
             switch region {
             case .head: return (0.07, 0.10)
             case .upperBody: return (0.11, 0.22)
             case .fullBody: return (0.13, 0.36)
             }
         }()
+        let (hw, hh) = orientHalf(hw: hw0, hh: hh0, frameAspect: frameAspect)
         return clamp01(CGRect(x: p.x - hw, y: p.y - hh * 0.35, width: hw * 2, height: hh))
+    }
+
+    /// 가로에서 맞춘 반폭·반높이를 지금 화면 비율의 정규화 값으로.
+    static func orientHalf(hw: CGFloat, hh: CGFloat, frameAspect: CGFloat) -> (CGFloat, CGFloat) {
+        let aspect = max(frameAspect, 0.01)
+        if aspect >= 1 { return (hw, hh) }
+        let land = 1 / aspect
+        return (hw * land, hh / land)
     }
 
     private static func expand(_ face: CGRect, widthMul: CGFloat, heightMul: CGFloat, upBias: CGFloat) -> CGRect {

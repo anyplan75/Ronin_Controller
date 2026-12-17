@@ -48,6 +48,8 @@ class SubjectVisionTracker {
     )
 
     @Volatile var region: SubjectTrackRegion = SubjectTrackRegion.UPPER_BODY
+    /** 세운 추적 영상 가로/세로. 시드 박스 픽셀 비율용. */
+    @Volatile var frameAspect: Float = SubjectTrackRegionBox.LANDSCAPE_ASPECT
 
     @Volatile private var tapX: Float? = null
     @Volatile private var tapY: Float? = null
@@ -66,7 +68,7 @@ class SubjectVisionTracker {
         tapX = x
         tapY = y
         // 즉시 시드 잠금 — 다음 프레임 전에도 stick/박스가 동작(준: 탭 후 무반응).
-        val seedRect = SubjectTrackRegionBox.seed(x, y, region)
+        val seedRect = SubjectTrackRegionBox.seed(x, y, region, frameAspect = frameAspect)
         lockedRect = SubjectTrackTarget(seedRect.left, seedRect.top, seedRect.right, seedRect.bottom, true)
     }
 
@@ -140,7 +142,7 @@ class SubjectVisionTracker {
                 return d
             }
             // 얼굴 없으면 탭 주변 구역 시드(Android 시드는 iOS보다 한 단계 큼).
-            val seedRect = SubjectTrackRegionBox.seed(tx, ty, region, androidBoost = true)
+            val seedRect = SubjectTrackRegionBox.seed(tx, ty, region, androidBoost = true, frameAspect = frameAspect)
             val seed = Detection(seedRect.left, seedRect.top, seedRect.right, seedRect.bottom, 0.45f, true)
             lockedRect = seed.asTarget(true)
             return seed

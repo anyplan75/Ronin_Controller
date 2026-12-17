@@ -43,16 +43,35 @@ object SubjectTrackRegionBox {
         }
     }
 
-    fun seed(nx: Float, ny: Float, region: SubjectTrackRegion, androidBoost: Boolean = false): Rect {
+    fun seed(
+        nx: Float,
+        ny: Float,
+        region: SubjectTrackRegion,
+        androidBoost: Boolean = false,
+        frameAspect: Float = LANDSCAPE_ASPECT,
+    ): Rect {
         // androidBoost: iOS 대비 시드 한 단계↑(준: Android 인식·탭 히트 낮음).
         val boost = if (androidBoost) 1.25f else 1f
-        val (hw, hh) = when (region) {
+        val (hw0, hh0) = when (region) {
             SubjectTrackRegion.HEAD -> (0.07f * boost) to (0.10f * boost)
             SubjectTrackRegion.UPPER_BODY -> (0.11f * boost) to (0.22f * boost)
             SubjectTrackRegion.FULL_BODY -> (0.13f * boost) to (0.36f * boost)
         }
+        // 시드 숫자는 가로 16:9에서 맞춘 값. 세로 화면은 가로·세로 픽셀이 바뀌므로
+        // 같은 정규화 값을 쓰면 박스가 세로로 길어진다(준 2026-12-17).
+        val (hw, hh) = orientHalf(hw0, hh0, frameAspect)
         return clamp(nx - hw, ny - hh * 0.35f, nx + hw, ny - hh * 0.35f + hh)
     }
+
+    /** 가로에서 맞춘 반폭·반높이를 지금 화면 비율의 정규화 값으로. */
+    fun orientHalf(hw: Float, hh: Float, frameAspect: Float): Pair<Float, Float> {
+        val aspect = frameAspect.coerceAtLeast(0.01f)
+        if (aspect >= 1f) return hw to hh
+        val land = 1f / aspect
+        return (hw * land) to (hh / land)
+    }
+
+    const val LANDSCAPE_ASPECT = 16f / 9f
 
     private fun expand(
         left: Float,
