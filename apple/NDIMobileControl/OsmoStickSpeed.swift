@@ -2,7 +2,9 @@ import Foundation
 
 /// Osmo(TCP·BLE) 패드 속도 3단. OM4·BASE는 공통, OM6/7은 iPhone 표.
 ///
-/// 곡선: raw(-1…1) → gain으로 진입 가속 → expo(중앙 미세) → 단 천장. 축 부호 유지.
+/// 준 2026-12-17: 패드를 조금만 밀면 느린 것은 정상. 3단은 그 아날로그의 **기준 배율**이다.
+/// 느림이면 같은 패드 위치의 기준이 느려지고, 빠름이면 빨라져야 한다.
+/// gain·expo는 1 — 일찍 천장에 붙거나 곡선을 접지 않음. 출력 = raw × 단 천장.
 enum OsmoStickSpeed {
     struct Tier: Equatable {
         let ceiling: Float
@@ -12,28 +14,30 @@ enum OsmoStickSpeed {
 
     static let peakDelta: Float = 660
 
-    /// OM5·미확인 — 구 OM4 golden 유지.
+    /// OM5·미확인. 아날로그 유지, 단은 기준 배율만.
     static let baseTiers: [Tier] = [
-        Tier(ceiling: 0.60, gain: 1.3, expo: 1.0),
-        Tier(ceiling: 0.72, gain: 1.6, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 4.0, expo: 1.0),
+        Tier(ceiling: 0.60, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.80, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 1.0, expo: 1.0),
     ]
 
-    /// **OM4** v28: v27(g32/56/168) 유지 · OM4↑ 기준표.
+    /// **OM4** v30. 예전 gain 32/56/168은 raw 0.04부터 세 단이 모두 천장 1.0
+    /// → 04/01 패킷이 같아져 3단이 기준 배율로 안 들어감. 풀스틱 느림 0.60은
+    /// OM4가 움직인 실기 하한(Δ396)을 유지.
     static let om4Tiers: [Tier] = [
-        Tier(ceiling: 1.0, gain: 32.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 56.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 168.0, expo: 1.0),
+        Tier(ceiling: 0.60, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.80, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 1.0, expo: 1.0),
     ]
 
-    /// **OM6=OM7 iPhone** v29.
-    /// v28 표가 체감에 안 먹힌 이유: iPhone Camera가 연결 뒤 이름을 다시 안 읽어
-    /// 기종이 Osmo(미확인)로 남고, Control은 BASE(느림 0.60·보통 0.72·빠름 1.0)를 씀.
-    /// 기종을 OM7로 맞춘 뒤에도 3단이 전부 느리게: 풀스틱 0.04 / 0.10 / 0.25.
+    /// **OM6=OM7 iPhone** v30.
+    /// v29 느림 0.04·보통 0.10은 Camera SPEED_EPS 0.02에 잘려
+    /// 느림은 반 스틱 전, 보통은 1/5 스틱 전이 패킷 0. 아날로그 기준이 단마다 안 남음.
+    /// 풀스틱 0.25/0.50/1.0 → 04/0C 30/60/120°/s. raw 0.20에서도 느림 0.05가 eps를 넘음.
     static let wideTiers: [Tier] = [
-        Tier(ceiling: 0.04, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 0.10, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 0.25, gain: 1.2, expo: 1.0),
+        Tier(ceiling: 0.25, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.50, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 1.0, expo: 1.0),
     ]
 
     /// OM7 = OM6와 동일 표.
@@ -59,8 +63,8 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    /// v29: OM6/7 3단 재조정(패킷이 eps에 안 잘리게) prefs 리셋.
-    static let scaleVersion = 29
+    /// v30: 3단 = 아날로그 기준 배율. prefs 리셋.
+    static let scaleVersion = 30
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

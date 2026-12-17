@@ -3,24 +3,38 @@ package com.anyplan75.ndimobilecontrol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
-/** 속도 3단 — scaleVersion 29 (OM4↑ · OM6/7 Android 느림 패킷 복구). */
+/** 속도 3단 — scaleVersion 30. 패드는 아날로그, 단은 기준 배율. */
 class OsmoStickSpeedTest {
-    private fun full(kind: OsmoMobileKind) = (0..2).map { OsmoStickSpeed.scale(it, 1f, kind) }
+    private val eps = 0.02f
+
+    private fun packet(kind: OsmoMobileKind, tier: Int, raw: Float): Float {
+        val scaled = OsmoStickSpeed.scale(tier, raw, kind)
+        // OM6/7 Camera clamp: |v| < SPEED_EPS 이면 0. OM4는 eps 없음.
+        return if (kind == OsmoMobileKind.OM6 || kind == OsmoMobileKind.OM7) {
+            if (abs(scaled) < eps) 0f else scaled
+        } else {
+            scaled
+        }
+    }
 
     @Test
-    fun om4V28KeepsAggressiveGains() {
+    fun om4KeepsAnalogAndTierBaseline() {
         val k = OsmoMobileKind.OM4
-        val (s, n, f) = full(k)
-        assertEquals(1f, s, 1e-6f)
-        assertEquals(1f, n, 1e-6f)
-        assertEquals(1f, f, 1e-6f)
-        assertEquals(OsmoStickSpeed.OM4_TIERS, OsmoStickSpeed.tiers(k))
-        assertEquals(32f, OsmoStickSpeed.OM4_TIERS[0].gain, 1e-6f)
-        assertEquals(56f, OsmoStickSpeed.OM4_TIERS[1].gain, 1e-6f)
-        assertEquals(168f, OsmoStickSpeed.OM4_TIERS[2].gain, 1e-6f)
-        assertTrue("보통이 느림보다 먼저 천장", OsmoStickSpeed.scale(1, 0.02f, k) > OsmoStickSpeed.scale(0, 0.02f, k))
-        assertTrue("빠름 부분스틱 >> 보통", OsmoStickSpeed.scale(2, 0.01f, k) > OsmoStickSpeed.scale(1, 0.01f, k))
+        assertEquals(0.60f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
+        assertEquals(0.80f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
+        assertEquals(1f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
+        // 예전 gain 32는 raw 0.05에서 세 단이 모두 1.0. 지금은 아날로그×단.
+        val raw = 0.25f
+        val s = OsmoStickSpeed.scale(0, raw, k)
+        val n = OsmoStickSpeed.scale(1, raw, k)
+        val f = OsmoStickSpeed.scale(2, raw, k)
+        assertEquals(0.15f, s, 1e-6f)
+        assertEquals(0.20f, n, 1e-6f)
+        assertEquals(0.25f, f, 1e-6f)
+        assertTrue(s < n && n < f)
+        assertTrue("작은 패드는 풀스틱보다 느림", s < OsmoStickSpeed.scale(0, 1f, k))
     }
 
     @Test
@@ -41,24 +55,31 @@ class OsmoStickSpeedTest {
         assertEquals(OsmoMobileKind.OM4, OsmoStickSpeed.kindForRelay(OsmoMobileKind.OM4, "Osmo"))
         assertEquals(OsmoMobileKind.OM7, OsmoStickSpeed.kindForRelay(null, "OM7 · Pocket"))
         assertEquals(OsmoMobileKind.OM4, OsmoStickSpeed.kindForRelay(null, "OM4 · Galaxy"))
-        // 로컬 BLE가 끊긴 unknown을 쓰면 BASE. 릴레이는 Camera 기종.
         assertEquals(OsmoStickSpeed.OM4_TIERS, OsmoStickSpeed.tiers(OsmoStickSpeed.kindForRelay(OsmoMobileKind.OM4, "")))
         assertEquals(OsmoStickSpeed.WIDE_TIERS, OsmoStickSpeed.tiers(OsmoStickSpeed.kindForRelay(OsmoMobileKind.OM7, "")))
         assertEquals(OsmoStickSpeed.BASE_TIERS, OsmoStickSpeed.tiers(OsmoMobileKind.UNKNOWN))
     }
 
     @Test
-    fun om6AndOm7AndroidV29SlowAboveEps() {
+    fun om6AndOm7AndroidTierBaselineSurvivesEps() {
         assertEquals(OsmoStickSpeed.WIDE_TIERS, OsmoStickSpeed.OM7_TIERS)
         for (k in listOf(OsmoMobileKind.OM6, OsmoMobileKind.OM7)) {
-            val (s, n, f) = full(k)
-            assertEquals("$k slow", 0.05f, s, 1e-6f)
-            assertEquals("$k normal", 0.25f, n, 1e-6f)
-            assertEquals("$k fast", 1f, f, 1e-6f)
-            assertTrue("$k 느림 > v28×5", s > 0.0015f * 5f)
-            assertTrue("$k 느림이 SPEED_EPS 0.02 통과", s > 0.02f)
-            assertTrue("$k 보통>느림", n > s)
-            assertTrue("$k 빠름>보통", f > n)
+            assertEquals("$k slow full", 0.40f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
+            assertEquals("$k normal full", 0.70f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
+            assertEquals("$k fast full", 1f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
+            val raw = 0.25f
+            val s = packet(k, 0, raw)
+            val n = packet(k, 1, raw)
+            val f = packet(k, 2, raw)
+            assertEquals("$k slow packet", 0.10f, s, 1e-6f)
+            assertEquals("$k normal packet", 0.175f, n, 1e-6f)
+            assertEquals("$k fast packet", 0.25f, f, 1e-6f)
+            assertTrue("$k 느림 패킷이 eps 통과", s > eps)
+            assertTrue("$k 같은 패드에서 느림<보통<빠름", s < n && n < f)
+            // 04/0C 0.1°/s
+            assertEquals(120, (s * 1200f).toInt())
+            assertEquals(210, (n * 1200f).toInt())
+            assertEquals(300, (f * 1200f).toInt())
         }
     }
 }

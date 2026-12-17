@@ -7,39 +7,42 @@ import kotlin.math.sign
 /**
  * Osmo(TCP·BLE) 패드 속도 3단. OM4·BASE는 공통, OM6/7은 Android 표.
  *
- * 곡선: raw(-1…1) → gain 진입 → expo(중앙 미세) → 단 천장. 축 부호 유지.
+ * 준 2026-12-17: 패드를 조금만 밀면 느린 것은 정상. 3단은 그 아날로그의 **기준 배율**.
+ * gain·expo는 1 — 출력 = raw × 단 천장. 일찍 천장에 붙이지 않음.
  */
 object OsmoStickSpeed {
     data class Tier(val ceiling: Float, val gain: Float, val expo: Float)
 
     const val PEAK_DELTA = 660f
 
-    /** OM5·미확인 — 구 OM4 golden 유지. */
+    /** OM5·미확인. 아날로그 유지, 단은 기준 배율만. */
     val BASE_TIERS = listOf(
-        Tier(0.60f, 1.3f, 1.0f),
-        Tier(0.72f, 1.6f, 1.0f),
-        Tier(1.0f, 4.0f, 1.0f),
+        Tier(0.60f, 1.0f, 1.0f),
+        Tier(0.80f, 1.0f, 1.0f),
+        Tier(1.0f, 1.0f, 1.0f),
     )
 
     /**
-     * **OM4** v28: v27(g32/56/168) 유지 · OM4↑ 기준표.
+     * **OM4** v30. 예전 gain 32/56/168은 raw 0.04부터 세 단이 모두 천장 1.0
+     * → 04/01 패킷이 같아짐. 풀스틱 느림 0.60은 OM4 실기 하한(Δ396) 유지.
      */
     val OM4_TIERS = listOf(
-        Tier(1.0f, 32.0f, 1.0f),
-        Tier(1.0f, 56.0f, 1.0f),
-        Tier(1.0f, 168.0f, 1.0f),
+        Tier(0.60f, 1.0f, 1.0f),
+        Tier(0.80f, 1.0f, 1.0f),
+        Tier(1.0f, 1.0f, 1.0f),
     )
 
     /**
-     * **OM6=OM7 Android** v29.
-     * v28 느림 0.0015는 폰 SPEED_EPS 0.02에 잘려 BLE 패킷이 0 → 너무 느림.
-     * 느림 0.05(v28 대비 30배 이상, eps 통과) · 보통 0.25 · 빠름 1.0 유지.
-     * iPhone Control 표와 숫자를 따로 둠(준 2026-12-17: 경로가 다르면 각각).
+     * **OM6=OM7 Android** v30.
+     * v29 느림 0.05는 반 스틱 전 값이 SPEED_EPS 0.02에 잘림. 빠름 gain 4는
+     * raw 0.25부터 천장 1.0이라 아날로그가 사라짐.
+     * 안드가 느리다던 실기에 맞춰 iPhone보다 느림·보통을 한 단 높임.
+     * 풀스틱 0.40/0.70/1.0. raw 0.20에서 느림 0.08이 eps를 넘음.
      */
     val WIDE_TIERS = listOf(
-        Tier(0.05f, 1.0f, 1.0f),
-        Tier(0.25f, 1.0f, 1.0f),
-        Tier(1.0f, 4.0f, 1.0f),
+        Tier(0.40f, 1.0f, 1.0f),
+        Tier(0.70f, 1.0f, 1.0f),
+        Tier(1.0f, 1.0f, 1.0f),
     )
 
     /** OM7 = OM6와 동일 표. */
@@ -59,8 +62,8 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    /** v29: OM6/7 3단 재조정 prefs 리셋. */
-    const val SCALE_VERSION = 29
+    /** v30: 3단 = 아날로그 기준 배율. prefs 리셋. */
+    const val SCALE_VERSION = 30
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     /** 폰캠 경유 Control. Camera gimbalKind 우선, 없으면 「OM4 · 이름」 라벨. */
