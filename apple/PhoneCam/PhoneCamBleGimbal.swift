@@ -95,6 +95,10 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var stickPan: Float = 0
     private var stickTilt: Float = 0
     private var stickRoll: Float = 0
+    /// 준 2026-12-17 17:08: 아이폰 OM7 요만 지금 속도의 반. 패드·추적·프리셋 요가 모두 roll 칸.
+    /// 홈 뒤 수평 맞춤(level)은 해당 없음. 팬·틸트·속도 3단 표는 그대로.
+    private var stickHalveYaw = false
+    private static let om7YawScale: Float = 0.5
     private let bleWriteQueue: DispatchQueue
     private var writeTimer: DispatchSourceTimer?
     private var pendingOneShots: [[UInt8]] = []
@@ -366,6 +370,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         note = "끊음 · 점유 해제"
         stickLock.lock()
         stickPan = 0; stickTilt = 0; stickRoll = 0
+        stickHalveYaw = false
         stickWasLive = false
         stickLock.unlock()
     }
@@ -449,6 +454,8 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         stickPan = pan
         stickTilt = tilt
         stickRoll = roll
+        // 패드 TCP·추적·프리셋은 allowFpv. 수평 맞춤만 false → 요 반속 제외.
+        stickHalveYaw = allowFpv && adapter.kind == .om7
         let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
         let needFpv = allowFpv && abs(roll) > 0.02 && !yawFpvEnsured && adapter.driveMode == 2
         // 추적 hold 중엔 0 stick으로 FPV 플래그를 지우지 않음.
@@ -721,8 +728,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     func emitStickFrame() -> [UInt8] {
         stickLock.lock()
         let pan = stickPan, tilt = stickTilt, roll = stickRoll
+        let rollScale = stickHalveYaw ? Self.om7YawScale : 1
         stickLock.unlock()
-        let frame = adapter.stickFrame(seq: nextSeq(), pan: pan, tilt: tilt, roll: roll)
+        let frame = adapter.stickFrame(seq: nextSeq(), pan: pan, tilt: tilt, roll: roll, rollScale: rollScale)
         remember(frame)
         writeFrame(frame, requeueOnFail: false)
         return frame

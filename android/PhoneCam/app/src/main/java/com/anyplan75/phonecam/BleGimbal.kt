@@ -565,8 +565,9 @@ class BleGimbal(private val context: Context) {
         }
         stickWasLive = true
         stopFramesLeft = 0
-        // 요(roll) 입력 시 FPV 한 번 보장 — Follow면 OM 롤 잠금. (Follow로 도는 기종은 제외)
-        if (allowFpv && kotlin.math.abs(roll) > 0.02f && !yawFpvEnsured && adapter.driveMode == 2) {
+        // 요(roll) 입력 시 FPV 보장 — Follow면 OM 롤 잠금. 예전에 Follow(1)를 보냈으면 다시 연다.
+        val followStuck = lastModeValue == 1
+        if (allowFpv && kotlin.math.abs(roll) > 0.02f && adapter.driveMode == 2 && (!yawFpvEnsured || followStuck)) {
             yawFpvEnsured = true
             enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
         }
@@ -608,6 +609,11 @@ class BleGimbal(private val context: Context) {
         cancelLevel("-")
         stopFramesLeft = 0
         enqueueOneShot(DumlFrame.recenter(nextSeq()))
+        // 홈 뒤에도 요=roll이 잠기지 않게 FPV로 되돌림. Follow(1)면 패드·추적 요가 안 움직임.
+        if (adapter.driveMode == 2) {
+            yawFpvEnsured = true
+            enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
+        }
         if (adapter.levelsAfterRecenter) startLevel()
     }
 

@@ -187,7 +187,7 @@ class SubjectVisionTracker {
         /** ACCURATE가 150ms에 자주 타임아웃 → 인식↓. */
         const val DETECT_TIMEOUT_MS = 350L
 
-        /** 센서 버퍼 → 화면과 같은 세운 Bitmap. */
+        /** 센서 버퍼 → 송출·화면과 같은 각도로 세운 Bitmap. rotationDegrees는 (센서−화면회전). */
         fun ensureUpright(src: Bitmap, rotationDegrees: Int): Bitmap {
             val deg = ((rotationDegrees % 360) + 360) % 360
             if (deg == 0) return src

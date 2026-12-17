@@ -42,6 +42,8 @@ class SubjectTrackingService(
     private val autoLockAfterHits = Int.MAX_VALUE
     @Volatile private var lastInferMs = 0L
     private var lastProcessMs = 0L
+    /** 직전 추적 세우기 각도. 바뀌면 가로 잠금 좌표를 버림. */
+    @Volatile private var lastTrackDeg = Int.MIN_VALUE
 
     private var ble: BleGimbal? = null
     private var ndi: NdiBridge? = null
@@ -193,6 +195,13 @@ class SubjectTrackingService(
      */
     fun onCameraFrame(image: Image, rotationDegrees: Int, portrait: Boolean) {
         if (!enabled || manualOverride) return
+        if (rotationDegrees != lastTrackDeg) {
+            lastTrackDeg = rotationDegrees
+            // 가로에서 잡은 박스를 세로에 그대로 두면 빈 곳을 따라감.
+            vision.clearLock()
+            huntHitFrames = 0
+            output = output.copy(target = null)
+        }
         val now = System.currentTimeMillis()
         // ~22fps(45ms). 640 다운스케일 후라 예전 18fps보다 여유.
         if (now - lastInferMs < 45L) return
@@ -211,7 +220,7 @@ class SubjectTrackingService(
         val region = settings.region
         inferExec.execute {
             try {
-                // Vision은 ensureUpright 뒤 좌표. 축 스왑하면 세로 오차가 요로 감.
+                // Vision은 송출과 같은 uprightDeg로 세운 뒤 좌표. 축 스왑하면 세로 오차가 요로 감.
                 settings.portraitSwapAxes = false
                 settings.frontCamera = false
                 @Suppress("UNUSED_VARIABLE")

@@ -393,14 +393,16 @@ class SlotSession(
 
     /** 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 gimbalKind 우선·이름 감지. */
     fun osmoKind(): OsmoMobileKind {
+        // Control은 로컬 GATT를 끊고 폰캠 TCP로 보냄. OSMO 칸도 Camera gimbalKind를 써야 함.
+        // 예전엔 OSMO 칸이 끊긴 로컬 BLE(unknown)를 읽어 BASE 표만 나감 → OM4가 느리고 OM7 3단이 안 갈림.
+        if (isPhoneCamNdi() || client.online) {
+            return OsmoStickSpeed.kindForRelay(client.remoteGimbalKind, client.remoteGimbal.ifBlank { gimbalName })
+        }
         if (driveKind == DriveKind.OSMO) {
             if (ble.linkedKind != OsmoMobileKind.UNKNOWN) return ble.linkedKind
             return OsmoMobileKind.detect(ble.linkedName) ?: OsmoMobileKind.UNKNOWN
         }
-        client.remoteGimbalKind?.let { return it }
-        // 「OM7 · 이름」 라벨에서도 wide 표(준 TF88 속도 변화 0).
-        return OsmoMobileKind.detect(client.remoteGimbal.ifBlank { gimbalName })
-            ?: OsmoMobileKind.UNKNOWN
+        return OsmoStickSpeed.kindForRelay(client.remoteGimbalKind, client.remoteGimbal.ifBlank { gimbalName })
     }
 
     fun applySpeedTier(tier: Int) {

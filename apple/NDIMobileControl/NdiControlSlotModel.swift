@@ -463,20 +463,30 @@ final class NdiControlSlotModel: ObservableObject {
     /// 속도 3단 표를 고를 기종. 직접 BLE면 연결 기종 · 폰캠 경유면 gimbalKind 우선·이름 감지.
     /// 「OM7 · 광고명」처럼 라벨에 기종이 있으면 remoteGimbalKind가 비어도 wide 표를 씀(준 TF88 속도 변화 0).
     var osmoKind: OsmoMobileKind {
+        // Control은 relayOnly. 폰캠 칸은 driveKind가 osmoBle여도 스틱을 Camera TCP로 보냄.
+        // 로컬 BLE는 끊겨 linkedKind가 unknown → 예전엔 BASE 표(느림 0.60)만 나감.
+        // OM7 3단·OM4 표는 Camera가 알려 준 gimbalKind를 써야 함.
+        if session.relayOnly {
+            return Self.remoteOsmoKind(code: session.remoteGimbalKind, label: session.gimbalName)
+        }
         if driveKind == .osmoBle {
             let linked = session.ble.linkedKind
             if linked != .unknown { return linked }
             return OsmoMobileKind.detect(name: session.ble.linkedName) ?? .unknown
         }
-        switch session.remoteGimbalKind.uppercased() {
+        return Self.remoteOsmoKind(code: session.remoteGimbalKind, label: session.gimbalName)
+    }
+
+    static func remoteOsmoKind(code: String, label: String) -> OsmoMobileKind {
+        switch code.uppercased() {
         case "OM4": return .om4
         case "OM5": return .om5
         case "OM6": return .om6
         case "OM7": return .om7
         default: break
         }
-        return OsmoMobileKind.detect(name: session.gimbalName)
-            ?? OsmoMobileKind.detect(name: session.remoteGimbalKind)
+        return OsmoMobileKind.detect(name: label)
+            ?? OsmoMobileKind.detect(name: code)
             ?? .unknown
     }
 

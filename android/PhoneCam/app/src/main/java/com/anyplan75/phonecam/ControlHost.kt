@@ -238,7 +238,8 @@ class ControlHost(
                 ble?.panicStop()
                 log("패닉스톱 · 0×3 + recenter")
             }
-            "mode" -> ble?.setMode(msg.optInt("mode", 1))
+            // 키가 빠지면 Follow(1)로 떨어지지 않게 FPV(2). Follow면 요(roll)가 잠김.
+            "mode" -> ble?.setMode(msg.optInt("mode", 2))
             "subjectTrack" -> {
                 val on = msg.optBoolean("on", msg.optInt("on", 0) != 0)
                 // Follow(1) 금지 — SubjectTrackingService가 FPV 유지·OFF 시 restoreDriveMode.

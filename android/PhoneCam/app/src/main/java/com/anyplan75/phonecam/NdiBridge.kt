@@ -80,6 +80,12 @@ class NdiBridge(
 
     /** 후면 센서 고정 각도(보통 90). 미리보기 Matrix에 사용. */
     @Volatile private var sensorOrientation: Int = 90
+    /**
+     * 메인 스레드가 미리보기를 맞출 때 찍은 화면 회전.
+     * 카메라 스레드의 display 읽기는 회전 직후 가로 값에 남을 수 있어, 추적·송출은 이 값을 씀.
+     * 미리보기 Matrix 식은 그대로.
+     */
+    @Volatile private var previewDisplayRotation: Int? = null
 
     private val ndiExec = Executors.newSingleThreadExecutor { r ->
         Thread(r, PhoneCamProto.NDI_QUEUE).apply { isDaemon = true }
@@ -743,6 +749,7 @@ class NdiBridge(
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
         tv.post {
+            noteDisplayRotation()
             val vw = tv.width.toFloat()
             val vh = tv.height.toFloat()
             if (vw <= 1f || vh <= 1f) return@post
@@ -753,7 +760,10 @@ class NdiBridge(
         }
     }
 
-    private fun displayRotation(): Int {
+    /** 미리보기와 같은 회전. 메인에서 찍은 값이 있으면 카메라 스레드도 그걸 씀. */
+    private fun displayRotation(): Int = previewDisplayRotation ?: readDisplayRotation()
+
+    private fun readDisplayRotation(): Int {
         return try {
             if (Build.VERSION.SDK_INT >= 30) {
                 context.display?.rotation ?: Surface.ROTATION_0
@@ -767,6 +777,17 @@ class NdiBridge(
         }
     }
 
+    /** 메인 스레드. 미리보기 변환 직전에 화면 회전을 고정. */
+    fun noteDisplayRotation() {
+        previewDisplayRotation = readDisplayRotation()
+    }
+
+    /** 화면이 세로(0·180)인지. 송출 가로/세로를 기기와 맞출 때. */
+    fun displayIsPortrait(): Boolean {
+        val deg = rotationToDegrees(displayRotation())
+        return deg % 180 == 0
+    }
+
     private fun rotationToDegrees(rotation: Int): Int = when (rotation) {
         Surface.ROTATION_90 -> 90
         Surface.ROTATION_180 -> 180
@@ -776,6 +797,7 @@ class NdiBridge(
 
     /** 레이아웃 후 호출 — 캡처 비율에 맞춰 변환 갱신. */
     fun refreshPreviewTransform() {
+        noteDisplayRotation()
         val tv = textureViewRef ?: return
         applyPreviewTransform(tv, captureWidth, captureHeight)
     }
@@ -835,7 +857,9 @@ class NdiBridge(
         // 피사체 추적: 원본 Image(닫기 전). 호출측이 fps·부하 제한.
         if (frameCount % 2 == 0) {
             try {
-                onTrackingFrame?.invoke(image, sensorOrientation, h > w)
+                // 추적도 송출과 같이 화면 회전을 뺀 각도로 세움. 센서 각도만 쓰면 가로·거꾸로·누움에서 좌표가 화면과 어긋남.
+                val trackDeg = uprightDeg(sensorOrientation, rotationToDegrees(displayRotation()))
+                onTrackingFrame?.invoke(image, trackDeg, trackingPortrait(w, h, trackDeg))
             } catch (_: Exception) {
             }
         }
@@ -870,8 +894,7 @@ class NdiBridge(
             copyPlane(planes[0].buffer, planes[0].rowStride, w, h)
             copyChroma(planes[1], planes[2], w / 2, h / 2)
             // 송출만: 중력 기준 똑바로 + sendPortrait 가로/세로(프리뷰 Matrix와 분리).
-            val uprightDeg =
-                (sensorOrientation - rotationToDegrees(displayRotation()) + 360) % 360
+            val sendDeg = uprightDeg(sensorOrientation, rotationToDegrees(displayRotation()))
             val wantPortrait = sendPortrait
             val tier = sendTier
             val y = yBuf
@@ -879,7 +902,7 @@ class NdiBridge(
             val v = vBuf
             ndiExec.execute {
                 try {
-                    var oriented = orientI420ForSend(y, u, v, w, h, uprightDeg, wantPortrait)
+                    var oriented = orientI420ForSend(y, u, v, w, h, sendDeg, wantPortrait)
                     oriented = downscaleI420ForTier(oriented, tier)
                     NdiNative.nativeSendI420(
                         oriented.width, oriented.height,
@@ -1238,6 +1261,18 @@ class NdiBridge(
          * `RoninPhoneCam-` · LOCALHOST · IP · 괄호 호스트는 보이지 않게.
          * 검색·매칭·수신은 전체 NDI 이름을 그대로 쓴다.
          */
+        /** 송출·추적 공통. 센서 각도에서 화면 회전을 빼 기기 기준으로 세움. 미리보기 Matrix는 이 값을 쓰지 않음. */
+        fun uprightDeg(sensorOrientation: Int, displayDeg: Int): Int =
+            (sensorOrientation - displayDeg + 360) % 360
+
+        /** 세운 뒤 세로인지. 90/270이면 가로·세로가 바뀜. */
+        fun trackingPortrait(bufW: Int, bufH: Int, uprightDeg: Int): Boolean {
+            val swap = uprightDeg % 180 != 0
+            val uw = if (swap) bufH else bufW
+            val uh = if (swap) bufW else bufH
+            return uh > uw
+        }
+
         fun displayLabel(fromNdiName: String, limit: Int = 24): String {
             val t = fromNdiName.trim()
             if (t.isEmpty()) return "카메라"

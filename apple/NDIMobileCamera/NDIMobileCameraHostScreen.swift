@@ -392,7 +392,10 @@ struct NDIMobileCameraHostScreen: View {
                     PhoneCamCapturePreview(
                         session: capture,
                         fill: imageFill,
-                        interfaceAngle: session.ndi.interfaceAngle
+                        interfaceAngle: session.ndi.interfaceAngle,
+                        onPreviewAngle: { angle in
+                            session.ndi.notePreviewRotationAngle(angle)
+                        }
                     )
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()
@@ -1246,15 +1249,19 @@ struct PhoneCamCapturePreview: UIViewRepresentable {
     let fill: Bool
     /// 값이 바뀌면 updateUIView가 불려 각도를 다시 맞춤(가로↔반대 가로는 크기 변화가 없음).
     let interfaceAngle: CGFloat
+    /// 미리보기 레이어가 적용한 각도. 추적 버퍼가 같은 기준을 쓰게 알림. 레이어 회전 식은 그대로.
+    var onPreviewAngle: ((CGFloat) -> Void)? = nil
 
     func makeUIView(context: Context) -> Container {
         let c = Container()
         c.backgroundColor = .black
+        PreviewView.shared.onPreviewAngle = onPreviewAngle
         c.adopt(session: session, fill: fill)
         return c
     }
 
     func updateUIView(_ c: Container, context: Context) {
+        PreviewView.shared.onPreviewAngle = onPreviewAngle
         c.adopt(session: session, fill: fill)
     }
 
@@ -1316,6 +1323,7 @@ struct PhoneCamCapturePreview: UIViewRepresentable {
         private var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
         private var rotationCoordinator: AnyObject?
         private var rotationObservation: NSKeyValueObservation?
+        var onPreviewAngle: ((CGFloat) -> Void)?
 
         func attach(_ session: AVCaptureSession) {
             guard previewLayer.session !== session else { return }
@@ -1351,15 +1359,20 @@ struct PhoneCamCapturePreview: UIViewRepresentable {
                         DispatchQueue.main.async {
                             guard let self else { return }
                             self.setAngle(angle, on: self.previewLayer.connection)
+                            self.onPreviewAngle?(angle)
                         }
                     }
                 }
                 if let rc = rotationCoordinator as? AVCaptureDevice.RotationCoordinator {
-                    setAngle(rc.videoRotationAngleForHorizonLevelPreview, on: conn)
+                    let angle = rc.videoRotationAngleForHorizonLevelPreview
+                    setAngle(angle, on: conn)
+                    onPreviewAngle?(angle)
                     return
                 }
             }
-            setAngle(Self.angle(for: window?.windowScene?.interfaceOrientation), on: conn)
+            let fallback = Self.angle(for: window?.windowScene?.interfaceOrientation)
+            setAngle(fallback, on: conn)
+            onPreviewAngle?(fallback)
         }
 
         private func captureDevice() -> AVCaptureDevice? {

@@ -459,6 +459,7 @@ class MainActivity : Activity() {
         // 기기 방향에 맞춰 송출 기본값(세로 들고 가로로만 나가던 기본 가로 고정 해제).
         val devicePortrait =
             resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        ndi.noteDisplayRotation()
         ndi.setSendPortrait(devicePortrait)
         requestRuntimePerms()
         wake.setWake(true)
@@ -489,11 +490,25 @@ class MainActivity : Activity() {
         preview.post {
             try {
                 ndi.refreshPreviewTransform()
+                syncSendOrientationToDevice()
                 refreshUi()
             } catch (e: Exception) {
                 android.util.Log.e("PhoneCam", "transform on rotate", e)
             }
         }
+    }
+
+    /**
+     * 기기 가로/세로가 바뀌면 송출·Osmo도 같이 맞춤.
+     * 미리보기 Matrix는 건드리지 않음. 추적 좌표는 화면 회전을 따르는데 송출만 시작 방향에 남으면
+     * Control 그림은 가로, 박스는 세로가 되어 빈 곳을 돈다.
+     */
+    private fun syncSendOrientationToDevice() {
+        ndi.noteDisplayRotation()
+        val portrait = ndi.displayIsPortrait()
+        if (ndi.sendPortrait == portrait) return
+        ndi.setSendPortrait(portrait)
+        ble.setPhonePortrait(portrait)
     }
 
     private fun rebuildChrome() {
@@ -1852,6 +1867,7 @@ class MainActivity : Activity() {
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
             ndi.refreshPreviewTransform()
+            syncSendOrientationToDevice()
         }
     }
 
