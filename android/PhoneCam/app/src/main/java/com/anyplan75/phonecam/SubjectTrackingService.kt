@@ -48,6 +48,8 @@ class SubjectTrackingService(
     private var ble: BleGimbal? = null
     private var ndi: NdiBridge? = null
     var onUi: (() -> Unit)? = null
+    /** 세운 추적 영상 가로/세로. 오버레이 박스 비율. */
+    val frameAspect: Float get() = vision.frameAspect
 
     /** Control TCP stick=0이 추적 aim을 덮어쓰지 않게 Host가 조회. */
     fun isStickArmed(): Boolean = stickArmed && enabled && !manualOverride
@@ -71,7 +73,7 @@ class SubjectTrackingService(
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             ble?.setTrackingStick(0f, 0f, 0f)
             // ON 직후 탭 유도용 주황 박스(준 TF80: 박스 하나도 안 보임).
-            val guide = SubjectTrackRegionBox.seed(0.5f, 0.42f, settings.region, androidBoost = true)
+            val guide = SubjectTrackRegionBox.seed(0.5f, 0.42f, settings.region, androidBoost = true, frameAspect = vision.frameAspect)
             output = SubjectTrackOutput(
                 0f, 0f, SubjectTrackPhase.HUNTING,
                 SubjectTrackTarget(guide.left, guide.top, guide.right, guide.bottom, false),
@@ -129,7 +131,7 @@ class SubjectTrackingService(
         vision.region = settings.region
         vision.tapToTrack(x, y)
         controller.start(hunting = false)
-        val seed = SubjectTrackRegionBox.seed(x, y, settings.region, androidBoost = true)
+        val seed = SubjectTrackRegionBox.seed(x, y, settings.region, androidBoost = true, frameAspect = vision.frameAspect)
         output = SubjectTrackOutput(
             0f,
             0f,
@@ -152,7 +154,7 @@ class SubjectTrackingService(
             onUi?.invoke()
             return
         }
-        val seed = SubjectTrackRegionBox.seed(0.5f, 0.42f, region, androidBoost = true)
+        val seed = SubjectTrackRegionBox.seed(0.5f, 0.42f, region, androidBoost = true, frameAspect = vision.frameAspect)
         output = SubjectTrackOutput(
             0f,
             0f,
@@ -207,6 +209,10 @@ class SubjectTrackingService(
         if (now - lastInferMs < 45L) return
         if (!inferBusy.compareAndSet(false, true)) return
         lastInferMs = now
+        val swap = rotationDegrees % 180 != 0
+        val uw = if (swap) image.height else image.width
+        val uh = if (swap) image.width else image.height
+        vision.frameAspect = uw.toFloat() / max(uh, 1).toFloat()
         val bmp = try {
             vision.snapshotForInfer(image, rotationDegrees)
         } catch (_: Exception) {
@@ -294,8 +300,9 @@ class SubjectTrackingService(
         } else if (out.phase == SubjectTrackPhase.STOPPING || !stickArmed) {
             ble?.setTrackingStick(0f, 0f, 0f)
         } else {
-            // FPV·Assist: 요=roll 칸(Control 패드와 동일). pan만 넣으면 박스만 움직이고 본체 정지.
-            ble?.setTrackingStick(0f, out.pitch, out.yaw)
+            // 추적 가로=팬, 세로=틸트. 요(roll)는 쓰지 않음. 패드 요는 그대로.
+            // 요 명령은 −errX. 패드 +팬은 오른쪽이므로 팬 = −yaw(= +errX).
+            ble?.setTrackingStick(-out.yaw, out.pitch, 0f)
         }
         main.post { onUi?.invoke() }
     }

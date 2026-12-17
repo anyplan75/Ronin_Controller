@@ -640,7 +640,8 @@ final class PhoneCamSession: ObservableObject {
                 remoteTrackPhase = .hunting
                 let seed = SubjectTrackRegionBox.seed(
                     around: CGPoint(x: 0.5, y: 0.42),
-                    region: remoteTrackRegion
+                    region: remoteTrackRegion,
+                    frameAspect: remotePreviewAspect
                 )
                 remoteTrackTarget = SubjectTrackTarget(rect: seed, locked: false)
             } else {
@@ -675,7 +676,7 @@ final class PhoneCamSession: ObservableObject {
         } else {
             seedCenter = CGPoint(x: nx, y: ny)
         }
-        let seed = SubjectTrackRegionBox.seed(around: seedCenter, region: remoteTrackRegion)
+        let seed = SubjectTrackRegionBox.seed(around: seedCenter, region: remoteTrackRegion, frameAspect: remotePreviewAspect)
         remoteTrackPhase = .locked
         remoteTrackTarget = SubjectTrackTarget(rect: seed, locked: true)
         lastCommandNote = "추적 탭 · Camera에 보냄"
@@ -692,13 +693,21 @@ final class PhoneCamSession: ObservableObject {
         }
         socket.sendSubjectTrackRegion(region.rawValue)
         if subjectTracking {
-            let seed = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: region)
+            let seed = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: region, frameAspect: remotePreviewAspect)
             remoteTrackTarget = SubjectTrackTarget(
                 rect: seed,
                 locked: remoteTrackPhase == .locked
             )
         }
         lastCommandNote = "추적구역 \(region.titleKo) · Camera"
+    }
+
+    /// Control이 받은 미리보기 비율. 없으면 가로 16:9.
+    private var remotePreviewAspect: CGFloat {
+        if let img = ndi.previewImage, img.height > 0 {
+            return CGFloat(img.width) / CGFloat(img.height)
+        }
+        return 16.0 / 9.0
     }
 
     static func parseHostPort(_ text: String) -> (host: String?, port: Int) {

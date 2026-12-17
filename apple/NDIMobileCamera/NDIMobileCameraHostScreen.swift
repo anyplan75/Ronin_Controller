@@ -428,7 +428,8 @@ struct NDIMobileCameraHostScreen: View {
                     bleName: session.ble.linkedName.isEmpty ? "—" : session.ble.linkedName,
                     model: session.ble.linkedKind.title,
                     speedTierLabel: "—",
-                    modelMul: OsmoModelGain.trackMultiplier(for: session.ble.linkedKind)
+                    modelMul: OsmoModelGain.trackMultiplier(for: session.ble.linkedKind),
+                    frameAspect: session.subjectTracker.visionFrameAspect
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
                 .allowsHitTesting(false)
@@ -439,9 +440,13 @@ struct NDIMobileCameraHostScreen: View {
                         .highPriorityGesture(
                             DragGesture(minimumDistance: 0)
                                 .onEnded { value in
+                                    let content = fillContentRect(
+                                        view: geo.size,
+                                        imageAspect: session.subjectTracker.visionFrameAspect
+                                    )
                                     let p = CGPoint(
-                                        x: value.location.x / max(geo.size.width, 1),
-                                        y: value.location.y / max(geo.size.height, 1)
+                                        x: min(1, max(0, (value.location.x - content.minX) / max(content.width, 1))),
+                                        y: min(1, max(0, (value.location.y - content.minY) / max(content.height, 1)))
                                     )
                                     session.subjectTrackTap(at: p)
                                 }
@@ -1138,23 +1143,26 @@ private struct SubjectTrackOverlay: View {
     var model: String = "?"
     var speedTierLabel: String = "—"
     var modelMul: Float = 1
+    /// 세운 추적 영상 가로/세로. 미리보기 FILL 칸에 박스를 맞춤.
+    var frameAspect: CGFloat = 16.0 / 9.0
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
+                let content = fillContentRect(view: geo.size, imageAspect: frameAspect)
                 if showDeadzone, output.phase != .idle {
                     let dz = CGFloat(settings.deadzone)
                     Rectangle()
                         .stroke(Color.white.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                        .frame(width: geo.size.width * dz * 2, height: geo.size.height * dz * 2)
-                        .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
+                        .frame(width: content.width * dz * 2, height: content.height * dz * 2)
+                        .position(x: content.midX, y: content.midY)
                 }
                 if let t = output.target {
                     let r = CGRect(
-                        x: t.rect.origin.x * geo.size.width,
-                        y: t.rect.origin.y * geo.size.height,
-                        width: t.rect.width * geo.size.width,
-                        height: t.rect.height * geo.size.height
+                        x: content.minX + t.rect.origin.x * content.width,
+                        y: content.minY + t.rect.origin.y * content.height,
+                        width: t.rect.width * content.width,
+                        height: t.rect.height * content.height
                     )
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .stroke(t.locked ? Color(hex: 0x22C55E) : Color.orange, lineWidth: 2)
@@ -1183,6 +1191,26 @@ private struct SubjectTrackOverlay: View {
             }
         }
     }
+}
+
+/// 미리보기 resizeAspectFill과 같이, 영상이 뷰를 채우는 칸. 잘린 쪽은 음수 원점. 박스는 이 칸 기준.
+private func fillContentRect(view: CGSize, imageAspect: CGFloat) -> CGRect {
+    let vw = max(view.width, 1)
+    let vh = max(view.height, 1)
+    let aspect = max(imageAspect, 0.01)
+    let viewAspect = vw / vh
+    let drawW: CGFloat
+    let drawH: CGFloat
+    if viewAspect > aspect {
+        // 뷰가 더 넓음 → 가로를 채우고 위아래가 잘림
+        drawW = vw
+        drawH = vw / aspect
+    } else {
+        // 뷰가 더 김 → 세로를 채우고 좌우가 잘림
+        drawH = vh
+        drawW = vh * aspect
+    }
+    return CGRect(x: (vw - drawW) * 0.5, y: (vh - drawH) * 0.5, width: drawW, height: drawH)
 }
 
 private struct PreviewRuleGrid: View {

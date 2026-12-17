@@ -126,6 +126,20 @@ class SubjectTrackingControllerTest {
     }
 
     @Test
+    fun portraitSeedKeepsLandscapePixelRatio() {
+        val land = SubjectTrackRegionBox.seed(0.5f, 0.42f, SubjectTrackRegion.UPPER_BODY, frameAspect = 16f / 9f)
+        val port = SubjectTrackRegionBox.seed(0.5f, 0.42f, SubjectTrackRegion.UPPER_BODY, frameAspect = 9f / 16f)
+        // 가로 1920×1080 · 세로 1080×1920에서 같은 픽셀 크기.
+        val landPxW = land.width * 1920f
+        val landPxH = land.height * 1080f
+        val portPxW = port.width * 1080f
+        val portPxH = port.height * 1920f
+        assertEquals(landPxW, portPxW, 1f)
+        assertEquals(landPxH, portPxH, 1f)
+        assertTrue("세로 시드가 가로 정규화 그대로면 박스가 길어짐", port.height < land.height)
+    }
+
+    @Test
     fun unlockedHuntingKeepsStickZero() {
         val c = SubjectTrackingController(
             SubjectTrackingSettings(deadzone = 0.02f, emaAlpha = 0f, pGain = 1f, dGain = 0f, maxSpeed = 1f),

@@ -341,7 +341,10 @@ struct NdiControlSlotView: View {
                 if slot.session.subjectTracking {
                     ControlSubjectTrackOverlay(
                         phase: slot.session.remoteTrackPhase,
-                        target: slot.session.remoteTrackTarget
+                        target: slot.session.remoteTrackTarget,
+                        imageSize: slot.session.ndi.previewImage.map {
+                            CGSize(width: $0.width, height: $0.height)
+                        }
                     )
                     .allowsHitTesting(false)
                     Color.clear
@@ -349,9 +352,14 @@ struct NdiControlSlotView: View {
                         .highPriorityGesture(
                             DragGesture(minimumDistance: 0)
                                 .onEnded { value in
+                                    let img = slot.session.ndi.previewImage
+                                    let box = controlImageDrawRect(
+                                        imageSize: img.map { CGSize(width: $0.width, height: $0.height) },
+                                        in: geo.size
+                                    )
                                     let p = CGPoint(
-                                        x: value.location.x / max(geo.size.width, 1),
-                                        y: value.location.y / max(geo.size.height, 1)
+                                        x: min(1, max(0, (value.location.x - box.minX) / max(box.width, 1))),
+                                        y: min(1, max(0, (value.location.y - box.minY) / max(box.height, 1)))
                                     )
                                     slot.session.subjectTrackTap(at: p)
                                 }
@@ -730,15 +738,18 @@ struct NdiControlSlotView: View {
 private struct ControlSubjectTrackOverlay: View {
     let phase: SubjectTrackPhase
     let target: SubjectTrackTarget?
+    /// 받은 영상 크기. 세로 영상은 16:9 틀 안에 레터박스되므로 박스도 그 영상 칸에 맞춤.
+    var imageSize: CGSize? = nil
 
     var body: some View {
         GeometryReader { geo in
             if let t = target, phase != .idle {
+                let box = imageDrawRect(imageSize: imageSize, in: geo.size)
                 let r = CGRect(
-                    x: t.rect.origin.x * geo.size.width,
-                    y: t.rect.origin.y * geo.size.height,
-                    width: t.rect.width * geo.size.width,
-                    height: t.rect.height * geo.size.height
+                    x: box.minX + t.rect.origin.x * box.width,
+                    y: box.minY + t.rect.origin.y * box.height,
+                    width: t.rect.width * box.width,
+                    height: t.rect.height * box.height
                 )
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .stroke(t.locked ? Color(red: 0.13, green: 0.77, blue: 0.37) : Color.orange, lineWidth: 2)
@@ -747,7 +758,35 @@ private struct ControlSubjectTrackOverlay: View {
             }
         }
     }
+
+    /// 미리보기와 같이 영상 비율로 맞춘 칸. 모르면 틀 전체.
+    private func imageDrawRect(imageSize: CGSize?, in box: CGSize) -> CGRect {
+        controlImageDrawRect(imageSize: imageSize, in: box)
+    }
 }
+
+/// Control 미리보기 틀 안에서 영상이 그려지는 칸. 박스·탭이 같이 씀.
+private func controlImageDrawRect(imageSize: CGSize?, in box: CGSize) -> CGRect {
+        guard let imageSize, imageSize.width > 1, imageSize.height > 1 else {
+            return CGRect(origin: .zero, size: box)
+        }
+        let aspect = imageSize.width / imageSize.height
+        let boxAspect = box.width / max(box.height, 1)
+        let draw: CGSize
+        if abs(aspect - boxAspect) < 0.02 {
+            draw = box
+        } else if aspect > boxAspect {
+            draw = CGSize(width: box.width, height: box.width / aspect)
+        } else {
+            draw = CGSize(width: box.height * aspect, height: box.height)
+        }
+        return CGRect(
+            x: (box.width - draw.width) * 0.5,
+            y: (box.height - draw.height) * 0.5,
+            width: draw.width,
+            height: draw.height
+        )
+    }
 
 /// 프리셋 칸 UI 분리(컴파일 부담↓). 강조(armed) = 한 번 더 누르면 실행.
 private struct NdiPresetCell: View {

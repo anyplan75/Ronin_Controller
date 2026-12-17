@@ -527,7 +527,7 @@ class BleGimbal(private val context: Context) {
         writeExec.execute { tickWrite() }
     }
 
-    /** 피사체추적 전용. 수평=요 → roll 칸(FPV·Assist). 쓰기 루프를 즉시 깨워 BLE 실전송. */
+    /** 피사체추적 전용. 가로=팬 · 세로=틸트 · 요(roll)=0. 쓰기 루프를 즉시 깨워 BLE 실전송. */
     fun setTrackingStick(pan: Float, tilt: Float, roll: Float) {
         val live =
             kotlin.math.abs(pan) > 0.001f ||

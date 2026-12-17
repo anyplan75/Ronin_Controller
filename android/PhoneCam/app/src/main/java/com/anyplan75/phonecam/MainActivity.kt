@@ -421,7 +421,7 @@ class MainActivity : Activity() {
                     val w = v.width.coerceAtLeast(1).toFloat()
                     val h = v.height.coerceAtLeast(1).toFloat()
                     // FILL(center-crop) 기준 — 뷰 전체 비율이면 탭이 어긋남(준 TF90).
-                    val aspect = ndi.previewContentAspect()
+                    val aspect = if (subjectTracker.enabled) subjectTracker.frameAspect else ndi.previewContentAspect()
                     val (nx, ny) = PreviewNorm.viewToNorm(e.x, e.y, w, h, aspect)
                     subjectTracker.tap(nx, ny)
                     refreshTrackUi()
@@ -638,7 +638,7 @@ class MainActivity : Activity() {
                     // 보이는 FILL 픽셀 1:1(뷰 전체 stretch 금지 · 준 TF90/터치 1:1).
                     val w = (v.width - v.paddingLeft - v.paddingRight).coerceAtLeast(1).toFloat()
                     val h = (v.height - v.paddingTop - v.paddingBottom).coerceAtLeast(1).toFloat()
-                    val aspect = ndi.previewContentAspect()
+                    val aspect = if (subjectTracker.enabled) subjectTracker.frameAspect else ndi.previewContentAspect()
                     val (nx, ny) = PreviewNorm.viewToNorm(
                         e.x - v.paddingLeft, e.y - v.paddingTop, w, h, aspect,
                     )
@@ -1041,7 +1041,7 @@ class MainActivity : Activity() {
                 subjectTracker.showDeadzoneGuide,
                 subjectTracker.showDebugOverlay,
                 debugTop,
-                ndi.previewContentAspect(),
+                if (subjectTracker.enabled) subjectTracker.frameAspect else ndi.previewContentAspect(),
                 bleName = ble.linkedName.ifBlank { "—" },
                 model = ble.linkedKind.title,
                 speedTierLabel = "—",
