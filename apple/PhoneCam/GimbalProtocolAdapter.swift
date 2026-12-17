@@ -151,16 +151,18 @@ extension GimbalProtocolAdapter {
     func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] { [] }
 
     /// 정규화 입력 → 이 기종이 받는 이동 프레임 한 장.
-    func stickFrame(seq: UInt16, pan: Float, tilt: Float, roll: Float) -> [UInt8] {
+    /// `rollScale`은 eps·클램프 **뒤**에만 곱함. 반으로 줄여도 원래 움직이던 요는 패킷에 남음.
+    func stickFrame(seq: UInt16, pan: Float, tilt: Float, roll: Float, rollScale: Float = 1) -> [UInt8] {
         let dps = clampStick(pan: pan, tilt: tilt, roll: roll)
+        let rollDps = dps.rollDps * rollScale
         switch stickCommand {
         case .joystick:
-            return DumlFrame.stick(seq: seq, panDps: dps.panDps, pitchDps: dps.pitchDps, rollDps: dps.rollDps,
+            return DumlFrame.stick(seq: seq, panDps: dps.panDps, pitchDps: dps.pitchDps, rollDps: rollDps,
                                    refDps: maxStickDps, peakDelta: stickAxisPeakDelta)
         case .speed:
             let k = speedPeakDps / maxStickDps
             return DumlFrame.speed(seq: seq, panDps: dps.panDps * k, pitchDps: dps.pitchDps * k,
-                                   rollDps: dps.rollDps * k)
+                                   rollDps: rollDps * k)
         }
     }
 
