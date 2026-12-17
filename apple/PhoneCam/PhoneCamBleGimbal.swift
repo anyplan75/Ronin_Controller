@@ -1024,7 +1024,26 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
     }
 
+    /// 스캔 광고명이 FFF0/DJI로만 잡힌 경우 — 연결 뒤 peripheral.name으로 OM4/6/7을 다시 읽음.
+    /// 검색·페어링 절차는 그대로. Control 속도표·Adapter만 맞춤(Android refineLinkedFromDevice와 같음).
+    private func refineLinkedFromDevice() {
+        let n = peripheral?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !n.isEmpty else { return }
+        let vagueName =
+            linkedName.isEmpty ||
+            linkedName.hasPrefix("FFF0-") ||
+            linkedName.hasPrefix("DJI-") ||
+            linkedName.caseInsensitiveCompare("Osmo") == .orderedSame
+        if vagueName { linkedName = n }
+        guard let detected = OsmoMobileKind.detect(name: n) else { return }
+        if linkedKind == .osmoOther || linkedKind == .unknown {
+            linkedKind = detected
+            adapter = GimbalProtocolAdapters.make(detected)
+        }
+    }
+
     private func finishReady() {
+        refineLinkedFromDevice()
         handshakeDone = false
         var s = seq
         let frames = adapter.handshakeFrames(startingSeq: &s)

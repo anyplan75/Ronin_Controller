@@ -17,6 +17,8 @@ struct NDIMobileCameraHostScreen: View {
     @State private var showMore = false
     @State private var showOsmo = false
     @State private var showTrackTune = false
+    /// 수동 기종(4/5/6/7)은 칩을 눌렀을 때만.
+    @State private var showModelPick = false
     @State private var confirmCalibrate = false
     @State private var calibNote = ""
     @State private var ipIndex = 0
@@ -315,7 +317,7 @@ struct NDIMobileCameraHostScreen: View {
                 title: "IP",
                 value: currentIp.isEmpty ? "—" : currentIp,
                 dot: green,
-                actionTitle: "↻",
+                actionTitle: "",
                 actionImage: "arrow.clockwise"
             ) { refreshIp() }
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
@@ -344,7 +346,9 @@ struct NDIMobileCameraHostScreen: View {
                 Button(action: onTap) {
                     HStack(spacing: 3) {
                         Image(systemName: actionImage).font(.system(size: 11, weight: .semibold))
-                        Text(actionTitle).font(.system(size: 12, weight: .semibold))
+                        if !actionTitle.isEmpty {
+                            Text(actionTitle).font(.system(size: 12, weight: .semibold))
+                        }
                     }
                     .foregroundStyle(ink)
                     .padding(.horizontal, 10)
@@ -462,29 +466,7 @@ struct NDIMobileCameraHostScreen: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("추적 튜닝")
-                    // 구석 소형 — 수동 OM4 / OM6·7 (검색·페어링 없음).
-                    Button {
-                        session.ble.forceKind(.om4)
-                    } label: {
-                        Text("OM4")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    Button {
-                        session.ble.forceKind(.om6)
-                    } label: {
-                        Text("OM6·7")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+                    modelKindChip
                 }
                 .padding(.horizontal, 12)
                 // 가로: 하단 타일(68) + 여유. 세로는 기존.
@@ -556,7 +538,7 @@ struct NDIMobileCameraHostScreen: View {
                 title: "IP",
                 value: currentIp,
                 dot: green,
-                actionTitle: "↻",
+                actionTitle: "",
                 actionImage: "arrow.clockwise"
             ) { refreshIp() }
             Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
@@ -596,7 +578,9 @@ struct NDIMobileCameraHostScreen: View {
             Button(action: onTap) {
                 HStack(spacing: 3) {
                     Image(systemName: actionImage).font(.system(size: 10, weight: .semibold))
-                    Text(actionTitle).font(.system(size: 11, weight: .semibold))
+                    if !actionTitle.isEmpty {
+                        Text(actionTitle).font(.system(size: 11, weight: .semibold))
+                    }
                 }
                 .foregroundStyle(ink)
                 .padding(.horizontal, 8)
@@ -830,6 +814,47 @@ struct NDIMobileCameraHostScreen: View {
         case .scanning: return "검색 중…"
         case .connecting: return "연결 중…"
         default: return "미연결"
+        }
+    }
+
+    /// 현재 기종 하나만. 탭하면 4/5/6/7 수동 선택(검색·페어링 없음).
+    private var modelKindChip: some View {
+        HStack(spacing: 4) {
+            Button {
+                showModelPick.toggle()
+            } label: {
+                Text(currentModelChipTitle)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("현재 기종 \(currentModelChipTitle)")
+            if showModelPick {
+                ForEach([OsmoMobileKind.om4, .om5, .om6, .om7], id: \.self) { kind in
+                    Button {
+                        session.ble.forceKind(kind)
+                        showModelPick = false
+                    } label: {
+                        Text(kind.title)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 6)
+                            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var currentModelChipTitle: String {
+        switch session.ble.linkedKind {
+        case .om4, .om5, .om6, .om7: return session.ble.linkedKind.title
+        default: return "기종"
         }
     }
 

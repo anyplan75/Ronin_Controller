@@ -70,6 +70,9 @@ class MainActivity : Activity() {
     private val ink = 0xFFEEEFF0.toInt()
     private val board = 0xFF1E2124.toInt()
     private val panel = 0xFF0F1113.toInt()
+    /** REC 대기 색(#EF4444). */
+    private val recRed = 0xFFEF4444.toInt()
+    private val recStop = 0xFFC73838.toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -889,6 +892,8 @@ class MainActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 minHeight = dp(44)
                 setPadding(dp(12), dp(10), dp(12), dp(10))
+                setTextColor(0xFFFFFFFF.toInt())
+                setBackgroundColor(if (session.remoteRecording) recStop else recRed)
                 setOnClickListener { session.toggleRemoteRecord(); bind() }
             }
             oneLine(recBtn)
@@ -1258,6 +1263,8 @@ class MainActivity : Activity() {
             }
             if (::recBtn.isInitialized) {
                 recBtn.text = if (session.remoteRecording) "STOP" else "REC"
+                recBtn.setTextColor(0xFFFFFFFF.toInt())
+                recBtn.setBackgroundColor(if (session.remoteRecording) recStop else recRed)
             }
             preview.invalidate()
             pad.invalidate()

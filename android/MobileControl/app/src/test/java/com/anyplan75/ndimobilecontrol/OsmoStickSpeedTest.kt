@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 속도 3단 — scaleVersion 28 (OM4↑ · OM6/7 느림↓). */
+/** 속도 3단 — scaleVersion 29 (OM4↑ · OM6/7 Android 느림 패킷 복구). */
 class OsmoStickSpeedTest {
     private fun full(kind: OsmoMobileKind) = (0..2).map { OsmoStickSpeed.scale(it, 1f, kind) }
 
@@ -37,16 +37,17 @@ class OsmoStickSpeedTest {
     }
 
     @Test
-    fun om6AndOm7SameV28SlowLower() {
+    fun om6AndOm7AndroidV29SlowAboveEps() {
         assertEquals(OsmoStickSpeed.WIDE_TIERS, OsmoStickSpeed.OM7_TIERS)
         for (k in listOf(OsmoMobileKind.OM6, OsmoMobileKind.OM7)) {
             val (s, n, f) = full(k)
-            assertEquals("$k slow", 0.0015f, s, 1e-6f)
-            assertEquals("$k normal", 0.15f, n, 1e-6f)
+            assertEquals("$k slow", 0.05f, s, 1e-6f)
+            assertEquals("$k normal", 0.25f, n, 1e-6f)
             assertEquals("$k fast", 1f, f, 1e-6f)
-            assertEquals("빠름 gain×1.3", 6.5f, OsmoStickSpeed.WIDE_TIERS[2].gain, 1e-6f)
-            assertTrue("$k 느림 = v28↓", s < 0.0024f)
+            assertTrue("$k 느림 > v28×5", s > 0.0015f * 5f)
+            assertTrue("$k 느림이 SPEED_EPS 0.02 통과", s > 0.02f)
             assertTrue("$k 보통>느림", n > s)
+            assertTrue("$k 빠름>보통", f > n)
         }
     }
 }

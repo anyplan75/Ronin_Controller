@@ -38,6 +38,8 @@ struct NdiControlPad: View {
     private let ink = Color(red: 0.93, green: 0.94, blue: 0.95)
     private let accent = Color(red: 0.22, green: 0.48, blue: 0.95)
     private let stopRed = Color(red: 0.78, green: 0.22, blue: 0.22)
+    /// REC 대기 색(#EF4444).
+    private let recRed = Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255)
 
     /// 비-Osmo(PTZ 등) 단 배율.
     private func nonOsmoAmount(_ tier: Int) -> Float {
@@ -281,7 +283,7 @@ struct NdiControlPad: View {
                 .padding(.vertical, 14)
                 .background(
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(session.remoteRecording ? stopRed : accent)
+                        .fill(session.remoteRecording ? stopRed : recRed)
                 )
         }
         .buttonStyle(.plain)
@@ -393,7 +395,7 @@ struct NdiControlPad: View {
                     .padding(.vertical, 12)
                     .background(
                         RoundedRectangle(cornerRadius: 6)
-                            .fill(session.remoteRecording ? stopRed : accent)
+                            .fill(session.remoteRecording ? stopRed : recRed)
                     )
             }
             .buttonStyle(.plain)

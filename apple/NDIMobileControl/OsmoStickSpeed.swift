@@ -1,6 +1,6 @@
 import Foundation
 
-/// Osmo(TCP·BLE) 패드 속도 3단. iOS·Android 동일 수치.
+/// Osmo(TCP·BLE) 패드 속도 3단. OM4·BASE는 공통, OM6/7은 iPhone 표.
 ///
 /// 곡선: raw(-1…1) → gain으로 진입 가속 → expo(중앙 미세) → 단 천장. 축 부호 유지.
 enum OsmoStickSpeed {
@@ -26,14 +26,17 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 168.0, expo: 1.0),
     ]
 
-    /// **OM6=OM7** v28: 느림 더↓(0.0024→0.0015) · 보통 유지 · 빠름 유지.
+    /// **OM6=OM7 iPhone** v29.
+    /// v28 표가 체감에 안 먹힌 이유: iPhone Camera가 연결 뒤 이름을 다시 안 읽어
+    /// 기종이 Osmo(미확인)로 남고, Control은 BASE(느림 0.60·보통 0.72·빠름 1.0)를 씀.
+    /// 기종을 OM7로 맞춘 뒤에도 3단이 전부 느리게: 풀스틱 0.04 / 0.10 / 0.25.
     static let wideTiers: [Tier] = [
-        Tier(ceiling: 0.0015, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 0.15, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 6.5, expo: 1.0),
+        Tier(ceiling: 0.04, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.10, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.25, gain: 1.2, expo: 1.0),
     ]
 
-    /// OM7 = OM6와 동일 표(v28).
+    /// OM7 = OM6와 동일 표.
     static let om7Tiers: [Tier] = wideTiers
 
     static func tiers(for kind: OsmoMobileKind) -> [Tier] {
@@ -56,8 +59,8 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    /// v28: OM6/7 느림↓ prefs 리셋.
-    static let scaleVersion = 28
+    /// v29: OM6/7 3단 재조정(패킷이 eps에 안 잘리게) prefs 리셋.
+    static let scaleVersion = 29
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

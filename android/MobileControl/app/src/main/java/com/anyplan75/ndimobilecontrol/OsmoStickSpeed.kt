@@ -5,7 +5,7 @@ import kotlin.math.pow
 import kotlin.math.sign
 
 /**
- * Osmo(TCP·BLE) 패드 속도 3단. iOS·Android 동일 수치.
+ * Osmo(TCP·BLE) 패드 속도 3단. OM4·BASE는 공통, OM6/7은 Android 표.
  *
  * 곡선: raw(-1…1) → gain 진입 → expo(중앙 미세) → 단 천장. 축 부호 유지.
  */
@@ -31,15 +31,18 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM6=OM7** v28: 느림 더↓(0.0024→0.0015) · 보통 유지 · 빠름 gain 유지.
+     * **OM6=OM7 Android** v29.
+     * v28 느림 0.0015는 폰 SPEED_EPS 0.02에 잘려 BLE 패킷이 0 → 너무 느림.
+     * 느림 0.05(v28 대비 30배 이상, eps 통과) · 보통 0.25 · 빠름 1.0 유지.
+     * iPhone Control 표와 숫자를 따로 둠(준 2026-12-17: 경로가 다르면 각각).
      */
     val WIDE_TIERS = listOf(
-        Tier(0.0015f, 1.0f, 1.0f),
-        Tier(0.15f, 1.0f, 1.0f),
-        Tier(1.0f, 6.5f, 1.0f),
+        Tier(0.05f, 1.0f, 1.0f),
+        Tier(0.25f, 1.0f, 1.0f),
+        Tier(1.0f, 4.0f, 1.0f),
     )
 
-    /** OM7 = OM6와 동일 표(v28). */
+    /** OM7 = OM6와 동일 표. */
     val OM7_TIERS = WIDE_TIERS
 
     fun tiers(kind: OsmoMobileKind): List<Tier> = when (kind) {
@@ -56,8 +59,8 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    /** v28: OM6/7 느림↓ prefs 리셋. */
-    const val SCALE_VERSION = 28
+    /** v29: OM6/7 3단 재조정 prefs 리셋. */
+    const val SCALE_VERSION = 29
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =

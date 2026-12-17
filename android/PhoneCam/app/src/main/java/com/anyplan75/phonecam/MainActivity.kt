@@ -55,6 +55,9 @@ class MainActivity : Activity() {
     private lateinit var trackBtn: TextView
     private lateinit var trackTuneBtn: TextView
     private lateinit var trackBar: LinearLayout
+    private lateinit var modelChip: TextView
+    private lateinit var modelPickRow: LinearLayout
+    private var showModelPick = false
     private lateinit var trackOverlay: SubjectTrackOverlayView
 
     private lateinit var root: FrameLayout
@@ -344,8 +347,41 @@ class MainActivity : Activity() {
             background = roundRect(0x66000000, 8)
             setOnClickListener {
                 ble.forceKind(kind)
+                showModelPick = false
                 refreshTrackUi()
                 refreshUi()
+            }
+        }
+        // 현재 기종 하나만. 탭하면 4/5/6/7 수동 선택(검색·페어링 없음).
+        modelChip = TextView(this).apply {
+            text = "기종"
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = roundRect(0x66000000, 8)
+            setOnClickListener {
+                showModelPick = !showModelPick
+                refreshTrackUi()
+            }
+        }
+        modelPickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            listOf(
+                "OM4" to OsmoMobileKind.OM4,
+                "OM5" to OsmoMobileKind.OM5,
+                "OM6" to OsmoMobileKind.OM6,
+                "OM7" to OsmoMobileKind.OM7,
+            ).forEachIndexed { i, (label, kind) ->
+                addView(
+                    microModelBtn(label, kind),
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).also { if (i > 0) it.leftMargin = dp(4) },
+                )
             }
         }
         trackBar = LinearLayout(this).apply {
@@ -359,16 +395,15 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).also { it.leftMargin = dp(8) },
             )
-            // 구석 소형 — 수동 OM4 / OM6·7 (검색·페어링 없음).
             addView(
-                microModelBtn("OM4", OsmoMobileKind.OM4),
+                modelChip,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).also { it.leftMargin = dp(6) },
             )
             addView(
-                microModelBtn("OM6·7", OsmoMobileKind.OM6),
+                modelPickRow,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -413,8 +448,8 @@ class MainActivity : Activity() {
             refreshUi()
             // Osmo 점유·끊김 즉시 Control TCP에 push(다음 ping 대기 금지).
             host.broadcastBleStatus()
-            // OM7→OM6 등 기종 전환 직후 캡처/NDI가 멈췄으면 재개.
-            if (ble.isDriveReady && !ndi.sending) {
+            // 카메라가 이미 열려 있으면 다시 start() 하지 않음(stopCameraOnly로 화면이 끊김).
+            if (ble.isDriveReady && !ndi.isCameraOpen) {
                 ndi.start(preview)
             }
         }
@@ -972,6 +1007,16 @@ class MainActivity : Activity() {
         }
         trackBtn.setBackgroundColor(bg)
         trackBtn.background = roundRect(bg, 10)
+        if (::modelChip.isInitialized) {
+            val kind = ble.linkedKind
+            modelChip.text = when (kind) {
+                OsmoMobileKind.OM4, OsmoMobileKind.OM5, OsmoMobileKind.OM6, OsmoMobileKind.OM7 -> kind.title
+                else -> "기종"
+            }
+        }
+        if (::modelPickRow.isInitialized) {
+            modelPickRow.visibility = if (showModelPick) View.VISIBLE else View.GONE
+        }
         if (::trackOverlay.isInitialized) {
             // LIVE·1080p 헤더(~56dp) + 오버레이 상단 패딩 아래.
             val debugTop = overlay.paddingTop + dp(56)

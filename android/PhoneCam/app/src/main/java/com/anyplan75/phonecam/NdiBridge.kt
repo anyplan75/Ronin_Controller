@@ -47,6 +47,9 @@ class NdiBridge(
         private set
     @Volatile var sending: Boolean = false
         private set
+    /** Camera2가 열려 있으면 true. BLE 콜백이 start()로 미리보기를 끊지 않게. */
+    val isCameraOpen: Boolean
+        get() = cameraDevice != null
     /** 앨범/파일 REC. NDI 송출과 별개. */
     @Volatile var recording: Boolean = false
         private set

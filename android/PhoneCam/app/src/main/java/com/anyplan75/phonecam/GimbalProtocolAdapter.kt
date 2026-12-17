@@ -322,16 +322,13 @@ class OM7Adapter : GimbalProtocolAdapter {
     override val levelsAfterRecenter get() = true
 
     /**
-     * OM7: 순수 틸트(|pan|<0.05)만 pan+=tilt로 하드웨어 팬 섞임 상쇄.
-     * 속도 3단·기종 배율은 Control/PD 한곳만 — 여기서 √·게인 금지.
+     * OM7: 축 그대로. 추적 pan=0일 때 pan+=tilt는 피치를 팬에도 실어 요가 돎.
+     * 속도 3단·기종 배율은 Control/PD 한곳만.
      */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = if (kotlin.math.abs(v) < OsmoModelGain.SPEED_EPS) 0f else v.coerceIn(-1f, 1f)
         val m = maxStickDps
-        val t = u(tilt)
-        val p = u(pan)
-        val panOut = if (kotlin.math.abs(p) < 0.05f) u(p + t) else p
-        return Triple(panOut * m, t * m, u(roll) * m)
+        return Triple(u(pan) * m, u(tilt) * m, u(roll) * m)
     }
 
     override fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
