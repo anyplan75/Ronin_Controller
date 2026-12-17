@@ -383,8 +383,8 @@ struct OM7Adapter: GimbalProtocolAdapter {
     func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] {
         DumlFrame.Mimo.heartbeat(seq: &seq)
     }
-    /// OM7: 순수 틸트만 팬 섞임 보정(pan≈0일 때 pan+=tilt).
-    /// 속도 3단·기종 배율은 Control/PD 한곳만 — 여기서 √·게인 금지.
+    /// OM7: 축 그대로. 추적 중 pan=0·tilt=피치면 pan+=tilt가 팬+틸트를 동시에 밀어
+    /// 요가 도는 것처럼 보임(준 2026-12-17). 속도·배율은 Control/PD 한곳만.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if abs(v) < OsmoModelGain.speedEps { return 0 }
@@ -393,10 +393,7 @@ struct OM7Adapter: GimbalProtocolAdapter {
             return v
         }
         let m = maxStickDps
-        let t = unit(tilt)
-        let p = unit(pan)
-        let panOut = abs(p) < 0.05 ? unit(p + t) : p
-        return (panOut * m, t * m, unit(roll) * m)
+        return (unit(pan) * m, unit(tilt) * m, unit(roll) * m)
     }
 }
 

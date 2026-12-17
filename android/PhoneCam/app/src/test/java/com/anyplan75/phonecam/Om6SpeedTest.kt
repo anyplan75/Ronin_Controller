@@ -38,6 +38,10 @@ class Om6SpeedTest {
         assertEquals(false, om4.levelsAfterRecenter)
         // OM7도 홈 뒤 OsmoLevel(준: 홈이 약간 위를 봄).
         assertEquals(true, GimbalProtocolAdapters.make(OsmoMobileKind.OM7).levelsAfterRecenter)
+        // OM7 틸트만 → 팬 칸 0. pan+=tilt면 피치가 팬에도 실림.
+        val om7 = GimbalProtocolAdapters.make(OsmoMobileKind.OM7)
+        assertArrayEquals(intArrayOf(0, 1200, 0), DumlFrame.speedValues(om7.stickFrame(7, 0f, 1f, 0f)))
+        assertArrayEquals(intArrayOf(0, 0, 1200), DumlFrame.speedValues(om7.stickFrame(7, 0f, 0f, 1f)))
     }
 
     @Test

@@ -171,15 +171,12 @@ class OM7Adapter : GimbalProtocolAdapter {
     override val stickCommand get() = OsmoStickCommand.SPEED
     override val stickMinIntervalMs get() = 40L
     override val driveMode get() = 2
-    /** OM7: 순수 틸트만 pan+=tilt 보정. 대각(팬+틸트)은 의도 pan 유지. */
+    /** OM7: 축 그대로. pan+=tilt는 틸트만 줘도 팬이 같이 나가 요가 도는 것처럼 보임. */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
         fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
         val m = maxStickDps
         // 속도 3단은 Control `OsmoStickSpeed` 넓힘 표(짐벌 조이스틱 「빠름」 전제). 여기서 √ 등 곡선을 더하면 단 차이가 다시 줄어듦.
-        val t = u(tilt)
-        val p = u(pan)
-        val panOut = if (kotlin.math.abs(p) < 0.05f) u(p + t) else p
-        return Triple(panOut * m, t * m, u(roll) * m)
+        return Triple(u(pan) * m, u(tilt) * m, u(roll) * m)
     }
 }
 

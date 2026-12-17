@@ -211,8 +211,11 @@ class SubjectTrackingService(
         val region = settings.region
         inferExec.execute {
             try {
-                settings.portraitSwapAxes = portrait
+                // Vision은 ensureUpright 뒤 좌표. 축 스왑하면 세로 오차가 요로 감.
+                settings.portraitSwapAxes = false
                 settings.frontCamera = false
+                @Suppress("UNUSED_VARIABLE")
+                val unusedPortrait = portrait
                 settings.zoomFactor = zoom
                 controller.settings = settings
                 vision.region = region
