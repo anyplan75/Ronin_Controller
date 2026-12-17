@@ -13,6 +13,8 @@ final class SubjectVisionTracker {
         var rect: CGRect
         var confidence: Float
         var isHuman: Bool
+        /// 얼굴 박스면 true. 인물(상반신) 박스면 false.
+        var isFace: Bool = true
     }
 
     var region: SubjectTrackRegion = .upperBody
@@ -73,14 +75,15 @@ final class SubjectVisionTracker {
         }
 
         // 2) 얼굴(+가능하면 인물) 감지 → 구역 박스로 변환
-        let boxes = detectAnchors(pixelBuffer: pixelBuffer)
+        // 머리를 고르면 얼굴만 쓰고, 얼굴이 없을 때만 인물 박스 위쪽을 머리로 자른다.
+        let boxes = anchorsForRegion(detectAnchors(pixelBuffer: pixelBuffer))
 
         // 탭 잠금: 탭 지점 포함 또는 가장 가까운 박스 → VNTrackObjectRequest(구역 박스)
         if let tap = tapPoint {
             tapPoint = nil
             if let best = boxes.min(by: { dist($0.rect, tap) < dist($1.rect, tap) }),
                dist(best.rect, tap) < 0.35 {
-                let regionRect = SubjectTrackRegionBox.fromDetection(best.rect, region: region)
+                let regionRect = SubjectTrackRegionBox.fromDetection(best.rect, region: region, frameAspect: frameAspect)
                 startObjectTrack(pixelBuffer: pixelBuffer, rectUI: regionRect)
                 lockedRect = regionRect
                 return Detection(rect: regionRect, confidence: best.confidence, isHuman: true)
@@ -95,14 +98,14 @@ final class SubjectVisionTracker {
         }
 
         if lockedRect != nil, let match = bestMatch(to: lockedRect!, in: boxes) {
-            let regionRect = SubjectTrackRegionBox.fromDetection(match.rect, region: region)
+            let regionRect = SubjectTrackRegionBox.fromDetection(match.rect, region: region, frameAspect: frameAspect)
             lockedRect = regionRect
             return Detection(rect: regionRect, confidence: match.confidence, isHuman: true)
         }
 
         // 자동: 가장 크거나 중앙에 가까운 인물 → 구역
         guard let pick = pickAuto(boxes) else { return nil }
-        let regionRect = SubjectTrackRegionBox.fromDetection(pick.rect, region: region)
+        let regionRect = SubjectTrackRegionBox.fromDetection(pick.rect, region: region, frameAspect: frameAspect)
         return Detection(rect: regionRect, confidence: pick.confidence, isHuman: true)
         #else
         return nil
@@ -118,7 +121,7 @@ final class SubjectVisionTracker {
         let face = VNDetectFaceRectanglesRequest()
         try? handler.perform([face])
         for obs in face.results ?? [] {
-            out.append(Detection(rect: visionToUI(obs.boundingBox), confidence: obs.confidence, isHuman: true))
+            out.append(Detection(rect: visionToUI(obs.boundingBox), confidence: obs.confidence, isHuman: true, isFace: true))
         }
         // 얼굴이 있어도 상반신/몸 폴백을 같이 모아 원거리·옆모습 인식↑(오탐은 IOU·스코어로 걸름).
         let human = VNDetectHumanRectanglesRequest()
@@ -127,9 +130,21 @@ final class SubjectVisionTracker {
         }
         try? handler.perform([human])
         for obs in human.results ?? [] {
-            out.append(Detection(rect: visionToUI(obs.boundingBox), confidence: obs.confidence, isHuman: true))
+            out.append(Detection(rect: visionToUI(obs.boundingBox), confidence: obs.confidence, isHuman: true, isFace: false))
         }
         return out
+    }
+
+    /// 머리 구역: 얼굴이 있으면 얼굴만. 없으면 인물 박스 위쪽을 머리 후보로.
+    private func anchorsForRegion(_ boxes: [Detection]) -> [Detection] {
+        guard region == .head else { return boxes }
+        let faces = boxes.filter(\.isFace)
+        if !faces.isEmpty { return faces }
+        return boxes.map { det in
+            var head = det
+            head.rect = SubjectTrackRegionBox.headCrop(det.rect)
+            return head
+        }
     }
 
     private func startObjectTrack(pixelBuffer: CVPixelBuffer, rectUI: CGRect) {

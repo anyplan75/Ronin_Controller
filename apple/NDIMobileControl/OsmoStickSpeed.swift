@@ -21,13 +21,13 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 1.0, expo: 1.0),
     ]
 
-    /// **OM4** v30. 예전 gain 32/56/168은 raw 0.04부터 세 단이 모두 천장 1.0
-    /// → 04/01 패킷이 같아져 3단이 기준 배율로 안 들어감. 풀스틱 느림 0.60은
-    /// OM4가 움직인 실기 하한(Δ396)을 유지.
+    /// **OM4** v32. 느림·보통은 0.60/0.80·gain 1 그대로.
+    /// 빠름만 gain 7.5 — 직전 gain 3의 2.5배. raw 0.14부터 천장 1.0.
+    /// 천장 1.0은 04/01 최대(축 1684)라 그 이상은 패킷이 커지지 않음.
     static let om4Tiers: [Tier] = [
         Tier(ceiling: 0.60, gain: 1.0, expo: 1.0),
         Tier(ceiling: 0.80, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 7.5, expo: 1.0),
     ]
 
     /// **OM6=OM7 iPhone** v30.
@@ -63,8 +63,8 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    /// v30: 3단 = 아날로그 기준 배율. prefs 리셋.
-    static let scaleVersion = 30
+    /// v32: 아이폰 OM4 빠름 gain 7.5. 느림·보통 천장·gain은 그대로.
+    static let scaleVersion = 32
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

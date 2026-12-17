@@ -1137,7 +1137,7 @@ private struct SubjectTrackOverlay: View {
     let showDebug: Bool
     /// 세로: LIVE·해상도 헤더 아래(포인트).
     var debugTop: CGFloat = 72
-    /// 가로: LIVE(좌상)와 STOPPING 디버그가 겹치지 않게 우상단.
+    /// 가로: LIVE(좌상)와 디버그가 겹치지 않게 우상단.
     var landscape: Bool = false
     var bleName: String = "—"
     var model: String = "?"
@@ -1169,7 +1169,8 @@ private struct SubjectTrackOverlay: View {
                         .frame(width: max(8, r.width), height: max(8, r.height))
                         .position(x: r.midX, y: r.midY)
                 }
-                if showDebug, output.phase != .idle {
+                // STOPPING 글자는 화면에 그리지 않음. 정지 동작은 그대로.
+                if showDebug, output.phase != .idle, output.phase != .stopping {
                     let mul = output.modelMul != 1 ? output.modelMul : modelMul
                     VStack(alignment: .leading, spacing: 2) {
                         Text(output.phase.rawValue.uppercased())

@@ -20,13 +20,14 @@ enum SubjectTrackRegion: String, Codable, CaseIterable, Equatable {
 /// 얼굴(또는 시드) 박스 → 머리/상반신/몸전체 정규화 사각형.
 enum SubjectTrackRegionBox {
     /// face/human 감지 박스를 선택한 구역으로 바꾼다. 원점=좌상단, 0…1.
-    static func fromDetection(_ r: CGRect, region: SubjectTrackRegion) -> CGRect {
+    static func fromDetection(_ r: CGRect, region: SubjectTrackRegion, frameAspect: CGFloat = 16.0 / 9.0) -> CGRect {
         let face = r.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard face.width > 0.01, face.height > 0.01 else { return clamp01(r) }
         switch region {
         case .head:
-            // 얼굴 살짝만 패딩.
-            return expand(face, widthMul: 1.08, heightMul: 1.12, upBias: 0.08)
+            // 머리만. 상반신 박스가 들어오면 위쪽 머리로 자른 뒤 조금만 감싼다.
+            let head = headSource(face, frameAspect: frameAspect)
+            return expand(head, widthMul: 1.02, heightMul: 1.04, upBias: 0.04)
         case .upperBody:
             // 얼굴 기준으로 어깨~가슴까지 아래로 늘림.
             return expand(face, widthMul: 1.85, heightMul: 3.2, upBias: 0.12)
@@ -40,7 +41,7 @@ enum SubjectTrackRegionBox {
     static func seed(around p: CGPoint, region: SubjectTrackRegion, frameAspect: CGFloat = 16.0 / 9.0) -> CGRect {
         let (hw0, hh0): (CGFloat, CGFloat) = {
             switch region {
-            case .head: return (0.07, 0.10)
+            case .head: return (0.06, 0.085)
             case .upperBody: return (0.11, 0.22)
             case .fullBody: return (0.13, 0.36)
             }
@@ -55,6 +56,25 @@ enum SubjectTrackRegionBox {
         if aspect >= 1 { return (hw, hh) }
         let land = 1 / aspect
         return (hw * land, hh / land)
+    }
+
+    /// 인물(상반신) 박스의 위쪽을 머리 크기로 자른다. 얼굴 박스에는 쓰지 않는다.
+    static func headCrop(_ r: CGRect) -> CGRect {
+        let body = r.standardized
+        let h = min(body.height * 0.36, max(body.width * 0.92, 0.06))
+        let w = min(body.width * 0.62, h * 1.05)
+        return clamp01(CGRect(x: body.midX - w * 0.5, y: body.minY, width: w, height: h))
+    }
+
+    /// 픽셀로 아주 긴 박스만 상반신으로 본다. 가로 얼굴은 정규화 높이가 커도 얼굴로 둔다.
+    static func headSource(_ r: CGRect, frameAspect: CGFloat = 16.0 / 9.0) -> CGRect {
+        let face = r.standardized
+        let aspect = max(frameAspect, 0.01)
+        let pixelTall = (face.height / max(face.width, 0.001)) / aspect
+        if pixelTall <= 1.85 {
+            return face
+        }
+        return headCrop(face)
     }
 
     private static func expand(_ face: CGRect, widthMul: CGFloat, heightMul: CGFloat, upBias: CGFloat) -> CGRect {
@@ -75,14 +95,14 @@ enum SubjectTrackRegionBox {
 }
 
 struct SubjectTrackingSettings: Equatable {
-    /// P 게인. v5: 폭주 방지(2.6→1.2) · 부호 수정과 함께.
-    var pGain: Float = 1.2
+    /// P 게인. v5: 폭주 방지(2.6→1.2) · 부호 수정과 함께. v7: 추적 반응만 조금 빠르게.
+    var pGain: Float = 1.35
     /// D 게인(오차 변화율 감쇠).
     var dGain: Float = 0.25
-    /// EMA 스무딩(0=즉시 · 1=이전만).
-    var emaAlpha: Float = 0.30
-    /// 데드존 반폭 5–7%(기본 6%). 안이면 dX/dY·속도 0.
-    var deadzone: Float = 0.06
+    /// EMA 스무딩(0=즉시 · 1=이전만). v7: 0.30→0.18.
+    var emaAlpha: Float = 0.18
+    /// 데드존 반폭(기본 5%). 안이면 dX/dY·속도 0.
+    var deadzone: Float = 0.05
     /// 정규화 최대 속도(|v|≤1). 추적 천장 낮춤(폭주 완화).
     var maxSpeed: Float = 0.55
     var invertX: Bool = false
@@ -96,9 +116,10 @@ struct SubjectTrackingSettings: Equatable {
     /// 머리 / 상반신 / 몸전체.
     var region: SubjectTrackRegion = .upperBody
 
-    /// v6: 데드존 6% · PD×기종배율.
-    static let storageKey = "phonecam.subjectTrack.settings.v6"
+    /// v7: 머리 범위·반응. v6 저장값은 영역·반전·직접 바꾼 P만 유지.
+    static let storageKey = "phonecam.subjectTrack.settings.v7"
     private static let legacyKeys = [
+        "phonecam.subjectTrack.settings.v6",
         "phonecam.subjectTrack.settings.v5",
         "phonecam.subjectTrack.settings.v4",
         "phonecam.subjectTrack.settings.v3",
@@ -126,9 +147,12 @@ struct SubjectTrackingSettings: Equatable {
     private static func fromStored(_ obj: Stored, migrateDefaults: Bool) -> SubjectTrackingSettings {
         var s = SubjectTrackingSettings()
         if migrateDefaults {
-            // 영역·반전만 유지. 게인/데드존/속도는 TF88 기본으로 교체.
+            // 영역·반전 유지. 예전 기본 P(1.2)만 새 반응으로. 직접 바꾼 P는 그대로.
             s.invertX = obj.invertX
             s.invertY = obj.invertY
+            if abs(obj.pGain - 1.2) > 0.001 {
+                s.pGain = obj.pGain
+            }
             if let raw = obj.region, let r = SubjectTrackRegion(rawValue: raw) {
                 s.region = r
             }
@@ -337,13 +361,18 @@ final class SubjectTrackingController {
             if settings.invertY { pitchCmd = -pitchCmd }
 
             let zoom = max(1, settings.zoomFactor)
-            let maxSp = settings.maxSpeed / zoom
+            // OM4 추적은 천장 1. 0.02를 넘으면 아래 om4TrackStick이 패킷 최대 1로 올림.
+            let maxSp = (modelKind == .om4 ? max(settings.maxSpeed, 1) : settings.maxSpeed) / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
             let a = clamp(settings.emaAlpha, 0, 0.95)
             emaYaw = a * emaYaw + (1 - a) * yawCmd
             emaPitch = a * emaPitch + (1 - a) * pitchCmd
+            if modelKind == .om4 {
+                emaYaw = Self.om4TrackStick(emaYaw)
+                emaPitch = Self.om4TrackStick(emaPitch)
+            }
 
             if throttleOk {
                 lastEmitAt = now
@@ -379,5 +408,13 @@ final class SubjectTrackingController {
 
     private func clamp(_ v: Float, _ lo: Float, _ hi: Float) -> Float {
         min(hi, max(lo, v))
+    }
+
+    /// OM4 추적 stick. 0.02 이하는 0. 그 밖은 패킷 최대 1(04/01 편차 660).
+    /// 하한 0.60은 느림 풀스틱이라 따라가다 놓침. 1 위로는 축 1684가 막음.
+    static func om4TrackStick(_ v: Float) -> Float {
+        let a = abs(v)
+        if a < 0.02 { return 0 }
+        return v < 0 ? -1 : 1
     }
 }

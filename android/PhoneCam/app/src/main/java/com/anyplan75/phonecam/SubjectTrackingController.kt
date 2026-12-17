@@ -29,7 +29,14 @@ object SubjectTrackRegionBox {
         val height: Float get() = max(0f, bottom - top)
     }
 
-    fun fromDetection(left: Float, top: Float, right: Float, bottom: Float, region: SubjectTrackRegion): Rect {
+    fun fromDetection(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        region: SubjectTrackRegion,
+        frameAspect: Float = LANDSCAPE_ASPECT,
+    ): Rect {
         val l = min(left, right).coerceIn(0f, 1f)
         val t = min(top, bottom).coerceIn(0f, 1f)
         val r = max(left, right).coerceIn(0f, 1f)
@@ -37,7 +44,11 @@ object SubjectTrackRegionBox {
         val fw = max(0.01f, r - l)
         val fh = max(0.01f, b - t)
         return when (region) {
-            SubjectTrackRegion.HEAD -> expand(l, t, fw, fh, 1.08f, 1.12f, 0.08f)
+            SubjectTrackRegion.HEAD -> {
+                // 머리만. 얼굴보다 큰 박스는 위쪽 머리로 자른 뒤 조금만 감싼다.
+                val head = headSource(l, t, fw, fh, frameAspect)
+                expand(head.left, head.top, head.width, head.height, 1.02f, 1.04f, 0.04f)
+            }
             SubjectTrackRegion.UPPER_BODY -> expand(l, t, fw, fh, 1.85f, 3.2f, 0.12f)
             SubjectTrackRegion.FULL_BODY -> expand(l, t, fw, fh, 2.1f, 6.2f, 0.18f)
         }
@@ -53,7 +64,7 @@ object SubjectTrackRegionBox {
         // androidBoost: iOS 대비 시드 한 단계↑(준: Android 인식·탭 히트 낮음).
         val boost = if (androidBoost) 1.25f else 1f
         val (hw0, hh0) = when (region) {
-            SubjectTrackRegion.HEAD -> (0.07f * boost) to (0.10f * boost)
+            SubjectTrackRegion.HEAD -> (0.06f * boost) to (0.085f * boost)
             SubjectTrackRegion.UPPER_BODY -> (0.11f * boost) to (0.22f * boost)
             SubjectTrackRegion.FULL_BODY -> (0.13f * boost) to (0.36f * boost)
         }
@@ -72,6 +83,24 @@ object SubjectTrackRegionBox {
     }
 
     const val LANDSCAPE_ASPECT = 16f / 9f
+
+    /** 픽셀 비율로 얼굴과 상반신을 가른다. 가로 얼굴은 정규화 높이가 커도 얼굴로 둔다. */
+    fun headSource(left: Float, top: Float, faceW: Float, faceH: Float, frameAspect: Float = LANDSCAPE_ASPECT): Rect {
+        val aspect = frameAspect.coerceAtLeast(0.01f)
+        val pixelTall = (faceH / faceW.coerceAtLeast(0.001f)) / aspect
+        if (pixelTall <= 1.85f) {
+            return Rect(left, top, left + faceW, top + faceH)
+        }
+        return headCrop(left, top, faceW, faceH)
+    }
+
+    /** 인물 박스 위쪽을 머리 크기로. 얼굴 검출에는 보통 해당 없음. */
+    fun headCrop(left: Float, top: Float, faceW: Float, faceH: Float): Rect {
+        val h = min(faceH * 0.36f, max(faceW * 0.92f, 0.06f))
+        val w = min(faceW * 0.62f, h * 1.05f)
+        val cx = left + faceW * 0.5f
+        return clamp(cx - w * 0.5f, top, cx + w * 0.5f, top + h)
+    }
 
     private fun expand(
         left: Float,
@@ -101,11 +130,11 @@ object SubjectTrackRegionBox {
 /** BLE 실시간 피사체 추적 — 오차→속도(순수 로직). */
 data class SubjectTrackingSettings(
     // v6: 데드존 6% · PD×기종배율(OsmoModelGain) · 이중 클램프 제거.
-    var pGain: Float = 1.2f,
+    var pGain: Float = 1.35f,
     var dGain: Float = 0.25f,
-    var emaAlpha: Float = 0.30f,
-    /** 데드존 반폭 5–7%(기본 6%). 안이면 dX/dY·속도 0. */
-    var deadzone: Float = 0.06f,
+    var emaAlpha: Float = 0.18f,
+    /** 데드존 반폭(기본 5%). 안이면 dX/dY·속도 0. */
+    var deadzone: Float = 0.05f,
     var maxSpeed: Float = 0.55f,
     var invertX: Boolean = false,
     var invertY: Boolean = false,
@@ -131,9 +160,10 @@ data class SubjectTrackingSettings(
     }
 
     companion object {
-        /** v6: 데드존 6% · 기종 배율. */
-        const val KEY = "phonecam.subjectTrack.settings.v6"
+        /** v7: 머리 범위·반응. v6는 영역·반전·직접 바꾼 P만 유지. */
+        const val KEY = "phonecam.subjectTrack.settings.v7"
         private val LEGACY_KEYS = listOf(
+            "phonecam.subjectTrack.settings.v6",
             "phonecam.subjectTrack.settings.v5",
             "phonecam.subjectTrack.settings.v4",
             "phonecam.subjectTrack.settings.v3",
@@ -158,17 +188,19 @@ data class SubjectTrackingSettings(
             return try {
                 val o = JSONObject(raw)
                 if (migrateDefaults) {
+                    val savedP = o.optDouble("pGain", 1.2).toFloat()
                     SubjectTrackingSettings(
+                        pGain = if (kotlin.math.abs(savedP - 1.2f) > 0.001f) savedP else 1.35f,
                         invertX = o.optBoolean("invertX", false),
                         invertY = o.optBoolean("invertY", false),
                         region = SubjectTrackRegion.fromKey(o.optString("region", SubjectTrackRegion.UPPER_BODY.key)),
                     )
                 } else {
                     SubjectTrackingSettings(
-                        pGain = o.optDouble("pGain", 1.2).toFloat(),
+                        pGain = o.optDouble("pGain", 1.35).toFloat(),
                         dGain = o.optDouble("dGain", 0.25).toFloat(),
-                        emaAlpha = o.optDouble("emaAlpha", 0.30).toFloat(),
-                        deadzone = o.optDouble("deadzone", 0.06).toFloat(),
+                        emaAlpha = o.optDouble("emaAlpha", 0.18).toFloat(),
+                        deadzone = o.optDouble("deadzone", 0.05).toFloat(),
                         maxSpeed = o.optDouble("maxSpeed", 0.55).toFloat(),
                         invertX = o.optBoolean("invertX", false),
                         invertY = o.optBoolean("invertY", false),
@@ -221,6 +253,13 @@ class SubjectTrackingController(
         const val LOST_SEARCH_SECONDS = 1.5
         const val BLE_THROTTLE_SECONDS = 0.033
         const val STOP_PACKET_COUNT = 3
+
+        /** OM4 추적 stick. 0.02 이하는 0. 그 밖은 패킷 최대 1(04/01 편차 660). */
+        fun om4TrackStick(v: Float): Float {
+            val a = abs(v)
+            if (a < 0.02f) return 0f
+            return if (v < 0f) -1f else 1f
+        }
     }
 
     var phase: SubjectTrackPhase = SubjectTrackPhase.IDLE
@@ -327,13 +366,19 @@ class SubjectTrackingController(
             if (settings.invertY) pitchCmd = -pitchCmd
 
             val zoom = max(1f, settings.zoomFactor)
-            val maxSp = settings.maxSpeed / zoom
+            // OM4 추적은 천장 1. 0.02를 넘으면 om4TrackStick이 패킷 최대 1로 올림.
+            val ceiling = if (modelKind == OsmoMobileKind.OM4) max(settings.maxSpeed, 1f) else settings.maxSpeed
+            val maxSp = ceiling / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
             val a = clamp(settings.emaAlpha, 0f, 0.95f)
             emaYaw = a * emaYaw + (1 - a) * yawCmd
             emaPitch = a * emaPitch + (1 - a) * pitchCmd
+            if (modelKind == OsmoMobileKind.OM4) {
+                emaYaw = om4TrackStick(emaYaw)
+                emaPitch = om4TrackStick(emaPitch)
+            }
 
             if (nowMs - lastEmitAtMs >= (BLE_THROTTLE_SECONDS * 1000).toLong()) {
                 lastEmitAtMs = nowMs
