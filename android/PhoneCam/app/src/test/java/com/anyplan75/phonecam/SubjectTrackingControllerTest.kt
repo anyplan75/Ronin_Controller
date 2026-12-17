@@ -118,6 +118,25 @@ class SubjectTrackingControllerTest {
     }
 
     @Test
+    fun headRegionCropsUpperBodyBoxToHead() {
+        // 가로 16:9에서 픽셀로 아주 긴 박스만 상반신으로 자른다.
+        val body = SubjectTrackRegionBox.fromDetection(0.44f, 0.08f, 0.56f, 0.78f, SubjectTrackRegion.HEAD)
+        val face = SubjectTrackRegionBox.fromDetection(0.42f, 0.12f, 0.58f, 0.36f, SubjectTrackRegion.HEAD)
+        assertTrue("긴 박스를 머리로 고르면 높이가 작아야 함", body.height < 0.28f)
+        assertTrue(body.top <= 0.10f)
+        assertTrue("가로 얼굴은 머리 박스로 유지", face.height > 0.18f)
+    }
+
+    @Test
+    fun om4TrackStickLiftsAboveMoveFloor() {
+        assertEquals(0f, SubjectTrackingController.om4TrackStick(0.01f), 1e-6f)
+        assertEquals(0.60f, SubjectTrackingController.om4TrackStick(0.20f), 1e-6f)
+        assertEquals(-0.60f, SubjectTrackingController.om4TrackStick(-0.40f), 1e-6f)
+        assertEquals(0.80f, SubjectTrackingController.om4TrackStick(0.80f), 1e-6f)
+        assertTrue(SubjectTrackingController.om4TrackStick(0.55f) > 0.55f)
+    }
+
+    @Test
     fun regionSeedAroundTapStaysInUnitSquare() {
         val seed = SubjectTrackRegionBox.seed(0.05f, 0.95f, SubjectTrackRegion.FULL_BODY)
         assertTrue(seed.left >= 0f && seed.top >= 0f)

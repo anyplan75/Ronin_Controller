@@ -1985,7 +1985,8 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
             val box = PreviewNorm.normToView(t.left, t.top, t.right, t.bottom, w, h, imgAspect)
             canvas.drawRect(box, boxPaint)
         }
-        if (showDebug && output.phase != SubjectTrackPhase.IDLE) {
+        // STOPPING 글자는 화면에 그리지 않음. 정지 동작은 그대로.
+        if (showDebug && output.phase != SubjectTrackPhase.IDLE && output.phase != SubjectTrackPhase.STOPPING) {
             val landscape = w > h
             val mul = if (output.modelMul != 1f) output.modelMul else modelMul
             val lines = listOf(
@@ -2001,7 +2002,7 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
             val textW = lines.maxOf { textPaint.measureText(it) }
             val boxH = pad * 2 + lineH * lines.size
             val top = if (landscape) max(12f, debugTopPx - 40f) else debugTopPx
-            // 가로: LIVE(좌상)와 겹침 → 우상단(준 TF90).
+            // 가로: LIVE(좌상)와 디버그가 겹침 → 우상단.
             val left = if (landscape) w - textW - pad * 2 - 16f else 16f
             canvas.drawRoundRect(
                 left,

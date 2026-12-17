@@ -73,7 +73,7 @@ class SubjectVisionTracker {
     }
 
     private fun toRegion(d: Detection): Detection {
-        val r = SubjectTrackRegionBox.fromDetection(d.left, d.top, d.right, d.bottom, region)
+        val r = SubjectTrackRegionBox.fromDetection(d.left, d.top, d.right, d.bottom, region, frameAspect)
         return Detection(r.left, r.top, r.right, r.bottom, d.confidence, d.locked)
     }
 
