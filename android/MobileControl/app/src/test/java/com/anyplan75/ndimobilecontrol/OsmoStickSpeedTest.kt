@@ -22,19 +22,22 @@ class OsmoStickSpeedTest {
     @Test
     fun om4KeepsAnalogAndTierBaseline() {
         val k = OsmoMobileKind.OM4
-        assertEquals(0.60f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
-        assertEquals(0.80f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
+        assertEquals(0.72f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
+        assertEquals(0.88f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
         assertEquals(1f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
-        // 예전 gain 32는 raw 0.05에서 세 단이 모두 1.0. 지금은 아날로그×단.
-        val raw = 0.25f
+        // raw 0.08은 아직 천장 전. 세 단이 갈라지고 v30(gain 1)보다 큼.
+        val raw = 0.08f
         val s = OsmoStickSpeed.scale(0, raw, k)
         val n = OsmoStickSpeed.scale(1, raw, k)
         val f = OsmoStickSpeed.scale(2, raw, k)
-        assertEquals(0.15f, s, 1e-6f)
-        assertEquals(0.20f, n, 1e-6f)
-        assertEquals(0.25f, f, 1e-6f)
+        assertEquals(0.3456f, s, 1e-4f)
+        assertEquals(0.4224f, n, 1e-4f)
+        assertEquals(0.48f, f, 1e-4f)
         assertTrue(s < n && n < f)
-        assertTrue("작은 패드는 풀스틱보다 느림", s < OsmoStickSpeed.scale(0, 1f, k))
+        assertTrue("v30 보통 raw 0.25=0.20보다 큼", OsmoStickSpeed.scale(1, 0.25f, k) > 0.20f)
+        // 04/01 보통 raw 0.25 → 축. v30은 1156, 지금은 천장 0.88.
+        val axis = Math.round(1024f + OsmoStickSpeed.scale(1, 0.25f, k) * 660f)
+        assertEquals(1605, axis)
     }
 
     @Test

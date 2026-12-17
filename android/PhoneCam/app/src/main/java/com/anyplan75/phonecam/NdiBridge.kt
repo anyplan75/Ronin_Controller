@@ -80,6 +80,12 @@ class NdiBridge(
 
     /** 후면 센서 고정 각도(보통 90). 미리보기 Matrix에 사용. */
     @Volatile private var sensorOrientation: Int = 90
+    /**
+     * 메인 스레드가 미리보기를 맞출 때 찍은 화면 회전.
+     * 카메라 스레드의 display 읽기는 회전 직후 가로 값에 남을 수 있어, 추적·송출은 이 값을 씀.
+     * 미리보기 Matrix 식은 그대로.
+     */
+    @Volatile private var previewDisplayRotation: Int? = null
 
     private val ndiExec = Executors.newSingleThreadExecutor { r ->
         Thread(r, PhoneCamProto.NDI_QUEUE).apply { isDaemon = true }
@@ -743,6 +749,7 @@ class NdiBridge(
     private fun applyPreviewTransform(tv: TextureView, bufW: Int, bufH: Int) {
         if (bufW <= 0 || bufH <= 0) return
         tv.post {
+            noteDisplayRotation()
             val vw = tv.width.toFloat()
             val vh = tv.height.toFloat()
             if (vw <= 1f || vh <= 1f) return@post
@@ -753,7 +760,10 @@ class NdiBridge(
         }
     }
 
-    private fun displayRotation(): Int {
+    /** 미리보기와 같은 회전. 메인에서 찍은 값이 있으면 카메라 스레드도 그걸 씀. */
+    private fun displayRotation(): Int = previewDisplayRotation ?: readDisplayRotation()
+
+    private fun readDisplayRotation(): Int {
         return try {
             if (Build.VERSION.SDK_INT >= 30) {
                 context.display?.rotation ?: Surface.ROTATION_0
@@ -767,6 +777,17 @@ class NdiBridge(
         }
     }
 
+    /** 메인 스레드. 미리보기 변환 직전에 화면 회전을 고정. */
+    fun noteDisplayRotation() {
+        previewDisplayRotation = readDisplayRotation()
+    }
+
+    /** 화면이 세로(0·180)인지. 송출 가로/세로를 기기와 맞출 때. */
+    fun displayIsPortrait(): Boolean {
+        val deg = rotationToDegrees(displayRotation())
+        return deg % 180 == 0
+    }
+
     private fun rotationToDegrees(rotation: Int): Int = when (rotation) {
         Surface.ROTATION_90 -> 90
         Surface.ROTATION_180 -> 180
@@ -776,6 +797,7 @@ class NdiBridge(
 
     /** 레이아웃 후 호출 — 캡처 비율에 맞춰 변환 갱신. */
     fun refreshPreviewTransform() {
+        noteDisplayRotation()
         val tv = textureViewRef ?: return
         applyPreviewTransform(tv, captureWidth, captureHeight)
     }

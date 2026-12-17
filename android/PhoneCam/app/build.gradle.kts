@@ -13,8 +13,8 @@ android {
         applicationId = "com.anyplan75.phonecam"
         minSdk = 26
         targetSdk = 35
-        versionCode = 95
-        versionName = "3.74"
+        versionCode = 96
+        versionName = "3.75"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
