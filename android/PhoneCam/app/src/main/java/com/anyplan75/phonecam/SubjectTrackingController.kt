@@ -254,12 +254,11 @@ class SubjectTrackingController(
         const val BLE_THROTTLE_SECONDS = 0.033
         const val STOP_PACKET_COUNT = 3
 
-        /** OM4 추적 stick. 0.02 이하는 0. 그 밖은 느림 하한 0.60 이상, 천장 1. */
+        /** OM4 추적 stick. 0.02 이하는 0. 그 밖은 패킷 최대 1(04/01 편차 660). */
         fun om4TrackStick(v: Float): Float {
             val a = abs(v)
             if (a < 0.02f) return 0f
-            val lifted = min(1f, max(0.60f, a))
-            return if (v < 0f) -lifted else lifted
+            return if (v < 0f) -1f else 1f
         }
     }
 
@@ -367,7 +366,7 @@ class SubjectTrackingController(
             if (settings.invertY) pitchCmd = -pitchCmd
 
             val zoom = max(1f, settings.zoomFactor)
-            // OM4 조이스틱은 느림 풀스틱 0.60(Δ396) 아래를 안 움직임. 추적 천장 0.55는 그 아래.
+            // OM4 추적은 천장 1. 0.02를 넘으면 om4TrackStick이 패킷 최대 1로 올림.
             val ceiling = if (modelKind == OsmoMobileKind.OM4) max(settings.maxSpeed, 1f) else settings.maxSpeed
             val maxSp = ceiling / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)

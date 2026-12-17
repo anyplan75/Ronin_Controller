@@ -42,7 +42,10 @@ class SubjectTrackingControllerTest {
         )
         om4.start()
         val y4 = om4.update(0.8f, 0.5f, null, true, nowMs = 1_000L, modelKind = OsmoMobileKind.OM4).yaw
-        assertEquals(unk * 2f, y4, 1e-3f)
+        // 배율 2는 PD에 한 번. OM4 stick은 0.02를 넘으면 패킷 최대 ±1.
+        val scaled = unk * 2f
+        val expected = if (kotlin.math.abs(scaled) < 0.02f) 0f else if (scaled < 0f) -1f else 1f
+        assertEquals(expected, y4, 1e-3f)
         assertEquals(2f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM6), 1e-6f)
     }
@@ -130,10 +133,10 @@ class SubjectTrackingControllerTest {
     @Test
     fun om4TrackStickLiftsAboveMoveFloor() {
         assertEquals(0f, SubjectTrackingController.om4TrackStick(0.01f), 1e-6f)
-        assertEquals(0.60f, SubjectTrackingController.om4TrackStick(0.20f), 1e-6f)
-        assertEquals(-0.60f, SubjectTrackingController.om4TrackStick(-0.40f), 1e-6f)
-        assertEquals(0.80f, SubjectTrackingController.om4TrackStick(0.80f), 1e-6f)
-        assertTrue(SubjectTrackingController.om4TrackStick(0.55f) > 0.55f)
+        assertEquals(1f, SubjectTrackingController.om4TrackStick(0.20f), 1e-6f)
+        assertEquals(-1f, SubjectTrackingController.om4TrackStick(-0.40f), 1e-6f)
+        assertEquals(1f, SubjectTrackingController.om4TrackStick(0.80f), 1e-6f)
+        assertEquals(1f, SubjectTrackingController.om4TrackStick(0.55f), 1e-6f)
     }
 
     @Test

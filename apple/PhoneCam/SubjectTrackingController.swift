@@ -361,7 +361,7 @@ final class SubjectTrackingController {
             if settings.invertY { pitchCmd = -pitchCmd }
 
             let zoom = max(1, settings.zoomFactor)
-            // OM4 조이스틱은 느림 풀스틱 0.60(Δ396) 아래를 안 움직임. 추적 천장 0.55는 그 아래.
+            // OM4 추적은 천장 1. 0.02를 넘으면 아래 om4TrackStick이 패킷 최대 1로 올림.
             let maxSp = (modelKind == .om4 ? max(settings.maxSpeed, 1) : settings.maxSpeed) / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
@@ -410,11 +410,11 @@ final class SubjectTrackingController {
         min(hi, max(lo, v))
     }
 
-    /// OM4 추적 stick. 0.02 이하는 0. 그 밖은 느림 하한 0.60 이상, 천장 1.
+    /// OM4 추적 stick. 0.02 이하는 0. 그 밖은 패킷 최대 1(04/01 편차 660).
+    /// 하한 0.60은 느림 풀스틱이라 따라가다 놓침. 1 위로는 축 1684가 막음.
     static func om4TrackStick(_ v: Float) -> Float {
         let a = abs(v)
         if a < 0.02 { return 0 }
-        let lifted = min(1, max(0.60, a))
-        return v < 0 ? -lifted : lifted
+        return v < 0 ? -1 : 1
     }
 }
