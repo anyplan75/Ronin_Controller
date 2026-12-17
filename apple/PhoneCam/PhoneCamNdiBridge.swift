@@ -24,6 +24,8 @@ final class PhoneCamNdiBridge: ObservableObject {
     @Published private(set) var captureSession: AVCaptureSession? = nil
     /// 지금 화면(UI) 방향 각도. 같은 기준(세로90·오른가로0·왼가로180·역세로270).
     @Published private(set) var interfaceAngle: CGFloat = 90
+    /// 미리보기 레이어가 적용한 각도. 추적 버퍼가 이 값을 따름.
+    private var previewRotationAngle: CGFloat?
     @Published private(set) var sdkLinked = false
     /// 폰 카메라 디지털 줌(공개 AVCapture). 짐벌 BLE 줌 아님.
     @Published private(set) var zoomFactor: CGFloat = 1
@@ -146,6 +148,12 @@ final class PhoneCamNdiBridge: ObservableObject {
         setSendPortrait(!sendPortrait)
     }
 
+    /// 미리보기와 같은 기준 각도. 추적 버퍼(캡처 connection)만 맞춤. 미리보기 레이어는 호출측이 이미 맞춤.
+    func notePreviewRotationAngle(_ angle: CGFloat) {
+        previewRotationAngle = angle
+        engine.setPreviewRotationAngle(angle)
+    }
+
     /// 기기 회전 시 캡처 프리뷰 각도만 갱신(송출 토글과 무관).
     /// 회전 알림이 UI 회전보다 먼저 올 수 있어 조금 뒤에 몇 번 더 읽음(같으면 무시).
     func refreshPreviewOrientationForDevice() {
@@ -264,6 +272,9 @@ final class PhoneCamNdiBridge: ObservableObject {
         engine = PhoneCamNdiEngine(sourceName: sourceName)
         engine.setSendPortrait(keepPortrait)
         engine.setInterfaceAngle(interfaceAngle)
+        if let previewAngle = previewRotationAngle {
+            engine.setPreviewRotationAngle(previewAngle)
+        }
         wireEngine()
         note = sdkLinked
             ? "이름 적용 · \(sourceName) · \(Self.isolationNote)"
@@ -841,11 +852,12 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         captureObservers = [ended, runtime, interrupted]
     }
 
-    /// 캡처 각도 = 기기 방향(중력 똑바로). 송출 `sendPortrait`와 분리.
+    /// 캡처(추적 버퍼) 각도. 미리보기 레이어가 쓰는 각도가 있으면 그걸 따르고, 없으면 UI 방향.
+    /// 미리보기 레이어 자체는 여기서 돌리지 않음. 송출 `sendPortrait`와 분리.
     /// landscapeLeft=180 · landscapeRight=0 — 둘 다 “눈과 같게”(한쪽만 뒤집힘 방지).
     private func applyVideoOrientationLocked() {
         guard let conn = videoConnection else { return }
-        let angle = interfaceRotationAngleCached
+        let angle = previewRotationAngleCached ?? interfaceRotationAngleCached
         if #available(iOS 17.0, *) {
             if conn.isVideoRotationAngleSupported(angle) {
                 if abs(conn.videoRotationAngle - angle) > 0.5 {
@@ -864,6 +876,8 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
 
     /// 백 카메라 기준 각도: 세로90 · 오른가로0 · 왼가로180 · 역세로270.
     private var interfaceRotationAngleCached: CGFloat = 90
+    /// 미리보기 RotationCoordinator가 실제로 적용한 각도. nil이면 UI 방향.
+    private var previewRotationAngleCached: CGFloat?
 
     private static func videoOrientation(forAngle angle: CGFloat) -> AVCaptureVideoOrientation {
         switch Int(angle.rounded()) {
@@ -913,6 +927,19 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             guard let self else { return }
             if abs(self.interfaceRotationAngleCached - angle) < 0.5 { return }
             self.interfaceRotationAngleCached = angle
+            // 미리보기 각도가 아직 없으면 UI 방향으로 캡처. 있으면 미리보기 기준 유지.
+            if self.previewRotationAngleCached == nil {
+                self.applyVideoOrientationLocked()
+            }
+        }
+    }
+
+    /// 미리보기 레이어가 적용한 각도. UI orientation과 갈라지면 추적 버퍼는 이 값을 씀.
+    func setPreviewRotationAngle(_ angle: CGFloat) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if let prev = self.previewRotationAngleCached, abs(prev - angle) < 0.5 { return }
+            self.previewRotationAngleCached = angle
             self.applyVideoOrientationLocked()
         }
     }

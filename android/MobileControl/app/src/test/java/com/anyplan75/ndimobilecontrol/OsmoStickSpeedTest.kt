@@ -37,6 +37,17 @@ class OsmoStickSpeedTest {
     }
 
     @Test
+    fun relayKindUsesCameraNotDisconnectedLocalBle() {
+        assertEquals(OsmoMobileKind.OM4, OsmoStickSpeed.kindForRelay(OsmoMobileKind.OM4, "Osmo"))
+        assertEquals(OsmoMobileKind.OM7, OsmoStickSpeed.kindForRelay(null, "OM7 · Pocket"))
+        assertEquals(OsmoMobileKind.OM4, OsmoStickSpeed.kindForRelay(null, "OM4 · Galaxy"))
+        // 로컬 BLE가 끊긴 unknown을 쓰면 BASE. 릴레이는 Camera 기종.
+        assertEquals(OsmoStickSpeed.OM4_TIERS, OsmoStickSpeed.tiers(OsmoStickSpeed.kindForRelay(OsmoMobileKind.OM4, "")))
+        assertEquals(OsmoStickSpeed.WIDE_TIERS, OsmoStickSpeed.tiers(OsmoStickSpeed.kindForRelay(OsmoMobileKind.OM7, "")))
+        assertEquals(OsmoStickSpeed.BASE_TIERS, OsmoStickSpeed.tiers(OsmoMobileKind.UNKNOWN))
+    }
+
+    @Test
     fun om6AndOm7AndroidV29SlowAboveEps() {
         assertEquals(OsmoStickSpeed.WIDE_TIERS, OsmoStickSpeed.OM7_TIERS)
         for (k in listOf(OsmoMobileKind.OM6, OsmoMobileKind.OM7)) {

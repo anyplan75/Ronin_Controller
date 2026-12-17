@@ -211,7 +211,7 @@ class SubjectTrackingService(
         val region = settings.region
         inferExec.execute {
             try {
-                // Vision은 ensureUpright 뒤 좌표. 축 스왑하면 세로 오차가 요로 감.
+                // Vision은 송출과 같은 uprightDeg로 세운 뒤 좌표. 축 스왑하면 세로 오차가 요로 감.
                 settings.portraitSwapAxes = false
                 settings.frontCamera = false
                 @Suppress("UNUSED_VARIABLE")

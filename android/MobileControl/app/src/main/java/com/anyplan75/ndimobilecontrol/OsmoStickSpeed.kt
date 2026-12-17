@@ -63,6 +63,12 @@ object OsmoStickSpeed {
     const val SCALE_VERSION = 29
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
+    /** 폰캠 경유 Control. Camera gimbalKind 우선, 없으면 「OM4 · 이름」 라벨. */
+    fun kindForRelay(remoteKind: OsmoMobileKind?, remoteLabel: String): OsmoMobileKind {
+        if (remoteKind != null && remoteKind != OsmoMobileKind.UNKNOWN) return remoteKind
+        return OsmoMobileKind.detect(remoteLabel) ?: OsmoMobileKind.UNKNOWN
+    }
+
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =
         apply(tiers(kind)[tier.coerceIn(0, 2)], raw)
 

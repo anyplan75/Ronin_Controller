@@ -196,7 +196,7 @@ final class SubjectTrackingService: ObservableObject {
         lastInferAt = now
 
         let z = max(1, Float(ndi?.zoomFactor ?? CGFloat(zoom)))
-        // 캡처 connection이 이미 중력 똑바로로 돌린 버퍼(h>w=세로). Vision·탭과 같은 축.
+        // 캡처 connection이 미리보기와 같은 각도로 돌린 버퍼(h>w=세로). Vision·탭과 같은 축.
         // 여기서 X/Y를 바꾸면 세로 오차가 요(roll)로 가서 잠금 뒤 요가 돈다(준 2026-12-17).
         settings.portraitSwapAxes = false
         settings.frontCamera = front
