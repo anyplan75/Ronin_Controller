@@ -254,17 +254,33 @@ class OM4Adapter : GimbalProtocolAdapter {
 }
 
 /**
- * OM5 자리(실기 전). 광고명 OM5·HG211로 감지 · 핸드셰이크·04/01은 공통 그대로.
- * 실기에서 ACK 00인데 안 움직이면 OM6처럼 `stickCommand = SPEED`로 바꿔 시험.
+ * OM5. 광고명 OM5·HG211.
+ * 준 2026-12-19: 줌(Camera 디지털)만 되고 팬·틸트·요 무반응.
+ * 줌은 BLE stick이 아니라서 연결은 살아 있고 이동 명령만 막힌 상태.
+ * OM6와 같음(04/01 ACK만·본체 무시) → 속도 04/0C + Mimo 준비.
+ * 축 매핑·부호는 바꾸지 않음. 홈은 FE 01만(수평 맞춤 없음).
  */
 class OM5Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM5
-    /** Assist 요=roll 분리. 틸트 기본(미반전). */
+    override val stickCommand get() = OsmoStickCommand.SPEED
+    override val stickMinIntervalMs get() = 0L
+    override val driveMode get() = 2
+    override val levelsAfterRecenter get() = false
+
+    /** 요=roll 칸만 · 팬에 안 섞음. 잔류만 eps로 0. 틸트 부호 그대로. */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
-        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        fun u(v: Float) = if (kotlin.math.abs(v) < OsmoModelGain.SPEED_EPS) 0f else v.coerceIn(-1f, 1f)
         val m = maxStickDps
         return Triple(u(pan) * m, u(tilt) * m, u(roll) * m)
     }
+
+    override fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
+        val (setup, next) = DumlFrame.Mimo.setup(startSeq)
+        val (common, end) = super.handshakeFrames(next)
+        return (setup + common) to end
+    }
+
+    override fun heartbeatFrames(startSeq: Int): Pair<List<ByteArray>, Int> = DumlFrame.Mimo.heartbeat(startSeq)
 }
 
 class OM6Adapter : GimbalProtocolAdapter {

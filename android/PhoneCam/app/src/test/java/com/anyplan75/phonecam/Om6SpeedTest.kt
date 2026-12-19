@@ -75,4 +75,27 @@ class Om6SpeedTest {
             hex(om4.stickFrame(7, 0.6f, 0.6f, 0f)),
         )
     }
+
+    /**
+     * OM5: 준 2026-12-19 줌만·스틱 무반응 → OM6와 같이 04/0C.
+     * 축은 그대로(팬/틸트/롤 분리). 홈 수평 맞춤은 아직 끔.
+     */
+    @Test
+    fun om5SendsSpeedLikeOm6() {
+        val om5 = GimbalProtocolAdapters.make(OsmoMobileKind.OM5)
+        assertEquals(OsmoStickCommand.SPEED, om5.stickCommand)
+        assertEquals(OsmoMobileKind.OM5, OsmoMobileKind.detect("Osmo Mobile 5"))
+        assertEquals(OsmoMobileKind.OM5, OsmoMobileKind.detect("HG211-abc"))
+        assertEquals(false, om5.levelsAfterRecenter)
+        assertEquals(8, om5.stopBurstCount)
+        assertEquals(2, om5.driveMode)
+        assertEquals("551504a90204070040040cb0040000000080031a44", hex(om5.stickFrame(7, 1f, 0f, 0f)))
+        assertArrayEquals(intArrayOf(0, 1200, 0), DumlFrame.speedValues(om5.stickFrame(7, 0f, 1f, 0f)))
+        assertArrayEquals(intArrayOf(0, 0, 1200), DumlFrame.speedValues(om5.stickFrame(7, 0f, 0f, 1f)))
+        assertArrayEquals(intArrayOf(0, 0, 0), DumlFrame.speedValues(om5.stickFrame(7, 0.01f, -0.015f, 0.005f)))
+        // Mimo 준비 프레임이 공통 핸드셰이크 앞에 붙음.
+        val (hs, _) = om5.handshakeFrames(0)
+        assertEquals(true, hs.size > 4)
+        assertEquals(2, DumlFrame.modeValue(hs.last()))
+    }
 }

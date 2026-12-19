@@ -219,27 +219,32 @@ struct OM4Adapter: GimbalProtocolAdapter {
     }
 }
 
-/// OM5 자리(실기 전). 광고명 OM5·HG211로 감지 · 핸드셰이크·04/01은 공통 그대로.
-/// 실기에서 ACK 00인데 안 움직이면 OM6처럼 `stickCommand = .speed`로 바꿔 시험.
+/// OM5. 광고명 OM5·HG211.
+/// 준 2026-12-19: 줌(Camera 디지털)만 되고 팬·틸트·요 무반응.
+/// 줌은 BLE stick이 아니라서 연결·GATT는 살아 있고, 이동만 막힌 상태.
+/// OM6와 같은 패턴(04/01 ACK만·본체 무시) → 속도 04/0C + Mimo 준비.
+/// 축 매핑·부호는 바꾸지 않음(추측 스왑 금지). 홈은 FE 01만(수평 맞춤 없음).
 struct OM5Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om5
     let maxStickDps: Float = 27
-    /// Assist 풀 Δ660 — OM4와 동일 축 스케일(매핑·부호 유지).
     let stickAxisPeakDelta: Float = 660
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
     let hardTiltDeg: Float? = nil
+    let stickCommand: OsmoStickCommand = .speed
+    let stickMinInterval: TimeInterval = 0
+    let driveMode: UInt8 = 2
+    var levelsAfterRecenter: Bool { false }
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
-        commonHandshake(startingSeq: &startingSeq)
+        DumlFrame.Mimo.setup(seq: &startingSeq) + commonHandshake(startingSeq: &startingSeq)
     }
-    /// Assist 요=roll 분리. 틸트 부호 기본(미반전).
+    func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] {
+        DumlFrame.Mimo.heartbeat(seq: &seq)
+    }
+    /// 요=roll 칸만 · 팬에 안 섞음. 잔류만 eps로 0. 틸트 부호 그대로.
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
-        func unit(_ v: Float) -> Float {
-            if v > 1 { return 1 }
-            if v < -1 { return -1 }
-            return v
-        }
+        func unit(_ v: Float) -> Float { abs(v) < OsmoModelGain.speedEps ? 0 : max(-1, min(1, v)) }
         let m = maxStickDps
         return (unit(pan) * m, unit(tilt) * m, unit(roll) * m)
     }
