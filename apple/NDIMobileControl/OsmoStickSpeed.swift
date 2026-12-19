@@ -21,21 +21,20 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 1.0, expo: 1.0),
     ]
 
-    /// **OM5 iPhone** v33. 준 2026-12-19: 전체 단이 너무 빠름 → BASE의 **약 70%(−30%)**.
-    /// 0.60/0.80/1.0 → 0.42/0.56/0.70. Android Control 표는 별도·미변경.
+    /// **OM5 iPhone** v34. 준: 「지금의 느림이 빠름이 되어야」→ 빠름=직전 느림(0.42).
+    /// 직전 0.42/0.56/0.70에 ×(0.42/0.70) → 0.252/0.336/0.42. Android 표 미변경.
     static let om5Tiers: [Tier] = [
+        Tier(ceiling: 0.252, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.336, gain: 1.0, expo: 1.0),
         Tier(ceiling: 0.42, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 0.56, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 0.70, gain: 1.0, expo: 1.0),
     ]
 
-    /// **OM4** v32. 느림·보통은 0.60/0.80·gain 1 그대로.
-    /// 빠름만 gain 7.5 — 직전 gain 3의 2.5배. raw 0.14부터 천장 1.0.
-    /// 천장 1.0은 04/01 최대(축 1684)라 그 이상은 패킷이 커지지 않음.
+    /// **OM4 iPhone** v34. 준: 「지금 빠름×2가 느림」→ 느림 gain = 직전 빠름 gain 7.5×2.
+    /// 3단은 그 위를 벌림. 천장 1.0(04/01 축 최대). 너무 느려 추적 놓침 완화.
     static let om4Tiers: [Tier] = [
-        Tier(ceiling: 0.60, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 0.80, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 7.5, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 15.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 22.5, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 30.0, expo: 1.0),
     ]
 
     /// **OM6=OM7 iPhone** v30.
@@ -72,8 +71,8 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    /// v33: 아이폰 OM5 패드 천장 ×0.7(−30%). OM4/6/7·BASE 그대로.
-    static let scaleVersion = 33
+    /// v34: OM4 느림=구 빠름×2 · OM5 빠름=구 느림. OM6/7·BASE 그대로.
+    static let scaleVersion = 34
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

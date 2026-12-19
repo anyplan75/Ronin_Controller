@@ -18,32 +18,93 @@ enum SubjectTrackRegion: String, Codable, CaseIterable, Equatable {
 }
 
 /// 얼굴(또는 시드) 박스 → 머리/상반신/몸전체 정규화 사각형.
+/// 기종별 배율: OM4=피사체보다 작다→키움 · OM5=상반신이 몸전체처럼→좁힘(준 12-19).
 enum SubjectTrackRegionBox {
+    /// 구역 확장·시드 반폭. 기본=기존 공통값.
+    struct Scale {
+        var headW: CGFloat
+        var headH: CGFloat
+        var headUp: CGFloat
+        var upperW: CGFloat
+        var upperH: CGFloat
+        var upperUp: CGFloat
+        var fullW: CGFloat
+        var fullH: CGFloat
+        var fullUp: CGFloat
+        var seedHead: (CGFloat, CGFloat)
+        var seedUpper: (CGFloat, CGFloat)
+        var seedFull: (CGFloat, CGFloat)
+    }
+
+    static func scale(for kind: OsmoMobileKind) -> Scale {
+        switch kind {
+        case .om4:
+            // 준: 박스가 피사체보다 작음 → 감지·시드 모두 키움.
+            return Scale(
+                headW: 1.28, headH: 1.35, headUp: 0.06,
+                upperW: 2.40, upperH: 4.20, upperUp: 0.14,
+                fullW: 2.70, fullH: 7.80, fullUp: 0.20,
+                seedHead: (0.09, 0.12), seedUpper: (0.16, 0.30), seedFull: (0.18, 0.48)
+            )
+        case .om5:
+            // 준: 머리는 OK · 상반신이 몸전체처럼 → 상반신·시드만 좁힘.
+            return Scale(
+                headW: 1.02, headH: 1.04, headUp: 0.04,
+                upperW: 1.40, upperH: 2.10, upperUp: 0.08,
+                fullW: 2.00, fullH: 5.40, fullUp: 0.16,
+                seedHead: (0.06, 0.085), seedUpper: (0.085, 0.15), seedFull: (0.12, 0.30)
+            )
+        default:
+            return Scale(
+                headW: 1.02, headH: 1.04, headUp: 0.04,
+                upperW: 1.85, upperH: 3.20, upperUp: 0.12,
+                fullW: 2.10, fullH: 6.20, fullUp: 0.18,
+                seedHead: (0.06, 0.085), seedUpper: (0.11, 0.22), seedFull: (0.13, 0.36)
+            )
+        }
+    }
+
     /// face/human 감지 박스를 선택한 구역으로 바꾼다. 원점=좌상단, 0…1.
-    static func fromDetection(_ r: CGRect, region: SubjectTrackRegion, frameAspect: CGFloat = 16.0 / 9.0) -> CGRect {
+    static func fromDetection(
+        _ r: CGRect,
+        region: SubjectTrackRegion,
+        frameAspect: CGFloat = 16.0 / 9.0,
+        kind: OsmoMobileKind = .unknown
+    ) -> CGRect {
         let face = r.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard face.width > 0.01, face.height > 0.01 else { return clamp01(r) }
+        let s = scale(for: kind)
         switch region {
         case .head:
-            // 머리만. 상반신 박스가 들어오면 위쪽 머리로 자른 뒤 조금만 감싼다.
             let head = headSource(face, frameAspect: frameAspect)
-            return expand(head, widthMul: 1.02, heightMul: 1.04, upBias: 0.04)
+            return expand(head, widthMul: s.headW, heightMul: s.headH, upBias: s.headUp)
         case .upperBody:
-            // 얼굴 기준으로 어깨~가슴까지 아래로 늘림.
-            return expand(face, widthMul: 1.85, heightMul: 3.2, upBias: 0.12)
+            // 이미 긴 인물 박스에 또 키우면 몸전체가 됨(OM5 준 보고). 가볍게만 감싼다.
+            let aspect = max(frameAspect, 0.01)
+            let pixelTall = (face.height / max(face.width, 0.001)) / aspect
+            if pixelTall > 1.55 {
+                return expand(face, widthMul: 1.08, heightMul: 1.12, upBias: 0.02)
+            }
+            return expand(face, widthMul: s.upperW, heightMul: s.upperH, upBias: s.upperUp)
         case .fullBody:
-            return expand(face, widthMul: 2.1, heightMul: 6.2, upBias: 0.18)
+            return expand(face, widthMul: s.fullW, heightMul: s.fullH, upBias: s.fullUp)
         }
     }
 
     /// 탭 직후 바로 그릴 시드 박스(감지 전).
     /// `frameAspect`는 세운 영상 가로/세로. 시드 숫자는 가로 16:9 기준이라 세로에서는 픽셀 비율을 맞춘다.
-    static func seed(around p: CGPoint, region: SubjectTrackRegion, frameAspect: CGFloat = 16.0 / 9.0) -> CGRect {
+    static func seed(
+        around p: CGPoint,
+        region: SubjectTrackRegion,
+        frameAspect: CGFloat = 16.0 / 9.0,
+        kind: OsmoMobileKind = .unknown
+    ) -> CGRect {
+        let s = scale(for: kind)
         let (hw0, hh0): (CGFloat, CGFloat) = {
             switch region {
-            case .head: return (0.06, 0.085)
-            case .upperBody: return (0.11, 0.22)
-            case .fullBody: return (0.13, 0.36)
+            case .head: return s.seedHead
+            case .upperBody: return s.seedUpper
+            case .fullBody: return s.seedFull
             }
         }()
         let (hw, hh) = orientHalf(hw: hw0, hh: hh0, frameAspect: frameAspect)
