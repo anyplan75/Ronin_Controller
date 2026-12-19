@@ -175,10 +175,10 @@ enum SubjectTrackRegionBox {
 }
 
 struct SubjectTrackingSettings: Equatable {
-    /// P 게인. 따라가기 반응↑(1.35→1.7). iPhone+Android OM4.
-    var pGain: Float = 1.7
+    /// P 게인. 인식→움직임(TF107 1.7 과속·TF106 1.35 둔함 사이).
+    var pGain: Float = 1.5
     /// D 게인(오차 변화율 감쇠).
-    var dGain: Float = 0.20
+    var dGain: Float = 0.22
     /// EMA 스무딩(0=즉시 · 1=이전만). v7: 0.30→0.18.
     var emaAlpha: Float = 0.18
     /// 데드존 반폭(기본 5%). 안이면 dX/dY·속도 0.
@@ -318,12 +318,12 @@ final class SubjectTrackingController {
     static let om5SlewPerUpdate: Float = 0.08
     /// OM5 데드존 하한(정규화 반폭).
     static let om5DeadzoneFloor: Float = 0.07
-    /// OM4 추적 EMA 하한 — 따라가기 지연↓(0.42→0.18).
-    static let om4EmaAlpha: Float = 0.18
-    /// OM4 한 갱신당 정규화 stick 최대 변화 — 따라가기↑·계단 완화.
-    static let om4SlewPerUpdate: Float = 0.35
-    /// OM4 Assist 무시 방지 하한(작을수록 중간 밀도 유지).
-    static let om4MoveFloor: Float = 0.08
+    /// OM4 EMA — 낮을수록 바로 반응. 부드럽되 지연 금지(0.22).
+    static let om4EmaAlpha: Float = 0.22
+    /// OM4 슬루 — 계단 없이 따라잡기(한 갱신 최대).
+    static let om4SlewPerUpdate: Float = 0.28
+    /// OM4 Assist 하한 — 작은 계단만 막고 밀도 유지.
+    static let om4MoveFloor: Float = 0.10
 
     var settings: SubjectTrackingSettings
     private(set) var phase: SubjectTrackPhase = .idle

@@ -96,7 +96,7 @@ class BleGimbal(private val context: Context) {
     private var smoothPan = 0f
     private var smoothTilt = 0f
     private var smoothRoll = 0f
-    /** 송신 EMA — 계단 완화하되 지연·밀도 죽이지 않게(0.38→0.22). */
+    /** 송신 EMA — 계단만 죽이고 지연 최소화(0.22). */
     private val joystickSmoothAlpha = 0.22f
     private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, PhoneCamProto.BLE_WRITE_QUEUE).apply {

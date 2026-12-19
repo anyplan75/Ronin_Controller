@@ -46,7 +46,7 @@ class SubjectTrackingControllerTest {
         assertTrue("OM4 mul 적용 후 같은 부호", unk < 0f && y4 < 0f)
         assertTrue("OM4가 UNKNOWN보다 세거나 같음(슬루 후)", kotlin.math.abs(y4) + 1e-3f >= kotlin.math.abs(unk) * 0.5f)
         assertTrue("±1 양자화 아님", kotlin.math.abs(y4) < 1f - 1e-3f)
-        assertEquals(3.2f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
+        assertEquals(2.4f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM6), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM5), 1e-6f)
     }
@@ -134,9 +134,10 @@ class SubjectTrackingControllerTest {
     @Test
     fun om4TrackStickKeepsAnalogWithFloor() {
         assertEquals(0f, SubjectTrackingController.om4TrackStick(0.01f), 1e-6f)
-        // 하한 0.08 — 중간 밀도 유지(예전 0.22는 작은 명령이 한 칸으로 점프).
-        assertEquals(0.08f, SubjectTrackingController.om4TrackStick(0.05f), 1e-6f)
+        // 하한 0.10 — 계단만 막고 바로 반응.
+        assertEquals(0.10f, SubjectTrackingController.om4TrackStick(0.05f), 1e-6f)
         assertEquals(0.10f, SubjectTrackingController.om4TrackStick(0.10f), 1e-6f)
+        assertEquals(0.15f, SubjectTrackingController.om4TrackStick(0.15f), 1e-6f)
         assertEquals(-0.40f, SubjectTrackingController.om4TrackStick(-0.40f), 1e-6f)
         assertEquals(0.80f, SubjectTrackingController.om4TrackStick(0.80f), 1e-6f)
         assertEquals(1f, SubjectTrackingController.om4TrackStick(1.2f), 1e-6f)
