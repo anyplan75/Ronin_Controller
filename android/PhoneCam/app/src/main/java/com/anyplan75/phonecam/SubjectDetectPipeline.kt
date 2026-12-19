@@ -30,7 +30,7 @@ class SubjectDetectPipeline {
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
-            .setMinFaceSize(0.04f)
+            .setMinFaceSize(0.03f)
             .enableTracking()
             .build(),
     )
@@ -289,7 +289,8 @@ class SubjectDetectPipeline {
     }
 
     companion object {
-        const val DEFAULT_HOLD_MS = 400L
+        /** 유실 HOLD — 인식↑(350~500). */
+        const val DEFAULT_HOLD_MS = 480L
         const val FACE_TIMEOUT_MS = 350L
         const val POSE_TIMEOUT_MS = 280L
     }

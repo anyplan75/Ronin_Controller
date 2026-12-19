@@ -148,9 +148,9 @@ object SubjectTrackRegionBox {
 /** BLE 실시간 피사체 추적 — 오차→속도(순수 로직). */
 data class SubjectTrackingSettings(
     // v6: 데드존 6% · PD×기종배율(OsmoModelGain) · 이중 클램프 제거.
-    /** 인식→움직임 반응. TF107 과속(1.7)과 TF106 둔함(1.35) 사이. */
-    var pGain: Float = 1.5f,
-    var dGain: Float = 0.22f,
+    /** 인식→움직임. 따라가기↑(피사체 놓침 방지). */
+    var pGain: Float = 1.55f,
+    var dGain: Float = 0.20f,
     var emaAlpha: Float = 0.18f,
     /** 데드존 반폭(기본 5%). 안이면 dX/dY·속도 0. */
     var deadzone: Float = 0.05f,
@@ -277,14 +277,20 @@ class SubjectTrackingController(
         /** 머리 구역 틸트 조준 Y — 위쪽 1/3. */
         const val AIM_HEAD_TILT_Y = 1f / 3f
 
-        /** OM4 EMA — 낮을수록 바로 반응. 부드럽되 지연 금지(0.22). */
-        const val OM4_EMA_ALPHA = 0.22f
-        /** OM4 슬루 — 계단 없이 따라잡기(한 갱신 최대). */
-        const val OM4_SLEW_PER_UPDATE = 0.28f
-        /** OM4 Assist 하한 — 작은 계단만 막고 밀도 유지. */
-        const val OM4_MOVE_FLOOR = 0.10f
-        /** 데드존 하한(~7%). */
-        const val DEADZONE_FLOOR = 0.07f
+        /** 시작·멈춤 EMA(부드러움). 중간 구간은 [om4CruiseEma]로 바로 반응. */
+        const val OM4_EDGE_EMA = 0.38f
+        /** 중간(순항) EMA — 과다 스무딩 금지. */
+        const val OM4_CRUISE_EMA = 0.10f
+        /** 시작·멈춤 슬루. */
+        const val OM4_EDGE_SLEW = 0.16f
+        /** 중간 슬루 — 따라잡기↑. */
+        const val OM4_CRUISE_SLEW = 0.42f
+        /** |cmd|/|current| 이하면 시작·멈춤 구간. */
+        const val OM4_EDGE_BAND = 0.15f
+        /** OM4 Assist 하한. */
+        const val OM4_MOVE_FLOOR = 0.08f
+        /** 데드존 하한(~5% — 잠금 빨리, 떨림은 시작/멈춤 EMA로). */
+        const val DEADZONE_FLOOR = 0.05f
         /** FACE↔POSE 전환 직후 D항 절대 상한(정규화/초). */
         const val SOURCE_SWITCH_D_MAX = 1.2f
 
@@ -295,6 +301,16 @@ class SubjectTrackingController(
             val mag = min(1f, max(a, OM4_MOVE_FLOOR))
             return if (v < 0f) -mag else mag
         }
+
+        /** 시작·멈춤만 부드럽게, 중간은 바로. */
+        fun om4Edge(current: Float, cmd: Float): Boolean =
+            abs(current) < OM4_EDGE_BAND || abs(cmd) < OM4_EDGE_BAND
+
+        fun om4EmaAlpha(current: Float, cmd: Float): Float =
+            if (om4Edge(current, cmd)) OM4_EDGE_EMA else OM4_CRUISE_EMA
+
+        fun om4Slew(current: Float, cmd: Float): Float =
+            if (om4Edge(current, cmd)) OM4_EDGE_SLEW else OM4_CRUISE_SLEW
 
         fun approach(current: Float, toward: Float, maxStep: Float): Float {
             val step = max(0f, maxStep)
@@ -384,7 +400,7 @@ class SubjectTrackingController(
             val aimY = if (settings.region == SubjectTrackRegion.HEAD) AIM_HEAD_TILT_Y else 0.5f
             var errX = centerX - aimX
             var errY = centerY - aimY
-            // 데드존 ~7% 하한. 유실·소스 전환 때 과도한 D로 틸트 하강 방지.
+            // 데드존. 유실·소스 전환 때 과도한 D로 틸트 하강 방지.
             val dz = max(DEADZONE_FLOOR, max(0f, settings.deadzone))
             if (abs(errX) < dz) errX = 0f
             if (abs(errY) < dz) errY = 0f
@@ -432,21 +448,20 @@ class SubjectTrackingController(
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
-            val a = clamp(
-                if (modelKind == OsmoMobileKind.OM4) max(settings.emaAlpha, OM4_EMA_ALPHA) else settings.emaAlpha,
-                0f,
-                0.95f,
-            )
-            val filteredYaw = a * emaYaw + (1 - a) * yawCmd
-            val filteredPitch = a * emaPitch + (1 - a) * pitchCmd
             if (modelKind == OsmoMobileKind.OM4) {
-                emaYaw = approach(emaYaw, filteredYaw, OM4_SLEW_PER_UPDATE)
-                emaPitch = approach(emaPitch, filteredPitch, OM4_SLEW_PER_UPDATE)
+                // 시작·멈춤만 EMA↑·슬루↓. 중간은 바로 따라감(준 TF108).
+                val aY = clamp(om4EmaAlpha(emaYaw, yawCmd), 0f, 0.95f)
+                val aP = clamp(om4EmaAlpha(emaPitch, pitchCmd), 0f, 0.95f)
+                val filteredYaw = aY * emaYaw + (1 - aY) * yawCmd
+                val filteredPitch = aP * emaPitch + (1 - aP) * pitchCmd
+                emaYaw = approach(emaYaw, filteredYaw, om4Slew(emaYaw, yawCmd))
+                emaPitch = approach(emaPitch, filteredPitch, om4Slew(emaPitch, pitchCmd))
                 emaYaw = om4TrackStick(emaYaw)
                 emaPitch = om4TrackStick(emaPitch)
             } else {
-                emaYaw = filteredYaw
-                emaPitch = filteredPitch
+                val a = clamp(settings.emaAlpha, 0f, 0.95f)
+                emaYaw = a * emaYaw + (1 - a) * yawCmd
+                emaPitch = a * emaPitch + (1 - a) * pitchCmd
             }
 
             if (nowMs - lastEmitAtMs >= (BLE_THROTTLE_SECONDS * 1000).toLong()) {
