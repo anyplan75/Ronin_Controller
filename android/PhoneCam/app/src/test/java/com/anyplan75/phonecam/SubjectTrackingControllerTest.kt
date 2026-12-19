@@ -46,7 +46,7 @@ class SubjectTrackingControllerTest {
         assertTrue("OM4 mul 적용 후 같은 부호", unk < 0f && y4 < 0f)
         assertTrue("OM4가 UNKNOWN보다 세거나 같음(슬루 후)", kotlin.math.abs(y4) + 1e-3f >= kotlin.math.abs(unk) * 0.5f)
         assertTrue("±1 양자화 아님", kotlin.math.abs(y4) < 1f - 1e-3f)
-        assertEquals(2.8f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
+        assertEquals(3.6f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM6), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM5), 1e-6f)
     }
@@ -132,9 +132,10 @@ class SubjectTrackingControllerTest {
     }
 
     @Test
-    fun om4EmaMatchesOm67LightSmoothing() {
-        // 준 TF109: OM4도 OM6/7급 가벼운 EMA(0.12). edge/슬루/하한 제거.
-        assertEquals(0.12f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
+    fun om4EmaNearPassthroughForCatchup() {
+        // 준 TF110: 고정 0.05(settings와 무관). max(settings,0.12)는 체감 없음.
+        assertEquals(0.05f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
+        assertEquals(1.75f, SubjectTrackingController.OM4_P_GAIN_FLOOR, 1e-6f)
     }
 
     @Test

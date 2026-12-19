@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
-/** 속도 3단 — scaleVersion 40(Android OM4 명확 3단). */
+/** 속도 3단 — scaleVersion 41(Android OM4 체감 3단). */
 class OsmoStickSpeedTest {
     private val eps = 0.02f
 
@@ -21,19 +21,20 @@ class OsmoStickSpeedTest {
     @Test
     fun om4AndroidClearThreeTiers() {
         val k = OsmoMobileKind.OM4
-        assertEquals(0.55f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
-        assertEquals(0.80f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
+        // v41: gain1·풀스틱=천장. v40 gain2는 중간 스틱 조기천장 → 「속도변화 없다」.
+        assertEquals(0.30f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
+        assertEquals(0.65f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
         assertEquals(1.0f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
-        val raw = 0.25f
+        val raw = 0.50f
         val s = OsmoStickSpeed.scale(0, raw, k)
         val n = OsmoStickSpeed.scale(1, raw, k)
         val f = OsmoStickSpeed.scale(2, raw, k)
-        assertEquals(0.275f, s, 1e-4f)
-        assertEquals(0.40f, n, 1e-4f)
+        assertEquals(0.15f, s, 1e-4f)
+        assertEquals(0.325f, n, 1e-4f)
         assertEquals(0.50f, f, 1e-4f)
         assertTrue(s < n && n < f)
-        // 단 간격이 좁지 않음(풀스틱 느림↔보통 ≥0.20).
-        assertTrue(OsmoStickSpeed.scale(1, 1f, k) - OsmoStickSpeed.scale(0, 1f, k) >= 0.20f)
+        assertTrue(OsmoStickSpeed.scale(1, 1f, k) - OsmoStickSpeed.scale(0, 1f, k) >= 0.30f)
+        assertEquals(41, OsmoStickSpeed.SCALE_VERSION)
     }
 
     @Test

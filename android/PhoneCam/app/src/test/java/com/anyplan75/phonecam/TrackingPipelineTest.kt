@@ -35,9 +35,9 @@ class TrackingPipelineTest {
     }
 
     @Test
-    fun om4LightEmaNoEdgeStack() {
-        // 준 TF109: 이중 스무딩 제거. OM4 EMA=0.12, OM5 프로필 상수와 무관.
-        assertEquals(0.12f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
+    fun om4CatchupEmaFixed() {
+        // 준 TF110: OM4 EMA=0.05 고정. OM5 프로필 상수와 무관.
+        assertEquals(0.05f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
         assertEquals(0.05f, SubjectTrackingController.DEADZONE_FLOOR, 1e-6f)
     }
 }
