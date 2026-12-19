@@ -21,8 +21,8 @@ android {
         create("ptz") {
             dimension = "device"
             applicationId = "com.anyplan75.ptzmobilecontrol"
-            versionCode = 5
-            versionName = "1.4"
+            versionCode = 6
+            versionName = "1.5"
         }
     }
 

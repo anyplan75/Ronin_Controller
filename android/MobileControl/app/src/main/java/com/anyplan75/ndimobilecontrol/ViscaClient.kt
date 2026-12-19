@@ -71,6 +71,31 @@ object ViscaClient {
         }
     }
 
+    /**
+     * Visca Direct Zoom 절대값. zoomNorm 0…1 → 0…0x4000.
+     * 연속 Tele/Wide(04 07)가 아님 — 슬라이더 위치에 고정.
+     */
+    fun zoomAbsolute(host: String, port: Int, zoomNorm: Float) {
+        val h = host.trim()
+        if (h.isEmpty() || NdiSourceBrowser.isLoopback(h)) return
+        val steps = (zoomNorm.coerceIn(0f, 1f) * 0x4000).toInt()
+        val bits = steps and 0xFFFF
+        val data = byteArrayOf(
+            0x81.toByte(), 0x01, 0x04, 0x47,
+            ((bits shr 12) and 0x0F).toByte(),
+            ((bits shr 8) and 0x0F).toByte(),
+            ((bits shr 4) and 0x0F).toByte(),
+            (bits and 0x0F).toByte(),
+            0xFF.toByte(),
+        )
+        exec.execute {
+            try {
+                sendTcp(h, port, data)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun speedByte(v: Float): Byte {
         val a = min(1f, abs(v))
         return max(1, min(0x18, (a * 0x18).toInt())).toByte()
