@@ -626,13 +626,16 @@ final class PhoneCamSession: ObservableObject {
     /// 피사체추적 토글. OFF→ON(주황)→LOCKED(초록·stickArmed)→OFF. Follow(1) 금지.
     func toggleSubjectTracking() {
         if ptzLocalTrackMode {
-            let on = subjectTracker.armOrDisable()
+            _ = subjectTracker.armOrDisable()
             subjectTracking = subjectTracker.enabled
             mirrorLocalTrackToRemoteOverlay()
+            let hasFrame = onvifPreview.previewImage != nil || ndi.previewImage != nil
             if !subjectTracker.enabled {
                 lastCommandNote = "PTZ 추적 끔 · Visca 정지"
             } else if subjectTracker.isStickArmed {
                 lastCommandNote = "PTZ 추적 LOCKED · Visca"
+            } else if !hasFrame {
+                lastCommandNote = "PTZ 추적 ON · 미리보기 오면 인식"
             } else {
                 lastCommandNote = "PTZ 추적 ON · 탭/잠금"
             }

@@ -2,9 +2,6 @@ package com.anyplan75.ndimobilecontrol
 
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Executors
@@ -12,7 +9,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-/** Visca. 연속 이동은 기존 UDP, 홈은 TCP CAM_Home(이 PTZ 1259). */
+/** Visca TCP 1259(이 PTZ). 팬·틸트·줌·홈 모두 TCP — iOS Visca와 동일. */
 object ViscaClient {
     private val exec = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ndi.ctrl.visca").apply { isDaemon = true }
@@ -23,24 +20,35 @@ object ViscaClient {
         if (h.isEmpty() || NdiSourceBrowser.isLoopback(h)) return
         exec.execute {
             try {
-                DatagramSocket().use { sock ->
-                    sock.soTimeout = 200
-                    val addr = InetAddress.getByName(h)
-                    if (abs(pan) < 0.02f && abs(tilt) < 0.02f) {
-                        sendUdp(sock, addr, port, byteArrayOf(0x81.toByte(), 0x01, 0x06, 0x01, 0x03, 0x03, 0x03, 0x03, 0xFF.toByte()))
-                    } else {
-                        val ps = speedByte(pan)
-                        val ts = speedByte(tilt)
-                        val pd = if (pan >= 0) 0x02.toByte() else 0x01.toByte()
-                        val td = if (tilt >= 0) 0x01.toByte() else 0x02.toByte()
-                        sendUdp(sock, addr, port, byteArrayOf(0x81.toByte(), 0x01, 0x06, 0x01, ps, ts, pd, td, 0xFF.toByte()))
-                    }
-                    if (abs(zoom) >= 0.02f) {
-                        val z = if (zoom > 0) 0x02.toByte() else 0x03.toByte()
-                        sendUdp(sock, addr, port, byteArrayOf(0x81.toByte(), 0x01, 0x04, 0x07, z, 0xFF.toByte()))
-                    } else {
-                        sendUdp(sock, addr, port, byteArrayOf(0x81.toByte(), 0x01, 0x04, 0x07, 0x00, 0xFF.toByte()))
-                    }
+                if (abs(pan) >= 0.02f || abs(tilt) >= 0.02f) {
+                    val ps = speedByte(pan)
+                    val ts = speedByte(tilt)
+                    val pd = if (pan >= 0) 0x02.toByte() else 0x01.toByte()
+                    val td = if (tilt >= 0) 0x01.toByte() else 0x02.toByte()
+                    sendTcp(
+                        h, port,
+                        byteArrayOf(0x81.toByte(), 0x01, 0x06, 0x01, ps, ts, pd, td, 0xFF.toByte()),
+                    )
+                } else if (abs(zoom) < 0.02f) {
+                    // 정지: 팬·틸트 정지 + 줌 정지
+                    sendTcp(
+                        h, port,
+                        byteArrayOf(
+                            0x81.toByte(), 0x01, 0x06, 0x01, 0x01, 0x01, 0x03, 0x03, 0xFF.toByte(),
+                        ),
+                    )
+                }
+                if (abs(zoom) >= 0.02f) {
+                    val z = if (zoom > 0) 0x02.toByte() else 0x03.toByte()
+                    sendTcp(
+                        h, port,
+                        byteArrayOf(0x81.toByte(), 0x01, 0x04, 0x07, z, 0xFF.toByte()),
+                    )
+                } else {
+                    sendTcp(
+                        h, port,
+                        byteArrayOf(0x81.toByte(), 0x01, 0x04, 0x07, 0x00, 0xFF.toByte()),
+                    )
                 }
             } catch (_: Exception) {
             }
@@ -66,10 +74,6 @@ object ViscaClient {
     private fun speedByte(v: Float): Byte {
         val a = min(1f, abs(v))
         return max(1, min(0x18, (a * 0x18).toInt())).toByte()
-    }
-
-    private fun sendUdp(sock: DatagramSocket, addr: InetAddress, port: Int, data: ByteArray) {
-        sock.send(DatagramPacket(data, data.size, addr, port))
     }
 
     private fun sendTcp(host: String, port: Int, data: ByteArray): Boolean {

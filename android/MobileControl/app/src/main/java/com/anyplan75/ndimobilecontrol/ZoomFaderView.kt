@@ -21,6 +21,8 @@ class ZoomFaderView @JvmOverloads constructor(
         }
     var onFactor: ((Float) -> Unit)? = null
     var onNudge: ((Float) -> Unit)? = null
+    /** 손 떼기(PTZ Visca 줌 정지). */
+    var onRelease: (() -> Unit)? = null
     var enabledUi: Boolean = true
         set(value) {
             field = value
@@ -97,6 +99,10 @@ class ZoomFaderView @JvmOverloads constructor(
                 if (event.y > plusBottom && event.y < minusTop) {
                     applyY(event.y, trackTop, trackBottom)
                 }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                onRelease?.invoke()
                 return true
             }
         }

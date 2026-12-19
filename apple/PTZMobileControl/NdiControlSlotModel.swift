@@ -337,7 +337,7 @@ final class NdiControlSlotModel: ObservableObject {
         onAppSettingsChanged?()
     }
 
-    /// Control25 세로 줌 페이더.
+    /// Control25 세로 줌 페이더(+/- 탭).
     func nudgeZoom(delta: Float) {
         switch driveKind {
         case .previewOnly:
@@ -349,6 +349,30 @@ final class NdiControlSlotModel: ObservableObject {
             let z: Float = delta >= 0 ? speedZoom() : -speedZoom()
             setAxes(pan: 0, tilt: 0, yaw: 0, zoom: z)
         }
+    }
+
+    /// 세로 슬라이더 드래그. PTZ는 Visca 연속 줌(디지털 setZoom 아님).
+    func applyZoomFader(factor: Float) {
+        let next = max(1.0, min(6.0, factor))
+        switch driveKind {
+        case .previewOnly:
+            return
+        case .osmoBle, .cameraTcp:
+            zoomFactor = next
+            session.setZoom(zoomFactor)
+        case .viscaPtz:
+            let delta = next - zoomFactor
+            zoomFactor = next
+            guard abs(delta) > 0.01 else { return }
+            let z: Float = delta > 0 ? speedZoom() : -speedZoom()
+            setAxes(pan: 0, tilt: 0, yaw: 0, zoom: z)
+        }
+    }
+
+    /// 줌 슬라이더 손 떼기 → Visca 줌 정지.
+    func endZoomFader() {
+        guard driveKind == .viscaPtz else { return }
+        deadman()
     }
 
     private func speedZoom() -> Float {
