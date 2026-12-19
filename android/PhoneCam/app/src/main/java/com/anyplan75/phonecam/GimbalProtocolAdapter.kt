@@ -83,9 +83,9 @@ enum class OsmoStickCommand { JOYSTICK, SPEED }
  */
 object OsmoModelGain {
     fun trackMultiplier(kind: OsmoMobileKind): Float = when (kind) {
-        OsmoMobileKind.OM4 -> 2.0f
+        OsmoMobileKind.OM4 -> 1.0f
         OsmoMobileKind.OM6, OsmoMobileKind.OM7 -> 0.35f
-        OsmoMobileKind.OM5 -> 1.0f
+        OsmoMobileKind.OM5 -> 0.35f
         else -> 1.0f
     }
 
@@ -237,20 +237,32 @@ interface GimbalProtocolAdapter {
     }
 }
 
+/**
+ * OM4. 예전 04/01 Assist Δ660은 준 실기에서 gain만 키워도 「여전히 느림」.
+ * OM5/6와 같이 04/0C + Mimo. 축 부호(틸트−·요=roll) 유지.
+ */
 class OM4Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM4
     override val maxStickDps: Float get() = 27f
-    /** TF39 6600=조기포화 → Assist Δ660 전 패드 선형. */
     override val stickAxisPeakDelta: Float get() = 660f
-    /**
-     * Assist `04/01` = tilt|roll|pan. 요=roll · 팬=pan 분리.
-     * 요→팬 합산은 요가 팬처럼만 움직임=실패. 틸트− 유지.
-     */
+    override val stickCommand get() = OsmoStickCommand.SPEED
+    override val stickMinIntervalMs get() = 0L
+    override val driveMode get() = 2
+
+    /** 요=roll · 팬=pan 분리. 요→팬 합산=실패. 틸트− 유지. 잔류만 eps. */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
-        fun u(v: Float) = v.coerceIn(-1f, 1f)
+        fun u(v: Float) = if (kotlin.math.abs(v) < OsmoModelGain.SPEED_EPS) 0f else v.coerceIn(-1f, 1f)
         val m = maxStickDps
         return Triple(u(pan) * m, u(-tilt) * m, u(roll) * m)
     }
+
+    override fun handshakeFrames(startSeq: Int): Pair<List<ByteArray>, Int> {
+        val (setup, next) = DumlFrame.Mimo.setup(startSeq)
+        val (common, end) = super.handshakeFrames(next)
+        return (setup + common) to end
+    }
+
+    override fun heartbeatFrames(startSeq: Int): Pair<List<ByteArray>, Int> = DumlFrame.Mimo.heartbeat(startSeq)
 }
 
 /**

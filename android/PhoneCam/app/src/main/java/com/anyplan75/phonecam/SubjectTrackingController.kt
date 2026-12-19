@@ -50,7 +50,8 @@ object SubjectTrackRegionBox {
                 expand(head.left, head.top, head.width, head.height, 1.02f, 1.04f, 0.04f)
             }
             SubjectTrackRegion.UPPER_BODY -> expand(l, t, fw, fh, 1.85f, 3.2f, 0.12f)
-            SubjectTrackRegion.FULL_BODY -> expand(l, t, fw, fh, 2.1f, 6.2f, 0.18f)
+            // 준: 전신이 잡혀도 화면을 꽉 채우지 말고 주변에 여백.
+            SubjectTrackRegion.FULL_BODY -> withFrameMargin(expand(l, t, fw, fh, 2.1f, 6.2f, 0.18f))
         }
     }
 
@@ -71,7 +72,24 @@ object SubjectTrackRegionBox {
         // 시드 숫자는 가로 16:9에서 맞춘 값. 세로 화면은 가로·세로 픽셀이 바뀌므로
         // 같은 정규화 값을 쓰면 박스가 세로로 길어진다(준 2026-12-17).
         val (hw, hh) = orientHalf(hw0, hh0, frameAspect)
-        return clamp(nx - hw, ny - hh * 0.35f, nx + hw, ny - hh * 0.35f + hh)
+        val box = clamp(nx - hw, ny - hh * 0.35f, nx + hw, ny - hh * 0.35f + hh)
+        return if (region == SubjectTrackRegion.FULL_BODY) withFrameMargin(box) else box
+    }
+
+    /** 전신 박스 가장자리 여백(한쪽 약 8%). */
+    const val FULL_BODY_EDGE_MARGIN = 0.08f
+
+    fun withFrameMargin(r: Rect, margin: Float = FULL_BODY_EDGE_MARGIN): Rect {
+        val m = margin.coerceIn(0f, 0.2f)
+        val maxW = max(0.2f, 1f - 2f * m)
+        val maxH = max(0.2f, 1f - 2f * m)
+        val w = min(r.width, maxW)
+        val h = min(r.height, maxH)
+        var left = r.midX - w * 0.5f
+        var top = r.midY - h * 0.5f
+        left = left.coerceIn(m, 1f - m - w)
+        top = top.coerceIn(m, 1f - m - h)
+        return Rect(left, top, left + w, top + h)
     }
 
     /** 가로에서 맞춘 반폭·반높이를 지금 화면 비율의 정규화 값으로. */
@@ -328,8 +346,11 @@ class SubjectTrackingController(
         if (centerX != null && centerY != null) {
             lastSeenAtMs = nowMs
             phase = if (locked) SubjectTrackPhase.LOCKED else SubjectTrackPhase.HUNTING
-            var errX = centerX - 0.5f
-            var errY = centerY - 0.5f
+            // 조준점: 기본 중앙. 머리 구역은 위쪽 1/3(준).
+            val aimX = 0.5f
+            val aimY = if (settings.region == SubjectTrackRegion.HEAD) 1f / 3f else 0.5f
+            var errX = centerX - aimX
+            var errY = centerY - aimY
             // 데드존 안 → OFF(0). 이중 클램프 없이 여기서만.
             val dz = max(0f, settings.deadzone)
             if (abs(errX) < dz) errX = 0f

@@ -5,14 +5,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
-/** 속도 3단 — scaleVersion 30. 패드는 아날로그, 단은 기준 배율. */
+/** 속도 3단 — scaleVersion 35. */
 class OsmoStickSpeedTest {
     private val eps = 0.02f
 
     private fun packet(kind: OsmoMobileKind, tier: Int, raw: Float): Float {
         val scaled = OsmoStickSpeed.scale(tier, raw, kind)
-        // OM6/7 Camera clamp: |v| < SPEED_EPS 이면 0. OM4는 eps 없음.
-        return if (kind == OsmoMobileKind.OM6 || kind == OsmoMobileKind.OM7) {
+        return if (kind == OsmoMobileKind.OM6 || kind == OsmoMobileKind.OM7 ||
+            kind == OsmoMobileKind.OM5 || kind == OsmoMobileKind.OM4
+        ) {
             if (abs(scaled) < eps) 0f else scaled
         } else {
             scaled
@@ -20,29 +21,39 @@ class OsmoStickSpeedTest {
     }
 
     @Test
-    fun om4KeepsAnalogAndTierBaseline() {
+    fun om4SpeedTiersWideHigh() {
         val k = OsmoMobileKind.OM4
-        assertEquals(0.72f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
-        assertEquals(0.88f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
+        assertEquals(0.65f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
+        assertEquals(0.85f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
         assertEquals(1f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
-        // raw 0.08은 아직 천장 전. 세 단이 갈라지고 v30(gain 1)보다 큼.
-        val raw = 0.08f
+        val raw = 0.5f
         val s = OsmoStickSpeed.scale(0, raw, k)
         val n = OsmoStickSpeed.scale(1, raw, k)
         val f = OsmoStickSpeed.scale(2, raw, k)
-        assertEquals(0.3456f, s, 1e-4f)
-        assertEquals(0.4224f, n, 1e-4f)
-        assertEquals(0.48f, f, 1e-4f)
         assertTrue(s < n && n < f)
-        assertTrue("v30 보통 raw 0.25=0.20보다 큼", OsmoStickSpeed.scale(1, 0.25f, k) > 0.20f)
-        // 04/01 보통 raw 0.25 → 축. v30은 1156, 지금은 천장 0.88.
-        val axis = Math.round(1024f + OsmoStickSpeed.scale(1, 0.25f, k) * 660f)
-        assertEquals(1605, axis)
+        assertEquals(0.325f, s, 1e-4f)
+        assertEquals(0.425f, n, 1e-4f)
+        assertEquals(0.5f, f, 1e-4f)
+    }
+
+    @Test
+    fun om5SpeedTiersWideLow() {
+        val k = OsmoMobileKind.OM5
+        assertEquals(OsmoStickSpeed.OM5_TIERS, OsmoStickSpeed.tiers(k))
+        assertEquals(0.10f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
+        assertEquals(0.20f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
+        assertEquals(0.35f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
+        val raw = 0.5f
+        val s = packet(k, 0, raw)
+        val n = packet(k, 1, raw)
+        val f = packet(k, 2, raw)
+        assertTrue(s < n && n < f)
+        assertTrue(s > eps)
     }
 
     @Test
     fun unrecognizedOsmoUsesBaseTable() {
-        for (k in listOf(OsmoMobileKind.OM5, OsmoMobileKind.OSMO_OTHER, OsmoMobileKind.UNKNOWN)) {
+        for (k in listOf(OsmoMobileKind.OSMO_OTHER, OsmoMobileKind.UNKNOWN)) {
             assertEquals("$k", OsmoStickSpeed.BASE_TIERS, OsmoStickSpeed.tiers(k))
         }
     }
@@ -79,7 +90,6 @@ class OsmoStickSpeedTest {
             assertEquals("$k fast packet", 0.25f, f, 1e-6f)
             assertTrue("$k 느림 패킷이 eps 통과", s > eps)
             assertTrue("$k 같은 패드에서 느림<보통<빠름", s < n && n < f)
-            // 04/0C 0.1°/s
             assertEquals(120, (s * 1200f).toInt())
             assertEquals(210, (n * 1200f).toInt())
             assertEquals(300, (f * 1200f).toInt())

@@ -87,7 +87,8 @@ enum SubjectTrackRegionBox {
             }
             return expand(face, widthMul: s.upperW, heightMul: s.upperH, upBias: s.upperUp)
         case .fullBody:
-            return expand(face, widthMul: s.fullW, heightMul: s.fullH, upBias: s.fullUp)
+            // 준: 전신이 잡혀도 화면을 꽉 채우지 말고 주변에 여백.
+            return withFrameMargin(expand(face, widthMul: s.fullW, heightMul: s.fullH, upBias: s.fullUp))
         }
     }
 
@@ -108,7 +109,25 @@ enum SubjectTrackRegionBox {
             }
         }()
         let (hw, hh) = orientHalf(hw: hw0, hh: hh0, frameAspect: frameAspect)
-        return clamp01(CGRect(x: p.x - hw, y: p.y - hh * 0.35, width: hw * 2, height: hh))
+        let box = clamp01(CGRect(x: p.x - hw, y: p.y - hh * 0.35, width: hw * 2, height: hh))
+        return region == .fullBody ? withFrameMargin(box) : box
+    }
+
+    /// 전신 박스 최대 크기·가장자리 여백(한쪽 약 8%). 꽉 찬 인식도 화면 가장자리에 틈을 남김.
+    static let fullBodyEdgeMargin: CGFloat = 0.08
+
+    static func withFrameMargin(_ r: CGRect, margin: CGFloat = fullBodyEdgeMargin) -> CGRect {
+        let m = max(0, min(0.2, margin))
+        let maxW = max(0.2, 1 - 2 * m)
+        let maxH = max(0.2, 1 - 2 * m)
+        var box = r.standardized
+        let w = min(box.width, maxW)
+        let h = min(box.height, maxH)
+        var x = box.midX - w * 0.5
+        var y = box.midY - h * 0.5
+        x = min(1 - m - w, max(m, x))
+        y = min(1 - m - h, max(m, y))
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 
     /// 가로에서 맞춘 반폭·반높이를 지금 화면 비율의 정규화 값으로.
@@ -381,10 +400,13 @@ final class SubjectTrackingController {
             phase = locked ? .locked : .hunting
             let cx = Float(c.x)
             let cy = Float(c.y)
+            // 조준점: 기본 화면 중앙. 머리 구역은 위쪽 1/3(준: 머리가 높이의 1/3에).
+            let aimX: Float = 0.5
+            let aimY: Float = settings.region == .head ? (1.0 / 3.0) : 0.5
             // 화면 오차(오른쪽 +, 아래 +). 닫힌루프 요는 아래에서 부호 반전.
             // 데드존 안 → OFF(0). 이중 클램프 없이 여기서만.
-            var errX = cx - 0.5
-            var errY = cy - 0.5
+            var errX = cx - aimX
+            var errY = cy - aimY
             // OM5: 미세 오차→04/0C 잔떨림. 기본 5%보다 조금 넓혀 잡음만 죽임(놓침 방지).
             let dz = max(0, modelKind == .om5 ? max(settings.deadzone, Self.om5DeadzoneFloor) : settings.deadzone)
             if abs(errX) < dz { errX = 0 }
@@ -429,7 +451,7 @@ final class SubjectTrackingController {
             if settings.invertY { pitchCmd = -pitchCmd }
 
             let zoom = max(1, settings.zoomFactor)
-            // OM4 추적은 천장 1. 0.02를 넘으면 아래 om4TrackStick이 패킷 최대 1로 올림.
+            // OM4(04/0C): 추적 천장 1 = 120°/s. 0.02 넘으면 om4TrackStick이 ±1.
             let maxSp = (modelKind == .om4 ? max(settings.maxSpeed, 1) : settings.maxSpeed) / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
@@ -490,8 +512,8 @@ final class SubjectTrackingController {
         min(hi, max(lo, v))
     }
 
-    /// OM4 추적 stick. 0.02 이하는 0. 그 밖은 패킷 최대 1(04/01 편차 660).
-    /// 하한 0.60은 느림 풀스틱이라 따라가다 놓침. 1 위로는 축 1684가 막음.
+    /// OM4 추적 stick. 0.02 이하는 0. 그 밖은 최대 1(04/0C 120°/s).
+    /// 하한 0.60은 느림 풀스틱이라 따라가다 놓침.
     static func om4TrackStick(_ v: Float) -> Float {
         let a = abs(v)
         if a < 0.02 { return 0 }

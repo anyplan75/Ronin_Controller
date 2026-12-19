@@ -5,17 +5,16 @@ import kotlin.math.pow
 import kotlin.math.sign
 
 /**
- * Osmo(TCP·BLE) 패드 속도 3단. OM4·BASE는 공통, OM6/7은 Android 표.
+ * Osmo(TCP·BLE) 패드 속도 3단. 기종별 표 분리.
  *
- * 준 2026-12-17: 패드를 조금만 밀면 느린 것은 정상. 3단은 그 아날로그의 **기준 배율**.
- * OM6/7·BASE는 gain 1. OM4만 04/01이 작은 값에서 거의 안 움직여 gain 6.
+ * v35: OM4=04/0C 고속 3단 · OM5=넓은 저속 3단(아이폰과 맞춤). OM6/7 Android wide 유지.
  */
 object OsmoStickSpeed {
     data class Tier(val ceiling: Float, val gain: Float, val expo: Float)
 
     const val PEAK_DELTA = 660f
 
-    /** OM5·미확인. 아날로그 유지, 단은 기준 배율만. */
+    /** 미확인. */
     val BASE_TIERS = listOf(
         Tier(0.60f, 1.0f, 1.0f),
         Tier(0.80f, 1.0f, 1.0f),
@@ -23,37 +22,38 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM4** v31. v30 gain 1은 표가 APK에 들어갔고 SPEED_EPS도 없음.
-     * 다만 예전 gain 56은 보통 raw 0.02부터 04/01 축이 최대(1684)였고,
-     * v30 보통 raw 0.25는 축 1156이라 같은 패드가 크게 느려짐.
-     * gain 6은 raw 0.08에서 세 단이 갈라지고, raw 0.17부터 단 천장.
-     * 느림 풀스틱 0.72는 OM4가 움직인 하한(0.60) 위.
+     * **OM5** v35 · 04/0C.
+     * 감만 깎는 반복 실패 → gain 1 · 풀스틱 ≈12/24/42°/s · 비율 1:2:3.5.
      */
-    val OM4_TIERS = listOf(
-        Tier(0.72f, 6.0f, 1.0f),
-        Tier(0.88f, 6.0f, 1.0f),
-        Tier(1.0f, 6.0f, 1.0f),
+    val OM5_TIERS = listOf(
+        Tier(0.10f, 1.0f, 1.0f),
+        Tier(0.20f, 1.0f, 1.0f),
+        Tier(0.35f, 1.0f, 1.0f),
     )
 
     /**
-     * **OM6=OM7 Android** v30.
-     * v29 느림 0.05는 반 스틱 전 값이 SPEED_EPS 0.02에 잘림. 빠름 gain 4는
-     * raw 0.25부터 천장 1.0이라 아날로그가 사라짐.
-     * 안드가 느리다던 실기에 맞춰 iPhone보다 느림·보통을 한 단 높임.
-     * 풀스틱 0.40/0.70/1.0. raw 0.20에서 느림 0.08이 eps를 넘음.
+     * **OM4** v35 · Camera 04/0C.
+     * Assist Δ660+gain만으로는 체감 상한. 풀스틱 78/102/120°/s.
      */
+    val OM4_TIERS = listOf(
+        Tier(0.65f, 1.0f, 1.0f),
+        Tier(0.85f, 1.0f, 1.0f),
+        Tier(1.0f, 1.0f, 1.0f),
+    )
+
+    /** **OM6=OM7 Android** v30. */
     val WIDE_TIERS = listOf(
         Tier(0.40f, 1.0f, 1.0f),
         Tier(0.70f, 1.0f, 1.0f),
         Tier(1.0f, 1.0f, 1.0f),
     )
 
-    /** OM7 = OM6와 동일 표. */
     val OM7_TIERS = WIDE_TIERS
 
     fun tiers(kind: OsmoMobileKind): List<Tier> = when (kind) {
         OsmoMobileKind.OM7 -> OM7_TIERS
         OsmoMobileKind.OM6 -> WIDE_TIERS
+        OsmoMobileKind.OM5 -> OM5_TIERS
         OsmoMobileKind.OM4 -> OM4_TIERS
         else -> BASE_TIERS
     }
@@ -65,11 +65,10 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    /** v31: OM4 중간 패드가 다시 움직이게 gain만 올림. prefs 리셋. */
-    const val SCALE_VERSION = 31
+    /** v35: OM4 04/0C 고속 · OM5 넓은 저속. prefs 리셋. */
+    const val SCALE_VERSION = 35
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
-    /** 폰캠 경유 Control. Camera gimbalKind 우선, 없으면 「OM4 · 이름」 라벨. */
     fun kindForRelay(remoteKind: OsmoMobileKind?, remoteLabel: String): OsmoMobileKind {
         if (remoteKind != null && remoteKind != OsmoMobileKind.UNKNOWN) return remoteKind
         return OsmoMobileKind.detect(remoteLabel) ?: OsmoMobileKind.UNKNOWN
