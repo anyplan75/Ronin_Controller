@@ -59,6 +59,8 @@ final class PhoneCamSession: ObservableObject {
     /// PTZ Control 전용: NDI 수신 프레임을 로컬 Vision으로 추적 → stickOutput(Visca).
     /// Osmo Camera/Control에서는 false 유지(BLE·TCP 경로 그대로).
     var ptzLocalTrackMode: Bool = false
+    /// PTZ ONVIF JPEG 미리보기·추적(NDI 없이도 영상). Osmo 빌드는 쓰지 않음.
+    let onvifPreview = PtzOnvifPreview()
 
     private let socket: PhoneCamControlSocket
     private var host: PhoneCamHost?
@@ -67,6 +69,7 @@ final class PhoneCamSession: ObservableObject {
     private var bleForward: AnyCancellable?
     /// NDI @Published(송출방향 등) → Session UI 즉시 갱신. 중첩 Observable 미전파 방지.
     private var ndiForward: AnyCancellable?
+    private var onvifForward: AnyCancellable?
     private var trackBag = Set<AnyCancellable>()
     /// hello로 받은 원격 Camera NDI 이름 — 칸 바인딩 검증용.
     @Published private(set) var remoteNdiName = ""
@@ -125,10 +128,21 @@ final class PhoneCamSession: ObservableObject {
                 self?.objectWillChange.send()
             }
         subjectTracker.attach(ble: ble, ndi: ndi)
+        // NDI 추적: ONVIF 미리보기가 돌면 NDI 프레임은 추적에 안 씀(이중 입력 방지).
         ndi.setTrackingFrameHandler { [weak self] pb, portrait in
             guard let self else { return }
+            if self.ptzLocalTrackMode, self.onvifPreview.isRunning { return }
             self.subjectTracker.ingestFrame(pb, portrait: portrait, front: false, zoom: Float(self.ndi.zoomFactor))
         }
+        onvifPreview.onFrame = { [weak self] pb, portrait in
+            guard let self, self.ptzLocalTrackMode else { return }
+            self.subjectTracker.ingestFrame(pb, portrait: portrait, front: false, zoom: 1)
+        }
+        onvifForward = onvifPreview.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
         // 유실·정지 후 enabled=false가 UI 토글에 반영 + Control에 박스 미러.
         subjectTracker.objectWillChange
             .receive(on: RunLoop.main)

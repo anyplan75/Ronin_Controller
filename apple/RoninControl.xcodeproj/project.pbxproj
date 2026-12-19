@@ -919,7 +919,7 @@
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "MacAppStore-PTZMobileControl-AppleDist";
 				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "675b4624-68c0-4e4f-838b-f4a4297faeb2";
 
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -986,7 +986,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 LAN에서 PTZ NDI 미리보기와 Visca로 팬·틸트·줌을 조종합니다.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 LAN에서 PTZ ONVIF/NDI 미리보기와 Visca로 팬·틸트·줌을 조종합니다.";
 				INFOPLIST_KEY_NSBonjourServices = (
 					"_ronin-phonecam._tcp",
 					"_ndi._tcp",
@@ -1027,7 +1027,7 @@
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "MacAppStore-PTZMobileControl-AppleDist";
 				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "675b4624-68c0-4e4f-838b-f4a4297faeb2";
 
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -1094,7 +1094,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 LAN에서 PTZ NDI 미리보기와 Visca로 팬·틸트·줌을 조종합니다.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 LAN에서 PTZ ONVIF/NDI 미리보기와 Visca로 팬·틸트·줌을 조종합니다.";
 				INFOPLIST_KEY_NSBonjourServices = (
 					"_ronin-phonecam._tcp",
 					"_ndi._tcp",

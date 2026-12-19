@@ -43,6 +43,8 @@ struct NdiControlSlotView: View {
 
     /// 탭/칸 라벨: 선택 후 카메라 이름만. 미선택이면 「카메라」.
     var tabTitle: String {
+        let onvif = slot.session.onvifPreview.activeHost
+        if !onvif.isEmpty { return onvif }
         let raw = slot.session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
         if raw.isEmpty { return "카메라" }
         return displayCamName(raw)
@@ -263,14 +265,47 @@ struct NdiControlSlotView: View {
         NavigationStack {
             List {
                 Section {
+                    if slot.onvifSearching {
+                        Text("ONVIF 찾는 중…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if slot.onvifHosts.isEmpty {
+                        Text("같은 망 PTZ 없음 · 갱신 또는 고급에서 IP")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(slot.onvifHosts) { item in
+                        Button {
+                            slot.selectOnvifHost(item.host, endpoint: item.endpoint)
+                            showNdiSheet = false
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.host)
+                                    Text("ONVIF · Visca")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if slot.session.onvifPreview.activeHost == item.host {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("PTZ (ONVIF)")
+                }
+                Section {
                     if visibleSources.isEmpty {
-                        Text(ndiSources.note.isEmpty ? "소스 없음 · 헤더에서 NDI 갱신" : ndiSources.note)
+                        Text(ndiSources.note.isEmpty ? "소스 없음 · NDI 갱신" : ndiSources.note)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     ForEach(visibleSources) { item in
                         let held = claims.labelIfHeld(kind: "ndi", key: item.name)
                         Button {
+                            slot.session.onvifPreview.stop()
                             onRequestNdi(item.name)
                             showNdiSheet = false
                         } label: {
@@ -284,6 +319,34 @@ struct NdiControlSlotView: View {
                                     Text(held).font(.caption2).foregroundStyle(.orange)
                                 }
                             }
+                        }
+                    }
+                } header: {
+                    Text("NDI")
+                }
+                Section {
+                    DisclosureGroup("고급") {
+                        TextField("PTZ IP", text: $slot.ptzHostDraft)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .autocorrectionDisabled()
+                        TextField("ONVIF 사용자", text: $slot.ptzUserDraft)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .autocorrectionDisabled()
+                        SecureField("ONVIF 비밀번호", text: $slot.ptzPasswordDraft)
+                        Button("이 IP로 ONVIF 연결") {
+                            slot.savePtzCredentials()
+                            slot.selectOnvifHost(slot.ptzHostDraft)
+                            showNdiSheet = false
+                        }
+                        if let rtsp = slot.session.onvifPreview.rtspURL {
+                            Text("RTSP \(rtsp.absoluteString)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
                         }
                     }
                 }
@@ -303,10 +366,16 @@ struct NdiControlSlotView: View {
                     Button("닫기") { showNdiSheet = false }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("갱신") { ndiSources.start() }
+                    Button("갱신") {
+                        ndiSources.start()
+                        slot.refreshOnvifHosts()
+                    }
                 }
             }
-            .onAppear { ndiSources.start() }
+            .onAppear {
+                ndiSources.start()
+                slot.refreshOnvifHosts()
+            }
         }
     }
 
@@ -317,11 +386,15 @@ struct NdiControlSlotView: View {
 
     /// 가로 16:9 틀 고정. 영상 비율에 맞춰 잘림·레터박스 없이 채움(틀=16:9).
     /// 추적 ON이면 Camera와 같은 박스·탭·구역(오버레이, 틀 밖 레이아웃 안 침범).
+    private var previewCGImage: CGImage? {
+        slot.session.onvifPreview.previewImage ?? slot.session.ndi.previewImage
+    }
+
     private var ndiPreview: some View {
         GeometryReader { geo in
             ZStack {
                 Color.black
-                if let img = slot.session.ndi.previewImage {
+                if let img = previewCGImage {
                     Image(decorative: img, scale: 1.0)
                         .resizable()
                         .interpolation(.low)
@@ -329,6 +402,17 @@ struct NdiControlSlotView: View {
                             width: previewDrawSize(img: img, box: geo.size).width,
                             height: previewDrawSize(img: img, box: geo.size).height
                         )
+                } else if slot.session.onvifPreview.isRunning {
+                    VStack(spacing: 4) {
+                        ProgressView()
+                        Text(slot.session.onvifPreview.statusNote.isEmpty
+                              ? "ONVIF 연결 중"
+                              : slot.session.onvifPreview.statusNote)
+                            .font(.caption)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 12)
+                    }
+                    .foregroundColor(Color.white.opacity(0.7))
                 } else if !slot.session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     VStack(spacing: 4) {
                         Image(systemName: "video.slash")
@@ -342,7 +426,7 @@ struct NdiControlSlotView: View {
                     ControlSubjectTrackOverlay(
                         phase: slot.session.remoteTrackPhase,
                         target: slot.session.remoteTrackTarget,
-                        imageSize: slot.session.ndi.previewImage.map {
+                        imageSize: previewCGImage.map {
                             CGSize(width: $0.width, height: $0.height)
                         }
                     )
@@ -352,7 +436,7 @@ struct NdiControlSlotView: View {
                         .highPriorityGesture(
                             DragGesture(minimumDistance: 0)
                                 .onEnded { value in
-                                    let img = slot.session.ndi.previewImage
+                                    let img = previewCGImage
                                     let box = controlImageDrawRect(
                                         imageSize: img.map { CGSize(width: $0.width, height: $0.height) },
                                         in: geo.size
