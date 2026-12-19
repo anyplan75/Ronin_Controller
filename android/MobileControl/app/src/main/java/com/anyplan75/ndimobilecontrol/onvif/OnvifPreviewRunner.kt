@@ -58,7 +58,7 @@ class OnvifPreviewRunner(
             OnvifStream.saveCredentials(context, clean, u, pw)
         }
         running.set(true)
-        onStatus("ONVIF 연결 중 · $clean")
+        onStatus("ONVIF 연결 중")
         val userF = u
         val passF = pw
         job = io.submit {
@@ -75,7 +75,7 @@ class OnvifPreviewRunner(
                     )
                 }
             } else {
-                main.post { onStatus("ONVIF 미리보기 · $clean") }
+                main.post { onStatus("ONVIF 미리보기") }
             }
             while (running.get() && activeHost == clean) {
                 val snap = snapshotUrl

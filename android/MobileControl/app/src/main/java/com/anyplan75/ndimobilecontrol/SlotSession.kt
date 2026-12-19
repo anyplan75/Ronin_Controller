@@ -317,8 +317,8 @@ class SlotSession(
     }
 
     fun tabTitle(): String {
-        val onvif = onvifPreview?.activeHost.orEmpty()
-        if (onvif.isNotBlank()) return onvif
+        // 메인·탭에 IP 안 보임. ONVIF면 「PTZ」, NDI면 카메라 이름.
+        if (onvifPreview?.activeHost.orEmpty().isNotBlank()) return "PTZ"
         val raw = ndiName.trim()
         if (raw.isEmpty()) return "카메라"
         return displayCamName(raw)
@@ -379,7 +379,7 @@ class SlotSession(
             lastRtspUrl = onvifPreview?.rtspUrl
             onUi()
         }, 800)
-        onvifNote = "PTZ · ONVIF · $clean"
+        onvifNote = "PTZ · ONVIF"
         bump()
         onUi()
     }
@@ -486,7 +486,8 @@ class SlotSession(
     }
 
     fun applyDriveKind(kind: DriveKind) {
-        driveKind = if (AppDeviceMode.IS_PTZ_APP && kind != DriveKind.PREVIEW) DriveKind.PTZ else kind
+        // PTZ 앱: Visca 고정(미리보기만 토글 없음). Osmo Control은 기존대로.
+        driveKind = if (AppDeviceMode.IS_PTZ_APP) DriveKind.PTZ else kind
         saveDrive()
         bump()
         onUi()
@@ -594,7 +595,7 @@ class SlotSession(
                 onvifNote.isNotBlank() -> onvifNote
                 else -> {
                     val h = ptzHostDraft.trim()
-                    if (h.isEmpty() || isLoopback(h)) "PTZ IP" else "PTZ $h"
+                    if (h.isEmpty() || isLoopback(h)) "PTZ · IP 미입력" else "PTZ · Visca"
                 }
             }
         }

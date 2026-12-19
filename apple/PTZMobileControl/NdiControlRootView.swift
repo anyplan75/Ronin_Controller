@@ -147,7 +147,9 @@ struct NdiControlRootView: View {
                     case "ptz":
                         if slot.driveKind == .viscaPtz,
                            slot.ptzHostDraft.caseInsensitiveCompare(claim.key) == .orderedSame {
-                            slot.setDriveKind(.previewOnly)
+                            // Visca 토글 없음 — 점유 뺏기면 호스트만 비움.
+                            slot.ptzHostDraft = "192.168.10.203"
+                            slot.saveDrive()
                         }
                     case "tcp":
                         if slot.driveKind == .cameraTcp,

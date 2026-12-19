@@ -153,7 +153,7 @@ final class NdiControlSlotModel: ObservableObject {
         sawPreview = false
         softNdiRecoveries = 0
         lastLinkState = .offline
-        let label = name.isEmpty ? onvifHost : name
+        let label = name.isEmpty ? (onvifHost.isEmpty ? "" : "PTZ") : name
         session.logLine = label.isEmpty
             ? "칸\(index + 1) \(reason)"
             : "칸\(index + 1) \(reason) · 비움(\(label))"
@@ -177,8 +177,8 @@ final class NdiControlSlotModel: ObservableObject {
             user: ptzUserDraft,
             password: ptzPasswordDraft
         )
-        driveNote = "PTZ · ONVIF · \(clean)"
-        session.logLine = "칸\(index + 1) ONVIF · \(clean)"
+        driveNote = "PTZ · ONVIF"
+        session.logLine = "칸\(index + 1) ONVIF 연결"
         bumpPlace()
     }
 
@@ -367,10 +367,10 @@ final class NdiControlSlotModel: ObservableObject {
     }
 
     func setDriveKind(_ kind: DriveKind) {
-        // PTZ 앱은 Visca만. Osmo/TCP로 바꾸지 않음.
-        driveKind = kind == .previewOnly ? .previewOnly : .viscaPtz
+        // PTZ 앱: Visca 고정. 미리보기만/Osmo/TCP 토글 없음(카메라 선택만).
+        _ = kind
+        driveKind = .viscaPtz
         saveDrive()
-        driveNote = "조종 \(driveKind.shortTitle)"
         bumpPlace()
     }
 
@@ -474,7 +474,7 @@ final class NdiControlSlotModel: ObservableObject {
             return session.linkState == .online ? "Camera TCP" : "TCP 미연결"
         case .viscaPtz:
             let h = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-            return h.isEmpty ? "PTZ IP" : "PTZ \(h)"
+            return h.isEmpty ? "PTZ · IP 미입력" : "PTZ · Visca"
         }
     }
 
@@ -653,9 +653,10 @@ final class NdiControlSlotModel: ObservableObject {
             guard !host.isEmpty else { return }
             let port = UInt16(ptzViscaPort)
             Task {
-                let ok = await Visca.absolute(host: host, port: port, pan: 0, tilt: 0, zoom: 0)
+                // 기기 Visca Home. 절대각 0·앱/기기 memory 프리셋 아님.
+                let ok = await Visca.home(host: host, port: port)
                 await MainActor.run {
-                    driveNote = ok ? "PTZ 홈" : "PTZ 홈 실패"
+                    driveNote = ok ? "PTZ 기기 홈" : "PTZ 홈 실패"
                     session.lastCommandNote = driveNote
                 }
             }

@@ -58,6 +58,11 @@ enum Visca {
         return pan || zoom || focus
     }
 
+    /// 기기 본체 Home(CAM_Home). 앱 절대각 0·memory 프리셋 호출이 아님.
+    static func home(host: String, port: UInt16 = 1259) async -> Bool {
+        await send(host: host, port: port, bytes: [0x81, 0x01, 0x06, 0x04, 0xFF])
+    }
+
     /// 포커스: + Far, − Near, 0 정지.
     static func focus(host: String, port: UInt16 = 1259, direction: Int) async -> Bool {
         let byte: UInt8 = direction > 0 ? 0x02 : (direction < 0 ? 0x03 : 0x00)

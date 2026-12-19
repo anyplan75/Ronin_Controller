@@ -41,10 +41,9 @@ struct NdiControlSlotView: View {
         self.onRequestNdi = onRequestNdi
     }
 
-    /// 탭/칸 라벨: 선택 후 카메라 이름만. 미선택이면 「카메라」.
+    /// 탭/칸 라벨: 카메라 이름 또는 「PTZ」. IP는 안 보임(고급만).
     var tabTitle: String {
-        let onvif = slot.session.onvifPreview.activeHost
-        if !onvif.isEmpty { return onvif }
+        if !slot.session.onvifPreview.activeHost.isEmpty { return "PTZ" }
         let raw = slot.session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
         if raw.isEmpty { return "카메라" }
         return displayCamName(raw)
@@ -87,11 +86,7 @@ struct NdiControlSlotView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
             }
-            if slot.driveKind == .viscaPtz {
-                ptzHostBar
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-            }
+            // PTZ IP/포트는 메인에 안 둠 — 카메라 시트 「고급」만.
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(board)
@@ -274,14 +269,15 @@ struct NdiControlSlotView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(slot.onvifHosts) { item in
+                    ForEach(Array(slot.onvifHosts.enumerated()), id: \.element.id) { idx, item in
                         Button {
                             slot.selectOnvifHost(item.host, endpoint: item.endpoint)
                             showNdiSheet = false
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.host)
+                                    // 메인·목록에 IP 안 보임. 이름은 PTZ / PTZ 2…
+                                    Text(slot.onvifHosts.count <= 1 ? "PTZ" : "PTZ \(idx + 1)")
                                     Text("ONVIF · Visca")
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
@@ -329,8 +325,21 @@ struct NdiControlSlotView: View {
                         TextField("PTZ IP", text: $slot.ptzHostDraft)
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
+                            .keyboardType(.numbersAndPunctuation)
                             #endif
                             .autocorrectionDisabled()
+                        TextField("Visca 포트", text: Binding(
+                            get: { String(slot.ptzViscaPort) },
+                            set: {
+                                if let v = Int($0), v > 0 {
+                                    slot.ptzViscaPort = v
+                                    slot.saveDrive()
+                                }
+                            }
+                        ))
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
                         TextField("ONVIF 사용자", text: $slot.ptzUserDraft)
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
@@ -339,6 +348,7 @@ struct NdiControlSlotView: View {
                         SecureField("ONVIF 비밀번호", text: $slot.ptzPasswordDraft)
                         Button("이 IP로 ONVIF 연결") {
                             slot.savePtzCredentials()
+                            slot.saveDrive()
                             slot.selectOnvifHost(slot.ptzHostDraft)
                             showNdiSheet = false
                         }
@@ -494,32 +504,17 @@ struct NdiControlSlotView: View {
         return CGSize(width: box.height * aspect, height: box.height)
     }
 
-    /// PTZ 전용 · 상태 — 한 줄. 아이폰은 높이 32~36 · 가로 넘침 금지.
+    /// PTZ 전용 · Visca 토글 없음(카메라만 고르면 Visca 자동). 상태 한 줄.
     private var driveBar: some View {
-        let chipPadV: CGFloat = isPhone ? 4 : 6
-        let chipPadH: CGFloat = isPhone ? 6 : 12
-        return HStack(spacing: isPhone ? 4 : 6) {
-            driveChip(.viscaPtz, "PTZ", padH: chipPadH, padV: chipPadV)
-            Button {
-                slot.setDriveKind(slot.driveKind == .previewOnly ? .viscaPtz : .previewOnly)
-            } label: {
-                Text(slot.driveKind == .previewOnly ? "미리보기" : "Visca")
-                    .font((isPhone ? Font.caption2 : Font.caption).weight(.bold))
-                    .foregroundStyle(ink)
-                    .padding(.horizontal, isPhone ? 6 : 10)
-                    .padding(.vertical, isPhone ? 4 : 8)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.10)))
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
+        HStack(spacing: isPhone ? 4 : 6) {
             Text(slot.driveNote.isEmpty ? slot.driveStatusTitle : slot.driveNote)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(ink.opacity(0.85))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(-1)
         }
+        .padding(.vertical, isPhone ? 4 : 6)
         .frame(maxWidth: .infinity)
     }
 
@@ -684,39 +679,6 @@ struct NdiControlSlotView: View {
 
     private func calibSent(_ ok: Bool, _ what: String) {
         calibNote = ok ? "\(what) 보냄" : "Camera 연결이 끊겨 못 보냄"
-    }
-
-    private var ptzHostBar: some View {
-        HStack(spacing: 6) {
-            TextField("PTZ IP", text: Binding(
-                get: { slot.ptzHostDraft },
-                set: {
-                    slot.ptzHostDraft = $0
-                    slot.saveDrive()
-                    slot.onAppSettingsChanged?()
-                }
-            ))
-            .textFieldStyle(.roundedBorder)
-            #if os(iOS)
-            .keyboardType(.numbersAndPunctuation)
-            .textInputAutocapitalization(.never)
-            #endif
-            TextField("포트", text: Binding(
-                get: { String(slot.ptzViscaPort) },
-                set: {
-                    if let v = Int($0), v > 0 {
-                        slot.ptzViscaPort = v
-                        slot.saveDrive()
-                    }
-                }
-            ))
-            .frame(width: 56)
-            .textFieldStyle(.roundedBorder)
-            #if os(iOS)
-            .keyboardType(.numberPad)
-            #endif
-        }
-        .font(.caption)
     }
 
     /// 뮤뱅 프리셋 3×3. 탭 한 번 = 칸 강조만 · 같은 칸 다시 탭(3초 안) = 실행.

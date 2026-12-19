@@ -835,18 +835,30 @@ class MainActivity : Activity() {
                     textSize = 11f
                 })
             }
-            // Osmo|PTZ|…|상태 — 상태 칸이 남는 가로를 채움(높이 고정, 「경유」와 동일).
+            // Osmo Control: Osmo|PTZ|기타|상태. PTZ 앱: Visca 토글 없음(상태만).
             val driveRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(dp(6), dp(4), dp(6), dp(4))
                 gravity = Gravity.CENTER_VERTICAL
-                addView(osmoChip)
-                addView(ptzChip)
-                addView(moreBtn)
-                addView(
-                    osmoRow,
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                )
+                if (AppDeviceMode.IS_PTZ_APP) {
+                    osmoChip.visibility = View.GONE
+                    ptzChip.visibility = View.GONE
+                    moreBtn.visibility = View.GONE
+                    osmoRow.visibility = View.GONE
+                    driveStatus.visibility = View.VISIBLE
+                    addView(
+                        driveStatus,
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                    )
+                } else {
+                    addView(osmoChip)
+                    addView(ptzChip)
+                    addView(moreBtn)
+                    addView(
+                        osmoRow,
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                    )
+                }
             }
 
             presetsGrid.apply {
@@ -1041,7 +1053,9 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            driveStatus.visibility = View.GONE
+            if (!AppDeviceMode.IS_PTZ_APP) {
+                driveStatus.visibility = View.GONE
+            }
             pad.onAxes = { p, t, y, z ->
                 // Osmo: 편향 곡선×단 천장(OsmoStickSpeed). 그 외 0.35/0.65/1.
                 val osmo = session.driveKind == SlotSession.DriveKind.OSMO ||
@@ -1226,8 +1240,12 @@ class MainActivity : Activity() {
             osmoRow.alpha = if (osmoOn) 1f else 0f
             osmoRow.isEnabled = osmoOn
             osmoRow.isClickable = osmoOn
-            ptzBox.visibility = if (session.driveKind == SlotSession.DriveKind.PTZ) View.VISIBLE else View.GONE
-            tcpBox.visibility = if (showTcpAdvanced) View.VISIBLE else View.GONE
+            // PTZ IP/포트는 메인에 안 둠 — 카메라 시트 「고급」만.
+            ptzBox.visibility = View.GONE
+            tcpBox.visibility =
+                if (AppDeviceMode.IS_PTZ_APP) View.GONE
+                else if (showTcpAdvanced) View.VISIBLE
+                else View.GONE
             for (i in 0..2) {
                 speedLabel[i]?.alpha = if (session.speedTier == i) 1f else 0.55f
             }
@@ -1246,20 +1264,19 @@ class MainActivity : Activity() {
                 }
             }
             zoomFader.factor = session.zoomFactor
-            zoomFader.enabledUi = session.driveKind != SlotSession.DriveKind.PREVIEW
+            zoomFader.enabledUi =
+                AppDeviceMode.IS_PTZ_APP || session.driveKind != SlotSession.DriveKind.PREVIEW
             pad.trackingOn = session.subjectTracking
-            pad.trackEnabled =
-                session.driveKind == SlotSession.DriveKind.OSMO || session.driveKind == SlotSession.DriveKind.TCP
+            val trackDriveOk =
+                AppDeviceMode.IS_PTZ_APP ||
+                    session.driveKind == SlotSession.DriveKind.OSMO ||
+                    session.driveKind == SlotSession.DriveKind.TCP
+            pad.trackEnabled = trackDriveOk
             if (::trackBtn.isInitialized) {
                 val on = session.subjectTracking
                 trackBtn.setBackgroundColor(if (on) 0xFF2E9E61.toInt() else 0x14FFFFFF)
-                trackBtn.alpha =
-                    if (session.driveKind == SlotSession.DriveKind.OSMO ||
-                        session.driveKind == SlotSession.DriveKind.TCP
-                    ) 1f else 0.4f
-                trackBtn.isEnabled =
-                    session.driveKind == SlotSession.DriveKind.OSMO ||
-                        session.driveKind == SlotSession.DriveKind.TCP
+                trackBtn.alpha = if (trackDriveOk) 1f else 0.4f
+                trackBtn.isEnabled = trackDriveOk
             }
             if (::recBtn.isInitialized) {
                 recBtn.text = if (session.remoteRecording) "STOP" else "REC"
@@ -1346,9 +1363,10 @@ class MainActivity : Activity() {
                 } else if (session.onvifHosts.isEmpty()) {
                     rows += "ONVIF 없음 · 갱신/고급 IP" to {}
                 }
-                for (h in session.onvifHosts) {
+                session.onvifHosts.forEachIndexed { idx, h ->
                     val mark = if (session.onvifPreviewHost() == h.host) "✓ " else ""
-                    rows += "${mark}PTZ ${h.host}" to {
+                    val label = if (session.onvifHosts.size <= 1) "PTZ" else "PTZ ${idx + 1}"
+                    rows += "$mark$label · ONVIF" to {
                         session.selectOnvifHost(h.host)
                         rebuildPhoneTabs()
                         bind()
@@ -1393,6 +1411,12 @@ class MainActivity : Activity() {
                 setText(session.ptzHostDraft)
                 setSingleLine()
             }
+            val port = EditText(this@MainActivity).apply {
+                hint = "Visca 포트"
+                setText(session.ptzViscaPort.toString())
+                setSingleLine()
+                inputType = InputType.TYPE_CLASS_NUMBER
+            }
             val user = EditText(this@MainActivity).apply {
                 hint = "ONVIF 사용자"
                 setText(session.ptzUserDraft)
@@ -1411,6 +1435,7 @@ class MainActivity : Activity() {
                 textSize = 11f
             }
             box.addView(ip)
+            box.addView(port)
             box.addView(user)
             box.addView(pass)
             box.addView(rtsp)
@@ -1419,8 +1444,11 @@ class MainActivity : Activity() {
                 .setView(box)
                 .setPositiveButton("연결") { _, _ ->
                     session.ptzHostDraft = ip.text?.toString().orEmpty()
+                    session.ptzViscaPort =
+                        port.text?.toString()?.toIntOrNull()?.takeIf { it > 0 } ?: 1259
                     session.ptzUserDraft = user.text?.toString().orEmpty()
                     session.ptzPasswordDraft = pass.text?.toString().orEmpty()
+                    session.saveDrive()
                     session.savePtzCredentials()
                     session.selectOnvifHost(session.ptzHostDraft)
                     rebuildPhoneTabs()
@@ -1431,6 +1459,7 @@ class MainActivity : Activity() {
         }
 
         private fun showDriveMore() {
+            if (AppDeviceMode.IS_PTZ_APP) return
             AlertDialog.Builder(this@MainActivity)
                 .setTitle("조종")
                 .setItems(
