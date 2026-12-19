@@ -228,6 +228,12 @@ final class SubjectTrackingController {
     static let defaultLostSearchSeconds: TimeInterval = 1.5
     static let bleThrottleSeconds: TimeInterval = 0.033
     static let stopPacketCount = 3
+    /// OM5 추적 EMA 하한(이전 비중). 기본 0.18보다 커야 04/0C가 부드러움.
+    static let om5EmaAlpha: Float = 0.55
+    /// OM5 한 갱신당 정규화 stick 최대 변화(슬루).
+    static let om5SlewPerUpdate: Float = 0.08
+    /// OM5 데드존 하한(정규화 반폭).
+    static let om5DeadzoneFloor: Float = 0.07
 
     var settings: SubjectTrackingSettings
     private(set) var phase: SubjectTrackPhase = .idle
@@ -318,7 +324,8 @@ final class SubjectTrackingController {
             // 데드존 안 → OFF(0). 이중 클램프 없이 여기서만.
             var errX = cx - 0.5
             var errY = cy - 0.5
-            let dz = max(0, settings.deadzone)
+            // OM5: 미세 오차→04/0C 잔떨림. 기본 5%보다 조금 넓혀 잡음만 죽임(놓침 방지).
+            let dz = max(0, modelKind == .om5 ? max(settings.deadzone, Self.om5DeadzoneFloor) : settings.deadzone)
             if abs(errX) < dz { errX = 0 }
             if abs(errY) < dz { errY = 0 }
 
@@ -366,9 +373,21 @@ final class SubjectTrackingController {
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
-            let a = clamp(settings.emaAlpha, 0, 0.95)
-            emaYaw = a * emaYaw + (1 - a) * yawCmd
-            emaPitch = a * emaPitch + (1 - a) * pitchCmd
+            // OM5(04/0C): 기본 EMA 0.18은 새 값 82%라 °/s가 프레임마다 튀어 로봇처럼 끊김(준 12-19).
+            // 이전 비중↑ + EMA 결과끼리 슬루로 속도 명령 기울기를 막음.
+            let a = clamp(
+                modelKind == .om5 ? max(settings.emaAlpha, Self.om5EmaAlpha) : settings.emaAlpha,
+                0, 0.95
+            )
+            let filteredYaw = a * emaYaw + (1 - a) * yawCmd
+            let filteredPitch = a * emaPitch + (1 - a) * pitchCmd
+            if modelKind == .om5 {
+                emaYaw = Self.approach(emaYaw, toward: filteredYaw, maxStep: Self.om5SlewPerUpdate)
+                emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om5SlewPerUpdate)
+            } else {
+                emaYaw = filteredYaw
+                emaPitch = filteredPitch
+            }
             if modelKind == .om4 {
                 emaYaw = Self.om4TrackStick(emaYaw)
                 emaPitch = Self.om4TrackStick(emaPitch)
@@ -416,5 +435,13 @@ final class SubjectTrackingController {
         let a = abs(v)
         if a < 0.02 { return 0 }
         return v < 0 ? -1 : 1
+    }
+
+    /// 현재값에서 목표로 maxStep 이하만 이동(OM5 04/0C 슬루).
+    static func approach(_ current: Float, toward target: Float, maxStep: Float) -> Float {
+        let step = max(0, maxStep)
+        let d = target - current
+        if abs(d) <= step { return target }
+        return current + (d > 0 ? step : -step)
     }
 }
