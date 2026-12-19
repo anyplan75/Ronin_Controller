@@ -36,7 +36,14 @@ class SlotSession(
     private val recvExec = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ndi.ctrl.recv.$index").apply { isDaemon = true }
     }
-    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(
+        if (AppDeviceMode.IS_PTZ_APP) "ptz_mobile_control" else PREFS,
+        Context.MODE_PRIVATE,
+    )
+    /** PTZ 앱만: NDI 미리보기 → Visca 로컬 추적. Osmo 빌드는 null. */
+    private val ptzTrack: PtzTrackFacade? = AppDeviceMode.createPtzTrack(context) { pan, tilt ->
+        sendTrackVisca(pan, tilt)
+    }
 
     private var clientHolder: ControlClient? = null
     val client = ControlClient(
@@ -73,8 +80,43 @@ class SlotSession(
     }
     init {
         client.onSubjectTrackState = { obj ->
-            applyRemoteTrackState(obj)
-            main.post { onUi() }
+            if (!AppDeviceMode.IS_PTZ_APP) {
+                applyRemoteTrackState(obj)
+                main.post { onUi() }
+            }
+        }
+    }
+
+    private fun sendTrackVisca(pan: Float, tilt: Float) {
+        val host = ptzHostDraft.trim()
+        if (host.isEmpty() || isLoopback(host)) return
+        if (abs(pan) < 0.02f && abs(tilt) < 0.02f) {
+            ViscaClient.stop(host, ptzViscaPort)
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastPtzSent < 60) return
+        lastPtzSent = now
+        val scale = when (speedTier) {
+            0 -> 0.35f
+            2 -> 1f
+            else -> 0.65f
+        }
+        ViscaClient.drive(host, ptzViscaPort, pan * scale, tilt * scale, 0f)
+    }
+
+    private fun mirrorPtzTrackUi() {
+        val t = ptzTrack ?: return
+        subjectTracking = t.enabled
+        trackPhase = t.phaseName.lowercase()
+        trackLocked = t.stickArmed
+        val box = t.targetBox
+        if (box != null && box.size >= 5) {
+            trackHasBox = true
+            trackL = box[0]; trackT = box[1]; trackR = box[2]; trackB = box[3]
+            trackLocked = box[4] > 0.5f
+        } else if (!t.enabled) {
+            trackHasBox = false
         }
     }
     /** hello로 받은 원격 Camera NDI — 칸 TCP 검증용. */
@@ -144,6 +186,10 @@ class SlotSession(
         load()
         scrubJunk()
         syncDriveToConnectedCam()
+        ptzTrack?.onUi = {
+            mirrorPtzTrackUi()
+            onUi()
+        }
         main.postDelayed(recoveryTick, 3000L)
     }
 
@@ -350,7 +396,7 @@ class SlotSession(
     }
 
     fun applyDriveKind(kind: DriveKind) {
-        driveKind = kind
+        driveKind = if (AppDeviceMode.IS_PTZ_APP && kind != DriveKind.PREVIEW) DriveKind.PTZ else kind
         saveDrive()
         bump()
         onUi()
@@ -361,6 +407,13 @@ class SlotSession(
      * 「폰캠 아니면 PTZ」 금지.
      */
     fun syncDriveToConnectedCam() {
+        if (AppDeviceMode.IS_PTZ_APP) {
+            if (driveKind != DriveKind.PTZ) {
+                driveKind = DriveKind.PTZ
+                saveDrive()
+            }
+            return
+        }
         val name = ndiName.trim()
         if (name.isEmpty()) {
             if (driveKind != DriveKind.PREVIEW) {
@@ -490,6 +543,7 @@ class SlotSession(
     fun setAxes(pan: Float, tilt: Float, yaw: Float, zoom: Float) {
         if (driveKind == DriveKind.PREVIEW) return
         cancelCombo()
+        ptzTrack?.noteManualStick(pan, tilt, yaw)
         sendAxes(pan, tilt, yaw, zoom)
     }
 
@@ -728,6 +782,29 @@ class SlotSession(
      * Camera Vision→stick. Follow(1) 금지(홈 위 밀림 · 준 TF75).
      */
     fun toggleSubjectTracking() {
+        if (AppDeviceMode.IS_PTZ_APP && driveKind == DriveKind.PTZ) {
+            val host = ptzHostDraft.trim()
+            if (host.isEmpty() || isLoopback(host)) {
+                linkNote = "PTZ IP를 먼저 입력"
+                onUi()
+                return
+            }
+            val track = ptzTrack
+            if (track == null) {
+                linkNote = "PTZ 추적 엔진 없음"
+                onUi()
+                return
+            }
+            track.armOrDisable()
+            mirrorPtzTrackUi()
+            linkNote = when {
+                !track.enabled -> "PTZ 추적 끔 · Visca 정지"
+                track.stickArmed -> "PTZ 추적 LOCKED · Visca"
+                else -> "PTZ 추적 ON · 탭/잠금"
+            }
+            onUi()
+            return
+        }
         when (driveKind) {
             DriveKind.OSMO, DriveKind.TCP -> {
                 // OFF→ON(주황)→LOCKED(중앙 시드 탭)→OFF (준 TF85: 초록 전환 실패).
@@ -758,12 +835,19 @@ class SlotSession(
         onUi()
     }
 
-    /** Control NDI 미리보기 탭 → Camera Vision. */
+    /** Control NDI 미리보기 탭 → Camera Vision(또는 PTZ 로컬 Vision). */
     fun subjectTrackTap(nx: Float, ny: Float) {
         if (!subjectTracking) return
-        if (!(driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP)) return
         val x = nx.coerceIn(0f, 1f)
         val y = ny.coerceIn(0f, 1f)
+        if (AppDeviceMode.IS_PTZ_APP && driveKind == DriveKind.PTZ) {
+            ptzTrack?.tap(x, y)
+            mirrorPtzTrackUi()
+            linkNote = "PTZ 추적 탭 · LOCKED"
+            onUi()
+            return
+        }
+        if (!(driveKind == DriveKind.OSMO || driveKind == DriveKind.TCP)) return
         if (client.online && isPhoneCamNdi()) {
             client.sendSubjectTrackTap(x, y)
         }
@@ -778,6 +862,13 @@ class SlotSession(
         trackRegion = when (region) {
             "head", "upperBody", "fullBody" -> region
             else -> "upperBody"
+        }
+        if (AppDeviceMode.IS_PTZ_APP) {
+            ptzTrack?.applyRegionKey(trackRegion)
+            mirrorPtzTrackUi()
+            linkNote = "추적구역 $trackRegion"
+            onUi()
+            return
         }
         if (client.online && isPhoneCamNdi()) {
             client.sendSubjectTrackRegion(trackRegion)
@@ -972,6 +1063,9 @@ class SlotSession(
                     continue
                 }
                 lastUiMs = now
+                if (AppDeviceMode.IS_PTZ_APP) {
+                    ptzTrack?.ingestPreview(bmp, bmp.height > bmp.width)
+                }
                 main.post {
                     preview?.recycle()
                     preview = bmp
@@ -1019,6 +1113,7 @@ class SlotSession(
         stopReceiving()
         client.disconnect()
         ble.disconnect()
+        ptzTrack?.close()
         recvExec.shutdownNow()
     }
 
@@ -1038,7 +1133,11 @@ class SlotSession(
         }
         if (isLoopback(ndiName)) ndiName = ""
         ipDraft = scrubHost(prefs.getString(ipKey(), "").orEmpty())
-        driveKind = DriveKind.fromRaw(prefs.getString(driveKey(), null))
+        driveKind = if (AppDeviceMode.IS_PTZ_APP) {
+            DriveKind.PTZ
+        } else {
+            DriveKind.fromRaw(prefs.getString(driveKey(), null))
+        }
         ptzHostDraft = prefs.getString(driveKey() + "_host", "192.168.10.203") ?: "192.168.10.203"
         val port = prefs.getInt(driveKey() + "_port", 1259)
         if (port > 0) ptzViscaPort = port
@@ -1069,9 +1168,15 @@ class SlotSession(
         onSettingsChanged?.invoke()
     }
 
-    private fun nameKey() = "[로닌컨트롤]_ndi_ctrl_slot${index}_ndi"
-    private fun ipKey() = "[로닌컨트롤]_ndi_ctrl_slot${index}_host"
-    private fun driveKey() = "[로닌컨트롤]_ndi_ctrl_drive_$index"
+    private fun nameKey() =
+        if (AppDeviceMode.IS_PTZ_APP) "[로닌컨트롤]_ptz_ctrl_slot${index}_ndi"
+        else "[로닌컨트롤]_ndi_ctrl_slot${index}_ndi"
+    private fun ipKey() =
+        if (AppDeviceMode.IS_PTZ_APP) "[로닌컨트롤]_ptz_ctrl_slot${index}_host"
+        else "[로닌컨트롤]_ndi_ctrl_slot${index}_host"
+    private fun driveKey() =
+        if (AppDeviceMode.IS_PTZ_APP) "[로닌컨트롤]_ptz_ctrl_drive_$index"
+        else "[로닌컨트롤]_ndi_ctrl_drive_$index"
 
     companion object {
         const val PREFS = "ndi_mobile_control"

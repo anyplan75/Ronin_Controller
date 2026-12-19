@@ -300,12 +300,14 @@ final class PhoneCamNdiBridge: ObservableObject {
             }
         }
         engine.onCaptureFrame = trackingFrameHandler
+        engine.onRecvFrame = trackingFrameHandler
     }
 
-    /// 피사체 추적용 캡처 프레임 훅. 엔진 캡처 큐에서 호출(송출과 분리 샘플링).
+    /// 피사체 추적용 프레임 훅. 캡처(Camera) 또는 NDI 수신(PTZ Control)에서 호출.
     func setTrackingFrameHandler(_ handler: ((CVPixelBuffer, Bool) -> Void)?) {
         trackingFrameHandler = handler
         engine.onCaptureFrame = handler
+        engine.onRecvFrame = handler
     }
 
     private func requestCameraThen(_ work: @escaping @MainActor () -> Void) {
@@ -463,6 +465,8 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
     var onUI: ((PhoneCamNdiUISnapshot) -> Void)?
     /// 송출용 원본 프레임(추적 샘플링). (buffer, portraitHint)
     var onCaptureFrame: ((CVPixelBuffer, Bool) -> Void)?
+    /// NDI 수신 프레임(PTZ Control 로컬 추적). 캡처와 동일 시그니처.
+    var onRecvFrame: ((CVPixelBuffer, Bool) -> Void)?
     private weak var cameraDevice: AVCaptureDevice?
     private weak var videoConnection: AVCaptureConnection?
 
@@ -1181,6 +1185,11 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
                 continue
             }
             let image = Self.makeCGImage(bgra: data, width: Int(w), height: Int(h), stride: Int(stride))
+            // PTZ 로컬 추적: 수신 BGRA → 픽셀버퍼(캡처 추적과 같은 훅).
+            if let handler = onRecvFrame, skip % 2 == 0,
+               let pb = Self.makePixelBuffer(bgra: data, width: Int(w), height: Int(h), stride: Int(stride)) {
+                handler(pb, framePortrait)
+            }
             free(data)
             tickFpsLocked()
             snap.resolution = "\(w)×\(h) · 구도"
@@ -1441,5 +1450,30 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
         ) else { return nil }
         return ctx.makeImage()
+    }
+
+    /// NDI 수신 BGRA → Vision용 픽셀버퍼(복사). 실패 시 nil.
+    private static func makePixelBuffer(bgra: UnsafePointer<UInt8>, width: Int, height: Int, stride: Int) -> CVPixelBuffer? {
+        guard width > 0, height > 0, stride >= width * 4 else { return nil }
+        var buf: CVPixelBuffer?
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey: true
+        ]
+        let st = CVPixelBufferCreate(
+            nil, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &buf
+        )
+        guard st == kCVReturnSuccess, let pb = buf else { return nil }
+        CVPixelBufferLockBaseAddress(pb, [])
+        defer { CVPixelBufferUnlockBaseAddress(pb, []) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
+        let dstStride = CVPixelBufferGetBytesPerRow(pb)
+        let dst = base.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<height {
+            let srcRow = bgra.advanced(by: y * stride)
+            let dstRow = dst.advanced(by: y * dstStride)
+            dstRow.update(from: srcRow, count: width * 4)
+        }
+        return pb
     }
 }

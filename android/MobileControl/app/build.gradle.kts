@@ -8,6 +8,24 @@ android {
     compileSdk = 35
     ndkVersion = "26.1.10909125"
 
+    buildFeatures {
+        buildConfig = true
+    }
+
+    flavorDimensions += "device"
+    productFlavors {
+        create("osmo") {
+            dimension = "device"
+            isDefault = true
+        }
+        create("ptz") {
+            dimension = "device"
+            applicationId = "com.anyplan75.ptzmobilecontrol"
+            versionCode = 1
+            versionName = "1.0"
+        }
+    }
+
     defaultConfig {
         applicationId = "com.anyplan75.ndimobilecontrol"
         minSdk = 26
@@ -62,4 +80,6 @@ android {
 dependencies {
     // NDI Find/Recv JNI · TCP 클라이언트. 카메라·BLE는 PhoneCam.
     testImplementation("junit:junit:4.13.2")
+    // PTZ 로컬 피사체 추적(NDI 미리보기 → Visca). Osmo flavor에는 소스 없음.
+    "ptzImplementation"("com.google.mlkit:face-detection:16.1.7")
 }

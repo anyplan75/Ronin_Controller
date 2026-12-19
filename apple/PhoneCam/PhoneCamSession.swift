@@ -56,6 +56,9 @@ final class PhoneCamSession: ObservableObject {
     let slotIndex: Int
     /// Control: 직접 BLE 끔 · 폰 WiFi(TCP 9091) 경유만(원거리).
     var relayOnly: Bool = false
+    /// PTZ Control 전용: NDI 수신 프레임을 로컬 Vision으로 추적 → stickOutput(Visca).
+    /// Osmo Camera/Control에서는 false 유지(BLE·TCP 경로 그대로).
+    var ptzLocalTrackMode: Bool = false
 
     private let socket: PhoneCamControlSocket
     private var host: PhoneCamHost?
@@ -134,7 +137,11 @@ final class PhoneCamSession: ObservableObject {
                 if self.subjectTracking != self.subjectTracker.enabled {
                     self.subjectTracking = self.subjectTracker.enabled
                 }
-                self.pushTrackStateToControl(force: false)
+                if self.ptzLocalTrackMode {
+                    self.mirrorLocalTrackToRemoteOverlay()
+                } else {
+                    self.pushTrackStateToControl(force: false)
+                }
                 self.objectWillChange.send()
             }
             .store(in: &trackBag)
@@ -593,8 +600,30 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = "모드 \(name)(\(m)) 보냄"
     }
 
+    /// PTZ: 로컬 Vision 출력을 Control 오버레이 칸에 맞춤(원격 TCP 미러와 같은 필드).
+    private func mirrorLocalTrackToRemoteOverlay() {
+        let out = subjectTracker.output
+        subjectTracking = subjectTracker.enabled
+        remoteTrackPhase = out.phase
+        remoteTrackTarget = out.target
+        remoteTrackRegion = subjectTracker.settings.region
+    }
+
     /// 피사체추적 토글. OFF→ON(주황)→LOCKED(초록·stickArmed)→OFF. Follow(1) 금지.
     func toggleSubjectTracking() {
+        if ptzLocalTrackMode {
+            let on = subjectTracker.armOrDisable()
+            subjectTracking = subjectTracker.enabled
+            mirrorLocalTrackToRemoteOverlay()
+            if !subjectTracker.enabled {
+                lastCommandNote = "PTZ 추적 끔 · Visca 정지"
+            } else if subjectTracker.isStickArmed {
+                lastCommandNote = "PTZ 추적 LOCKED · Visca"
+            } else {
+                lastCommandNote = "PTZ 추적 ON · 탭/잠금"
+            }
+            return
+        }
         if drivesLocalBle || hostMode {
             let on = subjectTracker.armOrDisable()
             subjectTracking = subjectTracker.enabled
@@ -623,6 +652,12 @@ final class PhoneCamSession: ObservableObject {
 
     func setSubjectTracking(_ on: Bool) {
         // Follow(1)로 바꾸지 않음 — OM6/OM7 홈이 위로 감(준 TF75).
+        if ptzLocalTrackMode {
+            subjectTracker.setEnabled(on)
+            mirrorLocalTrackToRemoteOverlay()
+            lastCommandNote = on ? "PTZ 추적 ON · 탭으로 잠금" : "PTZ 추적 끔 · Visca 정지"
+            return
+        }
         if drivesLocalBle || hostMode {
             subjectTracker.setEnabled(on)
             subjectTracking = subjectTracker.enabled
@@ -652,19 +687,23 @@ final class PhoneCamSession: ObservableObject {
         }
     }
 
-    /// Control NDI 미리보기 탭 → Camera Vision 잠금.
+    /// Control NDI 미리보기 탭 → Camera Vision 잠금(또는 PTZ 로컬 Vision).
     func subjectTrackTap(at normalized: CGPoint) {
         let nx = min(1, max(0, normalized.x))
         let ny = min(1, max(0, normalized.y))
-        if drivesLocalBle || hostMode {
+        if ptzLocalTrackMode || drivesLocalBle || hostMode {
             // 추적 OFF면 먼저 ON 후 잠금(탭 한 번에 stickArmed).
             if !subjectTracker.enabled {
                 subjectTracker.setEnabled(true)
             }
             subjectTracker.tap(at: CGPoint(x: nx, y: ny))
             subjectTracking = subjectTracker.enabled
-            pushTrackStateToControl(force: true)
-            lastCommandNote = "추적 탭 · LOCKED"
+            if ptzLocalTrackMode {
+                mirrorLocalTrackToRemoteOverlay()
+            } else {
+                pushTrackStateToControl(force: true)
+            }
+            lastCommandNote = ptzLocalTrackMode ? "PTZ 추적 탭 · LOCKED" : "추적 탭 · LOCKED"
             return
         }
         guard subjectTracking else { return }
@@ -685,9 +724,13 @@ final class PhoneCamSession: ObservableObject {
     /// Control/Camera 구역(머리·상반신·몸전체).
     func setSubjectTrackRegion(_ region: SubjectTrackRegion) {
         remoteTrackRegion = region
-        if drivesLocalBle || hostMode {
+        if ptzLocalTrackMode || drivesLocalBle || hostMode {
             subjectTracker.applyRegion(region)
-            pushTrackStateToControl(force: true)
+            if ptzLocalTrackMode {
+                mirrorLocalTrackToRemoteOverlay()
+            } else {
+                pushTrackStateToControl(force: true)
+            }
             lastCommandNote = "추적구역 \(region.titleKo)"
             return
         }

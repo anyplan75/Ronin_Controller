@@ -4,8 +4,9 @@ import CoreVideo
 import CoreGraphics
 
 /// Camera 쪽 피사체 추적 오케스트레이션.
-/// Vision(저해상도 샘플) → TrackingController → BLE setStick.
+/// Vision(저해상도 샘플) → TrackingController → BLE setStick(또는 PTZ stickOutput).
 /// 수동 조이스틱·종료·유실 시 정지 패킷 3회. OM4 baseline 축 매핑은 Adapter가 담당.
+/// PTZ Control은 `stickOutput`만 붙이고 BLE는 쓰지 않음(Osmo 경로와 분리).
 @MainActor
 final class SubjectTrackingService: ObservableObject {
     @Published private(set) var enabled = false
@@ -24,6 +25,8 @@ final class SubjectTrackingService: ObservableObject {
     var visionFrameAspect: CGFloat { vision.frameAspect }
     private weak var ble: PhoneCamBleGimbal?
     private weak var ndi: PhoneCamNdiBridge?
+    /// nil이면 BLE. PTZ는 Visca 등 외부 구동(팬·틸트·롤). Osmo 빌드는 nil 유지.
+    var stickOutput: ((Float, Float, Float) -> Void)?
 
     private var lastProcessAt = Date.distantPast
     /// ~22fps(Android와 맞춤). 480→640 다운스케일과 함께 인식 기회↑.
@@ -58,7 +61,7 @@ final class SubjectTrackingService: ObservableObject {
             vision.clearLock()
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
-            ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
+            emitStick(pan: 0, tilt: 0, roll: 0)
             // ON 직후에도 탭 유도용 주황 박스(준 TF80: 박스 하나도 안 보임).
             let guide = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: settings.region, frameAspect: vision.frameAspect)
             output = SubjectTrackOutput(
@@ -137,9 +140,12 @@ final class SubjectTrackingService: ObservableObject {
             errX: 0, errY: 0
         )
         // 0 stick 먼저 — applyStick(!kick)가 yawFpvEnsured를 지움. 그 다음 FPV.
-        ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
+        emitStick(pan: 0, tilt: 0, roll: 0)
         // Follow면 roll(요) 잠금 → yaw→roll stick이 본체를 못 돌림. LOCKED 진입 즉시 FPV.
-        ble?.ensureTrackingFpv()
+        // PTZ(stickOutput)는 BLE 모드 없음.
+        if stickOutput == nil {
+            ble?.ensureTrackingFpv()
+        }
     }
 
     /// 튜닝에서 영역(머리/상반신/몸전체) 바꿀 때 중앙에 미리보기 박스.
@@ -172,16 +178,33 @@ final class SubjectTrackingService: ObservableObject {
         let out = controller.requestStopBurst(count: SubjectTrackingController.stopPacketCount)
         output = out
         // OM4(joystick)는 stopFrame=nil → setStick(0) 3회로 정지 전달.
-        ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
-        ble?.requestTrackingStopBurst(count: SubjectTrackingController.stopPacketCount)
+        emitStick(pan: 0, tilt: 0, roll: 0)
+        if stickOutput == nil {
+            ble?.requestTrackingStopBurst(count: SubjectTrackingController.stopPacketCount)
+        } else {
+            // PTZ Visca: 정지 명령을 sink에 0으로 여러 번(수신측 stop 호출은 슬롯이 담당).
+            for _ in 0..<SubjectTrackingController.stopPacketCount {
+                emitStick(pan: 0, tilt: 0, roll: 0)
+            }
+        }
         finishTrackingRestore()
         _ = reason
     }
 
     /// 추적 종료 공통 — FPV 복구. 수평(level)은 prefs 켠 경우만(기본 OFF·준 TF89 누워짐 금지).
     private func finishTrackingRestore() {
+        guard stickOutput == nil else { return }
         ble?.restoreDriveMode()
         ble?.restoreLevelAfterTrack()
+    }
+
+    /// BLE 또는 PTZ stickOutput으로 팬·틸트·롤 전달.
+    private func emitStick(pan: Float, tilt: Float, roll: Float) {
+        if let sink = stickOutput {
+            sink(pan, tilt, roll)
+        } else {
+            ble?.setTrackingStick(pan: pan, tilt: tilt, roll: roll)
+        }
     }
 
     /// NDI 캡처 콜백(백그라운드 큐)에서 호출 → 메인으로 hop.
@@ -270,12 +293,12 @@ final class SubjectTrackingService: ObservableObject {
             return
         }
         if out.phase == .stopping || !stickArmed {
-            ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
+            emitStick(pan: 0, tilt: 0, roll: 0)
             return
         }
         // 추적 가로=팬, 세로=틸트. 요(roll)는 쓰지 않음. 패드 요는 그대로.
         // 요 명령은 −errX. 패드 +팬은 오른쪽이므로 팬 = −yaw(= +errX).
-        ble?.setTrackingStick(pan: -out.yaw, tilt: out.pitch, roll: 0)
+        emitStick(pan: -out.yaw, tilt: out.pitch, roll: 0)
     }
 
     private func downscaleIfNeeded(_ src: CVPixelBuffer) -> CVPixelBuffer? {

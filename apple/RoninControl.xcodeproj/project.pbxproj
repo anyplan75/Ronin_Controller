@@ -18,6 +18,11 @@
 		C30000000000000000000002 /* NDIMobileControl-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "NDIMobileControl-Info.plist"; sourceTree = "<group>"; };
 		C30000000000000000000003 /* NDIMobileControl.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NDIMobileControl.entitlements; sourceTree = "<group>"; };
 		C30000000000000000000013 /* NDIMobileControl-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "NDIMobileControl-iOS.entitlements"; sourceTree = "<group>"; };
+
+		D40000000000000000000001 /* PTZMobileControl.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PTZMobileControl.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D40000000000000000000002 /* PTZMobileControl-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "PTZMobileControl-Info.plist"; sourceTree = "<group>"; };
+		D40000000000000000000003 /* PTZMobileControl.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "PTZMobileControl.entitlements"; sourceTree = "<group>"; };
+		D40000000000000000000013 /* PTZMobileControl-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "PTZMobileControl-iOS.entitlements"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -39,6 +44,12 @@
 		C30000000000000000000004 /* NDIMobileControl */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = NDIMobileControl;
+			sourceTree = "<group>";
+		};
+
+		D40000000000000000000004 /* PTZMobileControl */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PTZMobileControl;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -65,6 +76,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+
+		D40000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -75,6 +94,7 @@
 				B20000000000000000000005 /* PhoneCam */,
 				B20000000000000000000004 /* NDIMobileCamera */,
 				C30000000000000000000004 /* NDIMobileControl */,
+				D40000000000000000000004 /* PTZMobileControl */,
 				A10000000000000000000007 /* Support */,
 				A10000000000000000000008 /* Products */,
 			);
@@ -91,6 +111,9 @@
 				C30000000000000000000002 /* NDIMobileControl-Info.plist */,
 				C30000000000000000000003 /* NDIMobileControl.entitlements */,
 				C30000000000000000000013 /* NDIMobileControl-iOS.entitlements */,
+				D40000000000000000000002 /* PTZMobileControl-Info.plist */,
+				D40000000000000000000003 /* PTZMobileControl.entitlements */,
+				D40000000000000000000013 /* PTZMobileControl-iOS.entitlements */,
 			);
 			path = Support;
 			sourceTree = "<group>";
@@ -101,6 +124,7 @@
 				A10000000000000000000001 /* RoninControl.app */,
 				B20000000000000000000001 /* NDIMobileCamera.app */,
 				C30000000000000000000001 /* NDIMobileControl.app */,
+				D40000000000000000000001 /* PTZMobileControl.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -176,6 +200,30 @@
 			productReference = C30000000000000000000001 /* NDIMobileControl.app */;
 			productType = "com.apple.product-type.application";
 		};
+
+		D40000000000000000000009 /* PTZMobileControl */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D4000000000000000000000C /* Build configuration list for PBXNativeTarget "PTZMobileControl" */;
+			buildPhases = (
+				D4000000000000000000000A /* Sources */,
+				D40000000000000000000006 /* Frameworks */,
+				D4000000000000000000000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D40000000000000000000004 /* PTZMobileControl */,
+				B20000000000000000000005 /* PhoneCam */,
+			);
+			name = PTZMobileControl;
+			packageProductDependencies = (
+			);
+			productName = PTZMobileControl;
+			productReference = D40000000000000000000001 /* PTZMobileControl.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -192,6 +240,9 @@
 						CreatedOnToolsVersion = 16.0;
 					};
 					C30000000000000000000009 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					D40000000000000000000009 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -214,6 +265,7 @@
 				A10000000000000000000009 /* RoninControl */,
 				B20000000000000000000009 /* NDIMobileCamera */,
 				C30000000000000000000009 /* NDIMobileControl */,
+				D40000000000000000000009 /* PTZMobileControl */,
 			);
 		};
 /* End PBXProject section */
@@ -240,6 +292,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+
+		D4000000000000000000000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -258,6 +318,14 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C3000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+
+		D4000000000000000000000A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -837,6 +905,222 @@
 			};
 			name = Release;
 		};
+		D40000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Support/PTZMobileControl-iOS.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/PTZMobileControl.entitlements;
+				CODE_SIGN_STYLE = Manual;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Distribution";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "AppStore-com.anyplan75.PTZMobileControl";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "MacAppStore-PTZMobileControl-AppleDist";
+				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "675b4624-68c0-4e4f-838b-f4a4297faeb2";
+
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
+				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/macOS",
+				);
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				"GCC_PREPROCESSOR_DEFINITIONS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=0",
+				);
+				"OTHER_LDFLAGS[sdk=macosx*]" = (
+					"$(inherited)",
+					"-lndi",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Support/PTZMobileControl-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "PTZ Mobile Control";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
+				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 LAN에서 PTZ NDI 미리보기와 Visca로 팬·틸트·줌을 조종합니다.";
+				INFOPLIST_KEY_NSBonjourServices = (
+					"_ronin-phonecam._tcp",
+					"_ndi._tcp",
+				);
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiresFullScreen = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.PTZMobileControl;
+				PRODUCT_NAME = PTZMobileControl;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D40000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Support/PTZMobileControl-iOS.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/PTZMobileControl.entitlements;
+				CODE_SIGN_STYLE = Manual;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Distribution";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "AppStore-com.anyplan75.PTZMobileControl";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "MacAppStore-PTZMobileControl-AppleDist";
+				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "675b4624-68c0-4e4f-838b-f4a4297faeb2";
+
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
+				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=1",
+					"PROCESSINGNDILIB_STATIC=1",
+				);
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/include",
+					"$(PROJECT_DIR)/PhoneCam",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/iOS",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/NDI/lib/macOS",
+				);
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"-lndi_ios",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				"GCC_PREPROCESSOR_DEFINITIONS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"RONIN_HAS_NDI_SDK=0",
+				);
+				"OTHER_LDFLAGS[sdk=macosx*]" = (
+					"$(inherited)",
+					"-lndi",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+				);
+				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Support/PTZMobileControl-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "PTZ Mobile Control";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
+				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "같은 LAN에서 PTZ NDI 미리보기와 Visca로 팬·틸트·줌을 조종합니다.";
+				INFOPLIST_KEY_NSBonjourServices = (
+					"_ronin-phonecam._tcp",
+					"_ndi._tcp",
+				);
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiresFullScreen = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.PTZMobileControl;
+				PRODUCT_NAME = PTZMobileControl;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -872,6 +1156,16 @@
 			buildConfigurations = (
 				C30000000000000000000011 /* Debug */,
 				C30000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+
+		D4000000000000000000000C /* Build configuration list for PBXNativeTarget "PTZMobileControl" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D40000000000000000000011 /* Debug */,
+				D40000000000000000000012 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
