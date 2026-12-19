@@ -150,12 +150,12 @@ class SlotSession(
     /** TCP 살아 있는 동안 NDI만 잠깐 끊김 때 같은 이름 재수신 횟수. */
     private var softNdiRecoveries = 0
 
-    /** 앱 시작·프레임 타임아웃·TCP 끊김: NDI·TCP·Osmo를 즉시 비움(자동 재부착 없음). */
+    /** 앱 시작·프레임 타임아웃·TCP 끊김·해제: 추적 OFF·스틱 정지·미리보기·NDI·TCP·Osmo 즉시 비움. */
     fun clearStaleConnection(reason: String) {
         val name = ndiName.trim()
         lostNdiName = ""
         lostGone = false
-        clearNdi()
+        clearNdi(haltDrive = true)
         ble.disconnect()
         clearPreview(reason)
         linkNote = if (name.isEmpty()) reason else "$reason · 비움($name)"
@@ -254,10 +254,12 @@ class SlotSession(
 
     fun selectNdi(name: String) {
         if (isLoopback(name)) return
-        // 새 기기만: 이전 수신·TCP를 끊고 붙임.
+        // 새 기기만: 이전 추적/스틱·수신·TCP를 끊고 붙임.
+        haltRemoteDriveAndClearTrack()
+        clearPreview("카메라 바꿈")
         stopReceiving()
         phoneCamBinder?.stop()
-        client.disconnect()
+        client.disconnect(haltDrive = true)
         remoteBleStatus = ""
         gimbalName = ""
         remoteNdiName = ""
@@ -275,13 +277,15 @@ class SlotSession(
         onUi()
     }
 
-    fun clearNdi() {
+    fun clearNdi(haltDrive: Boolean = true) {
         cancelCombo()
+        haltRemoteDriveAndClearTrack()
+        clearPreview("해제")
         stopReceiving()
         ndiName = ""
         prefs.edit().remove(nameKey()).apply()
         phoneCamBinder?.stop()
-        client.disconnect()
+        client.disconnect(haltDrive = haltDrive)
         linkNote = ""
         remoteBleStatus = ""
         gimbalName = ""
@@ -289,6 +293,16 @@ class SlotSession(
         syncDriveToConnectedCam()
         bump()
         onUi()
+    }
+
+    /** 추적 UI 끄고, 연결되어 있으면 Camera에 추적 OFF·스틱 0 요청. */
+    private fun haltRemoteDriveAndClearTrack() {
+        subjectTracking = false
+        clearTrackBox()
+        if (client.online) {
+            client.setSubjectTrack(false)
+            client.deadman()
+        }
     }
 
     /** TCP·칸 이름은 유지하고 NDI 수신만 다시 붙임(짐벌 전환·캡처 인터럽트). */
@@ -984,11 +998,11 @@ class SlotSession(
         }
     }
 
-    /** 메인 스레드. 프레임이 다시 오면 수신 루프가 다시 채움. */
+    /** 메인 스레드. 프레임이 없어도 잔상을 지움. 다시 오면 수신 루프가 채움. */
     private fun clearPreview(note: String) {
-        val old = preview ?: return
+        val old = preview
         preview = null
-        old.recycle()
+        old?.recycle()
         linkNote = note
         onUi()
     }

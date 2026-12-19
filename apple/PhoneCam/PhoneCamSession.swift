@@ -357,8 +357,12 @@ final class PhoneCamSession: ObservableObject {
         }
     }
 
-    func disconnect() {
-        socket.disconnect()
+    /// - Parameter haltDrive: true면 끊기 전 추적 OFF·스틱 0·패닉(Control 카메라 해제).
+    func disconnect(haltDrive: Bool = false) {
+        if haltDrive {
+            clearLocalTrackMirror()
+        }
+        socket.disconnect(haltDrive: haltDrive)
         linkState = .offline
         detail = "끊음"
         // 칸 Osmo 잔여 표시 제거(끊긴 뒤에도 기종·online이 남던 버그).
@@ -367,6 +371,13 @@ final class PhoneCamSession: ObservableObject {
         bleStatus = ""
         remoteNdiName = ""
         deviceName = ""
+    }
+
+    /// Control UI 추적 미러·로컬 오버레이만 끔(소켓 전송 없음).
+    func clearLocalTrackMirror() {
+        subjectTracking = false
+        remoteTrackPhase = .idle
+        remoteTrackTarget = nil
     }
 
     /// 로컬 Osmo BLE가 붙었거나 Camera 호스트 모드면 이 기기에서 DUML 직접.
@@ -798,7 +809,19 @@ final class PhoneCamSession: ObservableObject {
             Task { @MainActor in self?.logLine = line }
         }
         h.onClientCount = { [weak self] n in
-            Task { @MainActor in self?.hostClients = n }
+            Task { @MainActor in
+                guard let self else { return }
+                let prev = self.hostClients
+                self.hostClients = n
+                // Control이 끊기면(마지막 클라 0) 추적·스틱을 Camera에서 강제 정지.
+                if prev > 0, n == 0 {
+                    self.subjectTracker.applyRemote(on: false)
+                    self.subjectTracking = false
+                    self.ble.deadman()
+                    self.pushTrackStateToControl(force: true)
+                    self.lastCommandNote = "Control 끊김 · 추적 OFF·스틱 정지"
+                }
+            }
         }
         h.attach(ble: ble, wake: wake, ndi: ndi)
         h.trackingStickArmed = { [weak self] in

@@ -95,6 +95,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var stickPan: Float = 0
     private var stickTilt: Float = 0
     private var stickRoll: Float = 0
+    /// 04/01(joystick) 송신 EMA — 패드·추적 대각 계단·뚝뚝 끊김 완화(준).
+    private var smoothPan: Float = 0
+    private var smoothTilt: Float = 0
+    private var smoothRoll: Float = 0
+    private static let joystickSmoothAlpha: Float = 0.38
     /// 준 2026-12-17 17:08: 아이폰 OM7 요만 지금 속도의 반. 패드·추적·프리셋 요가 모두 roll 칸.
     /// 홈 뒤 수평 맞춤(level)은 해당 없음. 팬·틸트·속도 3단 표는 그대로.
     private var stickHalveYaw = false
@@ -370,6 +375,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         note = "끊음 · 점유 해제"
         stickLock.lock()
         stickPan = 0; stickTilt = 0; stickRoll = 0
+        smoothPan = 0; smoothTilt = 0; smoothRoll = 0
         stickHalveYaw = false
         stickWasLive = false
         stickLock.unlock()
@@ -727,8 +733,20 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     @discardableResult
     func emitStickFrame() -> [UInt8] {
         stickLock.lock()
-        let pan = stickPan, tilt = stickTilt, roll = stickRoll
+        var pan = stickPan, tilt = stickTilt, roll = stickRoll
         let rollScale = stickHalveYaw ? Self.om7YawScale : 1
+        if adapter.stickCommand == .joystick {
+            let live = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
+            if !live {
+                smoothPan = 0; smoothTilt = 0; smoothRoll = 0
+            } else {
+                let a = Self.joystickSmoothAlpha
+                smoothPan += (pan - smoothPan) * a
+                smoothTilt += (tilt - smoothTilt) * a
+                smoothRoll += (roll - smoothRoll) * a
+                pan = smoothPan; tilt = smoothTilt; roll = smoothRoll
+            }
+        }
         stickLock.unlock()
         let frame = adapter.stickFrame(seq: nextSeq(), pan: pan, tilt: tilt, roll: roll, rollScale: rollScale)
         remember(frame)

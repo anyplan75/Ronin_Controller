@@ -612,10 +612,11 @@ struct NdiControlRootView: View {
     private func applyNdi(slotIndex: Int, name: String, forceTake: Bool) {
         let slot = slots.slot(slotIndex)
         _ = slot.takeLostNdiName()
-        // 새 기기만: 이전 NDI/TCP/미리보기를 끊고 붙임.
-        slot.session.ndi.stop()
+        // 새 기기만: 이전 추적/스틱·NDI/TCP/미리보기를 끊고 붙임.
         slot.session.ndi.clearReceivedPreview(note: "카메라 바꿈")
-        slot.session.disconnect()
+        slot.session.clearLocalTrackMirror()
+        slot.session.disconnect(haltDrive: true)
+        slot.session.ndi.stop()
         slot.session.gimbalName = ""
         slot.session.ndiName = name
         slot.session.ndi.startReceiving(nameHint: name)

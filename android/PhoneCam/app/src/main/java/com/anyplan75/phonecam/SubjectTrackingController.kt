@@ -276,11 +276,26 @@ class SubjectTrackingController(
         /** 머리 구역 틸트 조준 Y — 위쪽 1/3. */
         const val AIM_HEAD_TILT_Y = 1f / 3f
 
-        /** OM4 추적 stick. 0.02 이하는 0. 그 밖은 패킷 최대 1(04/01 편차 660). */
+        /** OM4 추적 EMA 하한 — ±1 양자화 제거 뒤 프레임 튐 완화. */
+        const val OM4_EMA_ALPHA = 0.42f
+        /** OM4 한 갱신당 정규화 stick 최대 변화(대각·계단 끊김 완화). */
+        const val OM4_SLEW_PER_UPDATE = 0.10f
+        /** OM4 Assist가 무시하기 쉬운 아주 작은 명령을 살리는 하한. */
+        const val OM4_MOVE_FLOOR = 0.22f
+
+        /** OM4 추적 stick — 아날로그. 0.02 미만=0. 비율 유지+하한. */
         fun om4TrackStick(v: Float): Float {
             val a = abs(v)
             if (a < 0.02f) return 0f
-            return if (v < 0f) -1f else 1f
+            val mag = min(1f, max(a, OM4_MOVE_FLOOR))
+            return if (v < 0f) -mag else mag
+        }
+
+        fun approach(current: Float, toward: Float, maxStep: Float): Float {
+            val step = max(0f, maxStep)
+            val d = toward - current
+            if (abs(d) <= step) return toward
+            return current + if (d > 0f) step else -step
         }
     }
 
@@ -391,18 +406,27 @@ class SubjectTrackingController(
             if (settings.invertY) pitchCmd = -pitchCmd
 
             val zoom = max(1f, settings.zoomFactor)
-            // OM4 추적은 천장 1. 0.02를 넘으면 om4TrackStick이 패킷 최대 1로 올림.
+            // OM4 추적 천장 1. 아날로그 유지(예전 ±1 양자화=계단 끊김).
             val ceiling = if (modelKind == OsmoMobileKind.OM4) max(settings.maxSpeed, 1f) else settings.maxSpeed
             val maxSp = ceiling / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
-            val a = clamp(settings.emaAlpha, 0f, 0.95f)
-            emaYaw = a * emaYaw + (1 - a) * yawCmd
-            emaPitch = a * emaPitch + (1 - a) * pitchCmd
+            val a = clamp(
+                if (modelKind == OsmoMobileKind.OM4) max(settings.emaAlpha, OM4_EMA_ALPHA) else settings.emaAlpha,
+                0f,
+                0.95f,
+            )
+            val filteredYaw = a * emaYaw + (1 - a) * yawCmd
+            val filteredPitch = a * emaPitch + (1 - a) * pitchCmd
             if (modelKind == OsmoMobileKind.OM4) {
+                emaYaw = approach(emaYaw, filteredYaw, OM4_SLEW_PER_UPDATE)
+                emaPitch = approach(emaPitch, filteredPitch, OM4_SLEW_PER_UPDATE)
                 emaYaw = om4TrackStick(emaYaw)
                 emaPitch = om4TrackStick(emaPitch)
+            } else {
+                emaYaw = filteredYaw
+                emaPitch = filteredPitch
             }
 
             if (nowMs - lastEmitAtMs >= (BLE_THROTTLE_SECONDS * 1000).toLong()) {

@@ -61,8 +61,18 @@ final class PhoneCamControlSocket {
         }
     }
 
-    func disconnect() {
+    /// - Parameter haltDrive: true면 소켓 닫기 직전에 추적 OFF·스틱 0을 보냄(Control 카메라 해제).
+    func disconnect(haltDrive: Bool = false) {
         queue.async {
+            if haltDrive, self.connection != nil {
+                // tearDown 전에 같은 큐에서 전송 — 해제 뒤 Camera/Osmo 잔여 움직임 방지.
+                self.send(PhoneCamMessage.subjectTrack(false))
+                self.ctrlQueue.merge(["pan": Float(0), "tilt": Float(0), "roll": Float(0)])
+                if let snap = self.ctrlQueue.take() {
+                    self.send(PhoneCamMessage.ctrl(keys: snap.keys, seq: snap.seq))
+                }
+                self.send(PhoneCamMessage.panic())
+            }
             self.wantConnected = false
             self.reconnectWork?.cancel()
             self.stopTimers()

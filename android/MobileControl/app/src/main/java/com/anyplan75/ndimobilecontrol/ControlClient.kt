@@ -185,7 +185,11 @@ class ControlClient(
         }
     }
 
-    fun disconnect() {
+    /**
+     * TCP 끊기.
+     * @param haltDrive true면 소켓 닫기 직전에 추적 OFF·스틱 0·패닉을 보냄(카메라 해제).
+     */
+    fun disconnect(haltDrive: Boolean = false) {
         running.set(false)
         online = false
         // 칸 Osmo 잔여 표시 제거(끊긴 뒤 remoteBle/gimbal 유지 금지).
@@ -197,8 +201,37 @@ class ControlClient(
         remoteSendPortrait = null
         stickPump?.shutdownNow()
         stickPump = null
-        closeQuiet()
-        onStatus("오프라인")
+        latestPan = 0f
+        latestTilt = 0f
+        latestRoll = 0f
+        stickDirty = false
+        if (haltDrive) {
+            // writer가 살아있는 동안 같은 exec에서 전송 후 닫음.
+            exec.execute {
+                try {
+                    sendRaw(
+                        JSONObject()
+                            .put("op", "subjectTrack")
+                            .put("v", VERSION)
+                            .put("on", false)
+                            .put("ts", System.currentTimeMillis()),
+                    )
+                    sendStick(0f, 0f, 0f)
+                    sendRaw(
+                        JSONObject()
+                            .put("op", "panic")
+                            .put("v", VERSION)
+                            .put("ts", System.currentTimeMillis()),
+                    )
+                } catch (_: Exception) {
+                }
+                closeQuiet()
+                onStatus("오프라인")
+            }
+        } else {
+            closeQuiet()
+            onStatus("오프라인")
+        }
     }
 
     fun setStick(pan: Float, tilt: Float, roll: Float = 0f) {
