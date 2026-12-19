@@ -49,7 +49,7 @@ final class PtzOnvifPreview: ObservableObject {
             OnvifStream.saveCredentials(host: clean, user: user, password: password)
         }
         isRunning = true
-        statusNote = "ONVIF 연결 중 · \(clean)"
+        statusNote = "ONVIF 연결 중"
         pollTask = Task { [weak self] in
             await self?.resolveAndPoll(endpoint: endpoint)
         }
@@ -66,10 +66,10 @@ final class PtzOnvifPreview: ObservableObject {
         guard !Task.isCancelled else { return }
         rtspURL = media?.rtsp
         snapshotURL = media?.snapshot
-        if snapshotURL == nil, let rtsp = media?.rtsp {
-            statusNote = "스냅샷 없음 · RTSP \(rtsp.host ?? host) (iOS는 ONVIF JPEG 필요)"
+        if snapshotURL == nil, media?.rtsp != nil {
+            statusNote = "스냅샷 없음 · RTSP만 해석됨(iOS는 ONVIF JPEG 필요)"
         } else if snapshotURL != nil {
-            statusNote = "ONVIF 미리보기 · \(host)"
+            statusNote = "ONVIF 미리보기"
         } else {
             statusNote = "ONVIF 미디어를 못 찾음 · 로그인(고급) 확인"
         }
@@ -95,7 +95,7 @@ final class PtzOnvifPreview: ObservableObject {
             onFrame?(pb, portrait)
         }
         if !statusNote.contains("미리보기") {
-            statusNote = "ONVIF 미리보기 · \(activeHost)"
+            statusNote = "ONVIF 미리보기"
         }
     }
 
