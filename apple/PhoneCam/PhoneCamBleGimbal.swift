@@ -99,7 +99,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var smoothPan: Float = 0
     private var smoothTilt: Float = 0
     private var smoothRoll: Float = 0
-    /// 송신 EMA — 계단 완화하되 지연·밀도 죽이지 않게(0.38→0.22).
+    /// 송신 EMA — 계단만 죽이고 지연 최소화(0.22).
     private static let joystickSmoothAlpha: Float = 0.22
     /// 준 2026-12-17 17:08: 아이폰 OM7 요만 지금 속도의 반. 패드·추적·프리셋 요가 모두 roll 칸.
     /// 홈 뒤 수평 맞춤(level)은 해당 없음. 팬·틸트·속도 3단 표는 그대로.
