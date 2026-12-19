@@ -20,6 +20,8 @@ final class SubjectVisionTracker {
     var region: SubjectTrackRegion = .upperBody
     /// 세운 추적 영상 가로/세로. 시드 박스 픽셀 비율용.
     var frameAspect: CGFloat = 16.0 / 9.0
+    /// 기종별 박스 배율(OM4 키움 · OM5 상반신 좁힘).
+    var modelKind: OsmoMobileKind = .unknown
 
     private(set) var lockedRect: CGRect?
     private var tapPoint: CGPoint?
@@ -46,7 +48,7 @@ final class SubjectVisionTracker {
         )
         tapPoint = p
         // 즉시 시드 — 다음 프레임 전에도 stick/박스가 동작(준: 탭 후 무반응).
-        lockedRect = SubjectTrackRegionBox.seed(around: p, region: region, frameAspect: frameAspect)
+        lockedRect = SubjectTrackRegionBox.seed(around: p, region: region, frameAspect: frameAspect, kind: modelKind)
         #if canImport(Vision)
         objectRequest = nil
         lastObservation = nil
@@ -83,13 +85,17 @@ final class SubjectVisionTracker {
             tapPoint = nil
             if let best = boxes.min(by: { dist($0.rect, tap) < dist($1.rect, tap) }),
                dist(best.rect, tap) < 0.35 {
-                let regionRect = SubjectTrackRegionBox.fromDetection(best.rect, region: region, frameAspect: frameAspect)
+                let regionRect = SubjectTrackRegionBox.fromDetection(
+                    best.rect, region: region, frameAspect: frameAspect, kind: modelKind
+                )
                 startObjectTrack(pixelBuffer: pixelBuffer, rectUI: regionRect)
                 lockedRect = regionRect
                 return Detection(rect: regionRect, confidence: best.confidence, isHuman: true)
             }
             // 인물 없으면 탭 주변 구역 시드
-            let seed = SubjectTrackRegionBox.seed(around: tap, region: region, frameAspect: frameAspect)
+            let seed = SubjectTrackRegionBox.seed(
+                around: tap, region: region, frameAspect: frameAspect, kind: modelKind
+            )
             if seed.width > 0.02, seed.height > 0.02 {
                 startObjectTrack(pixelBuffer: pixelBuffer, rectUI: seed)
                 lockedRect = seed
@@ -98,14 +104,18 @@ final class SubjectVisionTracker {
         }
 
         if lockedRect != nil, let match = bestMatch(to: lockedRect!, in: boxes) {
-            let regionRect = SubjectTrackRegionBox.fromDetection(match.rect, region: region, frameAspect: frameAspect)
+            let regionRect = SubjectTrackRegionBox.fromDetection(
+                match.rect, region: region, frameAspect: frameAspect, kind: modelKind
+            )
             lockedRect = regionRect
             return Detection(rect: regionRect, confidence: match.confidence, isHuman: true)
         }
 
         // 자동: 가장 크거나 중앙에 가까운 인물 → 구역
         guard let pick = pickAuto(boxes) else { return nil }
-        let regionRect = SubjectTrackRegionBox.fromDetection(pick.rect, region: region, frameAspect: frameAspect)
+        let regionRect = SubjectTrackRegionBox.fromDetection(
+            pick.rect, region: region, frameAspect: frameAspect, kind: modelKind
+        )
         return Detection(rect: regionRect, confidence: pick.confidence, isHuman: true)
         #else
         return nil

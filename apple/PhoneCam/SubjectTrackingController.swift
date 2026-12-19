@@ -18,36 +18,116 @@ enum SubjectTrackRegion: String, Codable, CaseIterable, Equatable {
 }
 
 /// 얼굴(또는 시드) 박스 → 머리/상반신/몸전체 정규화 사각형.
+/// 기종별 배율: OM4=피사체보다 작다→키움 · OM5=상반신이 몸전체처럼→좁힘(준 12-19).
 enum SubjectTrackRegionBox {
+    /// 구역 확장·시드 반폭. 기본=기존 공통값.
+    struct Scale {
+        var headW: CGFloat
+        var headH: CGFloat
+        var headUp: CGFloat
+        var upperW: CGFloat
+        var upperH: CGFloat
+        var upperUp: CGFloat
+        var fullW: CGFloat
+        var fullH: CGFloat
+        var fullUp: CGFloat
+        var seedHead: (CGFloat, CGFloat)
+        var seedUpper: (CGFloat, CGFloat)
+        var seedFull: (CGFloat, CGFloat)
+    }
+
+    static func scale(for kind: OsmoMobileKind) -> Scale {
+        switch kind {
+        case .om4:
+            // 준: 박스가 피사체보다 작음 → 감지·시드 모두 키움.
+            return Scale(
+                headW: 1.28, headH: 1.35, headUp: 0.06,
+                upperW: 2.40, upperH: 4.20, upperUp: 0.14,
+                fullW: 2.70, fullH: 7.80, fullUp: 0.20,
+                seedHead: (0.09, 0.12), seedUpper: (0.16, 0.30), seedFull: (0.18, 0.48)
+            )
+        case .om5:
+            // 준: 머리는 OK · 상반신이 몸전체처럼 → 상반신·시드만 좁힘.
+            return Scale(
+                headW: 1.02, headH: 1.04, headUp: 0.04,
+                upperW: 1.40, upperH: 2.10, upperUp: 0.08,
+                fullW: 2.00, fullH: 5.40, fullUp: 0.16,
+                seedHead: (0.06, 0.085), seedUpper: (0.085, 0.15), seedFull: (0.12, 0.30)
+            )
+        default:
+            return Scale(
+                headW: 1.02, headH: 1.04, headUp: 0.04,
+                upperW: 1.85, upperH: 3.20, upperUp: 0.12,
+                fullW: 2.10, fullH: 6.20, fullUp: 0.18,
+                seedHead: (0.06, 0.085), seedUpper: (0.11, 0.22), seedFull: (0.13, 0.36)
+            )
+        }
+    }
+
     /// face/human 감지 박스를 선택한 구역으로 바꾼다. 원점=좌상단, 0…1.
-    static func fromDetection(_ r: CGRect, region: SubjectTrackRegion, frameAspect: CGFloat = 16.0 / 9.0) -> CGRect {
+    static func fromDetection(
+        _ r: CGRect,
+        region: SubjectTrackRegion,
+        frameAspect: CGFloat = 16.0 / 9.0,
+        kind: OsmoMobileKind = .unknown
+    ) -> CGRect {
         let face = r.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard face.width > 0.01, face.height > 0.01 else { return clamp01(r) }
+        let s = scale(for: kind)
         switch region {
         case .head:
-            // 머리만. 상반신 박스가 들어오면 위쪽 머리로 자른 뒤 조금만 감싼다.
             let head = headSource(face, frameAspect: frameAspect)
-            return expand(head, widthMul: 1.02, heightMul: 1.04, upBias: 0.04)
+            return expand(head, widthMul: s.headW, heightMul: s.headH, upBias: s.headUp)
         case .upperBody:
-            // 얼굴 기준으로 어깨~가슴까지 아래로 늘림.
-            return expand(face, widthMul: 1.85, heightMul: 3.2, upBias: 0.12)
+            // 이미 긴 인물 박스에 또 키우면 몸전체가 됨(OM5 준 보고). 가볍게만 감싼다.
+            let aspect = max(frameAspect, 0.01)
+            let pixelTall = (face.height / max(face.width, 0.001)) / aspect
+            if pixelTall > 1.55 {
+                return expand(face, widthMul: 1.08, heightMul: 1.12, upBias: 0.02)
+            }
+            return expand(face, widthMul: s.upperW, heightMul: s.upperH, upBias: s.upperUp)
         case .fullBody:
-            return expand(face, widthMul: 2.1, heightMul: 6.2, upBias: 0.18)
+            // 준: 전신이 잡혀도 화면을 꽉 채우지 말고 주변에 여백.
+            return withFrameMargin(expand(face, widthMul: s.fullW, heightMul: s.fullH, upBias: s.fullUp))
         }
     }
 
     /// 탭 직후 바로 그릴 시드 박스(감지 전).
     /// `frameAspect`는 세운 영상 가로/세로. 시드 숫자는 가로 16:9 기준이라 세로에서는 픽셀 비율을 맞춘다.
-    static func seed(around p: CGPoint, region: SubjectTrackRegion, frameAspect: CGFloat = 16.0 / 9.0) -> CGRect {
+    static func seed(
+        around p: CGPoint,
+        region: SubjectTrackRegion,
+        frameAspect: CGFloat = 16.0 / 9.0,
+        kind: OsmoMobileKind = .unknown
+    ) -> CGRect {
+        let s = scale(for: kind)
         let (hw0, hh0): (CGFloat, CGFloat) = {
             switch region {
-            case .head: return (0.06, 0.085)
-            case .upperBody: return (0.11, 0.22)
-            case .fullBody: return (0.13, 0.36)
+            case .head: return s.seedHead
+            case .upperBody: return s.seedUpper
+            case .fullBody: return s.seedFull
             }
         }()
         let (hw, hh) = orientHalf(hw: hw0, hh: hh0, frameAspect: frameAspect)
-        return clamp01(CGRect(x: p.x - hw, y: p.y - hh * 0.35, width: hw * 2, height: hh))
+        let box = clamp01(CGRect(x: p.x - hw, y: p.y - hh * 0.35, width: hw * 2, height: hh))
+        return region == .fullBody ? withFrameMargin(box) : box
+    }
+
+    /// 전신 박스 최대 크기·가장자리 여백(한쪽 약 8%). 꽉 찬 인식도 화면 가장자리에 틈을 남김.
+    static let fullBodyEdgeMargin: CGFloat = 0.08
+
+    static func withFrameMargin(_ r: CGRect, margin: CGFloat = fullBodyEdgeMargin) -> CGRect {
+        let m = max(0, min(0.2, margin))
+        let maxW = max(0.2, 1 - 2 * m)
+        let maxH = max(0.2, 1 - 2 * m)
+        var box = r.standardized
+        let w = min(box.width, maxW)
+        let h = min(box.height, maxH)
+        var x = box.midX - w * 0.5
+        var y = box.midY - h * 0.5
+        x = min(1 - m - w, max(m, x))
+        y = min(1 - m - h, max(m, y))
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 
     /// 가로에서 맞춘 반폭·반높이를 지금 화면 비율의 정규화 값으로.
@@ -228,6 +308,10 @@ final class SubjectTrackingController {
     static let defaultLostSearchSeconds: TimeInterval = 1.5
     static let bleThrottleSeconds: TimeInterval = 0.033
     static let stopPacketCount = 3
+    /// 팬(좌우) 조준 X — 화면 가로 중앙(준: 「좌우로 보는 건 센터」).
+    static let aimPanX: Float = 0.5
+    /// 머리 구역 틸트 조준 Y — 프레임 위쪽 1/3.
+    static let aimHeadTiltY: Float = 1.0 / 3.0
     /// OM5 추적 EMA 하한(이전 비중). 기본 0.18보다 커야 04/0C가 부드러움.
     static let om5EmaAlpha: Float = 0.55
     /// OM5 한 갱신당 정규화 stick 최대 변화(슬루).
@@ -320,10 +404,13 @@ final class SubjectTrackingController {
             phase = locked ? .locked : .hunting
             let cx = Float(c.x)
             let cy = Float(c.y)
+            // 조준점(준): 좌우(팬)=항상 화면 가로 중앙. 머리일 때만 세로=위쪽 1/3, 그 외=중앙.
+            let aimX = Self.aimPanX
+            let aimY = settings.region == .head ? Self.aimHeadTiltY : 0.5
             // 화면 오차(오른쪽 +, 아래 +). 닫힌루프 요는 아래에서 부호 반전.
             // 데드존 안 → OFF(0). 이중 클램프 없이 여기서만.
-            var errX = cx - 0.5
-            var errY = cy - 0.5
+            var errX = cx - aimX
+            var errY = cy - aimY
             // OM5: 미세 오차→04/0C 잔떨림. 기본 5%보다 조금 넓혀 잡음만 죽임(놓침 방지).
             let dz = max(0, modelKind == .om5 ? max(settings.deadzone, Self.om5DeadzoneFloor) : settings.deadzone)
             if abs(errX) < dz { errX = 0 }
@@ -368,7 +455,7 @@ final class SubjectTrackingController {
             if settings.invertY { pitchCmd = -pitchCmd }
 
             let zoom = max(1, settings.zoomFactor)
-            // OM4 추적은 천장 1. 0.02를 넘으면 아래 om4TrackStick이 패킷 최대 1로 올림.
+            // OM4(04/01): 추적 천장 1. 0.02 넘으면 om4TrackStick이 ±1(Δ660).
             let maxSp = (modelKind == .om4 ? max(settings.maxSpeed, 1) : settings.maxSpeed) / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
@@ -429,8 +516,8 @@ final class SubjectTrackingController {
         min(hi, max(lo, v))
     }
 
-    /// OM4 추적 stick. 0.02 이하는 0. 그 밖은 패킷 최대 1(04/01 편차 660).
-    /// 하한 0.60은 느림 풀스틱이라 따라가다 놓침. 1 위로는 축 1684가 막음.
+    /// OM4 추적 stick. 0.02 이하는 0. 그 밖은 최대 1(04/01 Δ660).
+    /// 하한 0.60은 느림 풀스틱이라 따라가다 놓침.
     static func om4TrackStick(_ v: Float) -> Float {
         let a = abs(v)
         if a < 0.02 { return 0 }

@@ -85,7 +85,8 @@ object OsmoModelGain {
     fun trackMultiplier(kind: OsmoMobileKind): Float = when (kind) {
         OsmoMobileKind.OM4 -> 2.0f
         OsmoMobileKind.OM6, OsmoMobileKind.OM7 -> 0.35f
-        OsmoMobileKind.OM5 -> 1.0f
+        /** OM5: 준 TF103 정상 — 유지. */
+        OsmoMobileKind.OM5 -> 0.35f
         else -> 1.0f
     }
 
@@ -237,6 +238,9 @@ interface GimbalProtocolAdapter {
     }
 }
 
+/**
+ * OM4 기준. **04/01 Assist**. 준 TF103: 04/0C로 바꾸자 과속·틸트 반대·추적 급락 → 복구.
+ */
 class OM4Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM4
     override val maxStickDps: Float get() = 27f

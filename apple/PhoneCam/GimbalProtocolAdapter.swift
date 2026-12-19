@@ -101,9 +101,8 @@ enum OsmoModelGain {
         switch kind {
         case .om4: return 2.0
         case .om6, .om7: return 0.35
-        /// OM5도 04/0C. 1.0은 프레임마다 °/s가 튀어 로봇처럼 끊김(준 12-19).
-        /// 패드와 같이 약 30% 낮춤. 인식·잠금은 유지.
-        case .om5: return 0.7
+        /// OM5 04/0C. 준 TF103: OM5 정상 — 값 유지.
+        case .om5: return 0.35
         case .osmoOther, .unknown: return 1.0
         }
     }
@@ -196,6 +195,8 @@ extension GimbalProtocolAdapter {
     }
 }
 
+/// OM4 기준(실기 성공). **04/01 Assist Δ660** · Mimo 없음.
+/// 준 TF103: 04/0C로 바꾸자 전 단 최고속·틸트 반대·요 과속·추적 인식 급락 → 성공 경로로 복구.
 struct OM4Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om4
     let maxStickDps: Float = 27
@@ -208,8 +209,8 @@ struct OM4Adapter: GimbalProtocolAdapter {
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
         commonHandshake(startingSeq: &startingSeq)
     }
-    /// Assist `04/01` = tilt|roll|pan. 요=roll(2번째) · 팬=pan(3번째) 분리.
-    /// 예전 요→팬 합산은 요가 팬처럼만 움직임=실패. 틸트− 유지.
+    /// Assist `04/01` = tilt|roll|pan. 요=roll · 팬=pan 분리.
+    /// 요→팬 합산=실패. 틸트− 유지(04/0C에서 부호가 뒤집혀 보였음).
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
         func unit(_ v: Float) -> Float {
             if v > 1 { return 1 }

@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * OM6 이동 = 속도 04/0C(2026-12-12). OM4는 04/01 그대로(Om4BaselineTest).
+ * OM6·OM5 이동 = 속도 04/0C. OM4는 04/01(Om4BaselineTest).
  * 기대 바이트는 DUML 규격(CRC8 0x77 · CRC16 0x3692)으로 따로 계산한 값.
  * 머리 `55 15 04 a9`는 om-research(OM2~OM4 실기)의 속도 프레임 머리와 같다.
  */

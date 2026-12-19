@@ -641,7 +641,8 @@ final class PhoneCamSession: ObservableObject {
                 let seed = SubjectTrackRegionBox.seed(
                     around: CGPoint(x: 0.5, y: 0.42),
                     region: remoteTrackRegion,
-                    frameAspect: remotePreviewAspect
+                    frameAspect: remotePreviewAspect,
+                    kind: remoteOsmoKindForBox
                 )
                 remoteTrackTarget = SubjectTrackTarget(rect: seed, locked: false)
             } else {
@@ -676,7 +677,12 @@ final class PhoneCamSession: ObservableObject {
         } else {
             seedCenter = CGPoint(x: nx, y: ny)
         }
-        let seed = SubjectTrackRegionBox.seed(around: seedCenter, region: remoteTrackRegion, frameAspect: remotePreviewAspect)
+        let seed = SubjectTrackRegionBox.seed(
+            around: seedCenter,
+            region: remoteTrackRegion,
+            frameAspect: remotePreviewAspect,
+            kind: remoteOsmoKindForBox
+        )
         remoteTrackPhase = .locked
         remoteTrackTarget = SubjectTrackTarget(rect: seed, locked: true)
         lastCommandNote = "추적 탭 · Camera에 보냄"
@@ -693,13 +699,34 @@ final class PhoneCamSession: ObservableObject {
         }
         socket.sendSubjectTrackRegion(region.rawValue)
         if subjectTracking {
-            let seed = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: region, frameAspect: remotePreviewAspect)
+            let seed = SubjectTrackRegionBox.seed(
+                around: CGPoint(x: 0.5, y: 0.42),
+                region: region,
+                frameAspect: remotePreviewAspect,
+                kind: remoteOsmoKindForBox
+            )
             remoteTrackTarget = SubjectTrackTarget(
                 rect: seed,
                 locked: remoteTrackPhase == .locked
             )
         }
         lastCommandNote = "추적구역 \(region.titleKo) · Camera"
+    }
+
+    /// Control 미리보기 박스 배율용 기종. 로컬 BLE 우선 · 없으면 Camera gimbalKind.
+    private var remoteOsmoKindForBox: OsmoMobileKind {
+        if drivesLocalBle || hostMode {
+            let k = ble.linkedKind
+            if k != .unknown { return k }
+        }
+        switch remoteGimbalKind.uppercased() {
+        case "OM4": return .om4
+        case "OM5": return .om5
+        case "OM6": return .om6
+        case "OM7": return .om7
+        default: break
+        }
+        return OsmoMobileKind.detect(name: remoteGimbalKind) ?? .unknown
     }
 
     /// Control이 받은 미리보기 비율. 없으면 가로 16:9.

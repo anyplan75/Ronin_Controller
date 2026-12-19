@@ -60,7 +60,12 @@ final class SubjectTrackingService: ObservableObject {
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
             // ON 직후에도 탭 유도용 주황 박스(준 TF80: 박스 하나도 안 보임).
-            let guide = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: settings.region, frameAspect: vision.frameAspect)
+            let guide = SubjectTrackRegionBox.seed(
+                around: CGPoint(x: 0.5, y: 0.42),
+                region: settings.region,
+                frameAspect: vision.frameAspect,
+                kind: ble?.linkedKind ?? .unknown
+            )
             output = SubjectTrackOutput(
                 yaw: 0, pitch: 0, phase: .hunting,
                 target: SubjectTrackTarget(rect: guide, locked: false),
@@ -125,11 +130,14 @@ final class SubjectTrackingService: ObservableObject {
         stickArmed = true
         huntHitFrames = 0
         vision.region = settings.region
+        vision.modelKind = ble?.linkedKind ?? .unknown
         vision.tapToTrack(at: p)
         // 탭마다 컨트롤러 재시작 — STOPPING/유실 잔여 상태 제거.
         controller.start(hunting: false)
         // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
-        let seed = SubjectTrackRegionBox.seed(around: p, region: settings.region, frameAspect: vision.frameAspect)
+        let seed = SubjectTrackRegionBox.seed(
+            around: p, region: settings.region, frameAspect: vision.frameAspect, kind: vision.modelKind
+        )
         output = SubjectTrackOutput(
             yaw: 0, pitch: 0,
             phase: .locked,
@@ -146,8 +154,14 @@ final class SubjectTrackingService: ObservableObject {
     func applyRegion(_ region: SubjectTrackRegion) {
         settings.region = region
         vision.region = region
+        vision.modelKind = ble?.linkedKind ?? .unknown
         guard enabled else { return }
-        let seed = SubjectTrackRegionBox.seed(around: CGPoint(x: 0.5, y: 0.42), region: region, frameAspect: vision.frameAspect)
+        let seed = SubjectTrackRegionBox.seed(
+            around: CGPoint(x: 0.5, y: 0.42),
+            region: region,
+            frameAspect: vision.frameAspect,
+            kind: vision.modelKind
+        )
         output = SubjectTrackOutput(
             yaw: 0, pitch: 0,
             phase: stickArmed ? .locked : .hunting,
@@ -211,6 +225,7 @@ final class SubjectTrackingService: ObservableObject {
         let bh = CGFloat(max(CVPixelBufferGetHeight(small), 1))
         vision.frameAspect = bw / bh
         vision.region = settings.region
+        vision.modelKind = ble?.linkedKind ?? .unknown
         let det = vision.process(pixelBuffer: small)
         // 탐색 중 인식이 이어지면 시드 자동 LOCKED(준 TF85: 주황만·초록 전환 실패).
         if !stickArmed {

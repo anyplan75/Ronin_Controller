@@ -48,6 +48,7 @@ class SubjectTrackingControllerTest {
         assertEquals(expected, y4, 1e-3f)
         assertEquals(2f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM6), 1e-6f)
+        assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM5), 1e-6f)
     }
 
     @Test

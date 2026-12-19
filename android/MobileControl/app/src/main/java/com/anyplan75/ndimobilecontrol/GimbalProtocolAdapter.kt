@@ -130,6 +130,7 @@ interface GimbalProtocolAdapter {
     }
 }
 
+/** OM4 · 04/01 Assist. 틸트−·요=roll. (TF103 04/0C 회귀 복구) */
 class OM4Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM4
     override val maxStickDps: Float get() = 27f
