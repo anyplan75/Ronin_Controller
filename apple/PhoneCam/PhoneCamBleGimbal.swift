@@ -736,16 +736,20 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         stickLock.lock()
         var pan = stickPan, tilt = stickTilt, roll = stickRoll
         let rollScale = stickHalveYaw ? Self.om7YawScale : 1
+        // JOYSTICK(04/01·OM4)만. SPEED(04/0C·OM5/6/7)는 스무딩 없음.
+        // 이동 중 통과, 손 뗄 때(|cmd|<0.12)만 EMA → OM5급 반응(준 TF109).
         if adapter.stickCommand == .joystick {
-            let live = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
-            if !live {
+            let mag = abs(pan) + abs(tilt) + abs(roll)
+            if mag < 0.001 {
                 smoothPan = 0; smoothTilt = 0; smoothRoll = 0
-            } else {
+            } else if mag < 0.12 {
                 let a = Self.joystickSmoothAlpha
                 smoothPan += (pan - smoothPan) * a
                 smoothTilt += (tilt - smoothTilt) * a
                 smoothRoll += (roll - smoothRoll) * a
                 pan = smoothPan; tilt = smoothTilt; roll = smoothRoll
+            } else {
+                smoothPan = pan; smoothTilt = tilt; smoothRoll = roll
             }
         }
         stickLock.unlock()

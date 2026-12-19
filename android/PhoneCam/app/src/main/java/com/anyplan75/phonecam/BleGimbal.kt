@@ -983,16 +983,16 @@ class BleGimbal(private val context: Context) {
         var pan = s[0]
         var tilt = s[1]
         var roll = s[2]
+        // JOYSTICK(04/01·OM4)만. SPEED(04/0C·OM5/6/7)는 스무딩 없음.
+        // 이동 중 통과, 손 뗄 때(|cmd|<0.12)만 EMA → OM5급 반응(준 TF109).
         if (adapter.stickCommand == OsmoStickCommand.JOYSTICK) {
-            val live =
-                kotlin.math.abs(pan) > 0.001f ||
-                    kotlin.math.abs(tilt) > 0.001f ||
-                    kotlin.math.abs(roll) > 0.001f
-            if (!live) {
+            val mag =
+                kotlin.math.abs(pan) + kotlin.math.abs(tilt) + kotlin.math.abs(roll)
+            if (mag < 0.001f) {
                 smoothPan = 0f
                 smoothTilt = 0f
                 smoothRoll = 0f
-            } else {
+            } else if (mag < 0.12f) {
                 val a = joystickSmoothAlpha
                 smoothPan += (pan - smoothPan) * a
                 smoothTilt += (tilt - smoothTilt) * a
@@ -1000,6 +1000,10 @@ class BleGimbal(private val context: Context) {
                 pan = smoothPan
                 tilt = smoothTilt
                 roll = smoothRoll
+            } else {
+                smoothPan = pan
+                smoothTilt = tilt
+                smoothRoll = roll
             }
         }
         writeFrame(adapter.stickFrame(nextSeq(), pan, tilt, roll), requeueOnFail = false)

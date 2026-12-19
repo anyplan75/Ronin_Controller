@@ -35,12 +35,9 @@ class TrackingPipelineTest {
     }
 
     @Test
-    fun om4EdgeSmoothCruiseSnappy() {
-        assertTrue(SubjectTrackingController.om4Edge(0.05f, 0.40f))
-        assertTrue(!SubjectTrackingController.om4Edge(0.50f, 0.60f))
-        assertEquals(0.38f, SubjectTrackingController.om4EmaAlpha(0.05f, 0.40f), 1e-6f)
-        assertEquals(0.10f, SubjectTrackingController.om4EmaAlpha(0.50f, 0.60f), 1e-6f)
-        assertEquals(0.16f, SubjectTrackingController.om4Slew(0.05f, 0.40f), 1e-6f)
-        assertEquals(0.42f, SubjectTrackingController.om4Slew(0.50f, 0.60f), 1e-6f)
+    fun om4LightEmaNoEdgeStack() {
+        // 준 TF109: 이중 스무딩 제거. OM4 EMA=0.12, OM5 프로필 상수와 무관.
+        assertEquals(0.12f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
+        assertEquals(0.05f, SubjectTrackingController.DEADZONE_FLOOR, 1e-6f)
     }
 }
