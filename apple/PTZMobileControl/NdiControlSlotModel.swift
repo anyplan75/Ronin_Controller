@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// PTZ 전용 칸: NDI 미리보기 + Visca PTZ + 로컬 피사체 추적.
+/// PTZ 전용 칸: NDI 또는 ONVIF 미리보기 + Visca PTZ + 로컬 피사체 추적.
 /// Osmo BLE·Camera TCP 칩/경로는 이 앱에 없음.
 @MainActor
 final class NdiControlSlotModel: ObservableObject {
@@ -33,7 +33,13 @@ final class NdiControlSlotModel: ObservableObject {
     @Published var driveKind: DriveKind = .previewOnly
     @Published var ptzHostDraft: String = "192.168.10.203"
     @Published var ptzViscaPort: Int = 1259
+    /// ONVIF 로그인(고급). 값은 열쇠고리에만 저장.
+    @Published var ptzUserDraft: String = ""
+    @Published var ptzPasswordDraft: String = ""
     @Published var driveNote: String = ""
+    /// ONVIF 찾기 목록(카메라 시트).
+    @Published var onvifHosts: [OnvifStream.Found] = []
+    @Published var onvifSearching = false
     /// 0느림 1보통 2빠름 — 장소 스냅샷에 포함
     @Published var speedTier: Int = 1
     /// Control25 세로 줌 페이더 표시값.
@@ -57,6 +63,9 @@ final class NdiControlSlotModel: ObservableObject {
         if let host = UserDefaults.standard.string(forKey: driveKey + "_host"), !host.isEmpty {
             ptzHostDraft = host
         }
+        let savedCred = OnvifStream.loadCredentials(host: ptzHostDraft)
+        ptzUserDraft = savedCred.user
+        // 비밀번호는 화면에 다시 안 채움(열쇠고리만).
         let port = UserDefaults.standard.integer(forKey: driveKey + "_port")
         if port > 0 { ptzViscaPort = port }
         if UserDefaults.standard.object(forKey: driveKey + "_speed") != nil {
@@ -124,13 +133,15 @@ final class NdiControlSlotModel: ObservableObject {
     /// 예전에 쓰던 자동 재부착용. 지금은 잔존 연결 방지로 비움만 하고 다시 안 붙임.
     @Published private(set) var lostNdiName = ""
 
-    /// 앱 시작·프레임 타임아웃·TCP 끊김: NDI·TCP·Osmo 표시를 즉시 비움(자동 재부착 없음).
+    /// 앱 시작·프레임 타임아웃·TCP 끊김: NDI·ONVIF·TCP 표시를 즉시 비움(자동 재부착 없음).
     func clearStaleConnection(reason: String) {
         let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let onvifHost = session.onvifPreview.activeHost
         cancelCombo()
         lostNdiName = ""
         session.ndi.stop()
         session.ndi.clearReceivedPreview(note: reason)
+        session.onvifPreview.stop()
         session.ndiName = ""
         session.gimbalName = ""
         session.bleStatus = ""
@@ -142,10 +153,52 @@ final class NdiControlSlotModel: ObservableObject {
         sawPreview = false
         softNdiRecoveries = 0
         lastLinkState = .offline
-        session.logLine = name.isEmpty
+        let label = name.isEmpty ? onvifHost : name
+        session.logLine = label.isEmpty
             ? "칸\(index + 1) \(reason)"
-            : "칸\(index + 1) \(reason) · 비움(\(name))"
+            : "칸\(index + 1) \(reason) · 비움(\(label))"
         bumpPlace()
+    }
+
+    /// 카메라 시트에서 PTZ(ONVIF) 고름 → 미리보기·Visca 호스트.
+    func selectOnvifHost(_ host: String, endpoint: String = "") {
+        let clean = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        // NDI와 동시 수신 안 함(미리보기 한 경로).
+        session.ndi.stop()
+        session.ndi.clearReceivedPreview(note: "ONVIF")
+        session.ndiName = ""
+        ptzHostDraft = clean
+        driveKind = .viscaPtz
+        saveDrive()
+        session.onvifPreview.start(
+            host: clean,
+            endpoint: endpoint,
+            user: ptzUserDraft,
+            password: ptzPasswordDraft
+        )
+        driveNote = "PTZ · ONVIF · \(clean)"
+        session.logLine = "칸\(index + 1) ONVIF · \(clean)"
+        bumpPlace()
+    }
+
+    func refreshOnvifHosts() {
+        guard !onvifSearching else { return }
+        onvifSearching = true
+        Task {
+            let found = await OnvifStream.discover(includeDefault: "192.168.10.203")
+            onvifHosts = found
+            onvifSearching = false
+        }
+    }
+
+    func savePtzCredentials() {
+        let host = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty else { return }
+        OnvifStream.saveCredentials(host: host, user: ptzUserDraft, password: ptzPasswordDraft)
+        if session.onvifPreview.isRunning || session.onvifPreview.activeHost == host {
+            selectOnvifHost(host)
+        }
     }
 
     func takeLostNdiName() -> String {

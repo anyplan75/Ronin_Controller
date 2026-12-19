@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import com.anyplan75.ndimobilecontrol.onvif.OnvifPreviewRunner
+import com.anyplan75.ndimobilecontrol.onvif.OnvifStream
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -11,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
- * 한 칸: NDI 미리보기 + 조종 백엔드(Osmo·TCP·Visca) + 앱 로컬 프리셋.
+ * 한 칸: NDI 또는 ONVIF 미리보기 + 조종 백엔드(Osmo·TCP·Visca) + 앱 로컬 프리셋.
  * LOCALHOST 표시 금지. TCP는 고급 경로만.
  */
 class SlotSession(
@@ -40,10 +42,38 @@ class SlotSession(
         if (AppDeviceMode.IS_PTZ_APP) "ptz_mobile_control" else PREFS,
         Context.MODE_PRIVATE,
     )
-    /** PTZ 앱만: NDI 미리보기 → Visca 로컬 추적. Osmo 빌드는 null. */
+    /** PTZ 앱만: NDI/ONVIF 미리보기 → Visca 로컬 추적. Osmo 빌드는 null. */
     private val ptzTrack: PtzTrackFacade? = AppDeviceMode.createPtzTrack(context) { pan, tilt ->
         sendTrackVisca(pan, tilt)
     }
+    /** PTZ ONVIF JPEG 미리보기. Osmo 앱에서는 시작하지 않음. */
+    private val onvifPreview: OnvifPreviewRunner? =
+        if (AppDeviceMode.IS_PTZ_APP) {
+            OnvifPreviewRunner(
+                context,
+                onFrame = { bmp ->
+                    preview = bmp
+                    // 생성 직후 콜백이므로 runner의 rtsp는 아래에서 갱신.
+                    ptzTrack?.ingestPreview(bmp, bmp.height > bmp.width)
+                    bump()
+                    onUi()
+                },
+                onStatus = { note ->
+                    onvifNote = note
+                    onUi()
+                },
+            )
+        } else {
+            null
+        }
+    @Volatile var ptzUserDraft: String = ""
+    @Volatile var ptzPasswordDraft: String = ""
+    @Volatile var lastRtspUrl: String? = null
+        private set
+    @Volatile var onvifHosts: List<OnvifStream.Found> = emptyList()
+    @Volatile var onvifSearching: Boolean = false
+    /** ONVIF 미리보기 상태 한 줄(driveStatusTitle에 합침). */
+    @Volatile var onvifNote: String = ""
 
     private var clientHolder: ControlClient? = null
     val client = ControlClient(
@@ -287,10 +317,14 @@ class SlotSession(
     }
 
     fun tabTitle(): String {
+        val onvif = onvifPreview?.activeHost.orEmpty()
+        if (onvif.isNotBlank()) return onvif
         val raw = ndiName.trim()
         if (raw.isEmpty()) return "카메라"
         return displayCamName(raw)
     }
+
+    fun onvifPreviewHost(): String = onvifPreview?.activeHost.orEmpty()
 
     /** NDI 목록에 이 이름이 있는지(MainActivity가 브라우저로 채움). */
     @Volatile var sourceListed: ((String) -> Boolean)? = null
@@ -300,7 +334,9 @@ class SlotSession(
 
     fun selectNdi(name: String) {
         if (isLoopback(name)) return
-        // 새 기기만: 이전 수신·TCP를 끊고 붙임.
+        // 새 기기만: 이전 수신·TCP·ONVIF를 끊고 붙임.
+        onvifPreview?.stop()
+        lastRtspUrl = null
         stopReceiving()
         phoneCamBinder?.stop()
         client.disconnect()
@@ -321,8 +357,62 @@ class SlotSession(
         onUi()
     }
 
+    /** 카메라 시트에서 PTZ(ONVIF) 고름. */
+    fun selectOnvifHost(host: String) {
+        val clean = host.trim()
+        if (clean.isEmpty() || isLoopback(clean)) return
+        stopReceiving()
+        phoneCamBinder?.stop()
+        client.disconnect()
+        ndiName = ""
+        prefs.edit().remove(nameKey()).apply()
+        remoteBleStatus = ""
+        gimbalName = ""
+        remoteNdiName = ""
+        clearPreview("ONVIF")
+        ptzHostDraft = clean
+        prefs.edit().putString(driveKey() + "_host", clean).apply()
+        driveKind = DriveKind.PTZ
+        onvifPreview?.start(clean, ptzUserDraft, ptzPasswordDraft)
+        // resolve 비동기 — 잠시 뒤 URL 반영
+        main.postDelayed({
+            lastRtspUrl = onvifPreview?.rtspUrl
+            onUi()
+        }, 800)
+        onvifNote = "PTZ · ONVIF · $clean"
+        bump()
+        onUi()
+    }
+
+    fun refreshOnvifHosts(done: (() -> Unit)? = null) {
+        if (!AppDeviceMode.IS_PTZ_APP || onvifSearching) {
+            done?.invoke()
+            return
+        }
+        onvifSearching = true
+        OnvifStream.discoverAsync("192.168.10.203") { list ->
+            onvifHosts = list
+            onvifSearching = false
+            main.post {
+                onUi()
+                done?.invoke()
+            }
+        }
+    }
+
+    fun savePtzCredentials() {
+        val host = ptzHostDraft.trim()
+        if (host.isEmpty()) return
+        OnvifStream.saveCredentials(context, host, ptzUserDraft, ptzPasswordDraft)
+        if (onvifPreview?.isRunning() == true || onvifPreview?.activeHost == host) {
+            selectOnvifHost(host)
+        }
+    }
+
     fun clearNdi() {
         cancelCombo()
+        onvifPreview?.stop()
+        lastRtspUrl = null
         stopReceiving()
         ndiName = ""
         prefs.edit().remove(nameKey()).apply()
@@ -500,9 +590,12 @@ class SlotSession(
             DriveKind.PREVIEW -> if (ndiName.isEmpty()) "미리보기만" else "NDI·조종없음"
             DriveKind.OSMO -> osmoPairLine
             DriveKind.TCP -> if (client.online || linkNote.contains("온라인")) "Camera TCP" else "TCP 미연결"
-            DriveKind.PTZ -> {
-                val h = ptzHostDraft.trim()
-                if (h.isEmpty() || isLoopback(h)) "PTZ IP" else "PTZ $h"
+            DriveKind.PTZ -> when {
+                onvifNote.isNotBlank() -> onvifNote
+                else -> {
+                    val h = ptzHostDraft.trim()
+                    if (h.isEmpty() || isLoopback(h)) "PTZ IP" else "PTZ $h"
+                }
             }
         }
 
@@ -1063,7 +1156,8 @@ class SlotSession(
                     continue
                 }
                 lastUiMs = now
-                if (AppDeviceMode.IS_PTZ_APP) {
+                // ONVIF 미리보기가 돌면 NDI 프레임은 추적에 안 씀.
+                if (AppDeviceMode.IS_PTZ_APP && onvifPreview?.isRunning() != true) {
                     ptzTrack?.ingestPreview(bmp, bmp.height > bmp.width)
                 }
                 main.post {
@@ -1110,6 +1204,7 @@ class SlotSession(
     fun dispose() {
         recoveryStopped = true
         main.removeCallbacks(recoveryTick)
+        onvifPreview?.stop()
         stopReceiving()
         client.disconnect()
         ble.disconnect()

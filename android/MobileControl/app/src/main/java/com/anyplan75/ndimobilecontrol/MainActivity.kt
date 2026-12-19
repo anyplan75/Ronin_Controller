@@ -1304,6 +1304,10 @@ class MainActivity : Activity() {
         }
 
         private fun showNdiSheet() {
+            if (AppDeviceMode.IS_PTZ_APP) {
+                showPtzCameraSheet()
+                return
+            }
             browser.start()
             val items = browser.items.filter { !SlotSession.isLoopback(it.name) }
             val labels = if (items.isEmpty()) {
@@ -1329,6 +1333,100 @@ class MainActivity : Activity() {
                     bind()
                 }
                 .setPositiveButton("닫기", null)
+                .show()
+        }
+
+        /** PTZ: ONVIF 목록 + NDI + 고급(IP·로그인). */
+        private fun showPtzCameraSheet() {
+            browser.start()
+            session.refreshOnvifHosts {
+                val rows = mutableListOf<Pair<String, () -> Unit>>()
+                if (session.onvifSearching) {
+                    rows += "ONVIF 찾는 중…" to {}
+                } else if (session.onvifHosts.isEmpty()) {
+                    rows += "ONVIF 없음 · 갱신/고급 IP" to {}
+                }
+                for (h in session.onvifHosts) {
+                    val mark = if (session.onvifPreviewHost() == h.host) "✓ " else ""
+                    rows += "${mark}PTZ ${h.host}" to {
+                        session.selectOnvifHost(h.host)
+                        rebuildPhoneTabs()
+                        bind()
+                    }
+                }
+                val ndiItems = browser.items.filter { !SlotSession.isLoopback(it.name) }
+                if (ndiItems.isEmpty()) {
+                    rows += "NDI 없음" to {}
+                } else {
+                    for (item in ndiItems) {
+                        rows += "NDI ${SlotSession.displayCamName(item.name)}" to {
+                            session.selectNdi(item.name)
+                            rebuildPhoneTabs()
+                            bind()
+                        }
+                    }
+                }
+                rows += "고급 · IP/로그인…" to { showPtzAdvanced() }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("카메라")
+                    .setItems(rows.map { it.first }.toTypedArray()) { _, which ->
+                        rows.getOrNull(which)?.second?.invoke()
+                    }
+                    .setNeutralButton("갱신") { _, _ -> showPtzCameraSheet() }
+                    .setNegativeButton("해제") { _, _ ->
+                        session.clearNdi()
+                        rebuildPhoneTabs()
+                        bind()
+                    }
+                    .setPositiveButton("닫기", null)
+                    .show()
+            }
+        }
+
+        private fun showPtzAdvanced() {
+            val box = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(8), dp(20), dp(4))
+            }
+            val ip = EditText(this@MainActivity).apply {
+                hint = "PTZ IP"
+                setText(session.ptzHostDraft)
+                setSingleLine()
+            }
+            val user = EditText(this@MainActivity).apply {
+                hint = "ONVIF 사용자"
+                setText(session.ptzUserDraft)
+                setSingleLine()
+            }
+            val pass = EditText(this@MainActivity).apply {
+                hint = "ONVIF 비밀번호"
+                setText(session.ptzPasswordDraft)
+                setSingleLine()
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            val rtsp = TextView(this@MainActivity).apply {
+                text = session.lastRtspUrl?.let { "RTSP $it" } ?: "RTSP (연결 후 표시)"
+                setTextColor(0xFF888888.toInt())
+                textSize = 11f
+            }
+            box.addView(ip)
+            box.addView(user)
+            box.addView(pass)
+            box.addView(rtsp)
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("고급 · ONVIF")
+                .setView(box)
+                .setPositiveButton("연결") { _, _ ->
+                    session.ptzHostDraft = ip.text?.toString().orEmpty()
+                    session.ptzUserDraft = user.text?.toString().orEmpty()
+                    session.ptzPasswordDraft = pass.text?.toString().orEmpty()
+                    session.savePtzCredentials()
+                    session.selectOnvifHost(session.ptzHostDraft)
+                    rebuildPhoneTabs()
+                    bind()
+                }
+                .setNegativeButton("닫기", null)
                 .show()
         }
 
