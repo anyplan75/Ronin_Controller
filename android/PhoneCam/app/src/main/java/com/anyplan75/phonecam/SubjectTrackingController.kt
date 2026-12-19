@@ -278,10 +278,13 @@ class SubjectTrackingController(
         const val AIM_HEAD_TILT_Y = 1f / 3f
 
         /**
-         * OM4 추적 EMA 하한 — OM6/7과 같이 가볍게(0.12).
-         * (예전 edge 0.38+슬루+하한+BLE EMA 중첩이 OM5/6/7 대비 느림·둔함 원인 · 준 TF109)
+         * OM4 추적 EMA — 고정 0.05(거의 통과).
+         * TF110 버그: max(settings.emaAlpha,0.12)는 기본 0.18이면 체감 없음·따라잡기 실패(준).
+         * a↑ = 이전값 비중↑ = 느림. OM5 settings 경로는 건드리지 않음.
          */
-        const val OM4_EMA_ALPHA = 0.12f
+        const val OM4_EMA_ALPHA = 0.05f
+        /** OM4 P 하한 — 따라잡기. */
+        const val OM4_P_GAIN_FLOOR = 1.75f
         /** 데드존 하한(~5%). */
         const val DEADZONE_FLOOR = 0.05f
         /** FACE↔POSE 전환 직후 D항 절대 상한(정규화/초). */
@@ -399,8 +402,13 @@ class SubjectTrackingController(
             // 화면 Y는 아래가 +. 대상이 위(errY<0) → 카메라 위(tilt+) → pitch에 -errY.
             // 요→roll 닫힌루프: +errX에 +roll이면 폭주(준 TF89). −errX로 중앙 복귀.
             // PD × 기종 배율(한곳). Adapter에서 다시 곱하지 않음.
-            var yawCmd = (settings.pGain * (-errX) + settings.dGain * (-dErrX)) * mul
-            var pitchCmd = (settings.pGain * (-errY) + settings.dGain * (-dErrY)) * mul
+            val p = if (modelKind == OsmoMobileKind.OM4) {
+                max(settings.pGain, OM4_P_GAIN_FLOOR)
+            } else {
+                settings.pGain
+            }
+            var yawCmd = (p * (-errX) + settings.dGain * (-dErrX)) * mul
+            var pitchCmd = (p * (-errY) + settings.dGain * (-dErrY)) * mul
             if (settings.portraitSwapAxes) {
                 val t = yawCmd
                 yawCmd = pitchCmd
@@ -417,10 +425,9 @@ class SubjectTrackingController(
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
-            // OM4: OM6/7처럼 가벼운 EMA만(옛 edge EMA·슬루·하한 제거 → 반응↑).
-            // OM5/6/7: 기존 settings.emaAlpha 경로 그대로(준 TF103 OM5 프로필 유지).
+            // OM4: 고정 EMA 0.05(settings와 무관 → 따라잡기). OM5/6/7 settings 그대로.
             val a = if (modelKind == OsmoMobileKind.OM4) {
-                clamp(max(settings.emaAlpha, OM4_EMA_ALPHA), 0f, 0.95f)
+                OM4_EMA_ALPHA
             } else {
                 clamp(settings.emaAlpha, 0f, 0.95f)
             }

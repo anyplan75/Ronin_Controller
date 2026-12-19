@@ -318,9 +318,10 @@ final class SubjectTrackingController {
     static let om5SlewPerUpdate: Float = 0.08
     /// OM5 데드존 하한(정규화 반폭).
     static let om5DeadzoneFloor: Float = 0.07
-    /// OM4 추적 EMA 하한 — OM6/7과 같이 가볍게(0.12).
-    /// (예전 edge 0.38+슬루+하한+BLE EMA 중첩이 OM5/6/7 대비 느림 원인 · 준 TF109)
-    static let om4EmaAlpha: Float = 0.12
+    /// OM4 추적 EMA 고정 0.05(거의 통과). max(settings,…)는 체감 없음(준 TF110).
+    static let om4EmaAlpha: Float = 0.05
+    /// OM4 P 하한 — 따라잡기.
+    static let om4PGainFloor: Float = 1.75
     /// OM4 데드존 하한(~5%).
     static let om4DeadzoneFloor: Float = 0.05
 
@@ -453,8 +454,9 @@ final class SubjectTrackingController {
             // 요→roll 닫힌루프: 화면 오른쪽(+errX)에 +roll 넣으면 더 멀어져 빙글 폭주(준 TF89).
             // 부호 반전(−errX)으로 중앙으로 끌어옴. 패드 개루프 요 부호와 별개.
             // PD × 기종 배율(한곳). Adapter에서 다시 곱하지 않음.
-            var yawCmd = (settings.pGain * (-errX) + settings.dGain * (-dErrX)) * mul
-            var pitchCmd = (settings.pGain * (-errY) + settings.dGain * (-dErrY)) * mul
+            let p = modelKind == .om4 ? max(settings.pGain, Self.om4PGainFloor) : settings.pGain
+            var yawCmd = (p * (-errX) + settings.dGain * (-dErrX)) * mul
+            var pitchCmd = (p * (-errY) + settings.dGain * (-dErrY)) * mul
 
             // 축 매핑
             if settings.portraitSwapAxes {
@@ -478,8 +480,8 @@ final class SubjectTrackingController {
                 emaYaw = Self.approach(emaYaw, toward: filteredYaw, maxStep: Self.om5SlewPerUpdate)
                 emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om5SlewPerUpdate)
             } else if modelKind == .om4 {
-                // OM6/7처럼 가벼운 EMA만(옛 edge EMA·슬루·하한 제거 → 반응↑ · 준 TF109).
-                let a = clamp(max(settings.emaAlpha, Self.om4EmaAlpha), 0, 0.95)
+                // 고정 EMA 0.05(settings와 무관 → 따라잡기 · 준 TF110).
+                let a = Self.om4EmaAlpha
                 emaYaw = a * emaYaw + (1 - a) * yawCmd
                 emaPitch = a * emaPitch + (1 - a) * pitchCmd
             } else {

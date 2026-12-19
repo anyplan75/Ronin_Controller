@@ -99,8 +99,8 @@ enum OsmoStickCommand: Equatable {
 enum OsmoModelGain {
     static func trackMultiplier(for kind: OsmoMobileKind) -> Float {
         switch kind {
-        /// OM4: 따라가기↑(피사체 놓침 방지). 패드 표와 별개.
-        case .om4: return 2.8
+        /// OM4: 따라잡기↑(준 TF110). 패드 표와 별개. OM5 유지.
+        case .om4: return 3.6
         case .om6, .om7: return 0.35
         /// OM5 04/0C. 준 TF103: OM5 정상 — 값 유지.
         case .om5: return 0.35
