@@ -142,9 +142,21 @@ class OM4Adapter : GimbalProtocolAdapter {
     }
 }
 
-/** OM5 자리(실기 전). 공통 04/01 그대로 · 안 움직이면 OM6처럼 SPEED로 시험. */
+/**
+ * OM5. 준 2026-12-19: 줌만·스틱 무반응 → OM6와 같이 04/0C.
+ * Control 직접 BLE에는 Mimo 프레임 묶음이 없음(Camera 경유와 동일 속도 명령만).
+ * 축 매핑·부호는 바꾸지 않음.
+ */
 class OM5Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM5
+    override val stickCommand get() = OsmoStickCommand.SPEED
+    override val stickMinIntervalMs get() = 40L
+    override val driveMode get() = 2
+    override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
+        val m = maxStickDps
+        return Triple(u(pan) * m, u(tilt) * m, u(roll) * m)
+    }
 }
 
 /** OM6는 04/01을 ACK 00으로 받고도 안 움직임 → 속도 04/0C. 요=롤 칸만(팬에 안 섞음). */
