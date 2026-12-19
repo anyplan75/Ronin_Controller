@@ -101,7 +101,9 @@ enum OsmoModelGain {
         switch kind {
         case .om4: return 2.0
         case .om6, .om7: return 0.35
-        case .om5: return 1.0
+        /// OM5도 04/0C. 1.0은 프레임마다 °/s가 튀어 로봇처럼 끊김(준 12-19).
+        /// 패드와 같이 약 30% 낮춤. 인식·잠금은 유지.
+        case .om5: return 0.7
         case .osmoOther, .unknown: return 1.0
         }
     }
