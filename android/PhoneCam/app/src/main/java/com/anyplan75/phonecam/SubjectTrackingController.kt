@@ -148,8 +148,8 @@ object SubjectTrackRegionBox {
 /** BLE 실시간 피사체 추적 — 오차→속도(순수 로직). */
 data class SubjectTrackingSettings(
     // v6: 데드존 6% · PD×기종배율(OsmoModelGain) · 이중 클램프 제거.
-    var pGain: Float = 1.35f,
-    var dGain: Float = 0.25f,
+    var pGain: Float = 1.7f,
+    var dGain: Float = 0.20f,
     var emaAlpha: Float = 0.18f,
     /** 데드존 반폭(기본 5%). 안이면 dX/dY·속도 0. */
     var deadzone: Float = 0.05f,
@@ -276,18 +276,18 @@ class SubjectTrackingController(
         /** 머리 구역 틸트 조준 Y — 위쪽 1/3. */
         const val AIM_HEAD_TILT_Y = 1f / 3f
 
-        /** OM4 추적 EMA 하한 — ±1 양자화 제거 뒤 프레임 튐 완화. */
-        const val OM4_EMA_ALPHA = 0.42f
-        /** OM4 한 갱신당 정규화 stick 최대 변화(대각·계단 끊김 완화). */
-        const val OM4_SLEW_PER_UPDATE = 0.10f
-        /** OM4 Assist가 무시하기 쉬운 아주 작은 명령을 살리는 하한. */
-        const val OM4_MOVE_FLOOR = 0.22f
+        /** OM4 추적 EMA 하한 — 따라가기 지연↓(0.42→0.18). */
+        const val OM4_EMA_ALPHA = 0.18f
+        /** OM4 한 갱신당 정규화 stick 최대 변화 — 따라가기↑·계단 완화. */
+        const val OM4_SLEW_PER_UPDATE = 0.35f
+        /** OM4 Assist 무시 방지 하한(작을수록 중간 밀도 유지). */
+        const val OM4_MOVE_FLOOR = 0.08f
         /** 데드존 하한(~7%). */
         const val DEADZONE_FLOOR = 0.07f
         /** FACE↔POSE 전환 직후 D항 절대 상한(정규화/초). */
         const val SOURCE_SWITCH_D_MAX = 1.2f
 
-        /** OM4 추적 stick — 아날로그. 0.02 미만=0. 비율 유지+하한. */
+        /** OM4 추적 stick — 아날로그. 0.02 미만=0. 비율 유지+작은 하한. */
         fun om4TrackStick(v: Float): Float {
             val a = abs(v)
             if (a < 0.02f) return 0f

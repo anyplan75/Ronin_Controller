@@ -99,7 +99,8 @@ enum OsmoStickCommand: Equatable {
 enum OsmoModelGain {
     static func trackMultiplier(for kind: OsmoMobileKind) -> Float {
         switch kind {
-        case .om4: return 2.0
+        /// OM4: 따라가기↑(2.0→3.2). iPhone+Android. 패드 표와 별개.
+        case .om4: return 3.2
         case .om6, .om7: return 0.35
         /// OM5 04/0C. 준 TF103: OM5 정상 — 값 유지.
         case .om5: return 0.35

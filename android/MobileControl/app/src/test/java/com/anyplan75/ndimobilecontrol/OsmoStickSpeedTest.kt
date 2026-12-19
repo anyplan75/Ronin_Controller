@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
-/** 속도 3단 — scaleVersion 37. */
+/** 속도 3단 — scaleVersion 38. */
 class OsmoStickSpeedTest {
     private val eps = 0.02f
 
@@ -21,23 +21,25 @@ class OsmoStickSpeedTest {
     @Test
     fun om4KeepsAnalogAndTierBaseline() {
         val k = OsmoMobileKind.OM4
-        assertEquals(0.72f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
-        assertEquals(0.88f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
+        // 풀스틱: 느림/보통/빠름 천장만 다름.
+        assertEquals(0.80f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
+        assertEquals(0.92f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
         assertEquals(1f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
-        val raw = 0.08f
+        // gain 2: raw 0.25 → entered 0.5, 아직 천장 전 · 단 차이 유지.
+        val raw = 0.25f
         val s = OsmoStickSpeed.scale(0, raw, k)
         val n = OsmoStickSpeed.scale(1, raw, k)
         val f = OsmoStickSpeed.scale(2, raw, k)
-        assertEquals(0.3456f, s, 1e-4f)
-        assertEquals(0.4224f, n, 1e-4f)
-        // 빠름 g18: min(1, 0.08*18)*1 = 1.0 (예전 g6이면 0.48)
-        assertEquals(1.0f, f, 1e-4f)
+        assertEquals(0.40f, s, 1e-4f)
+        assertEquals(0.46f, n, 1e-4f)
+        assertEquals(0.50f, f, 1e-4f)
         assertTrue(s < n && n < f)
-        // raw 0.05: 예전 빠름 0.30 → 지금 0.90 (정확히 ×3)
-        assertEquals(0.90f, OsmoStickSpeed.scale(2, 0.05f, k), 1e-4f)
-        assertTrue(OsmoStickSpeed.scale(1, 0.25f, k) > 0.20f)
+        // raw 0.4도 천장 전(v37이면 이미 천장).
+        assertEquals(0.64f, OsmoStickSpeed.scale(0, 0.4f, k), 1e-4f)
+        assertEquals(0.736f, OsmoStickSpeed.scale(1, 0.4f, k), 1e-4f)
+        assertEquals(0.80f, OsmoStickSpeed.scale(2, 0.4f, k), 1e-4f)
         val axis = Math.round(1024f + OsmoStickSpeed.scale(1, 0.25f, k) * 660f)
-        assertEquals(1605, axis)
+        assertEquals(1328, axis)
     }
 
     @Test
