@@ -282,6 +282,10 @@ class SubjectTrackingController(
         const val OM4_SLEW_PER_UPDATE = 0.10f
         /** OM4 Assist가 무시하기 쉬운 아주 작은 명령을 살리는 하한. */
         const val OM4_MOVE_FLOOR = 0.22f
+        /** 데드존 하한(~7%). */
+        const val DEADZONE_FLOOR = 0.07f
+        /** FACE↔POSE 전환 직후 D항 절대 상한(정규화/초). */
+        const val SOURCE_SWITCH_D_MAX = 1.2f
 
         /** OM4 추적 stick — 아날로그. 0.02 미만=0. 비율 유지+하한. */
         fun om4TrackStick(v: Float): Float {
@@ -310,6 +314,8 @@ class SubjectTrackingController(
     private var lastEmitAtMs = 0L
     private var pendingStopLeft = 0
     private var lastTarget: SubjectTrackTarget? = null
+    /** FACE↔POSE 등 소스 전환 직후 한 프레임 D 클램프. */
+    private var clampDerivativeOnce = false
 
     fun reset() {
         phase = SubjectTrackPhase.IDLE
@@ -321,6 +327,13 @@ class SubjectTrackingController(
         lastSeenAtMs = 0L
         pendingStopLeft = 0
         lastTarget = null
+        clampDerivativeOnce = false
+    }
+
+    /** 인식 소스 전환 시 호출 — 다음 갱신에서 D항 클램프. */
+    fun noteSourceSwitch() {
+        clampDerivativeOnce = true
+        hasPrevErr = false
     }
 
     fun start(hunting: Boolean = true) {
@@ -370,8 +383,8 @@ class SubjectTrackingController(
             val aimY = if (settings.region == SubjectTrackRegion.HEAD) AIM_HEAD_TILT_Y else 0.5f
             var errX = centerX - aimX
             var errY = centerY - aimY
-            // 데드존 안 → OFF(0). 이중 클램프 없이 여기서만.
-            val dz = max(0f, settings.deadzone)
+            // 데드존 ~7% 하한. 유실·소스 전환 때 과도한 D로 틸트 하강 방지.
+            val dz = max(DEADZONE_FLOOR, max(0f, settings.deadzone))
             if (abs(errX) < dz) errX = 0f
             if (abs(errY) < dz) errY = 0f
             if (rect != null) lastTarget = rect.copy(locked = locked)
@@ -385,8 +398,14 @@ class SubjectTrackingController(
             }
 
             val dt = max(1e-3, dtSeconds).toFloat()
-            val dErrX = if (hasPrevErr) (errX - prevErrX) / dt else 0f
-            val dErrY = if (hasPrevErr) (errY - prevErrY) / dt else 0f
+            var dErrX = if (hasPrevErr) (errX - prevErrX) / dt else 0f
+            var dErrY = if (hasPrevErr) (errY - prevErrY) / dt else 0f
+            if (clampDerivativeOnce) {
+                // FACE↔POSE 전환 직후 D항 클램프(스파이크·역회전 방지).
+                dErrX = clamp(dErrX, -SOURCE_SWITCH_D_MAX, SOURCE_SWITCH_D_MAX)
+                dErrY = clamp(dErrY, -SOURCE_SWITCH_D_MAX, SOURCE_SWITCH_D_MAX)
+                clampDerivativeOnce = false
+            }
             prevErrX = errX
             prevErrY = errY
             hasPrevErr = true

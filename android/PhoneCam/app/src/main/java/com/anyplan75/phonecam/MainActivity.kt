@@ -1061,6 +1061,7 @@ class MainActivity : Activity() {
                 model = ble.linkedKind.title,
                 speedTierLabel = "—",
                 modelMul = OsmoModelGain.trackMultiplier(ble.linkedKind),
+                inferDebug = subjectTracker.lastInferDebug,
             )
         }
     }
@@ -1934,6 +1935,7 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
     private var model = "?"
     private var speedTierLabel = "—"
     private var modelMul = 1f
+    private var inferDebug = TrackInferDebug()
     private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f
@@ -1964,6 +1966,7 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
         model: String = "?",
         speedTierLabel: String = "—",
         modelMul: Float = 1f,
+        inferDebug: TrackInferDebug = TrackInferDebug(),
     ) {
         output = out
         settings = st
@@ -1975,6 +1978,7 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
         this.model = model
         this.speedTierLabel = speedTierLabel
         this.modelMul = modelMul
+        this.inferDebug = inferDebug
         invalidate()
     }
 
@@ -2004,7 +2008,12 @@ private class SubjectTrackOverlayView(context: android.content.Context) : View(c
         if (showDebug && output.phase != SubjectTrackPhase.IDLE && output.phase != SubjectTrackPhase.STOPPING) {
             val landscape = w > h
             val mul = if (output.modelMul != 1f) output.modelMul else modelMul
+            val dbg = inferDebug
             val lines = listOf(
+                "SRC ${dbg.source.name}",
+                "신뢰 %.2f · %dx%d · %dms".format(
+                    dbg.confidence, dbg.inputWidth, dbg.inputHeight, dbg.inferMs,
+                ),
                 output.phase.name,
                 "BLE $bleName · $model",
                 "단 $speedTierLabel · 배율 %.2f".format(mul),

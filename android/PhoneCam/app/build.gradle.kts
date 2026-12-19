@@ -13,8 +13,8 @@ android {
         applicationId = "com.anyplan75.phonecam"
         minSdk = 26
         targetSdk = 35
-        versionCode = 106
-        versionName = "3.85"
+        versionCode = 107
+        versionName = "3.86"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -63,8 +63,9 @@ android {
 }
 
 dependencies {
-    // 피사체 추적(얼굴) — 저발열 FAST 모드
+    // 피사체 추적: Face ACCURATE + Pose Lite(STREAM) 폴백
     implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("com.google.mlkit:pose-detection:18.0.0-beta5")
     testImplementation("junit:junit:4.13.2")
 }
 
