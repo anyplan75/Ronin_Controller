@@ -92,6 +92,11 @@ class BleGimbal(private val context: Context) {
     /** 마지막 stick 프레임 쓴 시각. iOS처럼 쓰기 간격 이상으로만 보냄(쓰기 완료 콜백마다 연사 금지). */
     @Volatile private var lastStickWriteMs = 0L
     private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
+    /** 04/01(joystick) 송신 EMA — 패드·추적 대각 계단·뚝뚝 끊김 완화. */
+    private var smoothPan = 0f
+    private var smoothTilt = 0f
+    private var smoothRoll = 0f
+    private val joystickSmoothAlpha = 0.38f
     private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, PhoneCamProto.BLE_WRITE_QUEUE).apply {
             isDaemon = true
@@ -476,6 +481,9 @@ class BleGimbal(private val context: Context) {
         levelActive = false
         attitude = null
         stick.set(floatArrayOf(0f, 0f, 0f))
+        smoothPan = 0f
+        smoothTilt = 0f
+        smoothRoll = 0f
         stickWasLive = false
         stopFramesLeft = 0
         note = "끊음 · 점유 해제"
@@ -971,7 +979,29 @@ class BleGimbal(private val context: Context) {
         if (now - lastStickWriteMs < maxOf(PhoneCamProto.BLE_WRITE_INTERVAL_MS, adapter.stickMinIntervalMs)) return
         lastStickWriteMs = now
         phase = Phase.WRITING
-        writeFrame(adapter.stickFrame(nextSeq(), s[0], s[1], s[2]), requeueOnFail = false)
+        var pan = s[0]
+        var tilt = s[1]
+        var roll = s[2]
+        if (adapter.stickCommand == OsmoStickCommand.JOYSTICK) {
+            val live =
+                kotlin.math.abs(pan) > 0.001f ||
+                    kotlin.math.abs(tilt) > 0.001f ||
+                    kotlin.math.abs(roll) > 0.001f
+            if (!live) {
+                smoothPan = 0f
+                smoothTilt = 0f
+                smoothRoll = 0f
+            } else {
+                val a = joystickSmoothAlpha
+                smoothPan += (pan - smoothPan) * a
+                smoothTilt += (tilt - smoothTilt) * a
+                smoothRoll += (roll - smoothRoll) * a
+                pan = smoothPan
+                tilt = smoothTilt
+                roll = smoothRoll
+            }
+        }
+        writeFrame(adapter.stickFrame(nextSeq(), pan, tilt, roll), requeueOnFail = false)
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 

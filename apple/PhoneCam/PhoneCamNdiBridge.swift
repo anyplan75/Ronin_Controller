@@ -128,9 +128,14 @@ final class PhoneCamNdiBridge: ObservableObject {
         note = "NDI 중지 · 제어/BLE 소켓과 무관"
     }
 
-    /// 수신 미리보기를 바로 비움(카메라 해제·TCP 끊김). 프레임이 다시 오면 다시 그림.
-    func clearReceivedPreview(note: String) {
-        engine.clearReceivedPreview(note: note)
+    /// 수신 미리보기를 바로 비움(카메라 해제·TCP 끊김). UI는 동기, 엔진은 큐에서.
+    func clearReceivedPreview(note clearNote: String) {
+        previewImage = nil
+        receiving = false
+        resolutionText = nil
+        fpsText = nil
+        note = clearNote
+        engine.clearReceivedPreview(note: clearNote)
     }
 
     /// 송출만 가로↔세로. 기기 화면 회전과 무관.
@@ -1136,10 +1141,10 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
         publish()
     }
 
-    /// Control: 카메라 TCP가 끊기면 NDI 무프레임 판정을 기다리지 않고 바로 비움. 프레임이 다시 오면 다시 그림.
+    /// Control: 카메라 해제·TCP 끊김 때 무프레임 판정 없이 바로 비움. recv 없어도 잔상 제거.
     func clearReceivedPreview(note: String) {
         queue.async { [weak self] in
-            guard let self, self.recvRef != nil, self.snap.preview != nil else { return }
+            guard let self else { return }
             self.clearPreviewLocked(note: note)
         }
     }

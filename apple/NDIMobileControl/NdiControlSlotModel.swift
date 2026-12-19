@@ -117,17 +117,19 @@ final class NdiControlSlotModel: ObservableObject {
     /// 예전에 쓰던 자동 재부착용. 지금은 잔존 연결 방지로 비움만 하고 다시 안 붙임.
     @Published private(set) var lostNdiName = ""
 
-    /// 앱 시작·프레임 타임아웃·TCP 끊김: NDI·TCP·Osmo 표시를 즉시 비움(자동 재부착 없음).
+    /// 앱 시작·프레임 타임아웃·TCP 끊김·해제: 추적 OFF·스틱 정지·미리보기·NDI·TCP·Osmo 즉시 비움.
     func clearStaleConnection(reason: String) {
         let name = session.ndiName.trimmingCharacters(in: .whitespacesAndNewlines)
         cancelCombo()
         lostNdiName = ""
-        session.ndi.stop()
+        // 미리보기 먼저 비움(잔상 금지) → 추적/스틱 halt → NDI stop → TCP 끊김.
         session.ndi.clearReceivedPreview(note: reason)
+        session.clearLocalTrackMirror()
+        session.disconnect(haltDrive: true)
+        session.ndi.stop()
         session.ndiName = ""
         session.gimbalName = ""
         session.bleStatus = ""
-        session.disconnect()
         session.ble.disconnect()
         syncDriveToConnectedCam()
         ndiDownSince = nil

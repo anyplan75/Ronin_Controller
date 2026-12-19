@@ -42,10 +42,10 @@ class SubjectTrackingControllerTest {
         )
         om4.start()
         val y4 = om4.update(0.8f, 0.5f, null, true, nowMs = 1_000L, modelKind = OsmoMobileKind.OM4).yaw
-        // 배율 2는 PD에 한 번. OM4 stick은 0.02를 넘으면 패킷 최대 ±1.
-        val scaled = unk * 2f
-        val expected = if (kotlin.math.abs(scaled) < 0.02f) 0f else if (scaled < 0f) -1f else 1f
-        assertEquals(expected, y4, 1e-3f)
+        // 배율 2는 PD에 한 번. OM4 아날로그+슬루 — 첫 프레임은 ±1이 아니라 슬루·하한.
+        assertTrue("OM4 mul 적용 후 같은 부호", unk < 0f && y4 < 0f)
+        assertTrue("OM4가 UNKNOWN보다 세거나 같음(슬루 후)", kotlin.math.abs(y4) + 1e-3f >= kotlin.math.abs(unk) * 0.5f)
+        assertTrue("±1 양자화 아님", kotlin.math.abs(y4) < 1f - 1e-3f)
         assertEquals(2f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM6), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM5), 1e-6f)
@@ -132,12 +132,13 @@ class SubjectTrackingControllerTest {
     }
 
     @Test
-    fun om4TrackStickLiftsAboveMoveFloor() {
+    fun om4TrackStickKeepsAnalogWithFloor() {
         assertEquals(0f, SubjectTrackingController.om4TrackStick(0.01f), 1e-6f)
-        assertEquals(1f, SubjectTrackingController.om4TrackStick(0.20f), 1e-6f)
-        assertEquals(-1f, SubjectTrackingController.om4TrackStick(-0.40f), 1e-6f)
-        assertEquals(1f, SubjectTrackingController.om4TrackStick(0.80f), 1e-6f)
-        assertEquals(1f, SubjectTrackingController.om4TrackStick(0.55f), 1e-6f)
+        // 하한 0.22 — 예전 ±1 양자화 아님(계단 끊김 방지).
+        assertEquals(0.22f, SubjectTrackingController.om4TrackStick(0.10f), 1e-6f)
+        assertEquals(-0.40f, SubjectTrackingController.om4TrackStick(-0.40f), 1e-6f)
+        assertEquals(0.80f, SubjectTrackingController.om4TrackStick(0.80f), 1e-6f)
+        assertEquals(1f, SubjectTrackingController.om4TrackStick(1.2f), 1e-6f)
     }
 
     @Test

@@ -318,6 +318,12 @@ final class SubjectTrackingController {
     static let om5SlewPerUpdate: Float = 0.08
     /// OM5 데드존 하한(정규화 반폭).
     static let om5DeadzoneFloor: Float = 0.07
+    /// OM4 추적 EMA 하한 — ±1 양자화 제거 뒤 프레임 튐 완화.
+    static let om4EmaAlpha: Float = 0.42
+    /// OM4 한 갱신당 정규화 stick 최대 변화(대각·계단 끊김 완화).
+    static let om4SlewPerUpdate: Float = 0.10
+    /// OM4 Assist가 무시하기 쉬운 아주 작은 명령을 살리는 하한(아날로그 유지).
+    static let om4MoveFloor: Float = 0.22
 
     var settings: SubjectTrackingSettings
     private(set) var phase: SubjectTrackPhase = .idle
@@ -455,15 +461,15 @@ final class SubjectTrackingController {
             if settings.invertY { pitchCmd = -pitchCmd }
 
             let zoom = max(1, settings.zoomFactor)
-            // OM4(04/01): 추적 천장 1. 0.02 넘으면 om4TrackStick이 ±1(Δ660).
+            // OM4(04/01): 추적 천장 1. 아날로그 유지(예전 ±1 양자화=계단 끊김·준).
             let maxSp = (modelKind == .om4 ? max(settings.maxSpeed, 1) : settings.maxSpeed) / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
-            // OM5(04/0C): 기본 EMA 0.18은 새 값 82%라 °/s가 프레임마다 튀어 로봇처럼 끊김(준 12-19).
-            // 이전 비중↑ + EMA 결과끼리 슬루로 속도 명령 기울기를 막음.
+            // OM5: EMA↑+슬루. OM4: EMA↑+슬루+아날로그 하한(대각 계단 완화).
             let a = clamp(
-                modelKind == .om5 ? max(settings.emaAlpha, Self.om5EmaAlpha) : settings.emaAlpha,
+                modelKind == .om5 ? max(settings.emaAlpha, Self.om5EmaAlpha)
+                    : (modelKind == .om4 ? max(settings.emaAlpha, Self.om4EmaAlpha) : settings.emaAlpha),
                 0, 0.95
             )
             let filteredYaw = a * emaYaw + (1 - a) * yawCmd
@@ -471,13 +477,14 @@ final class SubjectTrackingController {
             if modelKind == .om5 {
                 emaYaw = Self.approach(emaYaw, toward: filteredYaw, maxStep: Self.om5SlewPerUpdate)
                 emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om5SlewPerUpdate)
+            } else if modelKind == .om4 {
+                emaYaw = Self.approach(emaYaw, toward: filteredYaw, maxStep: Self.om4SlewPerUpdate)
+                emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om4SlewPerUpdate)
+                emaYaw = Self.om4TrackStick(emaYaw)
+                emaPitch = Self.om4TrackStick(emaPitch)
             } else {
                 emaYaw = filteredYaw
                 emaPitch = filteredPitch
-            }
-            if modelKind == .om4 {
-                emaYaw = Self.om4TrackStick(emaYaw)
-                emaPitch = Self.om4TrackStick(emaPitch)
             }
 
             if throttleOk {
@@ -516,12 +523,13 @@ final class SubjectTrackingController {
         min(hi, max(lo, v))
     }
 
-    /// OM4 추적 stick. 0.02 이하는 0. 그 밖은 최대 1(04/01 Δ660).
-    /// 하한 0.60은 느림 풀스틱이라 따라가다 놓침.
+    /// OM4 추적 stick — 아날로그. 0.02 미만=0. 그 위는 비율 유지, Assist 하한만 보정.
+    /// (예전 ±1 양자화는 대각·계단처럼 뚝뚝 끊김 — 준 2026-12-19)
     static func om4TrackStick(_ v: Float) -> Float {
         let a = abs(v)
         if a < 0.02 { return 0 }
-        return v < 0 ? -1 : 1
+        let mag = min(1, max(a, Self.om4MoveFloor))
+        return v < 0 ? -mag : mag
     }
 
     /// 현재값에서 목표로 maxStep 이하만 이동(OM5 04/0C 슬루).

@@ -52,6 +52,8 @@ class MainActivity : Activity() {
     private lateinit var wake: WakeLockHelper
     private lateinit var ndi: NdiBridge
     private lateinit var subjectTracker: SubjectTrackingService
+    /** ControlHost 클라 수(마지막 0 감지용). */
+    private var lastHostClientCount = 0
     private lateinit var trackBtn: TextView
     private lateinit var trackTuneBtn: TextView
     private lateinit var trackBar: LinearLayout
@@ -147,6 +149,19 @@ class MainActivity : Activity() {
         host = ControlHost(this, deviceId, displayName)
         host.attach(ble, wake, ndi)
         host.trackingStickArmed = { subjectTracker.isStickArmed() }
+        host.onClientCount = { n ->
+            ui.post {
+                val prev = lastHostClientCount
+                lastHostClientCount = n
+                // Control이 모두 끊기면 추적·스틱 강제 정지(해제 잔여 움직임 방지).
+                if (prev > 0 && n == 0) {
+                    subjectTracker.applyRemote(false)
+                    ble.deadman()
+                    refreshTrackUi()
+                    pushTrackStateToControl(force = true)
+                }
+            }
+        }
         host.onSubjectTrack = { on ->
             ui.post {
                 subjectTracker.applyRemote(on)

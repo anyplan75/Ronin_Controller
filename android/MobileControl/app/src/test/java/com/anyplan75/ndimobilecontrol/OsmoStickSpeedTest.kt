@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
-/** 속도 3단 — scaleVersion 36. */
+/** 속도 3단 — scaleVersion 37. */
 class OsmoStickSpeedTest {
     private val eps = 0.02f
 
@@ -30,8 +30,11 @@ class OsmoStickSpeedTest {
         val f = OsmoStickSpeed.scale(2, raw, k)
         assertEquals(0.3456f, s, 1e-4f)
         assertEquals(0.4224f, n, 1e-4f)
-        assertEquals(0.48f, f, 1e-4f)
+        // 빠름 g18: min(1, 0.08*18)*1 = 1.0 (예전 g6이면 0.48)
+        assertEquals(1.0f, f, 1e-4f)
         assertTrue(s < n && n < f)
+        // raw 0.05: 예전 빠름 0.30 → 지금 0.90 (정확히 ×3)
+        assertEquals(0.90f, OsmoStickSpeed.scale(2, 0.05f, k), 1e-4f)
         assertTrue(OsmoStickSpeed.scale(1, 0.25f, k) > 0.20f)
         val axis = Math.round(1024f + OsmoStickSpeed.scale(1, 0.25f, k) * 660f)
         assertEquals(1605, axis)

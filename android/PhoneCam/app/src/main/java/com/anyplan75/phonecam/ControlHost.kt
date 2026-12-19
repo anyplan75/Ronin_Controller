@@ -40,6 +40,8 @@ class ControlHost(
     @Volatile var onManualStick: ((Float, Float, Float) -> Unit)? = null
     /** 추적 stickArmed이면 TCP stick=0이 aim을 덮지 않음. */
     @Volatile var trackingStickArmed: (() -> Boolean)? = null
+    /** TCP 클라 수 변경(마지막 0이면 Control 끊김 → 추적 정지). */
+    @Volatile var onClientCount: ((Int) -> Unit)? = null
     @Volatile private var lastTrackStateMs = 0L
     @Volatile private var lastTrackStateSig = ""
 
@@ -104,6 +106,7 @@ class ControlHost(
         clients.values.forEach { it.close() }
         clients.clear()
         clientCount = 0
+        onClientCount?.invoke(0)
         try {
             serverSocket?.close()
         } catch (_: Exception) {
@@ -117,6 +120,7 @@ class ControlHost(
         val client = Client(id, sock)
         clients[id] = client
         clientCount = clients.size
+        onClientCount?.invoke(clientCount)
         log("컨트롤러 접속 #$id")
         hostExec.execute { client.loop() }
     }
@@ -124,6 +128,7 @@ class ControlHost(
     private fun drop(id: Int) {
         clients.remove(id)?.close()
         clientCount = clients.size
+        onClientCount?.invoke(clientCount)
     }
 
     private fun startApplyTimer() {
