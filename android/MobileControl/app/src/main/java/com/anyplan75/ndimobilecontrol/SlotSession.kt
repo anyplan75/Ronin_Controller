@@ -353,6 +353,7 @@ class SlotSession(
         startReceiving(name)
         // 저장 driveKind보다 연결된 카메라 종류가 우선(폰↔PTZ 엇갈림 방지).
         syncDriveToConnectedCam()
+        if (AppDeviceMode.IS_PTZ_APP) enablePtzTrackOnConnect()
         bump()
         onUi()
     }
@@ -380,8 +381,22 @@ class SlotSession(
             onUi()
         }, 800)
         onvifNote = "PTZ · ONVIF"
+        enablePtzTrackOnConnect()
         bump()
         onUi()
+    }
+
+    /** 연결되면 앱 Vision 추적 자동 ON(카메라 본체 추적 아님). */
+    private fun enablePtzTrackOnConnect() {
+        if (!AppDeviceMode.IS_PTZ_APP || driveKind != DriveKind.PTZ) return
+        val host = ptzHostDraft.trim()
+        if (host.isEmpty() || isLoopback(host)) return
+        val track = ptzTrack ?: return
+        if (!track.enabled) {
+            track.setEnabled(true)
+            mirrorPtzTrackUi()
+            linkNote = "PTZ 추적 ON · 연결"
+        }
     }
 
     fun refreshOnvifHosts(done: (() -> Unit)? = null) {
@@ -1032,12 +1047,7 @@ class SlotSession(
                 applyZoom((zoomFactor + delta).coerceIn(1f, 6f))
             }
             DriveKind.PTZ -> {
-                val z = if (delta >= 0) {
-                    when (speedTier) { 0 -> 0.25f; 2 -> 0.9f; else -> 0.5f }
-                } else {
-                    -when (speedTier) { 0 -> 0.25f; 2 -> 0.9f; else -> 0.5f }
-                }
-                setAxes(0f, 0f, 0f, z)
+                applyZoom(zoomFactor + if (delta >= 0) 0.25f else -0.25f)
             }
         }
         onUi()
@@ -1045,7 +1055,7 @@ class SlotSession(
 
     /**
      * 세로 슬라이더.
-     * Osmo/TCP = Camera 디지털 줌. PTZ = Visca 연속 줌(디지털 setZoom 아님).
+     * Osmo/TCP = Camera 디지털 줌. PTZ = Visca 절대 줌 비율(1…6 → 0…1).
      */
     fun applyZoom(factor: Float) {
         val next = factor.coerceIn(1f, 6f)
@@ -1061,25 +1071,37 @@ class SlotSession(
                 if (client.online) client.setZoom(zoomFactor)
             }
             DriveKind.PTZ -> {
-                val delta = next - zoomFactor
                 zoomFactor = next
-                if (kotlin.math.abs(delta) > 0.01f) {
-                    val speed = when (speedTier) {
-                        0 -> 0.25f
-                        2 -> 0.9f
-                        else -> 0.5f
-                    }
-                    setAxes(0f, 0f, 0f, if (delta > 0f) speed else -speed)
-                }
+                sendPtzAbsoluteZoom(next)
             }
             DriveKind.PREVIEW -> Unit
         }
         onUi()
     }
 
-    /** 줌 슬라이더 손 떼기 → Visca 줌 정지. */
+    /** 절대 줌은 손 떼도 비율 고정. 연속 줌 stop 안 함. */
     fun endZoomFader() {
-        if (driveKind == DriveKind.PTZ) deadman()
+        // no-op for absolute Visca Direct Zoom
+    }
+
+    @Volatile private var lastPtzAbsZoomAtMs = 0L
+    @Volatile private var lastPtzAbsZoomNorm = -1f
+
+    /** UI 1…6 → Visca Direct Zoom 0…1 (`81 01 04 47`). */
+    private fun sendPtzAbsoluteZoom(factor: Float) {
+        val host = ptzHostDraft.trim()
+        if (host.isEmpty() || isLoopback(host)) return
+        val norm = ((factor.coerceIn(1f, 6f) - 1f) / 5f)
+        val now = System.currentTimeMillis()
+        if (kotlin.math.abs(norm - lastPtzAbsZoomNorm) < 0.008f && now - lastPtzAbsZoomAtMs < 250L) {
+            return
+        }
+        if (now - lastPtzAbsZoomAtMs < 80L && kotlin.math.abs(norm - lastPtzAbsZoomNorm) < 0.04f) {
+            return
+        }
+        lastPtzAbsZoomAtMs = now
+        lastPtzAbsZoomNorm = norm
+        ViscaClient.zoomAbsolute(host, ptzViscaPort, norm)
     }
 
     fun snapshotJson(): JSONObject {

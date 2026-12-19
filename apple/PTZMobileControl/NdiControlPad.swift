@@ -240,9 +240,7 @@ struct NdiControlPad: View {
         zoomHold = 0
         zoomTimer?.invalidate()
         zoomTimer = nil
-        if slot.driveKind == .viscaPtz {
-            slot.deadman()
-        }
+        slot.endZoomFader()
     }
 
     // MARK: - 하단 바

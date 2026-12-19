@@ -47,6 +47,8 @@ final class NdiControlSlotModel: ObservableObject {
 
     private let driveKey: String
     private var lastPtzSent = Date.distantPast
+    private var lastPtzAbsZoomSent = Date.distantPast
+    private var lastPtzAbsZoomNorm: Double = -1
     /// 장소 저장 콜백(루트에서 붙임).
     var onAppSettingsChanged: (() -> Void)?
     private var sessionBag = Set<AnyCancellable>()
@@ -179,6 +181,7 @@ final class NdiControlSlotModel: ObservableObject {
         )
         driveNote = "PTZ · ONVIF"
         session.logLine = "칸\(index + 1) ONVIF 연결"
+        enablePtzTrackOnConnect()
         bumpPlace()
     }
 
@@ -330,14 +333,28 @@ final class NdiControlSlotModel: ObservableObject {
             saveDrive()
         }
         driveNote = Self.isCertainPtzNdi(name) ? "PTZ · Visca · \(name)" : "NDI · Visca · \(name)"
+        enablePtzTrackOnConnect()
         bumpPlace()
+    }
+
+    /// 연결되면 앱 Vision 추적 자동 ON(카메라 본체 추적 아님).
+    private func enablePtzTrackOnConnect() {
+        guard driveKind == .viscaPtz else { return }
+        let host = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty else { return }
+        if !session.subjectTracker.enabled {
+            session.setSubjectTracking(true)
+        }
+        driveNote = session.lastCommandNote.isEmpty
+            ? "PTZ 추적 ON · 연결"
+            : session.lastCommandNote
     }
 
     private func bumpPlace() {
         onAppSettingsChanged?()
     }
 
-    /// Control25 세로 줌 페이더(+/- 탭).
+    /// Control25 세로 줌 페이더(+/- 탭). PTZ는 절대 비율.
     func nudgeZoom(delta: Float) {
         switch driveKind {
         case .previewOnly:
@@ -346,12 +363,11 @@ final class NdiControlSlotModel: ObservableObject {
             zoomFactor = max(1.0, min(6.0, zoomFactor + delta))
             session.setZoom(zoomFactor)
         case .viscaPtz:
-            let z: Float = delta >= 0 ? speedZoom() : -speedZoom()
-            setAxes(pan: 0, tilt: 0, yaw: 0, zoom: z)
+            applyZoomFader(factor: zoomFactor + (delta >= 0 ? 0.25 : -0.25))
         }
     }
 
-    /// 세로 슬라이더 드래그. PTZ는 Visca 연속 줌(디지털 setZoom 아님).
+    /// 세로 슬라이더. PTZ = Visca 절대 줌 비율(1x…6x → 0…1). 연속 Tele/Wide 아님.
     func applyZoomFader(factor: Float) {
         let next = max(1.0, min(6.0, factor))
         switch driveKind {
@@ -361,25 +377,33 @@ final class NdiControlSlotModel: ObservableObject {
             zoomFactor = next
             session.setZoom(zoomFactor)
         case .viscaPtz:
-            let delta = next - zoomFactor
             zoomFactor = next
-            guard abs(delta) > 0.01 else { return }
-            let z: Float = delta > 0 ? speedZoom() : -speedZoom()
-            setAxes(pan: 0, tilt: 0, yaw: 0, zoom: z)
+            sendPtzAbsoluteZoom(factor: next)
         }
     }
 
-    /// 줌 슬라이더 손 떼기 → Visca 줌 정지.
+    /// 절대 줌은 손 떼도 그 비율에 고정. 연속 줌 stop 호출 안 함(끝에서 잠기던 원인).
     func endZoomFader() {
-        guard driveKind == .viscaPtz else { return }
-        deadman()
+        // no-op for absolute Visca Direct Zoom
     }
 
-    private func speedZoom() -> Float {
-        switch speedTier {
-        case 0: return 0.25
-        case 2: return 0.9
-        default: return 0.5
+    /// UI 1…6 → Visca Direct Zoom 0…1 (`81 01 04 47`).
+    private func sendPtzAbsoluteZoom(factor: Float) {
+        let host = ptzHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty else { return }
+        let norm = Double((max(1, min(6, factor)) - 1) / 5)
+        let now = Date()
+        if abs(norm - lastPtzAbsZoomNorm) < 0.008,
+           now.timeIntervalSince(lastPtzAbsZoomSent) < 0.25 {
+            return
+        }
+        guard now.timeIntervalSince(lastPtzAbsZoomSent) >= 0.08
+                || abs(norm - lastPtzAbsZoomNorm) >= 0.04 else { return }
+        lastPtzAbsZoomSent = now
+        lastPtzAbsZoomNorm = norm
+        let port = UInt16(ptzViscaPort)
+        Task {
+            _ = await Visca.zoomAbsolute(host: host, port: port, zoom: norm)
         }
     }
 
