@@ -62,7 +62,7 @@ final class SubjectVisionTracker {
         if let req = objectRequest {
             do {
                 try sequenceHandler.perform([req], on: pixelBuffer)
-                if let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence >= 0.10 {
+                if let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence >= 0.08 {
                     lastObservation = obs
                     let rect = visionToUI(obs.boundingBox)
                     lockedRect = rect

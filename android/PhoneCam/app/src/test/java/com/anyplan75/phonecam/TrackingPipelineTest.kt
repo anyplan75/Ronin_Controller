@@ -30,7 +30,17 @@ class TrackingPipelineTest {
     }
 
     @Test
-    fun deadzoneFloorAtLeastSevenPercent() {
-        assertEquals(0.07f, SubjectTrackingController.DEADZONE_FLOOR, 1e-6f)
+    fun deadzoneFloorFivePercent() {
+        assertEquals(0.05f, SubjectTrackingController.DEADZONE_FLOOR, 1e-6f)
+    }
+
+    @Test
+    fun om4EdgeSmoothCruiseSnappy() {
+        assertTrue(SubjectTrackingController.om4Edge(0.05f, 0.40f))
+        assertTrue(!SubjectTrackingController.om4Edge(0.50f, 0.60f))
+        assertEquals(0.38f, SubjectTrackingController.om4EmaAlpha(0.05f, 0.40f), 1e-6f)
+        assertEquals(0.10f, SubjectTrackingController.om4EmaAlpha(0.50f, 0.60f), 1e-6f)
+        assertEquals(0.16f, SubjectTrackingController.om4Slew(0.05f, 0.40f), 1e-6f)
+        assertEquals(0.42f, SubjectTrackingController.om4Slew(0.50f, 0.60f), 1e-6f)
     }
 }

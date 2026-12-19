@@ -7,7 +7,7 @@ import kotlin.math.sign
 /**
  * Osmo(TCP·BLE) 패드 속도 3단. 기종별 표 분리.
  *
- * v39: Android OM4 3단 재매핑(빠름=구 보통 0.92). iPhone은 별도 표.
+ * v40: Android OM4 3단 명확(0.55/0.80/1.0). iPhone은 별도 표.
  * (v37 g6/g18 조기천장 제거 유지)
  */
 object OsmoStickSpeed {
@@ -30,13 +30,13 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM4 Android** v39 · Camera 04/01.
-     * 준: 빠름=구(v38) 보통 수준 → 천장 0.70/0.80/0.92. gain 2(중간 밀도).
+     * **OM4 Android** v40 · Camera 04/01.
+     * 준 TF108: 3단 차이 명확·느림/건들거림 완화. 천장 간격↑·빠름 1.0.
      */
     val OM4_TIERS = listOf(
-        Tier(0.70f, 2.0f, 1.0f),
+        Tier(0.55f, 2.0f, 1.0f),
         Tier(0.80f, 2.0f, 1.0f),
-        Tier(0.92f, 2.0f, 1.0f),
+        Tier(1.0f, 2.0f, 1.0f),
     )
 
     /** **OM6=OM7 Android** v30. */
@@ -63,8 +63,8 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    /** v39: Android OM4 빠름=구 보통. OM5 유지. prefs 리셋. */
-    const val SCALE_VERSION = 39
+    /** v40: Android OM4 3단 명확. OM5 유지. prefs 리셋. */
+    const val SCALE_VERSION = 40
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun kindForRelay(remoteKind: OsmoMobileKind?, remoteLabel: String): OsmoMobileKind {
