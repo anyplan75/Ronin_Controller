@@ -318,15 +318,9 @@ final class SubjectTrackingController {
     static let om5SlewPerUpdate: Float = 0.08
     /// OM5 데드존 하한(정규화 반폭).
     static let om5DeadzoneFloor: Float = 0.07
-    /// 시작·멈춤 EMA. 중간은 om4CruiseEma.
-    static let om4EdgeEma: Float = 0.38
-    /// 중간 EMA — 과다 스무딩 금지.
-    static let om4CruiseEma: Float = 0.10
-    static let om4EdgeSlew: Float = 0.16
-    static let om4CruiseSlew: Float = 0.42
-    static let om4EdgeBand: Float = 0.15
-    /// OM4 Assist 하한.
-    static let om4MoveFloor: Float = 0.08
+    /// OM4 추적 EMA 하한 — OM6/7과 같이 가볍게(0.12).
+    /// (예전 edge 0.38+슬루+하한+BLE EMA 중첩이 OM5/6/7 대비 느림 원인 · 준 TF109)
+    static let om4EmaAlpha: Float = 0.12
     /// OM4 데드존 하한(~5%).
     static let om4DeadzoneFloor: Float = 0.05
 
@@ -477,21 +471,17 @@ final class SubjectTrackingController {
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
             if modelKind == .om5 {
+                // OM5 04/0C 확인 프로필 유지(준 TF103).
                 let a = clamp(max(settings.emaAlpha, Self.om5EmaAlpha), 0, 0.95)
                 let filteredYaw = a * emaYaw + (1 - a) * yawCmd
                 let filteredPitch = a * emaPitch + (1 - a) * pitchCmd
                 emaYaw = Self.approach(emaYaw, toward: filteredYaw, maxStep: Self.om5SlewPerUpdate)
                 emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om5SlewPerUpdate)
             } else if modelKind == .om4 {
-                // 시작·멈춤만 부드럽게, 중간은 바로(준 TF108).
-                let aY = clamp(Self.om4EmaAlpha(current: emaYaw, cmd: yawCmd), 0, 0.95)
-                let aP = clamp(Self.om4EmaAlpha(current: emaPitch, cmd: pitchCmd), 0, 0.95)
-                let filteredYaw = aY * emaYaw + (1 - aY) * yawCmd
-                let filteredPitch = aP * emaPitch + (1 - aP) * pitchCmd
-                emaYaw = Self.approach(emaYaw, toward: filteredYaw, maxStep: Self.om4Slew(current: emaYaw, cmd: yawCmd))
-                emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om4Slew(current: emaPitch, cmd: pitchCmd))
-                emaYaw = Self.om4TrackStick(emaYaw)
-                emaPitch = Self.om4TrackStick(emaPitch)
+                // OM6/7처럼 가벼운 EMA만(옛 edge EMA·슬루·하한 제거 → 반응↑ · 준 TF109).
+                let a = clamp(max(settings.emaAlpha, Self.om4EmaAlpha), 0, 0.95)
+                emaYaw = a * emaYaw + (1 - a) * yawCmd
+                emaPitch = a * emaPitch + (1 - a) * pitchCmd
             } else {
                 let a = clamp(settings.emaAlpha, 0, 0.95)
                 emaYaw = a * emaYaw + (1 - a) * yawCmd
@@ -534,27 +524,7 @@ final class SubjectTrackingController {
         min(hi, max(lo, v))
     }
 
-    /// OM4 추적 stick — 아날로그. 0.02 미만=0. 그 위는 비율 유지, Assist 하한만 보정.
-    static func om4TrackStick(_ v: Float) -> Float {
-        let a = abs(v)
-        if a < 0.02 { return 0 }
-        let mag = min(1, max(a, Self.om4MoveFloor))
-        return v < 0 ? -mag : mag
-    }
-
-    static func om4Edge(current: Float, cmd: Float) -> Bool {
-        abs(current) < om4EdgeBand || abs(cmd) < om4EdgeBand
-    }
-
-    static func om4EmaAlpha(current: Float, cmd: Float) -> Float {
-        om4Edge(current: current, cmd: cmd) ? om4EdgeEma : om4CruiseEma
-    }
-
-    static func om4Slew(current: Float, cmd: Float) -> Float {
-        om4Edge(current: current, cmd: cmd) ? om4EdgeSlew : om4CruiseSlew
-    }
-
-    /// 현재값에서 목표로 maxStep 이하만 이동.
+    /// 현재값에서 목표로 maxStep 이하만 이동(OM5 슬루용).
     static func approach(_ current: Float, toward target: Float, maxStep: Float) -> Float {
         let step = max(0, maxStep)
         let d = target - current

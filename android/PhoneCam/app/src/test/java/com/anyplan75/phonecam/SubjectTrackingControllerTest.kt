@@ -132,15 +132,9 @@ class SubjectTrackingControllerTest {
     }
 
     @Test
-    fun om4TrackStickKeepsAnalogWithFloor() {
-        assertEquals(0f, SubjectTrackingController.om4TrackStick(0.01f), 1e-6f)
-        // 하한 0.08 — 계단만 막고 바로 반응.
-        assertEquals(0.08f, SubjectTrackingController.om4TrackStick(0.05f), 1e-6f)
-        assertEquals(0.08f, SubjectTrackingController.om4TrackStick(0.08f), 1e-6f)
-        assertEquals(0.15f, SubjectTrackingController.om4TrackStick(0.15f), 1e-6f)
-        assertEquals(-0.40f, SubjectTrackingController.om4TrackStick(-0.40f), 1e-6f)
-        assertEquals(0.80f, SubjectTrackingController.om4TrackStick(0.80f), 1e-6f)
-        assertEquals(1f, SubjectTrackingController.om4TrackStick(1.2f), 1e-6f)
+    fun om4EmaMatchesOm67LightSmoothing() {
+        // 준 TF109: OM4도 OM6/7급 가벼운 EMA(0.12). edge/슬루/하한 제거.
+        assertEquals(0.12f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
     }
 
     @Test
