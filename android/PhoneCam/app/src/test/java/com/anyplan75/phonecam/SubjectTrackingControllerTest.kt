@@ -42,11 +42,11 @@ class SubjectTrackingControllerTest {
         )
         om4.start()
         val y4 = om4.update(0.8f, 0.5f, null, true, nowMs = 1_000L, modelKind = OsmoMobileKind.OM4).yaw
-        // 배율 2는 PD에 한 번. OM4 아날로그+슬루 — 첫 프레임은 ±1이 아니라 슬루·하한.
+        // mul·P 과감 → 큰 오차는 천장(±1)까지. 배율은 PD에 한 번.
         assertTrue("OM4 mul 적용 후 같은 부호", unk < 0f && y4 < 0f)
-        assertTrue("OM4가 UNKNOWN보다 세거나 같음(슬루 후)", kotlin.math.abs(y4) + 1e-3f >= kotlin.math.abs(unk) * 0.5f)
-        assertTrue("±1 양자화 아님", kotlin.math.abs(y4) < 1f - 1e-3f)
-        assertEquals(3.6f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
+        assertTrue("OM4가 UNKNOWN보다 셈", kotlin.math.abs(y4) + 1e-3f >= kotlin.math.abs(unk) * 0.5f)
+        assertTrue("천장 클램프", kotlin.math.abs(y4) <= 1f + 1e-3f)
+        assertEquals(5.0f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM6), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM5), 1e-6f)
     }
@@ -133,9 +133,9 @@ class SubjectTrackingControllerTest {
 
     @Test
     fun om4EmaNearPassthroughForCatchup() {
-        // 준 TF110: 고정 0.05(settings와 무관). max(settings,0.12)는 체감 없음.
-        assertEquals(0.05f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
-        assertEquals(1.75f, SubjectTrackingController.OM4_P_GAIN_FLOOR, 1e-6f)
+        // 준 TF110: 고정 0(settings와 무관). max(settings,0.12)는 체감 없음.
+        assertEquals(0f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
+        assertEquals(2.2f, SubjectTrackingController.OM4_P_GAIN_FLOOR, 1e-6f)
     }
 
     @Test

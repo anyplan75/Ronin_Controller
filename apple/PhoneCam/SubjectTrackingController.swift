@@ -318,10 +318,10 @@ final class SubjectTrackingController {
     static let om5SlewPerUpdate: Float = 0.08
     /// OM5 데드존 하한(정규화 반폭).
     static let om5DeadzoneFloor: Float = 0.07
-    /// OM4 추적 EMA 고정 0.05(거의 통과). max(settings,…)는 체감 없음(준 TF110).
-    static let om4EmaAlpha: Float = 0.05
-    /// OM4 P 하한 — 따라잡기.
-    static let om4PGainFloor: Float = 1.75
+    /// OM4 추적 EMA 0(통과). TF111 과감.
+    static let om4EmaAlpha: Float = 0
+    /// OM4 P 하한 — 따라잡기 과감.
+    static let om4PGainFloor: Float = 2.2
     /// OM4 데드존 하한(~5%).
     static let om4DeadzoneFloor: Float = 0.05
 

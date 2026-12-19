@@ -736,21 +736,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         stickLock.lock()
         var pan = stickPan, tilt = stickTilt, roll = stickRoll
         let rollScale = stickHalveYaw ? Self.om7YawScale : 1
-        // JOYSTICK(04/01·OM4)만. SPEED(04/0C·OM5/6/7)는 스무딩 없음.
-        // 이동 중 통과, 손 뗄 때(|cmd|<0.12)만 EMA → OM5급 반응(준 TF109).
+        // JOYSTICK EMA 제거 — OM5 SPEED처럼 통과(준 TF111).
         if adapter.stickCommand == .joystick {
-            let mag = abs(pan) + abs(tilt) + abs(roll)
-            if mag < 0.001 {
-                smoothPan = 0; smoothTilt = 0; smoothRoll = 0
-            } else if mag < 0.12 {
-                let a = Self.joystickSmoothAlpha
-                smoothPan += (pan - smoothPan) * a
-                smoothTilt += (tilt - smoothTilt) * a
-                smoothRoll += (roll - smoothRoll) * a
-                pan = smoothPan; tilt = smoothTilt; roll = smoothRoll
-            } else {
-                smoothPan = pan; smoothTilt = tilt; smoothRoll = roll
-            }
+            smoothPan = pan; smoothTilt = tilt; smoothRoll = roll
         }
         stickLock.unlock()
         let frame = adapter.stickFrame(seq: nextSeq(), pan: pan, tilt: tilt, roll: roll, rollScale: rollScale)
@@ -1007,8 +995,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
         if stickLive {
             pendingOneShots.removeAll { DumlFrame.isKeepalive($0) }
-            // 장시간 추적 stick이 keepalive를 막으면 BLE 세션이 끊김·표시만 끊김(화면은 남음).
-            if writeChar != nil, now.timeIntervalSince(lastKeepaliveAt) >= 2.0 {
+            // SPEED만 2초 KA. JOYSTICK(OM4)은 stick 유지 — KA로 stick 빼면 끊김·종료 체감(준 TF111).
+            if adapter.stickCommand == .speed,
+               writeChar != nil,
+               now.timeIntervalSince(lastKeepaliveAt) >= 2.0
+            {
                 lastKeepaliveAt = now
                 let frame = DumlFrame.keepalive(seq: nextSeq())
                 remember(frame)
