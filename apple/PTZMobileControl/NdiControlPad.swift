@@ -67,8 +67,16 @@ struct NdiControlPad: View {
         slot.driveStatusReady
     }
 
-    private var osmoActionsEnabled: Bool {
-        slot.driveKind == .osmoBle || slot.driveKind == .cameraTcp
+    /// 피사체 추적 버튼. PTZ는 IP만 있으면 ON(미리보기 없어도 활성화 — 프레임 오면 Vision).
+    private var trackActionsEnabled: Bool {
+        switch slot.driveKind {
+        case .viscaPtz:
+            return slot.driveStatusReady
+        case .osmoBle, .cameraTcp:
+            return true
+        case .previewOnly:
+            return false
+        }
     }
 
     var body: some View {
@@ -214,8 +222,10 @@ struct NdiControlPad: View {
                         let y = min(trackBottom, max(trackTop, value.location.y))
                         let ratio = 1 - (y - trackTop) / max(trackH, 1)
                         let factor = Float(1 + ratio * 5)
-                        slot.zoomFactor = max(1, min(6, factor))
-                        slot.session.setZoom(slot.zoomFactor)
+                        slot.applyZoomFader(factor: factor)
+                    }
+                    .onEnded { _ in
+                        slot.endZoomFader()
                     }
             )
         }
@@ -363,8 +373,8 @@ struct NdiControlPad: View {
             )
         }
         .buttonStyle(.plain)
-        .opacity(osmoActionsEnabled ? 1 : 0.4)
-        .disabled(!osmoActionsEnabled)
+        .opacity(trackActionsEnabled ? 1 : 0.4)
+        .disabled(!trackActionsEnabled)
     }
 
     private func homeButton(level: Int) -> some View {

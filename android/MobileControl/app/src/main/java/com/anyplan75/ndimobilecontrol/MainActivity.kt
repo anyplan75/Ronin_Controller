@@ -1083,11 +1083,12 @@ class MainActivity : Activity() {
             pad.onTrackTap = null
             pad.showTrackButton = false
             zoomFader.onNudge = { d -> session.nudgeZoom(d); zoomFader.factor = session.zoomFactor }
-            // 세로 드래그 슬라이더(올리고 내리기) — +/- 버튼만이 아님.
+            // 세로 드래그 슬라이더(올리고 내리기) — PTZ는 Visca 연속 줌.
             zoomFader.onFactor = { f ->
                 session.applyZoom(f)
                 zoomFader.factor = session.zoomFactor
             }
+            zoomFader.onRelease = { session.endZoomFader() }
             zoomFader.factor = session.zoomFactor
 
             // Lock/Follow/FPV 모드 줄 제거 — Osmo는 검색→선택→기종명만.

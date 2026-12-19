@@ -891,9 +891,11 @@ class SlotSession(
             }
             track.armOrDisable()
             mirrorPtzTrackUi()
+            val hasFrame = preview != null
             linkNote = when {
                 !track.enabled -> "PTZ 추적 끔 · Visca 정지"
                 track.stickArmed -> "PTZ 추적 LOCKED · Visca"
+                !hasFrame -> "PTZ 추적 ON · 미리보기 오면 인식"
                 else -> "PTZ 추적 ON · 탭/잠금"
             }
             onUi()
@@ -1041,11 +1043,15 @@ class SlotSession(
         onUi()
     }
 
-    /** 세로 슬라이더 = 이 칸 Camera 디지털 줌(Osmo BLE 줌 아님). */
+    /**
+     * 세로 슬라이더.
+     * Osmo/TCP = Camera 디지털 줌. PTZ = Visca 연속 줌(디지털 setZoom 아님).
+     */
     fun applyZoom(factor: Float) {
-        zoomFactor = factor.coerceIn(1f, 6f)
+        val next = factor.coerceIn(1f, 6f)
         when (driveKind) {
             DriveKind.OSMO, DriveKind.TCP -> {
+                zoomFactor = next
                 if (ndiName.isNotBlank() && client.online && !tcpMatchesHint(ndiName)) {
                     linkNote = "줌 차단 · 다른 Camera → 재바인딩"
                     bindPhoneCamControl(ndiName, force = true)
@@ -1054,9 +1060,26 @@ class SlotSession(
                 }
                 if (client.online) client.setZoom(zoomFactor)
             }
-            else -> Unit
+            DriveKind.PTZ -> {
+                val delta = next - zoomFactor
+                zoomFactor = next
+                if (kotlin.math.abs(delta) > 0.01f) {
+                    val speed = when (speedTier) {
+                        0 -> 0.25f
+                        2 -> 0.9f
+                        else -> 0.5f
+                    }
+                    setAxes(0f, 0f, 0f, if (delta > 0f) speed else -speed)
+                }
+            }
+            DriveKind.PREVIEW -> Unit
         }
         onUi()
+    }
+
+    /** 줌 슬라이더 손 떼기 → Visca 줌 정지. */
+    fun endZoomFader() {
+        if (driveKind == DriveKind.PTZ) deadman()
     }
 
     fun snapshotJson(): JSONObject {
