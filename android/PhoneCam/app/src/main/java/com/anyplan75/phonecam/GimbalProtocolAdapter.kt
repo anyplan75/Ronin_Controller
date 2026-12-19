@@ -83,8 +83,8 @@ enum class OsmoStickCommand { JOYSTICK, SPEED }
  */
 object OsmoModelGain {
     fun trackMultiplier(kind: OsmoMobileKind): Float = when (kind) {
-        /** OM4: 따라잡기↑(준 TF110 — 못 잡음). 패드 표와 별개. OM5 유지. */
-        OsmoMobileKind.OM4 -> 3.6f
+        /** OM4: 따라잡기 과감(준 TF111). 소폭 금지. OM5 유지. */
+        OsmoMobileKind.OM4 -> 5.0f
         OsmoMobileKind.OM6, OsmoMobileKind.OM7 -> 0.35f
         /** OM5: 준 TF103 정상 — 유지. */
         OsmoMobileKind.OM5 -> 0.35f

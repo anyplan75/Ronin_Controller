@@ -36,8 +36,8 @@ class TrackingPipelineTest {
 
     @Test
     fun om4CatchupEmaFixed() {
-        // 준 TF110: OM4 EMA=0.05 고정. OM5 프로필 상수와 무관.
-        assertEquals(0.05f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
+        // 준 TF110: OM4 EMA=0 고정. OM5 프로필 상수와 무관.
+        assertEquals(0f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
         assertEquals(0.05f, SubjectTrackingController.DEADZONE_FLOOR, 1e-6f)
     }
 }

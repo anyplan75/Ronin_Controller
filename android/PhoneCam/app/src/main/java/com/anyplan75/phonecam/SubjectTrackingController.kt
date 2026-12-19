@@ -278,13 +278,12 @@ class SubjectTrackingController(
         const val AIM_HEAD_TILT_Y = 1f / 3f
 
         /**
-         * OM4 추적 EMA — 고정 0.05(거의 통과).
-         * TF110 버그: max(settings.emaAlpha,0.12)는 기본 0.18이면 체감 없음·따라잡기 실패(준).
-         * a↑ = 이전값 비중↑ = 느림. OM5 settings 경로는 건드리지 않음.
+         * OM4 추적 EMA — 0(통과). TF111: 0.05도 느림·부자연 → 과감 제거.
+         * OM5 settings 경로 미변경.
          */
-        const val OM4_EMA_ALPHA = 0.05f
-        /** OM4 P 하한 — 따라잡기. */
-        const val OM4_P_GAIN_FLOOR = 1.75f
+        const val OM4_EMA_ALPHA = 0f
+        /** OM4 P 하한 — 따라잡기 과감(소폭 금지). */
+        const val OM4_P_GAIN_FLOOR = 2.2f
         /** 데드존 하한(~5%). */
         const val DEADZONE_FLOOR = 0.05f
         /** FACE↔POSE 전환 직후 D항 절대 상한(정규화/초). */

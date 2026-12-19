@@ -558,11 +558,15 @@ class BleGimbal(private val context: Context) {
     }
 
     private fun applyStick(pan: Float, tilt: Float, roll: Float, allowFpv: Boolean) {
-        stick.set(floatArrayOf(pan, tilt, roll))
+        // NaN/Inf → BLE·네이티브 쪽 이상 종료 방지(준 TF111 앱 종료).
+        val p = if (pan.isFinite()) pan.coerceIn(-1f, 1f) else 0f
+        val t = if (tilt.isFinite()) tilt.coerceIn(-1f, 1f) else 0f
+        val r = if (roll.isFinite()) roll.coerceIn(-1f, 1f) else 0f
+        stick.set(floatArrayOf(p, t, r))
         val live =
-            kotlin.math.abs(pan) > 0.001f ||
-                kotlin.math.abs(tilt) > 0.001f ||
-                kotlin.math.abs(roll) > 0.001f
+            kotlin.math.abs(p) > 0.001f ||
+                kotlin.math.abs(t) > 0.001f ||
+                kotlin.math.abs(r) > 0.001f
         if (!live) {
             if (!trackingFpvHold) yawFpvEnsured = false
             if (stickWasLive) {
@@ -576,7 +580,7 @@ class BleGimbal(private val context: Context) {
         stopFramesLeft = 0
         // 요(roll) 입력 시 FPV 보장 — Follow면 OM 롤 잠금. 예전에 Follow(1)를 보냈으면 다시 연다.
         val followStuck = lastModeValue == 1
-        if (allowFpv && kotlin.math.abs(roll) > 0.02f && adapter.driveMode == 2 && (!yawFpvEnsured || followStuck)) {
+        if (allowFpv && kotlin.math.abs(r) > 0.02f && adapter.driveMode == 2 && (!yawFpvEnsured || followStuck)) {
             yawFpvEnsured = true
             enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
         }
@@ -919,6 +923,16 @@ class BleGimbal(private val context: Context) {
      * 2) 조작 없으면 one-shot(홈·모드) → keepalive
      */
     private fun tickWrite() {
+        try {
+            tickWriteInner()
+        } catch (_: Exception) {
+            // 쓰기 루프 예외로 프로세스 죽지 않게(준 TF111 「앱 종료」).
+            writeCredit = true
+            publishDiag("tickEx")
+        }
+    }
+
+    private fun tickWriteInner() {
         if (writeChar == null && !loopbackEnabled) return
         if (writeChar != null && !writeCredit) return
         val s = stick.get()
@@ -937,8 +951,12 @@ class BleGimbal(private val context: Context) {
             synchronized(pendingOneShots) {
                 pendingOneShots.removeAll { DumlFrame.isKeepalive(it) }
             }
-            // 장시간 추적 stick이 keepalive를 막으면 BLE 끊김·표시만 끊김(화면은 남음).
-            if (writeChar != null && nowBeat - lastKeepaliveMs >= 2000L) {
+            // SPEED만 2초 KA 삽입. JOYSTICK(OM4)은 stick이 링크 유지 —
+            // KA로 stick을 빼면 멈칫·끊김·강제종료처럼 보임(준 TF111).
+            if (adapter.stickCommand == OsmoStickCommand.SPEED &&
+                writeChar != null &&
+                nowBeat - lastKeepaliveMs >= 2000L
+            ) {
                 lastKeepaliveMs = nowBeat
                 writeFrame(DumlFrame.keepalive(nextSeq()), requeueOnFail = true)
                 return
@@ -983,28 +1001,11 @@ class BleGimbal(private val context: Context) {
         var pan = s[0]
         var tilt = s[1]
         var roll = s[2]
-        // JOYSTICK(04/01·OM4)만. SPEED(04/0C·OM5/6/7)는 스무딩 없음.
-        // 이동 중 통과, 손 뗄 때(|cmd|<0.12)만 EMA → OM5급 반응(준 TF109).
+        // JOYSTICK EMA 제거 — OM5 SPEED처럼 통과(준 TF111 느림·부자연).
         if (adapter.stickCommand == OsmoStickCommand.JOYSTICK) {
-            val mag =
-                kotlin.math.abs(pan) + kotlin.math.abs(tilt) + kotlin.math.abs(roll)
-            if (mag < 0.001f) {
-                smoothPan = 0f
-                smoothTilt = 0f
-                smoothRoll = 0f
-            } else if (mag < 0.12f) {
-                val a = joystickSmoothAlpha
-                smoothPan += (pan - smoothPan) * a
-                smoothTilt += (tilt - smoothTilt) * a
-                smoothRoll += (roll - smoothRoll) * a
-                pan = smoothPan
-                tilt = smoothTilt
-                roll = smoothRoll
-            } else {
-                smoothPan = pan
-                smoothTilt = tilt
-                smoothRoll = roll
-            }
+            smoothPan = pan
+            smoothTilt = tilt
+            smoothRoll = roll
         }
         writeFrame(adapter.stickFrame(nextSeq(), pan, tilt, roll), requeueOnFail = false)
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
@@ -1269,11 +1270,11 @@ class BleGimbal(private val context: Context) {
                     scheduleConnectGatt(device, delayMs = 600L * pendingConnectAttempts.coerceAtLeast(1))
                     return
                 }
-                // READY 뒤 갑자기 끊김(Galaxy CCCD 레이스 등) → 같은 MAC으로 1~2회만 재붙임.
-                if (wasHeld && device != null && holdReconnectAttempts < 2) {
+                // READY 뒤 갑자기 끊김 → 같은 MAC으로 최대 4회 재붙임(준 TF111 끊김).
+                if (wasHeld && device != null && holdReconnectAttempts < 4) {
                     holdReconnectAttempts += 1
                     phase = Phase.CONNECTING
-                    note = "유지 재연결 ${holdReconnectAttempts}/2"
+                    note = "유지 재연결 ${holdReconnectAttempts}/4"
                     notifyUi()
                     try {
                         g.close()
@@ -1281,7 +1282,7 @@ class BleGimbal(private val context: Context) {
                     }
                     gatt = null
                     pendingConnectAttempts = 0
-                    scheduleConnectGatt(device, delayMs = 700L * holdReconnectAttempts)
+                    scheduleConnectGatt(device, delayMs = 500L + 600L * holdReconnectAttempts)
                     return
                 }
                 try {

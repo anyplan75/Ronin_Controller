@@ -7,8 +7,8 @@ import kotlin.math.sign
 /**
  * Osmo(TCP·BLE) 패드 속도 3단. 기종별 표 분리.
  *
- * v41: Android OM4 gain1·천장 0.30/0.65/1.0(체감 3단). v40 gain2는 중간 스틱에서
- * 느림·보통이 비슷해 「속도변화 없다」(준 TF110 실기). OM5 표 유지. iPhone은 별도 표.
+ * v42: Android OM4 과감 — 0.55/0.85/1.0 g1(느림↑·3단 간격 유지).
+ * v41 0.30은 「속도느림」(준 TF111). OM5 표 유지. iPhone은 별도 표.
  */
 object OsmoStickSpeed {
     data class Tier(val ceiling: Float, val gain: Float, val expo: Float)
@@ -30,12 +30,12 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM4 Android** v41 · Camera 04/01.
-     * gain=1 → 풀스틱=천장 그대로. 느림0.30 · 보통0.65 · 빠름1.0 (간격≥0.30).
+     * **OM4 Android** v42 · Camera 04/01.
+     * 풀스틱 0.55/0.85/1.0 · 간격≥0.15 · gain1(조기천장 금지).
      */
     val OM4_TIERS = listOf(
-        Tier(0.30f, 1.0f, 1.0f),
-        Tier(0.65f, 1.0f, 1.0f),
+        Tier(0.55f, 1.0f, 1.0f),
+        Tier(0.85f, 1.0f, 1.0f),
         Tier(1.0f, 1.0f, 1.0f),
     )
 
@@ -63,8 +63,8 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    /** v41: Android OM4 체감 3단. OM5 유지. prefs 리셋. */
-    const val SCALE_VERSION = 41
+    /** v42: Android OM4 과감 3단. OM5 유지. prefs 리셋. */
+    const val SCALE_VERSION = 42
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun kindForRelay(remoteKind: OsmoMobileKind?, remoteLabel: String): OsmoMobileKind {
