@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * OM6·OM4·OM5 이동 = 속도 04/0C. OM4 축 부호는 Om4BaselineTest.
+ * OM6·OM5 이동 = 속도 04/0C. OM4는 04/01(Om4BaselineTest).
  * 기대 바이트는 DUML 규격(CRC8 0x77 · CRC16 0x3692)으로 따로 계산한 값.
  * 머리 `55 15 04 a9`는 om-research(OM2~OM4 실기)의 속도 프레임 머리와 같다.
  */
@@ -60,15 +60,20 @@ class Om6SpeedTest {
     }
 
     @Test
-    fun om4UsesSpeedLikeOm6WithTiltInvert() {
-        assertEquals(OsmoStickCommand.SPEED, om4.stickCommand)
+    fun om4StaysOnJoystick() {
+        assertEquals(OsmoStickCommand.JOYSTICK, om4.stickCommand)
+        assertNull(om4.stopFrame(7))
         assertEquals(0L, om4.stickMinIntervalMs)
         assertEquals(0L, om6.stickMinIntervalMs)
         assertEquals(0L, GimbalProtocolAdapters.make(OsmoMobileKind.OM7).stickMinIntervalMs)
         assertEquals(2, om4.driveMode)
         assertEquals(2, DumlFrame.modeValue(om4.handshakeFrames(0).first.last()))
-        assertEquals(8, om4.stopBurstCount)
-        assertArrayEquals(intArrayOf(720, -720, 0), DumlFrame.speedValues(om4.stickFrame(7, 0.6f, 0.6f, 0f)))
+        assertEquals(0, om4.stopBurstCount)
+        val (p, t, r) = om4.clampStick(0.6f, 0.6f, 0f)
+        assertEquals(
+            hex(DumlFrame.stick(7, p, t, r, om4.maxStickDps, om4.stickAxisPeakDelta)),
+            hex(om4.stickFrame(7, 0.6f, 0.6f, 0f)),
+        )
     }
 
     /**

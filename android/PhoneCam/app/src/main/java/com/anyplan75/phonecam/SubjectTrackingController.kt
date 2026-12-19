@@ -271,6 +271,10 @@ class SubjectTrackingController(
         const val LOST_SEARCH_SECONDS = 1.5
         const val BLE_THROTTLE_SECONDS = 0.033
         const val STOP_PACKET_COUNT = 3
+        /** 팬(좌우) 조준 X — 화면 가로 중앙(준). */
+        const val AIM_PAN_X = 0.5f
+        /** 머리 구역 틸트 조준 Y — 위쪽 1/3. */
+        const val AIM_HEAD_TILT_Y = 1f / 3f
 
         /** OM4 추적 stick. 0.02 이하는 0. 그 밖은 패킷 최대 1(04/01 편차 660). */
         fun om4TrackStick(v: Float): Float {
@@ -346,9 +350,9 @@ class SubjectTrackingController(
         if (centerX != null && centerY != null) {
             lastSeenAtMs = nowMs
             phase = if (locked) SubjectTrackPhase.LOCKED else SubjectTrackPhase.HUNTING
-            // 조준점: 기본 중앙. 머리 구역은 위쪽 1/3(준).
-            val aimX = 0.5f
-            val aimY = if (settings.region == SubjectTrackRegion.HEAD) 1f / 3f else 0.5f
+            // 조준점(준): 좌우(팬)=항상 가로 중앙. 머리일 때만 세로=위쪽 1/3.
+            val aimX = AIM_PAN_X
+            val aimY = if (settings.region == SubjectTrackRegion.HEAD) AIM_HEAD_TILT_Y else 0.5f
             var errX = centerX - aimX
             var errY = centerY - aimY
             // 데드존 안 → OFF(0). 이중 클램프 없이 여기서만.

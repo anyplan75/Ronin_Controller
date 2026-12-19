@@ -7,7 +7,7 @@ import kotlin.math.sign
 /**
  * Osmo(TCP·BLE) 패드 속도 3단. 기종별 표 분리.
  *
- * v35: OM4=04/0C 고속 3단 · OM5=넓은 저속 3단(아이폰과 맞춤). OM6/7 Android wide 유지.
+ * v36: OM4=04/01 복구·0.72/0.88/1.0 g6. OM5 표는 TF103 정상 그대로.
  */
 object OsmoStickSpeed {
     data class Tier(val ceiling: Float, val gain: Float, val expo: Float)
@@ -21,10 +21,7 @@ object OsmoStickSpeed {
         Tier(1.0f, 1.0f, 1.0f),
     )
 
-    /**
-     * **OM5** v35 · 04/0C.
-     * 감만 깎는 반복 실패 → gain 1 · 풀스틱 ≈12/24/42°/s · 비율 1:2:3.5.
-     */
+    /** **OM5** · 04/0C. 준 TF103 정상 — 미변경. */
     val OM5_TIERS = listOf(
         Tier(0.10f, 1.0f, 1.0f),
         Tier(0.20f, 1.0f, 1.0f),
@@ -32,13 +29,13 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM4** v35 · Camera 04/0C.
-     * Assist Δ660+gain만으로는 체감 상한. 풀스틱 78/102/120°/s.
+     * **OM4** v36 · Camera 04/01.
+     * 천장 다르게 + gain 6 → 풀스틱·중간 패드에서 3단 갈림(안드 v31 실기 표).
      */
     val OM4_TIERS = listOf(
-        Tier(0.65f, 1.0f, 1.0f),
-        Tier(0.85f, 1.0f, 1.0f),
-        Tier(1.0f, 1.0f, 1.0f),
+        Tier(0.72f, 6.0f, 1.0f),
+        Tier(0.88f, 6.0f, 1.0f),
+        Tier(1.0f, 6.0f, 1.0f),
     )
 
     /** **OM6=OM7 Android** v30. */
@@ -65,8 +62,8 @@ object OsmoStickSpeed {
     )
 
     const val START_TIER = 1
-    /** v35: OM4 04/0C 고속 · OM5 넓은 저속. prefs 리셋. */
-    const val SCALE_VERSION = 35
+    /** v36: OM4 04/01 복구. OM5 유지. prefs 리셋. */
+    const val SCALE_VERSION = 36
     const val SCALE_VERSION_KEY = "[로닌컨트롤]_osmo_stick_speed_v"
 
     fun kindForRelay(remoteKind: OsmoMobileKind?, remoteLabel: String): OsmoMobileKind {

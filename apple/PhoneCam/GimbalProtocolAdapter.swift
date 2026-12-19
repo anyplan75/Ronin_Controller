@@ -99,9 +99,9 @@ enum OsmoStickCommand: Equatable {
 enum OsmoModelGain {
     static func trackMultiplier(for kind: OsmoMobileKind) -> Float {
         switch kind {
-        case .om4: return 1.0
+        case .om4: return 2.0
         case .om6, .om7: return 0.35
-        /// OM5 04/0C. 패드 빠름(0.35)과 맞춤.
+        /// OM5 04/0C. 준 TF103: OM5 정상 — 값 유지.
         case .om5: return 0.35
         case .osmoOther, .unknown: return 1.0
         }
@@ -195,29 +195,28 @@ extension GimbalProtocolAdapter {
     }
 }
 
-/// OM4. 예전 기준은 04/01 Assist Δ660.
-/// 준 반복: gain·천장만 올려도 「여전히 느림」— Δ660 패킷 상한이 체감 120°/s를 못 냄.
-/// OM5/6와 같이 **04/0C 속도**로 공개 상한 °/s를 직접 보냄. 축 부호(틸트−·요=roll) 유지.
+/// OM4 기준(실기 성공). **04/01 Assist Δ660** · Mimo 없음.
+/// 준 TF103: 04/0C로 바꾸자 전 단 최고속·틸트 반대·요 과속·추적 인식 급락 → 성공 경로로 복구.
 struct OM4Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om4
     let maxStickDps: Float = 27
+    /// TF39 peak 6600=조기포화. Assist 풀편차 Δ660만 — 전 패드 선형.
     let stickAxisPeakDelta: Float = 660
     let softPanDeg: Float? = nil
     let softTiltDeg: Float? = nil
     let hardPanDeg: Float? = nil
     let hardTiltDeg: Float? = nil
-    let stickCommand: OsmoStickCommand = .speed
-    let stickMinInterval: TimeInterval = 0
-    let driveMode: UInt8 = 2
     func handshakeFrames(startingSeq: inout UInt16) -> [[UInt8]] {
-        DumlFrame.Mimo.setup(seq: &startingSeq) + commonHandshake(startingSeq: &startingSeq)
+        commonHandshake(startingSeq: &startingSeq)
     }
-    func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] {
-        DumlFrame.Mimo.heartbeat(seq: &seq)
-    }
-    /// 요=roll · 팬=pan 분리. 요→팬 합산=실패. 틸트− 유지. 잔류만 eps.
+    /// Assist `04/01` = tilt|roll|pan. 요=roll · 팬=pan 분리.
+    /// 요→팬 합산=실패. 틸트− 유지(04/0C에서 부호가 뒤집혀 보였음).
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
-        func unit(_ v: Float) -> Float { abs(v) < OsmoModelGain.speedEps ? 0 : max(-1, min(1, v)) }
+        func unit(_ v: Float) -> Float {
+            if v > 1 { return 1 }
+            if v < -1 { return -1 }
+            return v
+        }
         let m = maxStickDps
         return (unit(pan) * m, unit(-tilt) * m, unit(roll) * m)
     }

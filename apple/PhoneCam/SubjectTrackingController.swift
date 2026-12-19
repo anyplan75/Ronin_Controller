@@ -308,6 +308,10 @@ final class SubjectTrackingController {
     static let defaultLostSearchSeconds: TimeInterval = 1.5
     static let bleThrottleSeconds: TimeInterval = 0.033
     static let stopPacketCount = 3
+    /// 팬(좌우) 조준 X — 화면 가로 중앙(준: 「좌우로 보는 건 센터」).
+    static let aimPanX: Float = 0.5
+    /// 머리 구역 틸트 조준 Y — 프레임 위쪽 1/3.
+    static let aimHeadTiltY: Float = 1.0 / 3.0
     /// OM5 추적 EMA 하한(이전 비중). 기본 0.18보다 커야 04/0C가 부드러움.
     static let om5EmaAlpha: Float = 0.55
     /// OM5 한 갱신당 정규화 stick 최대 변화(슬루).
@@ -400,9 +404,9 @@ final class SubjectTrackingController {
             phase = locked ? .locked : .hunting
             let cx = Float(c.x)
             let cy = Float(c.y)
-            // 조준점: 기본 화면 중앙. 머리 구역은 위쪽 1/3(준: 머리가 높이의 1/3에).
-            let aimX: Float = 0.5
-            let aimY: Float = settings.region == .head ? (1.0 / 3.0) : 0.5
+            // 조준점(준): 좌우(팬)=항상 화면 가로 중앙. 머리일 때만 세로=위쪽 1/3, 그 외=중앙.
+            let aimX = Self.aimPanX
+            let aimY = settings.region == .head ? Self.aimHeadTiltY : 0.5
             // 화면 오차(오른쪽 +, 아래 +). 닫힌루프 요는 아래에서 부호 반전.
             // 데드존 안 → OFF(0). 이중 클램프 없이 여기서만.
             var errX = cx - aimX
@@ -451,7 +455,7 @@ final class SubjectTrackingController {
             if settings.invertY { pitchCmd = -pitchCmd }
 
             let zoom = max(1, settings.zoomFactor)
-            // OM4(04/0C): 추적 천장 1 = 120°/s. 0.02 넘으면 om4TrackStick이 ±1.
+            // OM4(04/01): 추적 천장 1. 0.02 넘으면 om4TrackStick이 ±1(Δ660).
             let maxSp = (modelKind == .om4 ? max(settings.maxSpeed, 1) : settings.maxSpeed) / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
@@ -512,7 +516,7 @@ final class SubjectTrackingController {
         min(hi, max(lo, v))
     }
 
-    /// OM4 추적 stick. 0.02 이하는 0. 그 밖은 최대 1(04/0C 120°/s).
+    /// OM4 추적 stick. 0.02 이하는 0. 그 밖은 최대 1(04/01 Δ660).
     /// 하한 0.60은 느림 풀스틱이라 따라가다 놓침.
     static func om4TrackStick(_ v: Float) -> Float {
         let a = abs(v)

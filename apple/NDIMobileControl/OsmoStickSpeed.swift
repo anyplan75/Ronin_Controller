@@ -21,23 +21,20 @@ enum OsmoStickSpeed {
         Tier(ceiling: 1.0, gain: 1.0, expo: 1.0),
     ]
 
-    /// **OM5 iPhone** v35 · 04/0C.
-    /// 실패: BASE→×0.7→0.252/0.336/0.42(단 간격 좁음·빠름 0.42도 과속).
-    /// 교훈(OM6 v8): 천장 간격이 좁으면 3단이 한 속도로 묶임. gain↑만으로 반복 깎지 않음.
-    /// 한 방: gain 1 · 풀스틱 ≈12/24/42°/s · 비율 1:2:3.5(조절 가능).
+    /// **OM5 iPhone** · 04/0C. 준 TF103: 정상·요 OK — **표 미변경**.
     static let om5Tiers: [Tier] = [
         Tier(ceiling: 0.10, gain: 1.0, expo: 1.0),
         Tier(ceiling: 0.20, gain: 1.0, expo: 1.0),
         Tier(ceiling: 0.35, gain: 1.0, expo: 1.0),
     ]
 
-    /// **OM4 iPhone** v35 · Camera가 04/0C로 보냄(Assist 04/01 Δ660은 체감 상한 부족).
-    /// 실패: peakΔ>660 조기포화 · 천장 1.0+gain만 키우면 단 붕괴·절대속도는 그대로.
-    /// 한 방: gain 1 · 풀스틱 78/102/120°/s · 단 간격 유지 · 빠름=공개 상한.
+    /// **OM4 iPhone** v36 · Camera **04/01** 복구.
+    /// TF103 04/0C(천장만 다른 °/s)는 전 단이 최고속처럼·틸트 반대.
+    /// 실기 성공 표(안드 v31과 동일): 천장 0.72/0.88/1.0 · gain 6 → 풀스틱·중간 패드에서 3단 갈림.
     static let om4Tiers: [Tier] = [
-        Tier(ceiling: 0.65, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 0.85, gain: 1.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 1.0, expo: 1.0),
+        Tier(ceiling: 0.72, gain: 6.0, expo: 1.0),
+        Tier(ceiling: 0.88, gain: 6.0, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 6.0, expo: 1.0),
     ]
 
     /// **OM6=OM7 iPhone** v30.
@@ -74,8 +71,8 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    /// v35: OM4=04/0C용 고속 3단 · OM5=넓은 저속 3단(한 방). OM6/7·BASE 그대로.
-    static let scaleVersion = 35
+    /// v36: OM4=04/01 복구+0.72/0.88/1.0 g6. OM5·OM6/7·BASE 그대로.
+    static let scaleVersion = 36
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {

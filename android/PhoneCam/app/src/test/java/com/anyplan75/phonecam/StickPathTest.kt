@@ -1,12 +1,16 @@
 package com.anyplan75.phonecam
 
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Control 대각(팬+틸트 동시) → LatestQueue → Adapter → stick 프레임까지 두 축이 같이 나가는지. */
 class StickPathTest {
+    private fun axesJoystick(frame: ByteArray): IntArray {
+        fun u16(i: Int) = (frame[i].toInt() and 0xFF) or ((frame[i + 1].toInt() and 0xFF) shl 8)
+        return intArrayOf(u16(11), u16(13), u16(15))
+    }
+
     private fun frameFor(kind: OsmoMobileKind, keys: Map<String, Any?>): ByteArray {
         val q = LatestQueue()
         q.merge(keys, 1)
@@ -29,10 +33,7 @@ class StickPathTest {
                     assertEquals("$kind roll", 0, roll)
                 }
                 OsmoStickCommand.JOYSTICK -> {
-                    fun u16(i: Int) = (f[i].toInt() and 0xFF) or ((f[i + 1].toInt() and 0xFF) shl 8)
-                    val tilt = u16(11)
-                    val roll = u16(13)
-                    val pan = u16(15)
+                    val (tilt, roll, pan) = axesJoystick(f).toList()
                     assertTrue("$kind tilt=$tilt", tilt != 1024)
                     assertTrue("$kind pan=$pan", pan != 1024)
                     assertEquals("$kind roll", 1024, roll)
@@ -52,8 +53,13 @@ class StickPathTest {
     }
 
     @Test
-    fun om4DiagonalIsSpeedWithTiltInvert() {
+    fun om4DiagonalBytesMatchIos() {
+        // iOS DumlFrame.stick(seq:7, panDps:0.6*27, pitchDps:-0.6*27, peak 660) 과 같은 값.
         val f = frameFor(OsmoMobileKind.OM4, mapOf("pan" to 0.6, "tilt" to 0.6, "roll" to 0.0))
-        assertArrayEquals(intArrayOf(720, -720, 0), DumlFrame.speedValues(f))
+        val (tilt, roll, pan) = axesJoystick(f).toList()
+        assertEquals(1024 - 396, tilt)
+        assertEquals(1024, roll)
+        assertEquals(1024 + 396, pan)
+        assertEquals(22, f.size)
     }
 }

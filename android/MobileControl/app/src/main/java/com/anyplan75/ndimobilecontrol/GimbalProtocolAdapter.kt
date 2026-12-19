@@ -130,16 +130,14 @@ interface GimbalProtocolAdapter {
     }
 }
 
-/** OM4 · 04/0C(Assist 04/01 체감 상한 부족). 틸트−·요=roll 유지. */
+/** OM4 · 04/01 Assist. 틸트−·요=roll. (TF103 04/0C 회귀 복구) */
 class OM4Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM4
     override val maxStickDps: Float get() = 27f
     override val stickAxisPeakDelta: Float get() = 660f
-    override val stickCommand get() = OsmoStickCommand.SPEED
-    override val stickMinIntervalMs get() = 40L
-    override val driveMode get() = 2
+    /** pan/tilt 분리·틸트− · 요=roll. */
     override fun clampStick(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
-        fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
+        fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
         return Triple(u(pan) * m, u(-tilt) * m, u(roll) * m)
     }

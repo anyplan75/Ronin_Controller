@@ -1,49 +1,69 @@
 package com.anyplan75.phonecam
 
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * OM4 기준. 2026-12-19: Assist 04/01 Δ660은 gain만 키워도 「여전히 느림」
- * → OM5/6와 같이 **04/0C + Mimo**. 축 부호(틸트−·요=roll)는 유지.
+ * OM4 기준(실기 성공 2대, 2026-12-12 · git 태그 `om4-baseline-2026-12-12`) 고정.
+ * 기대 바이트는 DUML 규격(CRC8 0x77 · CRC16 0x3692)으로 따로 계산한 값.
+ * 이 시험이 깨지면 OM4 회귀 — 다른 기종은 각 Adapter에서만 바꾼다.
  */
 class Om4BaselineTest {
     private val om4 = GimbalProtocolAdapters.make(OsmoMobileKind.OM4)
 
     private fun hex(b: ByteArray) = DumlFrame.toHex(b, 64)
 
+    private fun stick(pan: Float, tilt: Float, roll: Float): String {
+        val (p, t, r) = om4.clampStick(pan, tilt, roll)
+        return hex(DumlFrame.stick(7, p, t, r, om4.maxStickDps, om4.stickAxisPeakDelta))
+    }
+
     @Test
-    fun handshakeIsMimoThenCommonFpv() {
+    fun handshakeIsStatusWakeKeepaliveFpv() {
         val (frames, next) = om4.handshakeFrames(0x100)
-        assertTrue(frames.size > 4)
-        assertEquals(0x100 + frames.size, next)
+        assertEquals(
+            listOf(
+                "550d043302040001000001c7ee",
+                "551004560204010140040f2301004740",
+                "550e046602040201400410125be5",
+                "550f04a20204030140044c0200f306",
+            ),
+            frames.map { hex(it) },
+        )
+        assertEquals(0x104, next)
+    }
+
+    @Test
+    fun noExtraHeartbeat() {
+        assertEquals(0, om4.heartbeatFrames(0x200).first.size)
+    }
+
+    @Test
+    fun om6AddsMimoSetupBeforeCommonHandshake() {
+        val (frames, next) = GimbalProtocolAdapters.make(OsmoMobileKind.OM6).handshakeFrames(0x100)
+        assertEquals(9, frames.size)
+        assertEquals(0x109, next)
+        assertEquals("04/65 04/1e 04/0f 04/0f 04/6d", frames.take(5).joinToString(" ") {
+            "%02x/%02x".format(it[9].toInt() and 0xFF, it[10].toInt() and 0xFF)
+        })
+        // 공통 4장(상태·깨우기·keepalive·FPV)은 OM4와 같음 — OM6도 FPV(2)로 홈·요 개방 유지.
+        val om4Tail = om4.handshakeFrames(0x105).first
+        assertEquals(om4Tail.map { hex(it) }, frames.drop(5).map { hex(it) })
+        assertEquals(2, DumlFrame.modeValue(om4Tail.last()))
         assertEquals(2, DumlFrame.modeValue(frames.last()))
-        // Mimo 준비 뒤 공통 꼬리(상태·깨우기·keepalive·FPV).
-        assertEquals("04/65", "%02x/%02x".format(frames[0][9].toInt() and 0xFF, frames[0][10].toInt() and 0xFF))
     }
 
     @Test
-    fun mimoHeartbeatPresent() {
-        val (hb, _) = om4.heartbeatFrames(0x200)
-        assertTrue(hb.isNotEmpty())
-    }
-
-    @Test
-    fun scaleIsAssistRefForSpeedMapping() {
+    fun scaleIsAssistFullDelta() {
         assertEquals(27f, om4.maxStickDps, 0f)
         assertEquals(660f, om4.stickAxisPeakDelta, 0f)
-        assertEquals(OsmoStickCommand.SPEED, om4.stickCommand)
-        assertEquals(8, om4.stopBurstCount)
     }
 
     @Test
-    fun stickFramesAreSpeedWithTiltInvertedRollSeparate() {
-        // 풀스틱 팬 → 04/0C 1200 (120°/s). 틸트 입력+ → pitch 칸 −(틸트 반전).
-        assertEquals("551504a90204070040040cb0040000000080031a44", hex(om4.stickFrame(7, 1f, 0f, 0f)))
-        assertArrayEquals(intArrayOf(0, -1200, 0), DumlFrame.speedValues(om4.stickFrame(7, 0f, 1f, 0f)))
-        assertArrayEquals(intArrayOf(0, 0, 1200), DumlFrame.speedValues(om4.stickFrame(7, 0f, 0f, 1f)))
-        assertArrayEquals(intArrayOf(720, -720, 0), DumlFrame.speedValues(om4.stickFrame(7, 0.6f, 0.6f, 0f)))
+    fun stickFramesTiltInvertedRollSeparate() {
+        assertEquals("551604fc020407004004010004000494060000024e0d", stick(1f, 0f, 0f))
+        assertEquals("551604fc020407004004016c010004000400000229e1", stick(0f, 1f, 0f))
+        assertEquals("551604fc02040700400401000494060004000002c973", stick(0f, 0f, 1f))
+        assertEquals("551604fc02040700400401740200048c05000002790a", stick(0.6f, 0.6f, 0f))
     }
 }
