@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
-/** 속도 3단 — scaleVersion 42(Android OM4 체감 3단). */
+/** 속도 3단 — scaleVersion 43(OM5/6/7 느림 ×1/3). */
 class OsmoStickSpeedTest {
     private val eps = 0.02f
 
@@ -34,15 +34,16 @@ class OsmoStickSpeedTest {
         assertEquals(0.50f, f, 1e-4f)
         assertTrue(s < n && n < f)
         assertTrue(OsmoStickSpeed.scale(1, 1f, k) - OsmoStickSpeed.scale(0, 1f, k) >= 0.25f)
-        assertEquals(42, OsmoStickSpeed.SCALE_VERSION)
+        assertEquals(43, OsmoStickSpeed.SCALE_VERSION)
     }
 
     @Test
-    fun om5SpeedTiersUnchangedFromTf103() {
+    fun om5SlowIsOneThirdNormalFastUnchanged() {
         val k = OsmoMobileKind.OM5
-        assertEquals(0.10f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
+        assertEquals(0.033333f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
         assertEquals(0.20f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
         assertEquals(0.35f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
+        assertTrue("OM5 느림 풀스틱이 SPEED_EPS 통과", packet(k, 0, 1f) > eps)
     }
 
     @Test
@@ -71,7 +72,7 @@ class OsmoStickSpeedTest {
     fun om6AndOm7AndroidTierBaselineSurvivesEps() {
         assertEquals(OsmoStickSpeed.WIDE_TIERS, OsmoStickSpeed.OM7_TIERS)
         for (k in listOf(OsmoMobileKind.OM6, OsmoMobileKind.OM7)) {
-            assertEquals("$k slow full", 0.40f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
+            assertEquals("$k slow full", 0.133333f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
             assertEquals("$k normal full", 0.70f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
             assertEquals("$k fast full", 1f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
             val raw = 0.25f
