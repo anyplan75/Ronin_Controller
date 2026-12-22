@@ -591,7 +591,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(12), 0, dp(4))
         })
         box.addView(TextView(this).apply {
-            text = "스마트인터컴 앱과 같이 게스트로 입장합니다. 초대 비밀번호·닉네임·역할·채널."
+            text = "이름·전화번호·비밀번호로 로그인한 뒤 초대 비밀번호로 입장합니다. 역할·채널은 선택."
             setTextColor(0xFF888888.toInt())
             textSize = 12f
         })
@@ -601,6 +601,26 @@ class MainActivity : Activity() {
             setTextColor(ink)
         }
         box.addView(enable)
+        val nick = EditText(this).apply {
+            hint = "이름"
+            setText(draft.nickname)
+            setSingleLine()
+        }
+        box.addView(nick)
+        val phone = EditText(this).apply {
+            hint = "전화번호"
+            setText(draft.phone)
+            inputType = InputType.TYPE_CLASS_PHONE
+            setSingleLine()
+        }
+        box.addView(phone)
+        val password = EditText(this).apply {
+            hint = "비밀번호"
+            setText(draft.password)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+        }
+        box.addView(password)
         val secret = EditText(this).apply {
             hint = "초대 비밀번호"
             setText(draft.inviteSecret)
@@ -608,12 +628,6 @@ class MainActivity : Activity() {
             setSingleLine()
         }
         box.addView(secret)
-        val nick = EditText(this).apply {
-            hint = "닉네임"
-            setText(draft.nickname)
-            setSingleLine()
-        }
-        box.addView(nick)
         val roleSpin = Spinner(this)
         val roles = arrayOf("부서감독", "팀원")
         val roleIds = arrayOf("mid", "crew")
@@ -657,6 +671,8 @@ class MainActivity : Activity() {
                 val next = IntercomSettings(
                     enabled = enable.isChecked,
                     nickname = nick.text?.toString().orEmpty(),
+                    phone = phone.text?.toString().orEmpty(),
+                    password = password.text?.toString().orEmpty(),
                     inviteSecret = secret.text?.toString().orEmpty(),
                     role = roleIds[roleSpin.selectedItemPosition.coerceIn(0, 1)],
                     channel = channelIds[chSpin.selectedItemPosition.coerceIn(0, 4)],

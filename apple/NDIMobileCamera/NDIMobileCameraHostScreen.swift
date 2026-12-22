@@ -725,11 +725,14 @@ struct NDIMobileCameraHostScreen: View {
                 Section("미리보기") { Toggle("격자", isOn: $showGrid) }
                 Section("스마트인터컴") {
                     Toggle("연동 켜기", isOn: $intercomDraft.enabled)
-                    Text("스마트인터컴 앱과 같이 게스트로 입장합니다. 초대 비밀번호·닉네임·역할·채널.")
+                    Text("이름·전화번호·비밀번호로 로그인한 뒤 초대 비밀번호로 입장합니다. 역할·채널은 선택.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    TextField("이름", text: $intercomDraft.nickname)
+                    TextField("전화번호", text: $intercomDraft.phone)
+                        .keyboardType(.phonePad)
+                    SecureField("비밀번호", text: $intercomDraft.password)
                     SecureField("초대 비밀번호", text: $intercomDraft.inviteSecret)
-                    TextField("닉네임", text: $intercomDraft.nickname)
                     Picker("역할 그룹", selection: $intercomDraft.role) {
                         ForEach(PhoneCamIntercomStore.roleChoices, id: \.id) { item in
                             Text(item.label).tag(item.id)

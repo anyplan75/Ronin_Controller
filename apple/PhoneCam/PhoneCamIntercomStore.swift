@@ -1,9 +1,11 @@
 import Foundation
 
-/// 인터컴 게스트 입장 값. 비밀번호는 기기 UserDefaults에만 둡니다.
+/// 인터컴 입장 값. 비밀번호는 기기 UserDefaults에만 둡니다.
 struct PhoneCamIntercomSettings: Equatable {
     var enabled: Bool
     var nickname: String
+    var phone: String
+    var password: String
     var inviteSecret: String
     var role: String
     var channel: String
@@ -12,9 +14,15 @@ struct PhoneCamIntercomSettings: Equatable {
     /// 초대 링크에서 읽은 주소. 화면에는 안 보여 줍니다.
     var signalingUrl: String
 
+    var resolvedPhone: String {
+        PhoneCamIntercomStore.digitsPhone(phone)
+    }
+
     var canJoin: Bool {
         enabled
             && nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            && resolvedPhone.isEmpty == false
+            && password.trimmingCharacters(in: .whitespacesAndNewlines).count >= 4
             && inviteSecret.trimmingCharacters(in: .whitespacesAndNewlines).count >= 4
             && resolvedSignalingUrl().isEmpty == false
     }
@@ -30,6 +38,8 @@ struct PhoneCamIntercomSettings: Equatable {
 enum PhoneCamIntercomStore {
     private static let enabledKey = "ndi.intercom.enabled"
     private static let nicknameKey = "ndi.intercom.nickname"
+    private static let phoneKey = "ndi.intercom.phone"
+    private static let passwordKey = "ndi.intercom.password"
     private static let secretKey = "ndi.intercom.inviteSecret"
     private static let roleKey = "ndi.intercom.role"
     private static let channelKey = "ndi.intercom.channel"
@@ -79,6 +89,8 @@ enum PhoneCamIntercomStore {
         return PhoneCamIntercomSettings(
             enabled: d.bool(forKey: enabledKey),
             nickname: d.string(forKey: nicknameKey) ?? "",
+            phone: d.string(forKey: phoneKey) ?? "",
+            password: d.string(forKey: passwordKey) ?? "",
             inviteSecret: d.string(forKey: secretKey) ?? "",
             role: d.string(forKey: roleKey) ?? "crew",
             channel: d.string(forKey: channelKey) ?? "VIDEO",
@@ -91,6 +103,8 @@ enum PhoneCamIntercomStore {
         let d = UserDefaults.standard
         d.set(s.enabled, forKey: enabledKey)
         d.set(s.nickname, forKey: nicknameKey)
+        d.set(s.phone, forKey: phoneKey)
+        d.set(s.password, forKey: passwordKey)
         d.set(s.inviteSecret, forKey: secretKey)
         d.set(s.role, forKey: roleKey)
         d.set(s.channel, forKey: channelKey)
@@ -130,6 +144,13 @@ enum PhoneCamIntercomStore {
         } else {
             UserDefaults.standard.set(trimmed, forKey: urlKey)
         }
+    }
+
+    /// 전화번호에서 숫자만 남김. 10~11자리가 아니면 빈 문자열.
+    static func digitsPhone(_ raw: String) -> String {
+        let digits = raw.filter(\.isNumber)
+        if digits.count < 10 || digits.count > 11 { return "" }
+        return digits
     }
 
     static func peerId() -> String {
