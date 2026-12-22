@@ -4,16 +4,20 @@ import android.content.Context
 import com.anyplan75.phonecam.BuildConfig
 import java.util.UUID
 
-/** 게스트 입장 값. 비밀번호는 기기 SharedPreferences에만 둡니다. */
+/** 입장 값. 비밀번호는 기기 SharedPreferences에만 둡니다. */
 data class IntercomSettings(
     var enabled: Boolean,
     var nickname: String,
+    var phone: String,
+    var password: String,
     var inviteSecret: String,
     var role: String,
     var channel: String,
     var display: String,
     var signalingUrl: String,
 ) {
+    fun resolvedPhone(): String = IntercomStore.digitsPhone(phone)
+
     fun resolvedUrl(): String {
         val saved = signalingUrl.trim().trimEnd('/')
         if (saved.isNotEmpty()) return saved
@@ -25,6 +29,8 @@ data class IntercomSettings(
     fun canJoin(): Boolean =
         enabled &&
             nickname.trim().isNotEmpty() &&
+            resolvedPhone().isNotEmpty() &&
+            password.trim().length >= 4 &&
             inviteSecret.trim().length >= 4 &&
             resolvedUrl().isNotEmpty()
 }
@@ -53,6 +59,8 @@ object IntercomStore {
         return IntercomSettings(
             enabled = p.getBoolean("enabled", false),
             nickname = p.getString("nickname", "") ?: "",
+            phone = p.getString("phone", "") ?: "",
+            password = p.getString("password", "") ?: "",
             inviteSecret = p.getString("secret", "") ?: "",
             role = p.getString("role", "crew") ?: "crew",
             channel = p.getString("channel", "VIDEO") ?: "VIDEO",
@@ -65,6 +73,8 @@ object IntercomStore {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putBoolean("enabled", s.enabled)
             .putString("nickname", s.nickname)
+            .putString("phone", s.phone)
+            .putString("password", s.password)
             .putString("secret", s.inviteSecret)
             .putString("role", s.role)
             .putString("channel", s.channel)
@@ -77,6 +87,11 @@ object IntercomStore {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString("url", url.trim().trimEnd('/'))
             .apply()
+    }
+
+    fun digitsPhone(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        return if (digits.length in 10..11) digits else ""
     }
 
     fun peerId(ctx: Context): String {

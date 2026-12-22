@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 스마트인터컴 게스트 입장과 동일: POST /api/join-token → room:join.
+ * 스마트인터컴 입장: POST /api/login → POST /api/join-token → room:join(loginToken).
  * 지시(자막·상용구)와 내 탈리만 받습니다.
  */
 class IntercomSession(
@@ -58,6 +58,8 @@ class IntercomSession(
         val rejoinNeeded = !joined
             || next.enabled != settings.enabled
             || next.nickname != settings.nickname
+            || next.phone != settings.phone
+            || next.password != settings.password
             || next.inviteSecret != settings.inviteSecret
             || next.role != settings.role
             || next.channel != settings.channel
@@ -90,7 +92,7 @@ class IntercomSession(
             return
         }
         if (!settings.canJoin()) {
-            status = "인터컴: 비밀번호·이름·서버를 설정에서 확인하세요"
+            status = "인터컴: 이름·전화번호·비밀번호·초대 비밀번호·서버를 설정에서 확인하세요"
             notifyUi()
             return
         }
@@ -109,6 +111,7 @@ class IntercomSession(
     private fun joinBlocking() {
         try {
             val base = settings.resolvedUrl()
+            val login = loginAccount(base)
             val minted = mintJoinToken(base, settings.inviteSecret)
             val peerId = IntercomStore.peerId(ctx)
             selfPeerId = peerId
@@ -121,17 +124,18 @@ class IntercomSession(
             }
             val payload = JSONObject()
                 .put("roomId", minted.second)
-                .put("nickname", settings.nickname.trim())
+                .put("nickname", login.second)
                 .put("role", role)
                 .put("channel", channel)
                 .put("peerId", peerId)
                 .put("joinToken", minted.first)
+                .put("loginToken", login.first)
             val ack = emitAck("room:join", payload)
             if (ack == null || !ack.optBoolean("ok", false)) {
                 throw IllegalStateException(ack?.optString("message") ?: "입장에 실패했습니다")
             }
             joined = true
-            status = "인터컴 연결 · ${settings.nickname.trim()}"
+            status = "인터컴 연결 · ${login.second}"
             applySelf(ack)
             if (pendingDisplayPublish) {
                 pendingDisplayPublish = false
@@ -143,6 +147,33 @@ class IntercomSession(
             joined = false
             stopSocket()
             notifyUi()
+        }
+    }
+
+    private fun loginAccount(base: String): Pair<String, String> {
+        val name = settings.nickname.trim()
+        val phone = settings.resolvedPhone()
+        val password = settings.password.trim()
+        if (name.isEmpty()) error("이름을 입력하세요")
+        if (phone.isEmpty()) error("전화번호는 숫자 10~11자리여야 합니다")
+        if (password.length < 4) error("비밀번호는 4자 이상이어야 합니다")
+        val body = JSONObject()
+            .put("name", name)
+            .put("phone", phone)
+            .put("password", password)
+            .toString()
+            .toRequestBody("application/json; charset=utf-8".toMediaType())
+        val req = Request.Builder().url("$base/api/login").post(body).build()
+        http.newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            val obj = runCatching { JSONObject(text) }.getOrNull()
+            val token = obj?.optString("token").orEmpty()
+            val loginName = obj?.optString("name").orEmpty().trim().ifBlank { name }
+            if (resp.code == 404) error("인터컴 서버가 이름·전화번호·비밀번호 로그인을 아직 받지 않습니다")
+            if (!resp.isSuccessful || token.isBlank()) {
+                error(obj?.optString("message") ?: "이름·전화번호·비밀번호를 확인하세요")
+            }
+            return token to loginName
         }
     }
 
