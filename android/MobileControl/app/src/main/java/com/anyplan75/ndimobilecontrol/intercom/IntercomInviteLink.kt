@@ -12,7 +12,7 @@ object IntercomInviteLink {
             val secret = (uri.getQueryParameter("k") ?: uri.getQueryParameter("invite"))?.trim()
             val port = if (uri.port > 0) ":${uri.port}" else ""
             val signaling = "${uri.scheme}://${uri.host}$port"
-            if (!secret.isNullOrBlank() && secret.length >= 4) return secret to signaling
+            return secret to signaling
         }
         if (text.length >= 4 && text.matches(Regex("^[A-Za-z0-9]+$"))) return text to null
         return null to null

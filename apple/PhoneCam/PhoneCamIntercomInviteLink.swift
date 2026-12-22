@@ -14,6 +14,9 @@ enum PhoneCamIntercomInviteLink {
                 let port = comps.port.map { ":\($0)" } ?? ""
                 signaling = "\(scheme)://\(host)\(port)"
             }
+            if signaling != nil {
+                return (secret, signaling)
+            }
             if let secret, secret.count >= 4 {
                 return (secret, signaling)
             }
