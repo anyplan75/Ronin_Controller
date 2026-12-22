@@ -28,12 +28,12 @@ enum OsmoStickSpeed {
         Tier(ceiling: 0.35, gain: 1.0, expo: 1.0),
     ]
 
-    /// **OM4 iPhone** v40 · Camera **04/01**.
-    /// 준 TF108: 느림↓·보통 중간·빠름 유지. gain 2로 밀도 유지, 빠름 g2.4.
+    /// **OM4 iPhone** v42 · Camera **04/01**.
+    /// 준 12-22: 지금 체감은 정상. 느림·보통·빠름만 조금 올림. 3단 간격은 유지.
     static let om4Tiers: [Tier] = [
-        Tier(ceiling: 0.50, gain: 2.0, expo: 1.0),
-        Tier(ceiling: 0.78, gain: 2.0, expo: 1.0),
-        Tier(ceiling: 1.0, gain: 2.4, expo: 1.0),
+        Tier(ceiling: 0.56, gain: 2.2, expo: 1.0),
+        Tier(ceiling: 0.84, gain: 2.2, expo: 1.0),
+        Tier(ceiling: 1.0, gain: 2.6, expo: 1.0),
     ]
 
     /// **OM6=OM7 iPhone**. 보통·빠름 유지. 느림만 구 0.25의 ×1/3(준 12-20).
@@ -68,8 +68,8 @@ enum OsmoStickSpeed {
     }
 
     static let startTier: Int = 1
-    /// v41: OM5/6/7 느림 ×1/3. 보통·빠름·OM4 유지.
-    static let scaleVersion = 41
+    /// v42: OM4만 조금 올림. OM5/6/7 느림 ×1/3 유지.
+    static let scaleVersion = 42
     static let scaleVersionKey = "[로닌컨트롤]_osmo_stick_speed_v"
 
     static func scale(tier: Int, raw: Float, kind: OsmoMobileKind = .unknown) -> Float {
