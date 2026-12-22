@@ -79,6 +79,12 @@ struct NDIMobileCameraHostScreen: View {
         .sheet(isPresented: $showMore, onDismiss: {
             intercomDraft = intercom.settings
         }) { moreSheet }
+        .onChange(of: showMore) { open in
+            if open { intercomDraft = intercom.settings }
+        }
+        .onChange(of: intercom.settings.display) { display in
+            intercomDraft.display = display
+        }
         .sheet(isPresented: $showOsmo, onDismiss: {
             // Osmo 시트·짐벌 장착 후 프리뷰 복구(OM4/6/7 공통).
             session.ndi.refreshPreviewOrientationForDevice()
@@ -739,7 +745,7 @@ struct NDIMobileCameraHostScreen: View {
                             Text(item.label).tag(item.id)
                         }
                     }
-                    Text("컨트롤만: 카메라 화면에는 안 띄움. 카메라에도: 카메라에도 탈리와 지시가 같이 보임.")
+                    Text("컨트롤만: 카메라 화면에는 안 띄움. 카메라에도: 카메라에도 탈리와 지시가 같이 보임. 같은 인터컴 방이면 다른 앱 설정도 같이 바뀝니다.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     TextField("초대 링크 붙여넣기", text: $intercomPaste)

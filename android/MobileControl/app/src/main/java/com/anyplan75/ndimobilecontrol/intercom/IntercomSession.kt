@@ -40,8 +40,8 @@ class IntercomSession(
 
     private val ui = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
     private var socket: WebSocket? = null
     private var selfPeerId: String? = null
@@ -50,16 +50,31 @@ class IntercomSession(
     private var hideRun: Runnable? = null
     private var reconnectRun: Runnable? = null
     private var engineReady = false
+    private var pendingDisplayPublish = false
+
+    fun applySettings(next: IntercomSettings) {
+        val displayChanged = next.display != settings.display
+        // 표시만 바꿀 때 방을 나갔다 들어오면, 다른 앱이 아직 옛 값을 다시 알려 선택이 되돌아갈 수 있습니다.
+        val rejoinNeeded = !joined
+            || next.enabled != settings.enabled
+            || next.nickname != settings.nickname
+            || next.inviteSecret != settings.inviteSecret
+            || next.role != settings.role
+            || next.channel != settings.channel
+            || next.signalingUrl != settings.signalingUrl
+        settings = next
+        IntercomStore.save(ctx, next)
+        if (rejoinNeeded || !next.enabled || !next.canJoin()) {
+            if (displayChanged) pendingDisplayPublish = true
+            startIfNeeded()
+        } else if (displayChanged) {
+            publishDisplay()
+        }
+    }
 
     fun showsOnThisSurface(): Boolean {
         if (surface == Surface.CONTROL) return true
         return settings.display == IntercomStore.DISPLAY_ALSO_CAMERA
-    }
-
-    fun applySettings(next: IntercomSettings) {
-        settings = next
-        IntercomStore.save(ctx, next)
-        startIfNeeded()
     }
 
     fun startIfNeeded() {
@@ -68,7 +83,8 @@ class IntercomSession(
         joined = false
         tally = "none"
         floatText = null
-        if (!settings.enabled || !showsOnThisSurface()) {
+        // 컨트롤만이어도 방에는 남아 표시 위치 맞춤을 받습니다. 플로팅만 숨깁니다.
+        if (!settings.enabled) {
             status = ""
             notifyUi()
             return
@@ -117,6 +133,10 @@ class IntercomSession(
             joined = true
             status = "인터컴 연결 · ${settings.nickname.trim()}"
             applySelf(ack)
+            if (pendingDisplayPublish) {
+                pendingDisplayPublish = false
+                publishDisplay()
+            }
             notifyUi()
         } catch (e: Exception) {
             status = e.message?.ifBlank { null } ?: "인터컴 연결 실패"
@@ -168,7 +188,7 @@ class IntercomSession(
                 handleDrop()
             }
         })
-        if (!open.await(12, TimeUnit.SECONDS) || !engineReady) {
+        if (!open.await(30, TimeUnit.SECONDS) || !engineReady) {
             error("서버 연결 시간 초과")
         }
     }
@@ -218,7 +238,7 @@ class IntercomSession(
         }
         val arr = JSONArray().put(event).put(payload)
         socket?.send("42$id$arr")
-        latch.await(12, TimeUnit.SECONDS)
+        latch.await(30, TimeUnit.SECONDS)
         return result
     }
 
@@ -226,9 +246,14 @@ class IntercomSession(
         val dict = payload as? JSONObject ?: return
         when (name) {
             "caption:text" -> {
-                if (dict.optString("fromPeerId") == selfPeerId) return
                 val text = dict.optString("text").trim()
                 if (text.isEmpty()) return
+                val remote = IntercomStore.displayFromMarker(text)
+                if (remote != null) {
+                    if (dict.optString("fromPeerId") != selfPeerId) applyRemoteDisplay(remote)
+                    return
+                }
+                if (dict.optString("fromPeerId") == selfPeerId) return
                 val nick = dict.optString("nickname").ifBlank { "인터컴" }
                 val hold = if (dict.optBoolean("interim", false)) 12_000L else 8_000L
                 showFloat("$nick: $text", hold)
@@ -249,7 +274,26 @@ class IntercomSession(
                 applySelf(dict)
                 notifyUi()
             }
+            "peer:joined" -> {
+                if (joined) publishDisplay()
+            }
         }
+    }
+
+    private fun publishDisplay() {
+        if (!joined) return
+        val payload = JSONObject()
+            .put("text", IntercomStore.displayMarker(settings.display))
+            .put("interim", true)
+        val arr = JSONArray().put("caption:text").put(payload)
+        socket?.send("42$arr")
+    }
+
+    private fun applyRemoteDisplay(display: String) {
+        if (settings.display == display) return
+        settings.display = display
+        IntercomStore.save(ctx, settings)
+        notifyUi()
     }
 
     private fun applySelf(ack: JSONObject) {
@@ -290,7 +334,7 @@ class IntercomSession(
     private fun handleDrop() {
         if (!joined && status.isEmpty()) return
         joined = false
-        if (settings.enabled && showsOnThisSurface()) {
+        if (settings.enabled) {
             status = "인터컴 연결 끊김"
             notifyUi()
             val run = Runnable { startIfNeeded() }

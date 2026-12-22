@@ -17,11 +17,27 @@ final class PhoneCamIntercomSession: ObservableObject {
     private var selfPeerId: String?
     private var hideWork: DispatchWorkItem?
     private var reconnectWork: DispatchWorkItem?
+    /// 저장 직후 다시 입장하므로, 입장 성공 뒤에 표시 위치를 방에 알립니다.
+    private var pendingDisplayPublish = false
 
     func applySettings(_ next: PhoneCamIntercomSettings) {
+        let displayChanged = next.display != settings.display
+        // 표시만 바꿀 때 방을 나갔다 들어오면, 다른 앱이 아직 옛 값을 다시 알려 선택이 되돌아갈 수 있습니다.
+        let rejoinNeeded = !joined
+            || next.enabled != settings.enabled
+            || next.nickname != settings.nickname
+            || next.inviteSecret != settings.inviteSecret
+            || next.role != settings.role
+            || next.channel != settings.channel
+            || next.signalingUrl != settings.signalingUrl
         settings = next
         PhoneCamIntercomStore.save(next)
-        startIfNeeded()
+        if rejoinNeeded || !next.enabled || !next.canJoin {
+            if displayChanged { pendingDisplayPublish = true }
+            startIfNeeded()
+        } else if displayChanged {
+            publishDisplay()
+        }
     }
 
     func startIfNeeded() {
@@ -34,10 +50,7 @@ final class PhoneCamIntercomSession: ObservableObject {
             status = ""
             return
         }
-        guard showsOnThisSurface else {
-            status = ""
-            return
-        }
+        // 컨트롤만이어도 방에는 남아 표시 위치 맞춤을 받습니다. 플로팅만 숨깁니다.
         guard settings.canJoin else {
             status = "인터컴: 비밀번호·이름·서버를 설정에서 확인하세요"
             return
@@ -81,7 +94,7 @@ final class PhoneCamIntercomSession: ObservableObject {
                     }
                 }
                 socket.connect(serverURL: base)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
                     if !resumed {
                         resumed = true
                         cont.resume(throwing: PhoneCamIntercomError.message("서버 연결 시간 초과"))
@@ -96,8 +109,16 @@ final class PhoneCamIntercomSession: ObservableObject {
             joined = true
             status = "인터컴 연결 · \(settings.nickname.trimmingCharacters(in: .whitespacesAndNewlines))"
             applySelf(from: ack)
+            if pendingDisplayPublish {
+                pendingDisplayPublish = false
+                publishDisplay()
+            }
         } catch {
-            status = (error as? PhoneCamIntercomError)?.text ?? "인터컴 연결 실패"
+            if let urlError = error as? URLError, urlError.code == .timedOut {
+                status = "인터컴 입장 시간 초과"
+            } else {
+                status = (error as? PhoneCamIntercomError)?.text ?? "인터컴 연결 실패"
+            }
             joined = false
             socket.disconnect()
         }
@@ -124,8 +145,13 @@ final class PhoneCamIntercomSession: ObservableObject {
             let interim = dict["interim"] as? Bool ?? false
             let text = (dict["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let from = dict["fromPeerId"] as? String
-            if from == selfPeerId { return }
             if text.isEmpty { return }
+            // 표시 위치 맞춤. 지시 플로팅에는 안 띄움.
+            if let remote = PhoneCamIntercomStore.displayFromMarker(text) {
+                if from != selfPeerId { applyRemoteDisplay(remote) }
+                return
+            }
+            if from == selfPeerId { return }
             let nick = (dict["nickname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "인터컴"
             showFloat("\(nick): \(text)", hold: interim ? 12 : 8)
         case "macro:event":
@@ -144,9 +170,27 @@ final class PhoneCamIntercomSession: ObservableObject {
             }
         case "room:state":
             applySelf(from: dict)
+        case "peer:joined":
+            // 늦게 들어온 Camera·Control에 지금 표시 위치를 다시 알림.
+            if joined { publishDisplay() }
         default:
             break
         }
+    }
+
+    /// 같은 방의 다른 NDI 앱에 표시 위치를 알립니다. 방 데이터에는 이 칸이 없어 자막 통로를 씁니다.
+    private func publishDisplay() {
+        guard joined else { return }
+        socket.emit("caption:text", [
+            "text": PhoneCamIntercomStore.displayMarker(settings.display),
+            "interim": true,
+        ])
+    }
+
+    private func applyRemoteDisplay(_ display: String) {
+        guard settings.display != display else { return }
+        settings.display = display
+        PhoneCamIntercomStore.save(settings)
     }
 
     private func applySelf(from ack: [String: Any]?) {
@@ -188,7 +232,7 @@ final class PhoneCamIntercomSession: ObservableObject {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 12
+        req.timeoutInterval = 30
         req.httpBody = try JSONSerialization.data(withJSONObject: ["inviteSecret": trimmed])
         let (data, response) = try await URLSession.shared.data(for: req)
         let http = response as? HTTPURLResponse
@@ -213,7 +257,7 @@ final class PhoneCamIntercomSession: ObservableObject {
             "joinToken": token,
         ]
         return try await withCheckedThrowingContinuation { cont in
-            socket.emitWithAck("room:join", payload, timeout: 12) { ack in
+            socket.emitWithAck("room:join", payload, timeout: 30) { ack in
                 guard let dict = ack as? [String: Any] else {
                     cont.resume(throwing: PhoneCamIntercomError.message("입장 응답 없음"))
                     return

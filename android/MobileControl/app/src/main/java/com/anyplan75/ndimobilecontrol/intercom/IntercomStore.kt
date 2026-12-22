@@ -32,6 +32,19 @@ data class IntercomSettings(
 object IntercomStore {
     const val DISPLAY_CONTROL_ONLY = "controlOnly"
     const val DISPLAY_ALSO_CAMERA = "alsoCamera"
+    const val DISPLAY_MARKER_PREFIX = "NDI표시:"
+
+    fun displayMarker(display: String): String {
+        val value = if (display == DISPLAY_CONTROL_ONLY) DISPLAY_CONTROL_ONLY else DISPLAY_ALSO_CAMERA
+        return DISPLAY_MARKER_PREFIX + value
+    }
+
+    fun displayFromMarker(text: String): String? {
+        val trimmed = text.trim()
+        if (!trimmed.startsWith(DISPLAY_MARKER_PREFIX)) return null
+        val value = trimmed.removePrefix(DISPLAY_MARKER_PREFIX)
+        return if (value == DISPLAY_CONTROL_ONLY || value == DISPLAY_ALSO_CAMERA) value else null
+    }
 
     private const val PREF = "ndi_intercom"
 

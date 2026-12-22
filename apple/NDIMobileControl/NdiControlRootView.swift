@@ -70,6 +70,12 @@ struct NdiControlRootView: View {
         .sheet(isPresented: $showSettings, onDismiss: {
             intercomDraft = intercom.settings
         }) { settingsSheet }
+        .onChange(of: showSettings) { open in
+            if open { intercomDraft = intercom.settings }
+        }
+        .onChange(of: intercom.settings.display) { display in
+            intercomDraft.display = display
+        }
         .alert("새 장소로 저장", isPresented: $showNewPlace) {
             TextField("장소 이름(예: 사무실)", text: $newPlaceName)
             Button("취소", role: .cancel) {}
@@ -470,7 +476,7 @@ struct NdiControlRootView: View {
                             Text(item.label).tag(item.id)
                         }
                     }
-                    Text("컨트롤만: 카메라 화면에는 안 띄움. 카메라에도: 카메라에도 탈리와 지시가 같이 보임.")
+                    Text("컨트롤만: 카메라 화면에는 안 띄움. 카메라에도: 카메라에도 탈리와 지시가 같이 보임. 같은 인터컴 방이면 다른 앱 설정도 같이 바뀝니다.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextField("초대 링크 붙여넣기", text: $intercomPaste)

@@ -63,6 +63,8 @@ class MainActivity : Activity() {
     private lateinit var intercomBanner: LinearLayout
     private lateinit var intercomTally: TextView
     private lateinit var intercomMsg: TextView
+    /** 설정 창이 열려 있으면 다른 앱이 바꾼 표시 위치를 바로 보여 줌. */
+    private var intercomDisplaySpin: android.widget.Spinner? = null
     /** ControlHost 클라 수(마지막 0 감지용). */
     private var lastHostClientCount = 0
     private lateinit var trackBtn: TextView
@@ -1168,6 +1170,9 @@ class MainActivity : Activity() {
     private fun refreshIntercomUi() {
         if (!::intercom.isInitialized || !::intercomBanner.isInitialized) return
         val show = intercom.settings.enabled && intercom.showsOnThisSurface()
+        intercomDisplaySpin?.setSelection(
+            if (intercom.settings.display == IntercomStore.DISPLAY_CONTROL_ONLY) 0 else 1
+        )
         intercomBanner.visibility = if (show) View.VISIBLE else View.GONE
         if (!show) {
             viewfinderHost.foreground = null
@@ -2023,9 +2028,10 @@ class MainActivity : Activity() {
         val displayIds = arrayOf(IntercomStore.DISPLAY_CONTROL_ONLY, IntercomStore.DISPLAY_ALSO_CAMERA)
         displaySpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, displays)
         displaySpin.setSelection(if (draft.display == IntercomStore.DISPLAY_CONTROL_ONLY) 0 else 1)
+        intercomDisplaySpin = displaySpin
         box.addView(displaySpin)
         box.addView(TextView(this).apply {
-            text = "컨트롤만: 카메라 화면에는 안 띄움. 카메라에도: 탈리와 지시가 같이 보임."
+            text = "컨트롤만: 카메라 화면에는 안 띄움. 카메라에도: 탈리와 지시가 같이 보임. 같은 인터컴 방이면 다른 앱 설정도 같이 바뀝니다."
             setTextColor(0xFF888888.toInt())
             textSize = 12f
         })

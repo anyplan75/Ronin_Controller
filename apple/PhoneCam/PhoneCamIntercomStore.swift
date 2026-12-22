@@ -45,6 +45,22 @@ enum PhoneCamIntercomStore {
         (displayAlsoCamera, "카메라에도"),
     ]
 
+    /// 인터컴 방·참가자에는 표시 위치 칸이 없습니다. 같은 방에 알릴 때만 이 표시를 씁니다.
+    static let displayMarkerPrefix = "NDI표시:"
+
+    static func displayMarker(_ display: String) -> String {
+        let value = display == displayControlOnly ? displayControlOnly : displayAlsoCamera
+        return displayMarkerPrefix + value
+    }
+
+    static func displayFromMarker(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix(displayMarkerPrefix) else { return nil }
+        let value = String(trimmed.dropFirst(displayMarkerPrefix.count))
+        if value == displayControlOnly || value == displayAlsoCamera { return value }
+        return nil
+    }
+
     static let roleChoices: [(id: String, label: String)] = [
         ("mid", "부서감독"),
         ("crew", "팀원"),
