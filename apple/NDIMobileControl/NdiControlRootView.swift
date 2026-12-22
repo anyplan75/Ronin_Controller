@@ -57,8 +57,10 @@ struct NdiControlRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // 아이폰: 홈 인디케이터·좌우 Safe Area 밖으로 버튼이 붙지 않게(배경만 풀블리드).
             .padding(.bottom, chrome.isPhonePortrait ? 2 : 0)
-            // 지시·탈리 플로팅. 미리보기·패드를 가리거나 자르지 않게 위쪽에만.
-            PhoneCamIntercomOverlay(intercom: intercom, topPad: chrome.isPhonePortrait ? 52 : 56)
+            // 맥·iPad: 지시·탈리 플로팅. 아이폰은 카메라 이름 탭 아래에 둔다.
+            if !chrome.isPhonePortrait {
+                PhoneCamIntercomOverlay(intercom: intercom, topPad: 56)
+            }
         }
         .phoneCamIntercomTallyBorder(
             intercom.tally,
@@ -601,16 +603,20 @@ struct NdiControlRootView: View {
             phoneCamTabs
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-            NdiControlSlotView(
-                slot: slots.slot(phoneSlot),
-                index: phoneSlot,
-                ndiSources: ndiSources,
-                claims: claims,
-                openNdiToken: phoneOpenNdiToken,
-                onRequestNdi: { name in requestNdi(slotIndex: phoneSlot, name: name) }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 12)
+            // 이름 탭 아래. 오른쪽 카메라 이름과 패드·속도·REC는 가리지 않음.
+            ZStack(alignment: .top) {
+                NdiControlSlotView(
+                    slot: slots.slot(phoneSlot),
+                    index: phoneSlot,
+                    ndiSources: ndiSources,
+                    claims: claims,
+                    openNdiToken: phoneOpenNdiToken,
+                    onRequestNdi: { name in requestNdi(slotIndex: phoneSlot, name: name) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 12)
+                PhoneCamIntercomOverlay(intercom: intercom, topPad: 8)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
