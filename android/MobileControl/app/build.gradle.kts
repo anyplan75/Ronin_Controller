@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -17,6 +19,15 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
+        val localProps = Properties()
+        val localFile = rootProject.file("local.properties")
+        if (localFile.exists()) localFile.inputStream().use { localProps.load(it) }
+        val signalingUrl = (
+            (project.findProperty("intercom.signaling.url") as? String)
+                ?: localProps.getProperty("intercom.signaling.url")
+                ?: ""
+        ).trim().trimEnd('/')
+        buildConfigField("String", "INTERCOM_SIGNALING_URL", "\"${signalingUrl.replace("\"", "\\\"")}\"")
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++17", "-O2")
@@ -52,6 +63,10 @@ android {
         jvmTarget = "17"
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     packaging {
         jniLibs {
             keepDebugSymbols += listOf("**/libndi.so", "**/libndimobilecontrol_ndi.so")
@@ -61,5 +76,6 @@ android {
 
 dependencies {
     // NDI Find/Recv JNI · TCP 클라이언트. 카메라·BLE는 PhoneCam.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
 }

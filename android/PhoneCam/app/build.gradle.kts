@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -18,6 +20,16 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
+        // 시그널링 주소는 local.properties 또는 -P 만. 소스에 값을 적지 않음.
+        val localProps = Properties()
+        val localFile = rootProject.file("local.properties")
+        if (localFile.exists()) localFile.inputStream().use { localProps.load(it) }
+        val signalingUrl = (
+            (project.findProperty("intercom.signaling.url") as? String)
+                ?: localProps.getProperty("intercom.signaling.url")
+                ?: ""
+        ).trim().trimEnd('/')
+        buildConfigField("String", "INTERCOM_SIGNALING_URL", "\"${signalingUrl.replace("\"", "\\\"")}\"")
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++17", "-O2")
@@ -54,6 +66,10 @@ android {
         jvmTarget = "17"
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     packaging {
         jniLibs {
             // libndi.so 는 Vendor에서 jniLibs로 복사 · 재배포 라이선스 준수
@@ -66,6 +82,7 @@ dependencies {
     // 피사체 추적: Face ACCURATE + Pose Lite(STREAM) 폴백
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.mlkit:pose-detection:18.0.0-beta5")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
 }
 

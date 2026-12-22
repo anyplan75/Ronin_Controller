@@ -10,6 +10,9 @@ struct NdiControlRootView: View {
     @StateObject private var places = NdiPlaceStore()
     @StateObject private var claims = NdiClaimBus()
     @StateObject private var wifiSsid = ControlWifiSsid()
+    @StateObject private var intercom = PhoneCamIntercomSession()
+    @State private var intercomDraft = PhoneCamIntercomStore.load()
+    @State private var intercomPaste = ""
     @State private var phoneSlot = 0
     @State private var showNewPlace = false
     @State private var newPlaceName = ""
@@ -54,11 +57,19 @@ struct NdiControlRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // 아이폰: 홈 인디케이터·좌우 Safe Area 밖으로 버튼이 붙지 않게(배경만 풀블리드).
             .padding(.bottom, chrome.isPhonePortrait ? 2 : 0)
+            // 지시·탈리 플로팅. 미리보기·패드를 가리거나 자르지 않게 위쪽에만.
+            PhoneCamIntercomOverlay(intercom: intercom, topPad: chrome.isPhonePortrait ? 52 : 56)
         }
+        .phoneCamIntercomTallyBorder(
+            intercom.tally,
+            enabled: intercom.settings.enabled && intercom.joined
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.ndiControlLayoutChrome, chrome)
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showSettings) { settingsSheet }
+        .sheet(isPresented: $showSettings, onDismiss: {
+            intercomDraft = intercom.settings
+        }) { settingsSheet }
         .alert("새 장소로 저장", isPresented: $showNewPlace) {
             TextField("장소 이름(예: 사무실)", text: $newPlaceName)
             Button("취소", role: .cancel) {}
@@ -109,6 +120,8 @@ struct NdiControlRootView: View {
             }
             claims.publishClaims(from: slots.all)
             ndiSources.start()
+            intercom.surface = .control
+            intercom.startIfNeeded()
         }
         .onDisappear {
             #if canImport(UIKit) && !os(macOS)
@@ -116,6 +129,7 @@ struct NdiControlRootView: View {
             #endif
             claims.stop()
             wifiSsid.stop()
+            intercom.stop()
         }
         .onChange(of: claims.note) { n in
             if n.contains("인계") {
@@ -434,6 +448,64 @@ struct NdiControlRootView: View {
                 } header: {
                     Text("소리")
                 }
+                Section {
+                    Toggle("연동 켜기", isOn: $intercomDraft.enabled)
+                    Text("스마트인터컴 앱과 같이 게스트로 입장합니다. 초대 비밀번호·닉네임·역할·채널.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    SecureField("초대 비밀번호", text: $intercomDraft.inviteSecret)
+                    TextField("닉네임", text: $intercomDraft.nickname)
+                    Picker("역할 그룹", selection: $intercomDraft.role) {
+                        ForEach(PhoneCamIntercomStore.roleChoices, id: \.id) { item in
+                            Text(item.label).tag(item.id)
+                        }
+                    }
+                    Picker("채널", selection: $intercomDraft.channel) {
+                        ForEach(PhoneCamIntercomStore.channelChoices, id: \.id) { item in
+                            Text(item.label).tag(item.id)
+                        }
+                    }
+                    Picker("지시 표시", selection: $intercomDraft.display) {
+                        ForEach(PhoneCamIntercomStore.displayChoices, id: \.id) { item in
+                            Text(item.label).tag(item.id)
+                        }
+                    }
+                    Text("컨트롤만: 카메라 화면에는 안 띄움. 카메라에도: 카메라에도 탈리와 지시가 같이 보임.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("초대 링크 붙여넣기", text: $intercomPaste)
+                    Button("초대 링크 적용") {
+                        let parsed = PhoneCamIntercomInviteLink.parse(intercomPaste)
+                        if let secret = parsed.secret {
+                            intercomDraft.inviteSecret = secret
+                        }
+                        if let url = parsed.signalingURL, !url.isEmpty {
+                            intercomDraft.signalingUrl = url
+                            PhoneCamIntercomStore.persistSignalingURL(url)
+                        }
+                    }
+                    if PhoneCamIntercomStore.defaultSignalingUrl().isEmpty
+                        && intercomDraft.signalingUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("연결 설정이 없습니다. 앱을 다시 설치해 주세요.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    if !intercom.status.isEmpty {
+                        Text(intercom.status)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("저장·입장") {
+                        intercom.surface = .control
+                        intercom.applySettings(intercomDraft)
+                    }
+                    Button("연결 끊기") {
+                        intercomDraft.enabled = false
+                        intercom.applySettings(intercomDraft)
+                    }
+                } header: {
+                    Text("스마트인터컴")
+                }
             }
             .navigationTitle("설정")
             #if os(iOS)
@@ -446,7 +518,7 @@ struct NdiControlRootView: View {
             }
         }
         #if os(iOS)
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
         #endif
     }
 

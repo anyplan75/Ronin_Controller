@@ -14,6 +14,7 @@
 		B20000000000000000000001 /* NDIMobileCamera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NDIMobileCamera.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000000000000000000002 /* NDIMobileCamera-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "NDIMobileCamera-Info.plist"; sourceTree = "<group>"; };
 		B20000000000000000000003 /* NDIMobileCamera.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NDIMobileCamera.entitlements; sourceTree = "<group>"; };
+		B20000000000000000000020 /* intercom.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = intercom.xcconfig; sourceTree = "<group>"; };
 		C30000000000000000000001 /* NDIMobileControl.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NDIMobileControl.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C30000000000000000000002 /* NDIMobileControl-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "NDIMobileControl-Info.plist"; sourceTree = "<group>"; };
 		C30000000000000000000003 /* NDIMobileControl.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NDIMobileControl.entitlements; sourceTree = "<group>"; };
@@ -88,6 +89,7 @@
 				A10000000000000000000013 /* RoninControl-iOS.entitlements */,
 				B20000000000000000000002 /* NDIMobileCamera-Info.plist */,
 				B20000000000000000000003 /* NDIMobileCamera.entitlements */,
+				B20000000000000000000020 /* intercom.xcconfig */,
 				C30000000000000000000002 /* NDIMobileControl-Info.plist */,
 				C30000000000000000000003 /* NDIMobileControl.entitlements */,
 				C30000000000000000000013 /* NDIMobileControl-iOS.entitlements */,
@@ -458,6 +460,7 @@
 		};
 		B20000000000000000000011 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = B20000000000000000000020 /* intercom.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -539,6 +542,7 @@
 		};
 		B20000000000000000000012 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = B20000000000000000000020 /* intercom.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -621,6 +625,7 @@
 
 		C30000000000000000000011 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = B20000000000000000000020 /* intercom.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -730,6 +735,7 @@
 		};
 		C30000000000000000000012 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = B20000000000000000000020 /* intercom.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
