@@ -118,9 +118,8 @@ class IntercomSession(
             settings.phone = login.phone
             settings.loginToken = login.token
             settings.loginExp = login.exp
-            settings.password = ""
             IntercomStore.save(ctx, settings)
-            val minted = mintJoinToken(base, login.token, settings.roomId)
+            val minted = mintJoinToken(base, login.name, login.phone, settings.password.trim(), settings.roomId)
             overlapRooms = emptyList()
             settings.roomId = minted.second
             IntercomStore.save(ctx, settings)
@@ -172,14 +171,6 @@ class IntercomSession(
     private fun ensureLogin(base: String): LoginResult {
         val password = settings.password.trim()
         if (password.length >= 4) return login(base, password)
-        if (settings.hasFreshLoginToken()) {
-            return LoginResult(
-                settings.loginToken.trim(),
-                settings.loginExp,
-                settings.nickname.trim(),
-                settings.resolvedPhone(),
-            )
-        }
         error("비밀번호를 입력하세요")
     }
 
@@ -211,13 +202,16 @@ class IntercomSession(
         }
     }
 
-    private fun mintJoinToken(base: String, loginToken: String, roomId: String): Pair<String, String> {
-        val bodyObj = JSONObject().put("loginToken", loginToken)
+    private fun mintJoinToken(base: String, name: String, phone: String, password: String, roomId: String): Pair<String, String> {
+        val bodyObj = JSONObject()
+            .put("name", name)
+            .put("phone", phone)
+            .put("password", password)
         val picked = roomId.trim().uppercase()
         if (picked.isNotEmpty()) bodyObj.put("roomId", picked)
         val body = bodyObj.toString()
             .toRequestBody("application/json; charset=utf-8".toMediaType())
-        val req = Request.Builder().url("$base/api/login-join").post(body).build()
+        val req = Request.Builder().url("$base/api/join-token").post(body).build()
         http.newCall(req).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val obj = runCatching { JSONObject(text) }.getOrNull()

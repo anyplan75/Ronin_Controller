@@ -85,9 +85,14 @@ final class PhoneCamIntercomSession: ObservableObject {
             settings.phone = login.phone
             settings.loginToken = login.token
             settings.loginExp = login.exp
-            settings.password = ""
             PhoneCamIntercomStore.save(settings)
-            let minted = try await mintJoinToken(base: base, loginToken: login.token, roomId: settings.roomId)
+            let minted = try await mintJoinToken(
+                base: base,
+                name: login.name,
+                phone: login.phone,
+                password: settings.password.trimmingCharacters(in: .whitespacesAndNewlines),
+                roomId: settings.roomId
+            )
             overlapRooms = []
             settings.roomId = minted.roomId
             PhoneCamIntercomStore.save(settings)
@@ -242,18 +247,10 @@ final class PhoneCamIntercomSession: ObservableObject {
 
     private func ensureLogin(base: String) async throws -> (token: String, exp: Int, name: String, phone: String) {
         let password = settings.password.trimmingCharacters(in: .whitespacesAndNewlines)
-        if password.count >= 4 {
-            return try await login(base: base, password: password)
+        guard password.count >= 4 else {
+            throw PhoneCamIntercomError.message("비밀번호를 입력하세요")
         }
-        if settings.hasFreshLoginToken {
-            return (
-                settings.loginToken.trimmingCharacters(in: .whitespacesAndNewlines),
-                settings.loginExp,
-                settings.nickname.trimmingCharacters(in: .whitespacesAndNewlines),
-                settings.resolvedPhone
-            )
-        }
-        throw PhoneCamIntercomError.message("비밀번호를 입력하세요")
+        return try await login(base: base, password: password)
     }
 
     private func login(base: String, password: String) async throws -> (token: String, exp: Int, name: String, phone: String) {
@@ -286,15 +283,19 @@ final class PhoneCamIntercomSession: ObservableObject {
         return (token, exp, gotName, gotPhone)
     }
 
-    private func mintJoinToken(base: String, loginToken: String, roomId: String) async throws -> (token: String, roomId: String) {
-        guard let url = URL(string: "\(base)/api/login-join") else {
+    private func mintJoinToken(base: String, name: String, phone: String, password: String, roomId: String) async throws -> (token: String, roomId: String) {
+        guard let url = URL(string: "\(base)/api/join-token") else {
             throw PhoneCamIntercomError.message("입장 티켓 URL 오류")
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 30
-        var body: [String: Any] = ["loginToken": loginToken]
+        var body: [String: Any] = [
+            "name": name,
+            "phone": phone,
+            "password": password,
+        ]
         let picked = roomId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if !picked.isEmpty { body["roomId"] = picked }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)

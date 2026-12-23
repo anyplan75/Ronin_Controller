@@ -1,12 +1,12 @@
 import Foundation
 
-/// 인터컴 로그인 값. 비밀번호는 저장하지 않고, 로그인 티켓만 기기에 둡니다.
+/// 인터컴 로그인 값. 비밀번호는 이 기기에만 두고, 다시 켤 때 이름·전화번호·비밀번호로 입장합니다.
 struct PhoneCamIntercomSettings: Equatable {
     var enabled: Bool
     /// 로그인 이름. 방에서는 이 이름으로 보입니다.
     var nickname: String
     var phone: String
-    /// 화면에서만 받습니다. 기기에는 저장하지 않습니다.
+    /// 기기 저장소에만 둡니다. 코드·문서에는 넣지 않습니다.
     var password: String
     /// 로그인 뒤 서버가 준 티켓. 다시 켤 때 재입장에 씁니다.
     var loginToken: String
@@ -33,7 +33,7 @@ struct PhoneCamIntercomSettings: Equatable {
         enabled
             && nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             && resolvedPhone.isEmpty == false
-            && (password.trimmingCharacters(in: .whitespacesAndNewlines).count >= 4 || hasFreshLoginToken)
+            && password.trimmingCharacters(in: .whitespacesAndNewlines).count >= 4
             && resolvedSignalingUrl().isEmpty == false
     }
 
@@ -57,9 +57,9 @@ enum PhoneCamIntercomStore {
     private static let displayKey = "ndi.intercom.display"
     private static let urlKey = "ndi.intercom.signalingURL"
     private static let peerKey = "ndi.intercom.peerId"
+    private static let passwordKey = "ndi.intercom.password"
     /// 예전 게스트 입장 값. 로그인으로 바꾼 뒤 지웁니다.
     private static let legacySecretKey = "ndi.intercom.inviteSecret"
-    private static let legacyPasswordKey = "ndi.intercom.password"
 
     static let displayControlOnly = "controlOnly"
     static let displayAlsoCamera = "alsoCamera"
@@ -101,12 +101,11 @@ enum PhoneCamIntercomStore {
     static func load() -> PhoneCamIntercomSettings {
         let d = UserDefaults.standard
         d.removeObject(forKey: legacySecretKey)
-        d.removeObject(forKey: legacyPasswordKey)
         return PhoneCamIntercomSettings(
             enabled: d.bool(forKey: enabledKey),
             nickname: d.string(forKey: nicknameKey) ?? "",
             phone: d.string(forKey: phoneKey) ?? "",
-            password: "",
+            password: d.string(forKey: passwordKey) ?? "",
             loginToken: d.string(forKey: loginTokenKey) ?? "",
             loginExp: d.integer(forKey: loginExpKey),
             role: d.string(forKey: roleKey) ?? "crew",
@@ -122,6 +121,7 @@ enum PhoneCamIntercomStore {
         d.set(s.enabled, forKey: enabledKey)
         d.set(s.nickname, forKey: nicknameKey)
         d.set(s.phone, forKey: phoneKey)
+        d.set(s.password, forKey: passwordKey)
         d.set(s.loginToken, forKey: loginTokenKey)
         d.set(s.loginExp, forKey: loginExpKey)
         d.set(s.role, forKey: roleKey)
@@ -130,7 +130,6 @@ enum PhoneCamIntercomStore {
         d.set(s.display, forKey: displayKey)
         d.set(s.signalingUrl, forKey: urlKey)
         d.removeObject(forKey: legacySecretKey)
-        d.removeObject(forKey: legacyPasswordKey)
     }
 
     /// 스마트인터컴과 같이 빌드 설정·로컬 저장만 씁니다. Debug는 로컬 서버.

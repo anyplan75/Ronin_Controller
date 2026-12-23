@@ -4,7 +4,7 @@ import android.content.Context
 import com.anyplan75.ndimobilecontrol.BuildConfig
 import java.util.UUID
 
-/** 로그인 입장 값. 비밀번호는 저장하지 않고, 로그인 티켓만 기기에 둡니다. */
+/** 로그인 입장 값. 비밀번호는 이 기기에만 둡니다. */
 data class IntercomSettings(
     var enabled: Boolean,
     var nickname: String,
@@ -37,7 +37,7 @@ data class IntercomSettings(
         enabled &&
             nickname.trim().isNotEmpty() &&
             resolvedPhone().isNotEmpty() &&
-            (password.trim().length >= 4 || hasFreshLoginToken()) &&
+            password.trim().length >= 4 &&
             resolvedUrl().isNotEmpty()
 }
 
@@ -67,12 +67,12 @@ object IntercomStore {
 
     fun load(ctx: Context): IntercomSettings {
         val p = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-        p.edit().remove("secret").remove("password").apply()
+        p.edit().remove("secret").apply()
         return IntercomSettings(
             enabled = p.getBoolean("enabled", false),
             nickname = p.getString("nickname", "") ?: "",
             phone = p.getString("phone", "") ?: "",
-            password = "",
+            password = p.getString("password", "") ?: "",
             loginToken = p.getString("loginToken", "") ?: "",
             loginExp = p.getLong("loginExp", 0L),
             role = p.getString("role", "mid") ?: "mid",
@@ -88,6 +88,7 @@ object IntercomStore {
             .putBoolean("enabled", s.enabled)
             .putString("nickname", s.nickname)
             .putString("phone", s.phone)
+            .putString("password", s.password)
             .putString("loginToken", s.loginToken)
             .putLong("loginExp", s.loginExp)
             .putString("role", s.role)
@@ -96,7 +97,6 @@ object IntercomStore {
             .putString("display", s.display)
             .putString("url", s.signalingUrl)
             .remove("secret")
-            .remove("password")
             .apply()
     }
 

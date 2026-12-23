@@ -2013,6 +2013,7 @@ class MainActivity : Activity() {
         box.addView(phone)
         val password = EditText(this).apply {
             hint = "비밀번호"
+            setText(draft.password)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine()
         }
