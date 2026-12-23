@@ -40,6 +40,13 @@ apple/Vendor/
 android/MobileControl/.gradle/
 android/MobileControl/local.properties
 android/MobileControl/app/build/
+android/PhoneCam/.gradle/
+android/PhoneCam/local.properties
+android/PhoneCam/app/build/
+
+# 스마트인터컴 시그널링 주소(실값 커밋 금지)
+apple/Support/intercom.local.xcconfig
+secrets/intercom.json
 
 # Kotlin daemon/errors
 **/.kotlin/

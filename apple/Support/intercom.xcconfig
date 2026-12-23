@@ -1,0 +1,4 @@
+// 스마트인터컴 시그널링 주소. 실제 값은 커밋하지 않습니다.
+// 로컬에서만 Support/intercom.local.xcconfig 를 만드세요(예시: intercom.xcconfig.example).
+INTERCOM_SIGNALING_URL =
+#include? "intercom.local.xcconfig"

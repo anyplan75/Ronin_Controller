@@ -28,13 +28,20 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import com.anyplan75.phonecam.intercom.IntercomInviteLink
+import com.anyplan75.phonecam.intercom.IntercomSession
+import com.anyplan75.phonecam.intercom.IntercomSettings
+import com.anyplan75.phonecam.intercom.IntercomStore
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -52,6 +59,12 @@ class MainActivity : Activity() {
     private lateinit var wake: WakeLockHelper
     private lateinit var ndi: NdiBridge
     private lateinit var subjectTracker: SubjectTrackingService
+    private lateinit var intercom: IntercomSession
+    private lateinit var intercomBanner: LinearLayout
+    private lateinit var intercomTally: TextView
+    private lateinit var intercomMsg: TextView
+    /** 설정 창이 열려 있으면 다른 앱이 바꾼 표시 위치를 바로 보여 줌. */
+    private var intercomDisplaySpin: android.widget.Spinner? = null
     /** ControlHost 클라 수(마지막 0 감지용). */
     private var lastHostClientCount = 0
     private lateinit var trackBtn: TextView
@@ -137,6 +150,7 @@ class MainActivity : Activity() {
         ndi = NdiBridge(this, deviceId)
         subjectTracker = SubjectTrackingService(this)
         subjectTracker.attach(ble, ndi)
+        intercom = IntercomSession(this, IntercomSession.Surface.CAMERA) { refreshIntercomUi() }
         subjectTracker.onUi = {
             ui.post {
                 refreshTrackUi()
@@ -330,6 +344,33 @@ class MainActivity : Activity() {
         viewfinderHost.addView(preview, matchParentFrame())
         viewfinderHost.addView(gridView, matchParentFrame())
         viewfinderHost.addView(trackOverlay, matchParentFrame())
+        intercomTally = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        intercomMsg = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 3
+        }
+        intercomBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = roundRect(0x8C000000.toInt(), 12)
+            visibility = View.GONE
+            isClickable = false
+            addView(intercomTally)
+            addView(
+                intercomMsg,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also {
+                    it.leftMargin = dp(8)
+                },
+            )
+        }
         trackBtn = TextView(this).apply {
             text = "추적"
             setTextColor(Color.WHITE)
@@ -483,6 +524,7 @@ class MainActivity : Activity() {
         refreshIp()
         startAudioMeter()
         refreshUi()
+        intercom.startIfNeeded()
         ui.post(object : Runnable {
             override fun run() {
                 meterView.setLevels(audioLeft, audioRight)
@@ -616,6 +658,19 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP,
             ),
+        )
+        // 지시·탈리 플로팅. HUD 아래, 하단 조작 위. 미리보기를 자르지 않음.
+        overlay.addView(
+            intercomBanner,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ).also {
+                it.leftMargin = dp(12)
+                it.rightMargin = dp(12)
+                it.topMargin = overlay.paddingTop + dp(64)
+            },
         )
 
         val controls = if (landscape) buildLandscapePanel() else buildPortraitPanel()
@@ -1107,6 +1162,46 @@ class MainActivity : Activity() {
             osmoDot.background = oval(if (ble.isDriveReady) accentBlue else muted)
             gridView.visibility = if (showGrid) View.VISIBLE else View.GONE
             blackoutLayer.visibility = if (wake.blackout) View.VISIBLE else View.GONE
+            refreshIntercomUi()
+        }
+    }
+
+    /** 탈리 칩과 지시 메시지를 한 줄에. 컨트롤만이면 카메라에는 숨김. */
+    private fun refreshIntercomUi() {
+        if (!::intercom.isInitialized || !::intercomBanner.isInitialized) return
+        val show = intercom.settings.enabled && intercom.showsOnThisSurface()
+        intercomDisplaySpin?.setSelection(
+            if (intercom.settings.display == IntercomStore.DISPLAY_CONTROL_ONLY) 0 else 1
+        )
+        intercomBanner.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) {
+            viewfinderHost.foreground = null
+            return
+        }
+        intercomTally.text = when (intercom.tally) {
+            "preview" -> "PVW"
+            "program" -> "PGM"
+            else -> if (intercom.joined) "탈리" else "인터컴"
+        }
+        val tallyBg = when (intercom.tally) {
+            "preview" -> 0xFF22C55E.toInt()
+            "program" -> 0xFFEF4444.toInt()
+            else -> 0x38FFFFFF
+        }
+        intercomTally.background = roundRect(tallyBg, 6)
+        intercomMsg.text = intercom.floatText ?: if (!intercom.joined) intercom.status else ""
+        val border = when (intercom.tally) {
+            "preview" -> 0xFF22C55E.toInt()
+            "program" -> 0xFFEF4444.toInt()
+            else -> Color.TRANSPARENT
+        }
+        viewfinderHost.foreground = if (border == Color.TRANSPARENT) {
+            null
+        } else {
+            GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(6), border)
+            }
         }
     }
 
@@ -1516,6 +1611,7 @@ class MainActivity : Activity() {
             textSize = 12f
         })
         box.addView(section("미리보기"))
+        addIntercomSettings(box)
         box.addView(Button(this).apply {
             text = if (showGrid) "격자 끄기" else "격자 켜기"
             setOnClickListener {
@@ -1887,6 +1983,96 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 설정: 스마트인터컴 게스트 입장. 표시 위치도 여기서 고름. */
+    private fun addIntercomSettings(box: LinearLayout) {
+        val draft = IntercomStore.load(this)
+        box.addView(section("스마트인터컴"))
+        box.addView(TextView(this).apply {
+            text = "스마트인터컴 앱과 같이 게스트로 입장합니다. 초대 비밀번호·닉네임·역할·채널."
+            setTextColor(0xFF888888.toInt())
+            textSize = 12f
+        })
+        val enable = CheckBox(this).apply {
+            text = "연동 켜기"
+            isChecked = draft.enabled
+            setTextColor(ink)
+        }
+        box.addView(enable)
+        val secret = EditText(this).apply {
+            hint = "초대 비밀번호"
+            setText(draft.inviteSecret)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+        }
+        box.addView(secret)
+        val nick = EditText(this).apply {
+            hint = "닉네임"
+            setText(draft.nickname)
+            setSingleLine()
+        }
+        box.addView(nick)
+        val roleSpin = Spinner(this)
+        val roles = arrayOf("부서감독", "팀원")
+        val roleIds = arrayOf("mid", "crew")
+        roleSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, roles)
+        roleSpin.setSelection(if (draft.role == "mid") 0 else 1)
+        box.addView(roleSpin)
+        val chSpin = Spinner(this)
+        val channels = arrayOf("전체", "영상", "음향", "조명", "무대")
+        val channelIds = arrayOf("ALL", "VIDEO", "AUDIO", "LIGHT", "FLOOR")
+        chSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, channels)
+        chSpin.setSelection(channelIds.indexOf(draft.channel).coerceAtLeast(0))
+        box.addView(chSpin)
+        val displaySpin = Spinner(this)
+        val displays = arrayOf("컨트롤만", "카메라에도")
+        val displayIds = arrayOf(IntercomStore.DISPLAY_CONTROL_ONLY, IntercomStore.DISPLAY_ALSO_CAMERA)
+        displaySpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, displays)
+        displaySpin.setSelection(if (draft.display == IntercomStore.DISPLAY_CONTROL_ONLY) 0 else 1)
+        intercomDisplaySpin = displaySpin
+        box.addView(displaySpin)
+        box.addView(TextView(this).apply {
+            text = "컨트롤만: 카메라 화면에는 안 띄움. 카메라에도: 탈리와 지시가 같이 보임. 같은 인터컴 방이면 다른 앱 설정도 같이 바뀝니다."
+            setTextColor(0xFF888888.toInt())
+            textSize = 12f
+        })
+        val paste = EditText(this).apply {
+            hint = "초대 링크 붙여넣기"
+            setSingleLine()
+        }
+        box.addView(paste)
+        box.addView(Button(this).apply {
+            text = "초대 링크 적용"
+            setOnClickListener {
+                val parsed = IntercomInviteLink.parse(paste.text?.toString().orEmpty())
+                parsed.first?.let { secret.setText(it) }
+                parsed.second?.let { IntercomStore.persistUrl(this@MainActivity, it) }
+            }
+        })
+        box.addView(Button(this).apply {
+            text = "저장·입장"
+            setOnClickListener {
+                val next = IntercomSettings(
+                    enabled = enable.isChecked,
+                    nickname = nick.text?.toString().orEmpty(),
+                    inviteSecret = secret.text?.toString().orEmpty(),
+                    role = roleIds[roleSpin.selectedItemPosition.coerceIn(0, 1)],
+                    channel = channelIds[chSpin.selectedItemPosition.coerceIn(0, 4)],
+                    display = displayIds[displaySpin.selectedItemPosition.coerceIn(0, 1)],
+                    signalingUrl = IntercomStore.load(this@MainActivity).signalingUrl,
+                )
+                intercom.applySettings(next)
+                refreshIntercomUi()
+            }
+        })
+        if (intercom.status.isNotEmpty()) {
+            box.addView(TextView(this).apply {
+                text = intercom.status
+                setTextColor(0xFF888888.toInt())
+                textSize = 12f
+            })
+        }
+    }
+
     override fun onDestroy() {
         (getSystemService(DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener)
         audioRunning = false
@@ -1894,6 +2080,7 @@ class MainActivity : Activity() {
         host.stop()
         ble.disconnect()
         ndi.stop()
+        if (::intercom.isInitialized) intercom.stop()
         if (::subjectTracker.isInitialized) subjectTracker.close()
         wake.release()
         super.onDestroy()
