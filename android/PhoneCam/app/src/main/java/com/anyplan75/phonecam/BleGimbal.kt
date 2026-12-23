@@ -72,6 +72,9 @@ class BleGimbal(private val context: Context) {
         private set
     @Volatile var lastModeValue: Int? = null
         private set
+    /** 마지막 전송이 홈(04/4C FE 01)이면 요를 다시 열 때 FPV를 보냄. */
+    @Volatile var lastWasRecenter: Boolean = false
+        private set
     @Volatile var lastTiltAxis: Int = 1024
         private set
     @Volatile var lastRollAxis: Int = 1024
@@ -578,8 +581,8 @@ class BleGimbal(private val context: Context) {
         }
         stickWasLive = true
         stopFramesLeft = 0
-        // 요(roll) 입력 시 FPV 보장 — Follow면 OM 롤 잠금. 예전에 Follow(1)를 보냈으면 다시 연다.
-        val followStuck = lastModeValue == 1
+        // 요(roll) 입력 시 FPV 보장 — Follow면 OM 롤 잠금. 홈 직후·Follow면 다시 연다.
+        val followStuck = lastModeValue == 1 || lastWasRecenter
         if (allowFpv && kotlin.math.abs(r) > 0.02f && adapter.driveMode == 2 && (!yawFpvEnsured || followStuck)) {
             yawFpvEnsured = true
             enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
@@ -612,6 +615,10 @@ class BleGimbal(private val context: Context) {
         enqueueOneShot(adapter.stopFrame(nextSeq()) ?: DumlFrame.deadman(nextSeq()))
         stopFramesLeft = adapter.stopBurstCount
         enqueueOneShot(DumlFrame.recenter(nextSeq()))
+        if (adapter.driveMode == 2) {
+            yawFpvEnsured = false
+            enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
+        }
         lastPanicAtMs = System.currentTimeMillis()
         note = "패닉스톱 · 0×3 + recenter"
         notifyUi()
@@ -623,8 +630,9 @@ class BleGimbal(private val context: Context) {
         stopFramesLeft = 0
         enqueueOneShot(DumlFrame.recenter(nextSeq()))
         // 홈 뒤에도 요=roll이 잠기지 않게 FPV로 되돌림. Follow(1)면 패드·추적 요가 안 움직임.
+        // 전송 확인 전에는 보장 플래그를 켜지 않음 — 요를 다시 누르면 FPV를 한 번 더 보냄.
         if (adapter.driveMode == 2) {
-            yawFpvEnsured = true
+            yawFpvEnsured = false
             enqueueOneShot(DumlFrame.mode(nextSeq(), 2))
         }
         if (adapter.levelsAfterRecenter) startLevel()
@@ -951,6 +959,15 @@ class BleGimbal(private val context: Context) {
             synchronized(pendingOneShots) {
                 pendingOneShots.removeAll { DumlFrame.isKeepalive(it) }
             }
+            // 요를 누르는 동안에도 FPV(모드)는 먼저 보냄. 안 보내면 Follow 잠금이 손 뗄 때까지 남음.
+            val modeShot = synchronized(pendingOneShots) {
+                val idx = pendingOneShots.indexOfFirst { DumlFrame.modeValue(it) != null }
+                if (idx >= 0) pendingOneShots.removeAt(idx) else null
+            }
+            if (modeShot != null) {
+                if (!writeFrame(modeShot, requeueOnFail = true)) return
+                return
+            }
             // SPEED만 2초 KA 삽입. JOYSTICK(OM4)은 stick이 링크 유지 —
             // KA로 stick을 빼면 멈칫·끊김·강제종료처럼 보임(준 TF111).
             if (adapter.stickCommand == OsmoStickCommand.SPEED &&
@@ -1014,15 +1031,20 @@ class BleGimbal(private val context: Context) {
     private fun remember(frame: ByteArray) {
         lastDumlHex = DumlFrame.toHex(frame, 72)
         when {
-            DumlFrame.isRecenter(frame) -> publishDiag("recenter")
+            DumlFrame.isRecenter(frame) -> {
+                lastWasRecenter = true
+                publishDiag("recenter")
+            }
             DumlFrame.isKeepalive(frame) -> publishDiag("keepalive")
             else -> {
                 DumlFrame.modeValue(frame)?.let {
                     lastModeValue = it
+                    lastWasRecenter = false
                     publishDiag("mode$it")
                     return
                 }
                 DumlFrame.stickAxes(frame)?.let { ax ->
+                    lastWasRecenter = false
                     lastTiltAxis = ax[0]
                     lastRollAxis = ax[1]
                     lastPanAxis = ax[2]
