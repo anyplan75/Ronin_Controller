@@ -133,9 +133,33 @@ class SubjectTrackingControllerTest {
 
     @Test
     fun om4EmaNearPassthroughForCatchup() {
-        // 준 TF110: 고정 0(settings와 무관). max(settings,0.12)는 체감 없음.
-        assertEquals(0f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
+        // OM4: 흔들림을 줄이되 천장·P는 유지.
+        assertEquals(0.30f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
+        assertEquals(0.18f, SubjectTrackingController.OM4_SLEW_PER_UPDATE, 1e-6f)
         assertEquals(2.2f, SubjectTrackingController.OM4_P_GAIN_FLOOR, 1e-6f)
+        assertEquals(5.0f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
+    }
+
+    @Test
+    fun om4SoftDeadzoneDoesNotJump() {
+        assertEquals(0f, SubjectTrackingController.softDeadzone(0.04f, 0.05f), 1e-6f)
+        assertEquals(0.03f, SubjectTrackingController.softDeadzone(0.08f, 0.05f), 1e-6f)
+        assertEquals(-0.03f, SubjectTrackingController.softDeadzone(-0.08f, 0.05f), 1e-6f)
+    }
+
+    @Test
+    fun lockRejectsFarTarget() {
+        assertTrue(SubjectTrackLock.nearLock(0.52f, 0.50f, 0.50f, 0.50f, 0.20f, 0.30f))
+        assertTrue(!SubjectTrackLock.nearLock(0.90f, 0.20f, 0.40f, 0.50f, 0.16f, 0.24f))
+    }
+
+    @Test
+    fun boxSmoothLimitsSizeJump() {
+        val s = SubjectTrackBoxSmooth()
+        s.apply(0.5f, 0.5f, 0.20f, 0.30f)
+        s.apply(0.5f, 0.5f, 0.50f, 0.70f)
+        assertTrue("한 프레임에 크기가 두 배로 뛰지 않음", s.w < 0.24f)
+        assertTrue(s.h < 0.35f)
     }
 
     @Test
