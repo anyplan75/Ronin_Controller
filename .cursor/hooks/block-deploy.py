@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """beforeShellExecution: TestFlight / ASC / APK 배포·업로드 셸 명령 차단.
 
-이 프로젝트 실제 사용 근거(작업일지·android README):
-  xcrun altool / altool --upload-app, xcodebuild archive·exportArchive,
-  ./gradlew assembleRelease, Drive APK 업로드(셸·CLI 경로).
+기본은 막는다. 에이전트가 허용 파일을 만들어도 통과하지 않는다.
+배포 명령은 사용자가 그 명령을 직접 승인할 때만 통과한다.
+준이 「배포해」라고 한 뒤의 한 번 업로드도, 각 배포 명령마다 그 승인이 필요하다.
+다음 배포는 다시 「배포해」와 그 명령 승인이 필요하다.
 """
 import json
 import os
@@ -46,6 +47,7 @@ def main() -> None:
     except Exception:
         data = {}
     cmd = data.get("command") or data.get("command_line") or ""
+    # 운영자가 훅 프로세스 환경에 직접 넣은 경우만. 명령 앞 환경변수·허용 파일은 보지 않는다.
     if os.environ.get(ALLOW_ENV) in ("1", "true", "YES", "yes"):
         print(json.dumps({"permission": "allow"}))
         return
@@ -53,12 +55,14 @@ def main() -> None:
         print(
             json.dumps(
                 {
-                    "permission": "deny",
-                    "user_message": MSG,
+                    "permission": "ask",
+                    "user_message": (
+                        f"{MSG} — 「배포해」라고 한 이번 업로드만 허용합니다. "
+                        "이 배포 명령을 승인하세요."
+                    ),
                     "agent_message": (
-                        f"{MSG} — 「배포해」라고 명시한 뒤에만 "
-                        "TestFlight/ASC/APK 업로드·릴리즈 빌드를 실행하세요. "
-                        f"(임시 허용: {ALLOW_ENV}=1)"
+                        f"{MSG} — 기본은 차단입니다. 허용 파일을 만들어도 통과하지 않습니다. "
+                        "사용자가 이 배포 명령을 승인해야만 진행합니다."
                     ),
                 },
                 ensure_ascii=False,
