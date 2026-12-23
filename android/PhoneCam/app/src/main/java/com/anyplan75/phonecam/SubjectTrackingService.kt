@@ -59,6 +59,8 @@ class SubjectTrackingService(
     private var emaReady = false
     @Volatile private var lastSource: TargetSource = TargetSource.NONE
     private val crossFadeAlpha = 0.35f
+    /** OM4만 네모 크기 흔들림을 줄인다. */
+    private val om4BoxSmooth = SubjectTrackBoxSmooth()
 
     private var ble: BleGimbal? = null
     private var ndi: NdiBridge? = null
@@ -81,6 +83,7 @@ class SubjectTrackingService(
             huntHitFrames = 0
             emaReady = false
             lastSource = TargetSource.NONE
+            om4BoxSmooth.reset()
             controller.settings = settings
             controller.start(hunting = true)
             pipeline.clearLock()
@@ -142,6 +145,7 @@ class SubjectTrackingService(
         val y = ny.coerceIn(0f, 1f)
         stickArmed = true
         huntHitFrames = 0
+        om4BoxSmooth.reset()
         pipeline.region = settings.region
         pipeline.tapSeed(x, y)
         controller.start(hunting = false)
@@ -193,6 +197,7 @@ class SubjectTrackingService(
         huntHitFrames = 0
         emaReady = false
         lastSource = TargetSource.NONE
+        om4BoxSmooth.reset()
         pipeline.clearLock()
         frameHelper.clearLock()
         output = controller.requestStopBurst(SubjectTrackingController.STOP_PACKET_COUNT)
@@ -210,9 +215,15 @@ class SubjectTrackingService(
         if (!enabled || manualOverride) return
         if (rotationDegrees != lastTrackDeg) {
             lastTrackDeg = rotationDegrees
+            val keepLock = stickArmed
+            val keep = output.target
             pipeline.clearLock()
+            if (keepLock && keep != null) {
+                pipeline.tapSeed((keep.left + keep.right) * 0.5f, (keep.top + keep.bottom) * 0.5f)
+            }
             huntHitFrames = 0
             emaReady = false
+            om4BoxSmooth.reset()
             output = output.copy(target = null)
         }
         val now = System.currentTimeMillis()
@@ -272,7 +283,18 @@ class SubjectTrackingService(
 
     private fun applyTargetState(raw: TargetState, dt: Double, now: Long) {
         if (!enabled || manualOverride) return
-        val smoothed = smoothAcrossSources(raw)
+        var smoothed = smoothAcrossSources(raw)
+        if ((ble?.linkedKind ?: OsmoMobileKind.UNKNOWN) == OsmoMobileKind.OM4 &&
+            smoothed.source != TargetSource.NONE && smoothed.width > 0.01f
+        ) {
+            om4BoxSmooth.apply(smoothed.cx, smoothed.cy, smoothed.width, smoothed.height)
+            smoothed = smoothed.copy(
+                cx = om4BoxSmooth.cx,
+                cy = om4BoxSmooth.cy,
+                width = om4BoxSmooth.w,
+                height = om4BoxSmooth.h,
+            )
+        }
         lastTargetState = smoothed
 
         val hasBody = smoothed.source != TargetSource.NONE && smoothed.width > 0.01f

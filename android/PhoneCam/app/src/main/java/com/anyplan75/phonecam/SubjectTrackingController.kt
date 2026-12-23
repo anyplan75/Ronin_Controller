@@ -145,6 +145,76 @@ object SubjectTrackRegionBox {
     }
 }
 
+/** 잠금 유지. 잠근 뒤에는 가까운 대상만 받고, 다른 인물로 자동 전환하지 않는다. */
+object SubjectTrackLock {
+    const val MAX_CENTER_JUMP = 0.28f
+
+    fun centerDistance(ax: Float, ay: Float, bx: Float, by: Float): Float {
+        val dx = ax - bx
+        val dy = ay - by
+        return sqrt(dx * dx + dy * dy)
+    }
+
+    fun nearLock(
+        detCx: Float,
+        detCy: Float,
+        lockCx: Float,
+        lockCy: Float,
+        lockW: Float,
+        lockH: Float,
+    ): Boolean {
+        val halfW = lockW * 0.5f + 0.05f
+        val halfH = lockH * 0.5f + 0.05f
+        if (kotlin.math.abs(detCx - lockCx) <= halfW && kotlin.math.abs(detCy - lockCy) <= halfH) {
+            return true
+        }
+        return centerDistance(detCx, detCy, lockCx, lockCy) <= MAX_CENTER_JUMP
+    }
+}
+
+/** 네모 중심은 가볍게, 크기는 더 천천히. */
+class SubjectTrackBoxSmooth(
+    private val centerKeep: Float = 0.22f,
+    private val sizeKeep: Float = 0.62f,
+    private val maxSizeStep: Float = 0.10f,
+) {
+    var cx = 0.5f
+        private set
+    var cy = 0.5f
+        private set
+    var w = 0f
+        private set
+    var h = 0f
+        private set
+    var ready = false
+        private set
+
+    fun reset() {
+        ready = false
+        w = 0f
+        h = 0f
+    }
+
+    fun apply(ncx: Float, ncy: Float, nw: Float, nh: Float) {
+        if (!ready) {
+            cx = ncx
+            cy = ncy
+            w = nw
+            h = nh
+            ready = true
+            return
+        }
+        cx = centerKeep * cx + (1f - centerKeep) * ncx
+        cy = centerKeep * cy + (1f - centerKeep) * ncy
+        var nextW = sizeKeep * w + (1f - sizeKeep) * nw
+        var nextH = sizeKeep * h + (1f - sizeKeep) * nh
+        nextW = nextW.coerceIn(w * (1f - maxSizeStep), w * (1f + maxSizeStep))
+        nextH = nextH.coerceIn(h * (1f - maxSizeStep), h * (1f + maxSizeStep))
+        w = nextW.coerceAtLeast(0.02f)
+        h = nextH.coerceAtLeast(0.02f)
+    }
+}
+
 /** BLE 실시간 피사체 추적 — 오차→속도(순수 로직). */
 data class SubjectTrackingSettings(
     // v6: 데드존 6% · PD×기종배율(OsmoModelGain) · 이중 클램프 제거.
@@ -278,17 +348,30 @@ class SubjectTrackingController(
         const val AIM_HEAD_TILT_Y = 1f / 3f
 
         /**
-         * OM4 추적 EMA — 0(통과). TF111: 0.05도 느림·부자연 → 과감 제거.
+         * OM4 추적 EMA. 0이면 감지 흔들림이 그대로 짐벌로 간다.
          * OM5 settings 경로 미변경.
          */
-        const val OM4_EMA_ALPHA = 0f
-        /** OM4 P 하한 — 따라잡기 과감(소폭 금지). */
+        const val OM4_EMA_ALPHA = 0.30f
+        /** OM4 한 갱신당 stick 최대 변화. 큰 오차는 금방 천장. */
+        const val OM4_SLEW_PER_UPDATE = 0.18f
+        /** OM4 P 하한 — 따라잡기. 천장·mul은 그대로. */
         const val OM4_P_GAIN_FLOOR = 2.2f
         /** 데드존 하한(~5%). */
         const val DEADZONE_FLOOR = 0.05f
         /** FACE↔POSE 전환 직후 D항 절대 상한(정규화/초). */
         const val SOURCE_SWITCH_D_MAX = 1.2f
 
+        fun softDeadzone(err: Float, dz: Float): Float {
+            val a = abs(err)
+            if (a < dz) return 0f
+            return if (err > 0f) a - dz else -(a - dz)
+        }
+
+        fun approach(current: Float, target: Float, maxStep: Float): Float {
+            val d = target - current
+            if (abs(d) <= maxStep) return target
+            return current + if (d > 0f) maxStep else -maxStep
+        }
     }
 
     var phase: SubjectTrackPhase = SubjectTrackPhase.IDLE
@@ -373,8 +456,13 @@ class SubjectTrackingController(
             var errY = centerY - aimY
             // 데드존. 유실·소스 전환 때 과도한 D로 틸트 하강 방지.
             val dz = max(DEADZONE_FLOOR, max(0f, settings.deadzone))
-            if (abs(errX) < dz) errX = 0f
-            if (abs(errY) < dz) errY = 0f
+            if (modelKind == OsmoMobileKind.OM4) {
+                errX = softDeadzone(errX, dz)
+                errY = softDeadzone(errY, dz)
+            } else {
+                if (abs(errX) < dz) errX = 0f
+                if (abs(errY) < dz) errY = 0f
+            }
             if (rect != null) lastTarget = rect.copy(locked = locked)
 
             // 잠금 전: 박스만 표시, stick=0. 자동 인물(몸 중심↓) 따라가면 홈이 위로 밀림(준 TF74).
@@ -430,8 +518,15 @@ class SubjectTrackingController(
             } else {
                 clamp(settings.emaAlpha, 0f, 0.95f)
             }
-            emaYaw = a * emaYaw + (1 - a) * yawCmd
-            emaPitch = a * emaPitch + (1 - a) * pitchCmd
+            val filteredYaw = a * emaYaw + (1 - a) * yawCmd
+            val filteredPitch = a * emaPitch + (1 - a) * pitchCmd
+            if (modelKind == OsmoMobileKind.OM4) {
+                emaYaw = approach(emaYaw, filteredYaw, OM4_SLEW_PER_UPDATE)
+                emaPitch = approach(emaPitch, filteredPitch, OM4_SLEW_PER_UPDATE)
+            } else {
+                emaYaw = filteredYaw
+                emaPitch = filteredPitch
+            }
 
             if (nowMs - lastEmitAtMs >= (BLE_THROTTLE_SECONDS * 1000).toLong()) {
                 lastEmitAtMs = nowMs
