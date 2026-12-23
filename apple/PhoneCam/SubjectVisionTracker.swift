@@ -63,10 +63,16 @@ final class SubjectVisionTracker {
             do {
                 try sequenceHandler.perform([req], on: pixelBuffer)
                 if let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence >= 0.08 {
-                    lastObservation = obs
                     let rect = visionToUI(obs.boundingBox)
-                    lockedRect = rect
-                    return Detection(rect: rect, confidence: obs.confidence, isHuman: true)
+                    // 흔들림 뒤 추적기가 다른 물체로 뛰면 버리고, 잠금 근처만 다시 찾는다.
+                    if let prev = lockedRect, !SubjectTrackLock.acceptsTracker(candidate: rect, locked: prev) {
+                        objectRequest = nil
+                        lastObservation = nil
+                    } else {
+                        lastObservation = obs
+                        lockedRect = rect
+                        return Detection(rect: rect, confidence: obs.confidence, isHuman: true)
+                    }
                 } else {
                     objectRequest = nil
                     lastObservation = nil
@@ -103,15 +109,23 @@ final class SubjectVisionTracker {
             }
         }
 
-        if lockedRect != nil, let match = bestMatch(to: lockedRect!, in: boxes) {
-            let regionRect = SubjectTrackRegionBox.fromDetection(
-                match.rect, region: region, frameAspect: frameAspect, kind: modelKind
-            )
-            lockedRect = regionRect
-            return Detection(rect: regionRect, confidence: match.confidence, isHuman: true)
+        if let lock = lockedRect {
+            // 잠금 뒤에는 가까운 대상만. 매칭 실패 시 다른 인물 pickAuto 금지.
+            if let match = bestLockedMatch(to: lock, in: boxes) {
+                let regionRect = SubjectTrackRegionBox.fromDetection(
+                    match.rect, region: region, frameAspect: frameAspect, kind: modelKind
+                )
+                if SubjectTrackLock.centerDistance(regionRect, lock) <= SubjectTrackLock.maxCenterJump
+                    || SubjectTrackLock.nearLock(match.rect, locked: lock) {
+                    startObjectTrack(pixelBuffer: pixelBuffer, rectUI: regionRect)
+                    lockedRect = regionRect
+                    return Detection(rect: regionRect, confidence: match.confidence, isHuman: true)
+                }
+            }
+            return Detection(rect: lock, confidence: 0.30, isHuman: true)
         }
 
-        // 자동: 가장 크거나 중앙에 가까운 인물 → 구역
+        // 자동: 가장 크거나 중앙에 가까운 인물 → 구역(잠금 전에만)
         guard let pick = pickAuto(boxes) else { return nil }
         let regionRect = SubjectTrackRegionBox.fromDetection(
             pick.rect, region: region, frameAspect: frameAspect, kind: modelKind
@@ -191,6 +205,21 @@ final class SubjectVisionTracker {
     private func bestMatch(to ref: CGRect, in boxes: [Detection]) -> Detection? {
         boxes.max { a, b in iou(a.rect, ref) < iou(b.rect, ref) }
             .flatMap { iou($0.rect, ref) > 0.03 ? $0 : nil }
+    }
+
+    /// 잠금 중심 근처만 고르고, 구역 박스가 잠금과 가장 많이 겹치는 것을 쓴다.
+    private func bestLockedMatch(to lock: CGRect, in boxes: [Detection]) -> Detection? {
+        let near = boxes.filter { SubjectTrackLock.nearLock($0.rect, locked: lock) }
+        guard !near.isEmpty else { return nil }
+        return near.max { a, b in
+            let ar = SubjectTrackRegionBox.fromDetection(
+                a.rect, region: region, frameAspect: frameAspect, kind: modelKind
+            )
+            let br = SubjectTrackRegionBox.fromDetection(
+                b.rect, region: region, frameAspect: frameAspect, kind: modelKind
+            )
+            return iou(ar, lock) < iou(br, lock)
+        }
     }
 
     private func dist(_ r: CGRect, _ p: CGPoint) -> CGFloat {

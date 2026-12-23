@@ -20,6 +20,8 @@ final class SubjectTrackingService: ObservableObject {
 
     private let controller = SubjectTrackingController()
     private let vision = SubjectVisionTracker()
+    /// OM4만 네모 크기 흔들림을 줄인다. OM5/6/7 표시는 그대로.
+    private var boxSmooth = SubjectTrackBoxSmooth()
     /// 오버레이가 시드·박스와 같은 영상 비율을 쓰게.
     var visionFrameAspect: CGFloat { vision.frameAspect }
     private weak var ble: PhoneCamBleGimbal?
@@ -53,6 +55,7 @@ final class SubjectTrackingService: ObservableObject {
             manualOverrideActive = false
             stickArmed = false
             huntHitFrames = 0
+            boxSmooth.reset()
             controller.settings = settings
             controller.start(hunting: true)
             vision.clearLock()
@@ -129,6 +132,7 @@ final class SubjectTrackingService: ObservableObject {
         )
         stickArmed = true
         huntHitFrames = 0
+        boxSmooth.reset()
         vision.region = settings.region
         vision.modelKind = ble?.linkedKind ?? .unknown
         vision.tapToTrack(at: p)
@@ -182,6 +186,7 @@ final class SubjectTrackingService: ObservableObject {
         enabled = false
         stickArmed = false
         huntHitFrames = 0
+        boxSmooth.reset()
         vision.clearLock()
         let out = controller.requestStopBurst(count: SubjectTrackingController.stopPacketCount)
         output = out
@@ -226,7 +231,13 @@ final class SubjectTrackingService: ObservableObject {
         vision.frameAspect = bw / bh
         vision.region = settings.region
         vision.modelKind = ble?.linkedKind ?? .unknown
-        let det = vision.process(pixelBuffer: small)
+        var det = vision.process(pixelBuffer: small)
+        if ble?.linkedKind == .om4, let raw = det {
+            let smoothed = boxSmooth.apply(raw.rect)
+            det = SubjectVisionTracker.Detection(
+                rect: smoothed, confidence: raw.confidence, isHuman: raw.isHuman, isFace: raw.isFace
+            )
+        }
         // 탐색 중 인식이 이어지면 시드 자동 LOCKED(준 TF85: 주황만·초록 전환 실패).
         if !stickArmed {
             if det != nil {
