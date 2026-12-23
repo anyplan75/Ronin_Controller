@@ -46,6 +46,9 @@ class SubjectDetectPipeline {
     /** 탭 시드(정규화). 다음 프레임에서 가까운 FACE/POSE에 붙임. */
     @Volatile private var tapX: Float? = null
     @Volatile private var tapY: Float? = null
+    /** 잠금 뒤엔 가장 큰 얼굴로 바꾸지 않고, 처음 잡은 대상만 유지. */
+    @Volatile var holdLock: Boolean = false
+    @Volatile private var lockedFaceId: Int? = null
 
     val debug: TrackInferDebug get() = lastDebug
 
@@ -53,11 +56,15 @@ class SubjectDetectPipeline {
         tapX = null
         tapY = null
         lastGood = null
+        holdLock = false
+        lockedFaceId = null
     }
 
     fun tapSeed(nx: Float, ny: Float) {
         tapX = nx.coerceIn(0f, 1f)
         tapY = ny.coerceIn(0f, 1f)
+        holdLock = true
+        lockedFaceId = null
     }
 
     /**
@@ -76,7 +83,8 @@ class SubjectDetectPipeline {
                 faceBox to TargetSource.FACE
             } else {
                 val poseBox = detectPoseSafe(letter)
-                if (poseBox != null) poseBox to TargetSource.POSE else null
+                val poseOk = poseBox != null && poseNearLock(poseBox)
+                if (poseOk) poseBox!! to TargetSource.POSE else null
             }
 
             val picked = pickWithTap(raw, letter)
@@ -131,7 +139,17 @@ class SubjectDetectPipeline {
         }
     }
 
-    private data class RawBox(val left: Float, val top: Float, val right: Float, val bottom: Float, val conf: Float)
+    private data class RawBox(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+        val conf: Float,
+        val trackId: Int? = null,
+    ) {
+        val cx: Float get() = (left + right) * 0.5f
+        val cy: Float get() = (top + bottom) * 0.5f
+    }
 
     private fun detectFace(letter: LetterboxResult): RawBox? {
         val input = InputImage.fromBitmap(letter.bitmap, 0)
@@ -140,14 +158,37 @@ class SubjectDetectPipeline {
         } catch (_: Exception) {
             emptyList()
         }
-        if (faces.isEmpty()) return null
-        val best = faces.maxByOrNull { f ->
-            val r = f.boundingBox ?: return@maxByOrNull 0
-            r.width() * r.height()
+        val boxes = faces.mapNotNull { f ->
+            val r = f.boundingBox ?: return@mapNotNull null
+            val norm = letter.toFrameNorm(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
+            RawBox(norm.left, norm.top, norm.right, norm.bottom, 0.85f, f.trackingId)
+        }
+        if (boxes.isEmpty()) return null
+        val lock = lastGood
+        val chosen = if (holdLock && lock != null) {
+            val sameId = lockedFaceId?.let { id -> boxes.firstOrNull { it.trackId == id } }
+                ?.takeIf {
+                    SubjectTrackLock.nearLock(it.cx, it.cy, lock.cx, lock.cy, lock.width, lock.height)
+                }
+            val near = boxes.filter {
+                SubjectTrackLock.nearLock(it.cx, it.cy, lock.cx, lock.cy, lock.width, lock.height)
+            }
+            sameId ?: near.minByOrNull {
+                SubjectTrackLock.centerDistance(it.cx, it.cy, lock.cx, lock.cy)
+            }
+        } else {
+            boxes.maxByOrNull { (it.right - it.left) * (it.bottom - it.top) }
         } ?: return null
-        val r = best.boundingBox ?: return null
-        val norm = letter.toFrameNorm(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
-        return RawBox(norm.left, norm.top, norm.right, norm.bottom, 0.85f)
+        if (holdLock) {
+            chosen.trackId?.let { lockedFaceId = it }
+        }
+        return chosen
+    }
+
+    private fun poseNearLock(pose: RawBox): Boolean {
+        if (!holdLock) return true
+        val lock = lastGood ?: return true
+        return SubjectTrackLock.nearLock(pose.cx, pose.cy, lock.cx, lock.cy, lock.width, lock.height)
     }
 
     /** 폴백 전용. 실패해도 null. */

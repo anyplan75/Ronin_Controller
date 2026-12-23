@@ -174,6 +174,66 @@ enum SubjectTrackRegionBox {
     }
 }
 
+/// 잠금 유지·박스 흔들림. 잠근 뒤에는 가까운 대상만 받고, 다른 인물로 자동 전환하지 않는다.
+enum SubjectTrackLock {
+    /// 잠금 중심에서 이보다 멀면 다른 대상으로 본다.
+    static let maxCenterJump: CGFloat = 0.28
+    /// 객체 추적 한 프레임 크기 비율 한도.
+    static let maxSizeRatio: CGFloat = 1.45
+    static let minSizeRatio: CGFloat = 0.68
+
+    static func centerDistance(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        hypot(a.midX - b.midX, a.midY - b.midY)
+    }
+
+    /// 감지 박스(얼굴·인물)가 잠금 박스와 같은 대상으로 볼 수 있는지.
+    static func nearLock(_ det: CGRect, locked: CGRect) -> Bool {
+        let pad = locked.insetBy(dx: -0.05, dy: -0.05)
+        if pad.contains(CGPoint(x: det.midX, y: det.midY)) { return true }
+        return centerDistance(det, locked) <= maxCenterJump
+    }
+
+    /// 객체 추적 박스가 한 프레임에 너무 뛰거나 크기가 급변하면 버린다.
+    static func acceptsTracker(candidate: CGRect, locked: CGRect) -> Bool {
+        if centerDistance(candidate, locked) > maxCenterJump { return false }
+        let wr = candidate.width / max(locked.width, 0.02)
+        let hr = candidate.height / max(locked.height, 0.02)
+        if wr > maxSizeRatio || wr < minSizeRatio { return false }
+        if hr > maxSizeRatio || hr < minSizeRatio { return false }
+        return true
+    }
+}
+
+/// 네모 중심은 가볍게, 크기는 더 천천히 따라가게 해서 크기 깜빡임을 줄인다.
+struct SubjectTrackBoxSmooth {
+    var rect: CGRect?
+    var centerKeep: CGFloat = 0.22
+    var sizeKeep: CGFloat = 0.62
+    var maxSizeStep: CGFloat = 0.10
+
+    mutating func reset() {
+        rect = nil
+    }
+
+    mutating func apply(_ next: CGRect) -> CGRect {
+        guard let prev = rect else {
+            rect = next
+            return next
+        }
+        let cx = centerKeep * prev.midX + (1 - centerKeep) * next.midX
+        let cy = centerKeep * prev.midY + (1 - centerKeep) * next.midY
+        var w = sizeKeep * prev.width + (1 - sizeKeep) * next.width
+        var h = sizeKeep * prev.height + (1 - sizeKeep) * next.height
+        w = min(prev.width * (1 + maxSizeStep), max(prev.width * (1 - maxSizeStep), w))
+        h = min(prev.height * (1 + maxSizeStep), max(prev.height * (1 - maxSizeStep), h))
+        w = max(0.02, w)
+        h = max(0.02, h)
+        let out = CGRect(x: cx - w * 0.5, y: cy - h * 0.5, width: w, height: h)
+        rect = out
+        return out
+    }
+}
+
 struct SubjectTrackingSettings: Equatable {
     /// P 게인. 따라가기↑(피사체 놓침 방지).
     var pGain: Float = 1.55
@@ -318,9 +378,11 @@ final class SubjectTrackingController {
     static let om5SlewPerUpdate: Float = 0.08
     /// OM5 데드존 하한(정규화 반폭).
     static let om5DeadzoneFloor: Float = 0.07
-    /// OM4 추적 EMA 0(통과). TF111 과감.
-    static let om4EmaAlpha: Float = 0
-    /// OM4 P 하한 — 따라잡기 과감.
+    /// OM4 추적 EMA. 0이면 감지 흔들림이 그대로 짐벌로 간다.
+    static let om4EmaAlpha: Float = 0.30
+    /// OM4 한 갱신당 정규화 stick 최대 변화. 큰 오차는 금방 천장까지 간다.
+    static let om4SlewPerUpdate: Float = 0.18
+    /// OM4 P 하한 — 따라잡기. 천장·mul은 그대로.
     static let om4PGainFloor: Float = 2.2
     /// OM4 데드존 하한(~5%).
     static let om4DeadzoneFloor: Float = 0.05
@@ -424,8 +486,14 @@ final class SubjectTrackingController {
             case .om4: dz = max(0, max(settings.deadzone, Self.om4DeadzoneFloor))
             default: dz = max(0, settings.deadzone)
             }
-            if abs(errX) < dz { errX = 0 }
-            if abs(errY) < dz { errY = 0 }
+            if modelKind == .om4 {
+                // 데드존 밖에서 바로 큰 속도가 나오지 않게, 남은 오차만 쓴다.
+                errX = Self.softDeadzone(errX, dz)
+                errY = Self.softDeadzone(errY, dz)
+            } else {
+                if abs(errX) < dz { errX = 0 }
+                if abs(errY) < dz { errY = 0 }
+            }
 
             if let r = targetRect {
                 lastTarget = SubjectTrackTarget(rect: r, locked: locked)
@@ -480,10 +548,11 @@ final class SubjectTrackingController {
                 emaYaw = Self.approach(emaYaw, toward: filteredYaw, maxStep: Self.om5SlewPerUpdate)
                 emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om5SlewPerUpdate)
             } else if modelKind == .om4 {
-                // 고정 EMA 0.05(settings와 무관 → 따라잡기 · 준 TF110).
                 let a = Self.om4EmaAlpha
-                emaYaw = a * emaYaw + (1 - a) * yawCmd
-                emaPitch = a * emaPitch + (1 - a) * pitchCmd
+                let filteredYaw = a * emaYaw + (1 - a) * yawCmd
+                let filteredPitch = a * emaPitch + (1 - a) * pitchCmd
+                emaYaw = Self.approach(emaYaw, toward: filteredYaw, maxStep: Self.om4SlewPerUpdate)
+                emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om4SlewPerUpdate)
             } else {
                 let a = clamp(settings.emaAlpha, 0, 0.95)
                 emaYaw = a * emaYaw + (1 - a) * yawCmd
@@ -524,6 +593,13 @@ final class SubjectTrackingController {
 
     private func clamp(_ v: Float, _ lo: Float, _ hi: Float) -> Float {
         min(hi, max(lo, v))
+    }
+
+    /// 데드존 안은 0, 밖은 경계만큼 빼서 작은 흔들림이 큰 속도로 뛰지 않게.
+    static func softDeadzone(_ err: Float, _ dz: Float) -> Float {
+        let a = abs(err)
+        if a < dz { return 0 }
+        return err > 0 ? (a - dz) : -(a - dz)
     }
 
     /// 현재값에서 목표로 maxStep 이하만 이동(OM5 슬루용).
