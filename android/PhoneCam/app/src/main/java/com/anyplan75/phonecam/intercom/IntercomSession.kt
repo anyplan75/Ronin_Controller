@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 스마트인터컴 게스트 입장과 동일: POST /api/join-token → room:join.
+ * 스마트인터컴과 같은 이름·전화번호·비밀번호 로그인 뒤 방에 들어갑니다.
  * 지시(자막·상용구)와 내 탈리만 받습니다.
  */
 class IntercomSession(
@@ -36,6 +36,8 @@ class IntercomSession(
     var tally: String = "none"
         private set
     var floatText: String? = null
+        private set
+    var overlapRooms: List<String> = emptyList()
         private set
 
     private val ui = Handler(Looper.getMainLooper())
@@ -58,9 +60,11 @@ class IntercomSession(
         val rejoinNeeded = !joined
             || next.enabled != settings.enabled
             || next.nickname != settings.nickname
-            || next.inviteSecret != settings.inviteSecret
+            || next.phone != settings.phone
+            || next.password != settings.password
             || next.role != settings.role
             || next.channel != settings.channel
+            || next.roomId != settings.roomId
             || next.signalingUrl != settings.signalingUrl
         settings = next
         IntercomStore.save(ctx, next)
@@ -90,7 +94,7 @@ class IntercomSession(
             return
         }
         if (!settings.canJoin()) {
-            status = "인터컴: 비밀번호·이름·서버를 설정에서 확인하세요"
+            status = "인터컴: 이름·전화번호·비밀번호·서버를 설정에서 확인하세요"
             notifyUi()
             return
         }
@@ -109,7 +113,17 @@ class IntercomSession(
     private fun joinBlocking() {
         try {
             val base = settings.resolvedUrl()
-            val minted = mintJoinToken(base, settings.inviteSecret)
+            val login = ensureLogin(base)
+            settings.nickname = login.name
+            settings.phone = login.phone
+            settings.loginToken = login.token
+            settings.loginExp = login.exp
+            settings.password = ""
+            IntercomStore.save(ctx, settings)
+            val minted = mintJoinToken(base, login.token, settings.roomId)
+            overlapRooms = emptyList()
+            settings.roomId = minted.second
+            IntercomStore.save(ctx, settings)
             val peerId = IntercomStore.peerId(ctx)
             selfPeerId = peerId
             connectSocket(base)
@@ -121,17 +135,18 @@ class IntercomSession(
             }
             val payload = JSONObject()
                 .put("roomId", minted.second)
-                .put("nickname", settings.nickname.trim())
+                .put("nickname", login.name)
                 .put("role", role)
                 .put("channel", channel)
                 .put("peerId", peerId)
                 .put("joinToken", minted.first)
+                .put("loginToken", login.token)
             val ack = emitAck("room:join", payload)
             if (ack == null || !ack.optBoolean("ok", false)) {
                 throw IllegalStateException(ack?.optString("message") ?: "입장에 실패했습니다")
             }
             joined = true
-            status = "인터컴 연결 · ${settings.nickname.trim()}"
+            status = "인터컴 연결 · ${login.name}"
             applySelf(ack)
             if (pendingDisplayPublish) {
                 pendingDisplayPublish = false
@@ -139,28 +154,90 @@ class IntercomSession(
             }
             notifyUi()
         } catch (e: Exception) {
-            status = e.message?.ifBlank { null } ?: "인터컴 연결 실패"
+            if (e is LoginOverlap) {
+                overlapRooms = e.rooms
+                status = e.message ?: "열린 방이 여러 개입니다. 목록에서 고르세요"
+            } else {
+                status = e.message?.ifBlank { null } ?: "인터컴 연결 실패"
+            }
             joined = false
             stopSocket()
             notifyUi()
         }
     }
 
-    private fun mintJoinToken(base: String, secret: String): Pair<String, String> {
-        val trimmed = secret.trim()
-        if (trimmed.length < 4) error("초대 비밀번호는 4자 이상이어야 합니다")
-        val body = JSONObject().put("inviteSecret", trimmed).toString()
+    private data class LoginResult(val token: String, val exp: Long, val name: String, val phone: String)
+    private class LoginOverlap(message: String, val rooms: List<String>) : Exception(message)
+
+    private fun ensureLogin(base: String): LoginResult {
+        val password = settings.password.trim()
+        if (password.length >= 4) return login(base, password)
+        if (settings.hasFreshLoginToken()) {
+            return LoginResult(
+                settings.loginToken.trim(),
+                settings.loginExp,
+                settings.nickname.trim(),
+                settings.resolvedPhone(),
+            )
+        }
+        error("비밀번호를 입력하세요")
+    }
+
+    private fun login(base: String, password: String): LoginResult {
+        val name = settings.nickname.trim()
+        val phone = settings.resolvedPhone()
+        if (name.isEmpty()) error("이름을 입력하세요")
+        if (phone.isEmpty()) error("전화번호는 숫자 10~11자리여야 합니다")
+        val body = JSONObject()
+            .put("name", name)
+            .put("phone", phone)
+            .put("password", password)
+            .toString()
             .toRequestBody("application/json; charset=utf-8".toMediaType())
-        val req = Request.Builder().url("$base/api/join-token").post(body).build()
+        val req = Request.Builder().url("$base/api/login").post(body).build()
         http.newCall(req).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val obj = runCatching { JSONObject(text) }.getOrNull()
             val token = obj?.optString("token").orEmpty()
-            val roomId = obj?.optString("roomId").orEmpty().trim().uppercase()
-            if (!resp.isSuccessful || token.isBlank() || roomId.isBlank()) {
-                error(obj?.optString("message") ?: "초대 비밀번호를 확인하세요")
+            if (!resp.isSuccessful || token.isBlank()) {
+                error(obj?.optString("message") ?: "이름·전화번호·비밀번호를 확인하세요")
             }
-            return token to roomId
+            return LoginResult(
+                token,
+                obj?.optLong("exp") ?: 0L,
+                obj?.optString("name")?.ifBlank { name } ?: name,
+                obj?.optString("phone")?.ifBlank { phone } ?: phone,
+            )
+        }
+    }
+
+    private fun mintJoinToken(base: String, loginToken: String, roomId: String): Pair<String, String> {
+        val bodyObj = JSONObject().put("loginToken", loginToken)
+        val picked = roomId.trim().uppercase()
+        if (picked.isNotEmpty()) bodyObj.put("roomId", picked)
+        val body = bodyObj.toString()
+            .toRequestBody("application/json; charset=utf-8".toMediaType())
+        val req = Request.Builder().url("$base/api/login-join").post(body).build()
+        http.newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            val obj = runCatching { JSONObject(text) }.getOrNull()
+            if (resp.code == 409) {
+                val rooms = mutableListOf<String>()
+                val arr = obj?.optJSONArray("rooms")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optJSONObject(i)?.optString("roomId").orEmpty().trim().uppercase()
+                        if (id.isNotEmpty()) rooms.add(id)
+                    }
+                }
+                throw LoginOverlap(obj?.optString("message") ?: "열린 방이 여러 개입니다. 목록에서 고르세요", rooms)
+            }
+            val token = obj?.optString("token").orEmpty()
+            val gotRoom = obj?.optString("roomId").orEmpty().trim().uppercase()
+            if (!resp.isSuccessful || token.isBlank() || gotRoom.isBlank()) {
+                error(obj?.optString("message") ?: "로그인 뒤 입장하지 못했습니다")
+            }
+            return token to gotRoom
         }
     }
 

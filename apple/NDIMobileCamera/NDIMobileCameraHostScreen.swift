@@ -725,11 +725,23 @@ struct NDIMobileCameraHostScreen: View {
                 Section("미리보기") { Toggle("격자", isOn: $showGrid) }
                 Section("스마트인터컴") {
                     Toggle("연동 켜기", isOn: $intercomDraft.enabled)
-                    Text("스마트인터컴 앱과 같이 게스트로 입장합니다. 초대 비밀번호·닉네임·역할·채널.")
+                    Text("각자 이름·전화번호·비밀번호로 로그인합니다. 처음이면 계정이 만들어집니다. 역할·채널은 선택.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    SecureField("초대 비밀번호", text: $intercomDraft.inviteSecret)
-                    TextField("닉네임", text: $intercomDraft.nickname)
+                    TextField("이름", text: $intercomDraft.nickname)
+                    TextField("전화번호", text: $intercomDraft.phone)
+                        #if os(iOS)
+                        .keyboardType(.phonePad)
+                        #endif
+                    SecureField("비밀번호", text: $intercomDraft.password)
+                    if !intercom.overlapRooms.isEmpty {
+                        Picker("열린 방", selection: $intercomDraft.roomId) {
+                            Text("고르세요").tag("")
+                            ForEach(Array(intercom.overlapRooms.enumerated()), id: \.element) { index, room in
+                                Text("방 \(index + 1)").tag(room)
+                            }
+                        }
+                    }
                     Picker("역할 그룹", selection: $intercomDraft.role) {
                         ForEach(PhoneCamIntercomStore.roleChoices, id: \.id) { item in
                             Text(item.label).tag(item.id)
@@ -748,12 +760,9 @@ struct NDIMobileCameraHostScreen: View {
                     Text("컨트롤만: 카메라 화면에는 안 띄움. 카메라에도: 카메라에도 탈리와 지시가 같이 보임. 같은 인터컴 방이면 다른 앱 설정도 같이 바뀝니다.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    TextField("초대 링크 붙여넣기", text: $intercomPaste)
-                    Button("초대 링크 적용") {
+                    TextField("연결 링크 붙여넣기", text: $intercomPaste)
+                    Button("연결 링크 적용") {
                         let parsed = PhoneCamIntercomInviteLink.parse(intercomPaste)
-                        if let secret = parsed.secret {
-                            intercomDraft.inviteSecret = secret
-                        }
                         if let url = parsed.signalingURL, !url.isEmpty {
                             intercomDraft.signalingUrl = url
                             PhoneCamIntercomStore.persistSignalingURL(url)

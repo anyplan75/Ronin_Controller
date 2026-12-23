@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// 스마트인터컴 게스트 입장과 동일: POST /api/join-token → room:join.
+/// 스마트인터컴과 같은 이름·전화번호·비밀번호 로그인 뒤 방에 들어갑니다.
 /// 지시(자막·상용구)와 내 탈리만 받습니다. 음성 WebRTC는 넣지 않습니다.
 @MainActor
 final class PhoneCamIntercomSession: ObservableObject {
@@ -10,6 +10,8 @@ final class PhoneCamIntercomSession: ObservableObject {
     @Published var joined = false
     @Published var tally = "none"
     @Published var floatText: String?
+    /// 열린 방이 여러 개일 때 고를 목록.
+    @Published var overlapRooms: [String] = []
     /// 이 앱이 카메라인지 컨트롤인지. 표시 위치 설정과 맞춰 입장·플로팅을 가릅니다.
     var surface: PhoneCamIntercomSurface = .camera
 
@@ -26,9 +28,11 @@ final class PhoneCamIntercomSession: ObservableObject {
         let rejoinNeeded = !joined
             || next.enabled != settings.enabled
             || next.nickname != settings.nickname
-            || next.inviteSecret != settings.inviteSecret
+            || next.phone != settings.phone
+            || next.password != settings.password
             || next.role != settings.role
             || next.channel != settings.channel
+            || next.roomId != settings.roomId
             || next.signalingUrl != settings.signalingUrl
         settings = next
         PhoneCamIntercomStore.save(next)
@@ -52,7 +56,7 @@ final class PhoneCamIntercomSession: ObservableObject {
         }
         // 컨트롤만이어도 방에는 남아 표시 위치 맞춤을 받습니다. 플로팅만 숨깁니다.
         guard settings.canJoin else {
-            status = "인터컴: 비밀번호·이름·서버를 설정에서 확인하세요"
+            status = "인터컴: 이름·전화번호·비밀번호·서버를 설정에서 확인하세요"
             return
         }
         status = "인터컴 입장 중…"
@@ -76,7 +80,17 @@ final class PhoneCamIntercomSession: ObservableObject {
     private func join() async {
         let base = settings.resolvedSignalingUrl()
         do {
-            let minted = try await mintJoinToken(base: base, secret: settings.inviteSecret)
+            let login = try await ensureLogin(base: base)
+            settings.nickname = login.name
+            settings.phone = login.phone
+            settings.loginToken = login.token
+            settings.loginExp = login.exp
+            settings.password = ""
+            PhoneCamIntercomStore.save(settings)
+            let minted = try await mintJoinToken(base: base, loginToken: login.token, roomId: settings.roomId)
+            overlapRooms = []
+            settings.roomId = minted.roomId
+            PhoneCamIntercomStore.save(settings)
             let peerId = PhoneCamIntercomStore.peerId()
             selfPeerId = peerId
             socket.onEvent = { [weak self] name, payload in
@@ -104,17 +118,22 @@ final class PhoneCamIntercomSession: ObservableObject {
             let ack = try await joinRoom(
                 roomId: minted.roomId,
                 peerId: peerId,
-                token: minted.token
+                token: minted.token,
+                loginToken: login.token,
+                nickname: login.name
             )
             joined = true
-            status = "인터컴 연결 · \(settings.nickname.trimmingCharacters(in: .whitespacesAndNewlines))"
+            status = "인터컴 연결 · \(login.name)"
             applySelf(from: ack)
             if pendingDisplayPublish {
                 pendingDisplayPublish = false
                 publishDisplay()
             }
         } catch {
-            if let urlError = error as? URLError, urlError.code == .timedOut {
+            if let overlap = error as? PhoneCamIntercomOverlap {
+                overlapRooms = overlap.rooms
+                status = overlap.message
+            } else if let urlError = error as? URLError, urlError.code == .timedOut {
                 status = "인터컴 입장 시간 초과"
             } else {
                 status = (error as? PhoneCamIntercomError)?.text ?? "인터컴 연결 실패"
@@ -221,40 +240,96 @@ final class PhoneCamIntercomSession: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + hold, execute: work)
     }
 
-    private func mintJoinToken(base: String, secret: String) async throws -> (token: String, roomId: String) {
-        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 4 else {
-            throw PhoneCamIntercomError.message("초대 비밀번호는 4자 이상이어야 합니다")
+    private func ensureLogin(base: String) async throws -> (token: String, exp: Int, name: String, phone: String) {
+        let password = settings.password.trimmingCharacters(in: .whitespacesAndNewlines)
+        if password.count >= 4 {
+            return try await login(base: base, password: password)
         }
-        guard let url = URL(string: "\(base)/api/join-token") else {
+        if settings.hasFreshLoginToken {
+            return (
+                settings.loginToken.trimmingCharacters(in: .whitespacesAndNewlines),
+                settings.loginExp,
+                settings.nickname.trimmingCharacters(in: .whitespacesAndNewlines),
+                settings.resolvedPhone
+            )
+        }
+        throw PhoneCamIntercomError.message("비밀번호를 입력하세요")
+    }
+
+    private func login(base: String, password: String) async throws -> (token: String, exp: Int, name: String, phone: String) {
+        let name = settings.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let phone = settings.resolvedPhone
+        guard !name.isEmpty else { throw PhoneCamIntercomError.message("이름을 입력하세요") }
+        guard !phone.isEmpty else { throw PhoneCamIntercomError.message("전화번호는 숫자 10~11자리여야 합니다") }
+        guard let url = URL(string: "\(base)/api/login") else {
+            throw PhoneCamIntercomError.message("로그인 URL 오류")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 30
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "name": name,
+            "phone": phone,
+            "password": password,
+        ])
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let http = response as? HTTPURLResponse
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let token = (obj?["token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let exp = obj?["exp"] as? Int ?? 0
+        let gotName = (obj?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? name
+        let gotPhone = (obj?["phone"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? phone
+        guard http?.statusCode == 200, !token.isEmpty else {
+            throw PhoneCamIntercomError.message((obj?["message"] as? String) ?? "이름·전화번호·비밀번호를 확인하세요")
+        }
+        return (token, exp, gotName, gotPhone)
+    }
+
+    private func mintJoinToken(base: String, loginToken: String, roomId: String) async throws -> (token: String, roomId: String) {
+        guard let url = URL(string: "\(base)/api/login-join") else {
             throw PhoneCamIntercomError.message("입장 티켓 URL 오류")
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 30
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["inviteSecret": trimmed])
+        var body: [String: Any] = ["loginToken": loginToken]
+        let picked = roomId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if !picked.isEmpty { body["roomId"] = picked }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: req)
         let http = response as? HTTPURLResponse
         let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        let token = (obj?["token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let roomId = (obj?["roomId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
-        guard http?.statusCode == 200, !token.isEmpty, !roomId.isEmpty else {
-            throw PhoneCamIntercomError.message((obj?["message"] as? String) ?? "초대 비밀번호를 확인하세요")
+        if http?.statusCode == 409 {
+            let rooms = ((obj?["rooms"] as? [[String: Any]]) ?? []).compactMap { item -> String? in
+                let id = (item["roomId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+                return id.isEmpty ? nil : id
+            }
+            throw PhoneCamIntercomOverlap(
+                message: (obj?["message"] as? String) ?? "열린 방이 여러 개입니다. 목록에서 고르세요",
+                rooms: rooms
+            )
         }
-        return (token, roomId)
+        let token = (obj?["token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let gotRoom = (obj?["roomId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        guard http?.statusCode == 200, !token.isEmpty, !gotRoom.isEmpty else {
+            throw PhoneCamIntercomError.message((obj?["message"] as? String) ?? "로그인 뒤 입장하지 못했습니다")
+        }
+        return (token, gotRoom)
     }
 
-    private func joinRoom(roomId: String, peerId: String, token: String) async throws -> [String: Any] {
+    private func joinRoom(roomId: String, peerId: String, token: String, loginToken: String, nickname: String) async throws -> [String: Any] {
         let role = settings.role == "mid" ? "mid" : "crew"
         let channel = ["ALL", "VIDEO", "AUDIO", "LIGHT", "FLOOR"].contains(settings.channel) ? settings.channel : "VIDEO"
         let payload: [String: Any] = [
             "roomId": roomId,
-            "nickname": settings.nickname.trimmingCharacters(in: .whitespacesAndNewlines),
+            "nickname": nickname,
             "role": role,
             "channel": channel,
             "peerId": peerId,
             "joinToken": token,
+            "loginToken": loginToken,
         ]
         return try await withCheckedThrowingContinuation { cont in
             socket.emitWithAck("room:join", payload, timeout: 30) { ack in
@@ -284,4 +359,9 @@ private enum PhoneCamIntercomError: Error {
         case .message(let s): return s
         }
     }
+}
+
+private struct PhoneCamIntercomOverlap: Error {
+    let message: String
+    let rooms: [String]
 }

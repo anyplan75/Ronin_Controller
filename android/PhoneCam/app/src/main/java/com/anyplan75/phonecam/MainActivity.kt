@@ -1983,12 +1983,12 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 설정: 스마트인터컴 게스트 입장. 표시 위치도 여기서 고름. */
+    /** 설정: 스마트인터컴 이름·전화번호·비밀번호 로그인. 표시 위치도 여기서 고름. */
     private fun addIntercomSettings(box: LinearLayout) {
         val draft = IntercomStore.load(this)
         box.addView(section("스마트인터컴"))
         box.addView(TextView(this).apply {
-            text = "스마트인터컴 앱과 같이 게스트로 입장합니다. 초대 비밀번호·닉네임·역할·채널."
+            text = "각자 이름·전화번호·비밀번호로 로그인합니다. 처음이면 계정이 만들어집니다. 역할·채널은 선택."
             setTextColor(0xFF888888.toInt())
             textSize = 12f
         })
@@ -1998,19 +1998,34 @@ class MainActivity : Activity() {
             setTextColor(ink)
         }
         box.addView(enable)
-        val secret = EditText(this).apply {
-            hint = "초대 비밀번호"
-            setText(draft.inviteSecret)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine()
-        }
-        box.addView(secret)
         val nick = EditText(this).apply {
-            hint = "닉네임"
+            hint = "이름"
             setText(draft.nickname)
             setSingleLine()
         }
         box.addView(nick)
+        val phone = EditText(this).apply {
+            hint = "전화번호"
+            setText(draft.phone)
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+            setSingleLine()
+        }
+        box.addView(phone)
+        val password = EditText(this).apply {
+            hint = "비밀번호"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+        }
+        box.addView(password)
+        val roomSpin = Spinner(this)
+        val roomIds = intercom.overlapRooms
+        if (roomIds.isNotEmpty()) {
+            val labels = roomIds.mapIndexed { index, _ -> "방 ${index + 1}" }.toTypedArray()
+            roomSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+            val picked = roomIds.indexOf(draft.roomId).coerceAtLeast(0)
+            roomSpin.setSelection(picked)
+            box.addView(roomSpin)
+        }
         val roleSpin = Spinner(this)
         val roles = arrayOf("부서감독", "팀원")
         val roleIds = arrayOf("mid", "crew")
@@ -2036,29 +2051,38 @@ class MainActivity : Activity() {
             textSize = 12f
         })
         val paste = EditText(this).apply {
-            hint = "초대 링크 붙여넣기"
+            hint = "연결 링크 붙여넣기"
             setSingleLine()
         }
         box.addView(paste)
         box.addView(Button(this).apply {
-            text = "초대 링크 적용"
+            text = "연결 링크 적용"
             setOnClickListener {
                 val parsed = IntercomInviteLink.parse(paste.text?.toString().orEmpty())
-                parsed.first?.let { secret.setText(it) }
                 parsed.second?.let { IntercomStore.persistUrl(this@MainActivity, it) }
             }
         })
         box.addView(Button(this).apply {
             text = "저장·입장"
             setOnClickListener {
+                val saved = IntercomStore.load(this@MainActivity)
+                val pickedRoom = if (roomIds.isNotEmpty()) {
+                    roomIds[roomSpin.selectedItemPosition.coerceIn(0, roomIds.lastIndex)]
+                } else {
+                    saved.roomId
+                }
                 val next = IntercomSettings(
                     enabled = enable.isChecked,
                     nickname = nick.text?.toString().orEmpty(),
-                    inviteSecret = secret.text?.toString().orEmpty(),
+                    phone = phone.text?.toString().orEmpty(),
+                    password = password.text?.toString().orEmpty(),
+                    loginToken = saved.loginToken,
+                    loginExp = saved.loginExp,
                     role = roleIds[roleSpin.selectedItemPosition.coerceIn(0, 1)],
                     channel = channelIds[chSpin.selectedItemPosition.coerceIn(0, 4)],
+                    roomId = pickedRoom,
                     display = displayIds[displaySpin.selectedItemPosition.coerceIn(0, 1)],
-                    signalingUrl = IntercomStore.load(this@MainActivity).signalingUrl,
+                    signalingUrl = saved.signalingUrl,
                 )
                 intercom.applySettings(next)
                 refreshIntercomUi()
