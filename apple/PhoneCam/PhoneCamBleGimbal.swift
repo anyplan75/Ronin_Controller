@@ -464,7 +464,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         // 패드 TCP·추적·프리셋은 allowFpv. 수평 맞춤만 false → 요 반속 제외.
         stickHalveYaw = allowFpv && adapter.kind == .om7
         let kick = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
-        let needFpv = allowFpv && abs(roll) > 0.02 && !yawFpvEnsured && adapter.driveMode == 2
+        // Follow(1)이거나 홈 직후면 요 잠금. 이미 FPV를 보냈다고 표시돼 있어도 다시 연다.
+        let followStuck = lastModeValue == 1 || lastWasRecenter
+        let needFpv = allowFpv && abs(roll) > 0.02 && adapter.driveMode == 2 && (!yawFpvEnsured || followStuck)
         // 추적 hold 중엔 0 stick으로 FPV 플래그를 지우지 않음.
         if !kick, !trackingFpvHold { yawFpvEnsured = false }
         if needFpv { yawFpvEnsured = true }
@@ -520,6 +522,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let burst = adapter.stopBurstCount
         if burst > 0 { bleWriteQueue.async { [weak self] in self?.stopFramesLeft = burst } }
         enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
+        // 홈(04/4C FE 01) 뒤 요가 잠기지 않게 FPV로 되돌림.
+        if adapter.driveMode == 2 {
+            yawFpvEnsured = false
+            enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: 2))
+        }
         lastPanicAt = Date()
         note = "패닉스톱 · 0×3 + recenter"
         bleWriteQueue.async { [weak self] in
@@ -533,6 +540,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         cancelLevel(note: "-")
         bleWriteQueue.async { [weak self] in self?.stopFramesLeft = 0 }
         enqueueOneShot(DumlFrame.recenter(seq: nextSeq()))
+        // Android와 같음: 홈 뒤 FPV. 안 보내면 패드 요가 잠긴 채로 남음.
+        if adapter.driveMode == 2 {
+            yawFpvEnsured = false
+            enqueueOneShot(DumlFrame.mode(seq: nextSeq(), mode: 2))
+        }
         bleWriteQueue.async { [weak self] in self?.tickWriteLocked() }
         if adapter.levelsAfterRecenter { startLevel() }
     }
@@ -995,6 +1007,12 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
         if stickLive {
             pendingOneShots.removeAll { DumlFrame.isKeepalive($0) }
+            // 요를 누르는 동안에도 FPV(모드)는 먼저 보냄. 안 보내면 Follow 잠금이 손 뗄 때까지 남음.
+            if let idx = pendingOneShots.firstIndex(where: { DumlFrame.modeValue($0) != nil }) {
+                let one = pendingOneShots.remove(at: idx)
+                writeFrame(one, requeueOnFail: true)
+                return
+            }
             // SPEED만 2초 KA. JOYSTICK(OM4)은 stick 유지 — KA로 stick 빼면 끊김·종료 체감(준 TF111).
             if adapter.stickCommand == .speed,
                writeChar != nil,

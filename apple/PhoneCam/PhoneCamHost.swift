@@ -386,7 +386,13 @@ final class PhoneCamHost {
                 self.onLog?("패닉스톱 적용 · 0×3 + recenter")
             }
         case "mode":
-            let m = (msg.fields["mode"] as? Int) ?? 1
+            // 키가 빠지거나 숫자 형이 달라도 Follow(1)로 떨어지지 않게 FPV(2). Follow면 요(roll)가 잠김.
+            let m: Int = {
+                if let i = msg.fields["mode"] as? Int { return i }
+                if let n = msg.fields["mode"] as? NSNumber { return n.intValue }
+                if let d = msg.fields["mode"] as? Double { return Int(d) }
+                return 2
+            }()
             Task { @MainActor in self.ble?.setMode(UInt8(clamping: m)) }
         case "subjectTrack":
             let on = (msg.fields["on"] as? Bool) ?? ((msg.fields["on"] as? Int).map { $0 != 0 } ?? false)

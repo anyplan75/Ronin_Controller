@@ -1,6 +1,7 @@
 package com.anyplan75.phonecam
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -57,6 +58,17 @@ class Om4BaselineTest {
     fun scaleIsAssistFullDelta() {
         assertEquals(27f, om4.maxStickDps, 0f)
         assertEquals(660f, om4.stickAxisPeakDelta, 0f)
+    }
+
+    @Test
+    fun modeFramesAreNotRecenter() {
+        val fpv = DumlFrame.mode(8, 2)
+        val follow = DumlFrame.mode(9, 1)
+        val home = DumlFrame.recenter(10)
+        assertEquals(2, DumlFrame.modeValue(fpv))
+        assertEquals(1, DumlFrame.modeValue(follow))
+        assertEquals(null, DumlFrame.modeValue(home))
+        assertTrue(DumlFrame.isRecenter(home))
     }
 
     @Test
