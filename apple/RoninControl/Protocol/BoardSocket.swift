@@ -121,6 +121,10 @@ final class BoardSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
     /// 녹화·탈리 한 건의 ack/tally.note 를 기다리는 콜백입니다.
     private var tallyWaiter: ((Bool, String) -> Void)?
     private var tallyWaitName = ""
+    /// 기판이 보낸 글을 그대로 받고 싶은 앱(Smart Control - GOPRO)만 씁니다. 비워 두면 아무 일도 없습니다.
+    var onMessage: (([String: Any]) -> Void)?
+    /// 기판이 ping 에 답할 때마다 부릅니다. 조용한 기판과 끊긴 기판을 가릅니다.
+    var onAlive: (() -> Void)?
 
     var endpoint: String {
         let host = reportedHost.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -325,6 +329,7 @@ final class BoardSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return
         }
+        defer { onMessage?(object) }
         if let rows = object["cameras"] as? [[String: Any]] {
             cameras = rows.compactMap { row in
                 let name = (row["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -438,7 +443,11 @@ final class BoardSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             guard let self, self.state == .online, let task = self.task else { return }
             task.sendPing { [weak self] error in
                 DispatchQueue.main.async {
-                    guard let self, error != nil else { return }
+                    guard let self else { return }
+                    guard error != nil else {
+                        self.onAlive?()
+                        return
+                    }
                     self.softDrop("기판 응답이 없어 다시 붙습니다.")
                 }
             }
