@@ -62,6 +62,8 @@ final class RoninMotionModelTests: XCTestCase {
     private var boards: FakeBoards!
     private var rs2: RoninMotionModel!
     private var sc: RoninMotionModel!
+    /// 시험이 끝난 뒤에도 마지막 상태 확인이 가짜 보드를 부르므로 함께 살려 둡니다.
+    private var extraBoards: [FakeBoards] = []
 
     override func setUp() async throws {
         boards = FakeBoards()
@@ -217,6 +219,8 @@ final class RoninMotionModelTests: XCTestCase {
     // MARK: - 고정 프리셋
 
     func testSavedPoseSurvivesReleaseAndIsRecalled() async throws {
+        rs2.home()
+        try await wait(0.05)
         rs2.setStick(.panOnly(1))
         try await wait(0.4)
         rs2.setStick(nil)
@@ -250,6 +254,7 @@ final class RoninMotionModelTests: XCTestCase {
     }
 
     func testEmptyCellNeedsTwoTapsEvenInOneTapMode() {
+        rs2.home()
         rs2.twoStep = false
         rs2.tap(.fixed(2))
         XCTAssertFalse(rs2.preset(2).saved)
@@ -262,6 +267,53 @@ final class RoninMotionModelTests: XCTestCase {
         boards.flags.online = false
         rs2.savePoseToSuggestedCell()
         XCTAssertTrue(rs2.presets.allSatisfy { !$0.saved })
+    }
+
+    // MARK: - 각도를 아는지
+
+    private func report(pan: Double, tilt: Double, roll: Double = 0) -> RoninReportedAngle {
+        RoninReportedAngle(angle: RoninAngle(pan: pan, tilt: tilt, roll: roll), at: Date())
+    }
+
+    func testUnknownPoseIsNotSavedAsZero() async throws {
+        boards.flags.reported = report(pan: 25, tilt: -6)
+        rs2.savePose(to: 1)
+        try await wait(0.3)
+        XCTAssertFalse(rs2.preset(1).saved)
+        XCTAssertEqual(rs2.notice, RoninAngleKeeper.unknownReason)
+        XCTAssertGreaterThan(boards.statusAsks, 0, "막기 전에 보드에 각도를 물어봅니다")
+    }
+
+    func testRealZeroIsSavedAfterHomeOrWhenTheBoardAgrees() async throws {
+        rs2.home()
+        rs2.savePose(to: 1)
+        XCTAssertTrue(rs2.preset(1).saved)
+        boards.flags.reported = report(pan: 0.5, tilt: -0.4)
+        sc.savePose(to: 1)
+        XCTAssertTrue(sc.preset(1).saved)
+    }
+
+    func testStopKeepsThePoseThatIsSaved() async throws {
+        rs2.setStick(.circle(pan: 1, tilt: 1))
+        try await wait(0.4)
+        rs2.stop()
+        try await wait(0.05)
+        rs2.savePose(to: 2)
+        XCTAssertGreaterThan(rs2.preset(2).pan, 5)
+        XCTAssertGreaterThan(rs2.preset(2).tilt, 5)
+    }
+
+    func testLosingTheGimbalMakesThePoseUnknown() async throws {
+        rs2.setStick(.circle(pan: 1, tilt: 1))
+        try await wait(0.2)
+        rs2.setStick(nil)
+        try await wait(0.05)
+        XCTAssertTrue(rs2.poseKnown)
+        boards.flags.bleLostAt = Date()
+        rs2.savePose(to: 3)
+        try await wait(0.3)
+        XCTAssertFalse(rs2.preset(3).saved)
+        XCTAssertGreaterThan(rs2.pose.yaw, 1, "마지막 각도는 지우지 않습니다")
     }
 
     // MARK: - 이동 · 뮤뱅
@@ -298,6 +350,7 @@ final class RoninMotionModelTests: XCTestCase {
             model.tap(.skill(skill))
             return (fake, model)
         }
+        extraBoards = group.map(\.0)
         try await wait(2.2)
         for (fake, model) in group {
             XCTAssertNil(model.running)

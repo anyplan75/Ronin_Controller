@@ -107,7 +107,9 @@ struct RoninSlotView: View {
     }
 
     private var angles: some View {
-        Text("팬 \(degree(model.pose.yaw))  틸트 \(degree(model.pose.pitch))  요 \(degree(model.pose.roll))")
+        Text(model.poseKnown || model.padMoving
+            ? "팬 \(degree(model.pose.yaw))  틸트 \(degree(model.pose.pitch))  요 \(degree(model.pose.roll))"
+            : "각도 확인 전")
             .font(.caption.weight(.semibold).monospacedDigit())
             .foregroundStyle(RoninTheme.ink.opacity(0.85))
             .fixedSize()

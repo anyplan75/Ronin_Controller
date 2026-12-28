@@ -22,6 +22,9 @@ struct RoninLinkFlags: Equatable {
     var canReplaceBoard = false
     /// 기종이 같은 다른 보드일 수 있어 고유 번호를 기다리는 중인지. 그동안은 명령을 보내지 않습니다.
     var identifying = false
+    /// 짐벌이 잰 각도와 마지막으로 끊긴 때. 앱이 셈한 각도를 믿어도 되는지 볼 때만 씁니다.
+    var reported: RoninReportedAngle?
+    var bleLostAt: Date?
 
     var canSend: Bool { online && commandsAllowed && wrongBoard.isEmpty && !identifying }
 }
@@ -241,8 +244,17 @@ final class RoninLinkStore: ObservableObject, RoninBoardCommanding, RoninMotionO
             commandsAllowed: board.link.shoots,
             wrongBoard: check.wrongBoard,
             canReplaceBoard: check.canReplace,
-            identifying: check.identifying
+            identifying: check.identifying,
+            reported: reportedAngle(sock, slot: board.boardSlot),
+            bleLostAt: sock.bleLostAt
         )
+    }
+
+    /// SC 는 요 명령을 뒤집어 보내므로, 짐벌이 잰 요도 같은 방향으로 되돌려 앱 각도와 견줍니다.
+    private func reportedAngle(_ sock: C3JobSocket, slot: C3Slot?) -> RoninReportedAngle? {
+        guard var reported = sock.reportedAngle else { return nil }
+        reported.angle.roll = RoninRollSign.wire(reported.angle.roll, slot: slot)
+        return reported
     }
 
     func reconnect(_ bay: RoninBay) {
