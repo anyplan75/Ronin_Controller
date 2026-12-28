@@ -623,7 +623,7 @@ final class PhoneCamSession: ObservableObject {
         // Control → Camera: ON일 때 한 번 더 누르면 화면 중앙 시드 탭(LOCKED).
         if subjectTracking {
             if remoteTrackPhase != .locked {
-                subjectTrackTap(at: CGPoint(x: 0.5, y: 0.42))
+                subjectTrackTap(at: SubjectTrackLock.togglePoint)
                 return
             }
             setSubjectTracking(false)
@@ -681,13 +681,11 @@ final class PhoneCamSession: ObservableObject {
         }
         guard subjectTracking else { return }
         socket.sendSubjectTrackTap(nx: Double(nx), ny: Double(ny))
-        // 주황 박스가 있으면 그 자리를 시드로(빗나간 탭도 초록).
-        let seedCenter: CGPoint
-        if let t = remoteTrackTarget, !t.locked {
-            seedCenter = CGPoint(x: t.rect.midX, y: t.rect.midY)
-        } else {
-            seedCenter = CGPoint(x: nx, y: ny)
-        }
+        // Camera와 같은 규칙: 주황 박스 안이면 그 중심, 다른 곳이면 찍은 자리.
+        let seedCenter = SubjectTrackLock.tapSeed(
+            tap: CGPoint(x: nx, y: ny),
+            orange: remoteTrackTarget.flatMap { $0.locked ? nil : $0.rect }
+        )
         let seed = SubjectTrackRegionBox.seed(
             around: seedCenter,
             region: remoteTrackRegion,
@@ -697,6 +695,11 @@ final class PhoneCamSession: ObservableObject {
         remoteTrackPhase = .locked
         remoteTrackTarget = SubjectTrackTarget(rect: seed, locked: true)
         lastCommandNote = "추적 탭 · Camera에 보냄"
+    }
+
+    /// Control에서 고른 느림·보통·빠름을 Camera 추적에 전달.
+    func setTrackSpeed(_ tier: Int) {
+        socket.setTrackSpeed(tier)
     }
 
     /// Control/Camera 구역(머리·상반신·몸전체).
@@ -816,6 +819,7 @@ final class PhoneCamSession: ObservableObject {
                 // Control이 끊기면(마지막 클라 0) 추적·스틱을 Camera에서 강제 정지.
                 if prev > 0, n == 0 {
                     self.subjectTracker.applyRemote(on: false)
+                    self.subjectTracker.speedTier = SubjectTrackSpeed.normal
                     self.subjectTracking = false
                     self.ble.deadman()
                     self.pushTrackStateToControl(force: true)
@@ -847,6 +851,9 @@ final class PhoneCamSession: ObservableObject {
                 self.pushTrackStateToControl(force: true)
                 self.lastCommandNote = "Control → 추적탭 LOCKED"
             }
+        }
+        h.onSubjectTrackSpeed = { [weak self] tier in
+            Task { @MainActor in self?.subjectTracker.speedTier = SubjectTrackSpeed.tier(tier) }
         }
         h.onSubjectTrackRegion = { [weak self] raw in
             Task { @MainActor in

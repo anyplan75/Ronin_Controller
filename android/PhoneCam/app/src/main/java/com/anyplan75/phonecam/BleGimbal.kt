@@ -95,6 +95,8 @@ class BleGimbal(private val context: Context) {
     /** 마지막 stick 프레임 쓴 시각. iOS처럼 쓰기 간격 이상으로만 보냄(쓰기 완료 콜백마다 연사 금지). */
     @Volatile private var lastStickWriteMs = 0L
     private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
+    /** 지금 stick이 손 조작인지(추적이면 false). 전송 간격을 고르는 데만 씀. */
+    @Volatile private var stickFromPad = false
     /** 04/01(joystick) 송신 EMA — 패드·추적 대각 계단·뚝뚝 끊김 완화. */
     private var smoothPan = 0f
     private var smoothTilt = 0f
@@ -507,6 +509,10 @@ class BleGimbal(private val context: Context) {
     @Volatile private var trackingFpvHold = false
     /** 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종). */
     @Volatile private var stopFramesLeft = 0
+    /** OM4 요(04/0C) 뒤 04/01·홈으로 넘어가기 전에 보낼 속도 0 프레임 수. writeExec에서만 씀. */
+    private var yawStopLeft = 0
+    /** 마지막으로 보낸 이동 명령이 04/0C인지(진단 줄 표시용). */
+    @Volatile private var lastMotionWasSpeed = false
 
     // 홈 뒤 수평 맞춤(OM6·OM7). 사람이 패드를 움직이면 바로 그만둠. 0 입력(손 뗌 반복)은 무시.
     @Volatile private var levelGen = 0
@@ -525,6 +531,7 @@ class BleGimbal(private val context: Context) {
             if (!live) return
             cancelLevel("패드 조작으로 중단")
         }
+        stickFromPad = true
         applyStick(pan, tilt, roll, allowFpv = true)
     }
 
@@ -551,6 +558,7 @@ class BleGimbal(private val context: Context) {
         if (live && kotlin.math.abs(roll) > 0.001f && adapter.driveMode == 2 && !yawFpvEnsured) {
             ensureTrackingFpv()
         }
+        stickFromPad = false
         applyStick(pan, tilt, roll, allowFpv = true)
         if (live) {
             writeExec.execute {
@@ -912,6 +920,7 @@ class BleGimbal(private val context: Context) {
     private fun startWriteLoop() {
         stopWriteLoop()
         writeCredit = true
+        writeExec.execute { yawStopLeft = 0 }
         lastKeepaliveMs = 0L
         writeFuture = writeExec.scheduleAtFixedRate({
             tickWrite()
@@ -948,6 +957,15 @@ class BleGimbal(private val context: Context) {
             kotlin.math.abs(s[0]) > 0.001f ||
                 kotlin.math.abs(s[1]) > 0.001f ||
                 kotlin.math.abs(s[2]) > 0.001f
+        // OM4: 요를 놓으면 속도 0을 먼저 보낸다. 안 보내면 마지막 04/0C가 0.3초 남아 홈·팬과 겹침.
+        if (yawStopLeft > 0 && !(stickLive && adapter.commandFor(s[2]) == OsmoStickCommand.SPEED)) {
+            val at = System.currentTimeMillis()
+            if (at - lastStickWriteMs < PhoneCamProto.BLE_WRITE_INTERVAL_MS) return
+            lastStickWriteMs = at
+            yawStopLeft--
+            writeFrame(DumlFrame.speed(nextSeq(), 0f, 0f, 0f, 1), requeueOnFail = false)
+            return
+        }
         val nowBeat = System.currentTimeMillis()
         // stick 중엔 하트비트 큐잉 금지 — OM6 묶음이 stick 틱을 훔쳐 멈칫함(준 2026-12-14).
         if (!stickLive && writeChar != null && heartbeatAtMs > 0L && nowBeat - heartbeatAtMs >= 1000L) {
@@ -1012,7 +1030,8 @@ class BleGimbal(private val context: Context) {
             return
         }
         val now = System.currentTimeMillis()
-        if (now - lastStickWriteMs < maxOf(PhoneCamProto.BLE_WRITE_INTERVAL_MS, adapter.stickMinIntervalMs)) return
+        val interval = adapter.stickIntervalMs(s[2], stickFromPad)
+        if (now - lastStickWriteMs < interval) return
         lastStickWriteMs = now
         phase = Phase.WRITING
         var pan = s[0]
@@ -1024,7 +1043,13 @@ class BleGimbal(private val context: Context) {
             smoothTilt = tilt
             smoothRoll = roll
         }
+        if (adapter.stickCommand == OsmoStickCommand.JOYSTICK && adapter.commandFor(s[2]) == OsmoStickCommand.SPEED) {
+            yawStopLeft = YAW_STOP_COUNT
+        }
         writeFrame(adapter.stickFrame(nextSeq(), pan, tilt, roll), requeueOnFail = false)
+        if (interval < PhoneCamProto.BLE_WRITE_INTERVAL_MS) {
+            writeExec.schedule({ tickWrite() }, interval, TimeUnit.MILLISECONDS)
+        }
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 
@@ -1048,12 +1073,14 @@ class BleGimbal(private val context: Context) {
                     lastTiltAxis = ax[0]
                     lastRollAxis = ax[1]
                     lastPanAxis = ax[2]
+                    lastMotionWasSpeed = false
                     lastStickSentSeq = DumlFrame.seq(frame) ?: -1
                     publishDiag("stick")
                     return
                 }
                 DumlFrame.speedValues(frame)?.let { v ->
                     lastSpeedDeci = v
+                    lastMotionWasSpeed = true
                     lastStickSentSeq = DumlFrame.seq(frame) ?: -1
                     publishDiag("speed")
                 }
@@ -1077,7 +1104,7 @@ class BleGimbal(private val context: Context) {
         val lag = if (sent < 0 || acked < 0) "-" else ((sent - acked) and 0xFFFF).toString()
         val ack = if (lastStickAckCode < 0) "-" else "%02x".format(lastStickAckCode)
         // 04/0C 기종은 축값 대신 보낸 속도(0.1°/s 팬/틸트/롤)를 보여 줌.
-        val motion = if (adapter.stickCommand == OsmoStickCommand.SPEED) {
+        val motion = if (adapter.stickCommand == OsmoStickCommand.SPEED || lastMotionWasSpeed) {
             "cmd=0C spd=%d/%d/%d".format(lastSpeedDeci[0], lastSpeedDeci[1], lastSpeedDeci[2])
         } else {
             "axis=%d/%d/%d Δ=%d/%d/%d".format(lastTiltAxis, lastRollAxis, lastPanAxis, dTilt, dRoll, dPan)
@@ -1194,6 +1221,8 @@ class BleGimbal(private val context: Context) {
     }
 
     companion object {
+        /** OM4 요를 놓을 때 보낼 속도 0 프레임 수. 한두 장 빠져도 멈추게 3장. */
+        private const val YAW_STOP_COUNT = 3
         private const val PREFS = "[로닌컨트롤]_phonecam_osmo"
         private const val KEY_LAST_ADDR = "last_addr"
         private const val KEY_LAST_NAME = "last_name"

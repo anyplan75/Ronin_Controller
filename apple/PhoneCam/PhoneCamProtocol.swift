@@ -270,6 +270,14 @@ struct PhoneCamMessage {
         ])
     }
 
+    /// Control → Camera: 추적이 따라가는 속도(0 느림 · 1 보통 · 2 빠름). 옛 Camera는 모르는 op라 무시한다.
+    static func subjectTrackSpeed(_ tier: Int) -> PhoneCamMessage {
+        PhoneCamMessage(op: "subjectTrackSpeed", fields: [
+            "tier": tier,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ])
+    }
+
     /// Camera → Control: 박스·단계 미러(정규화 l/t/r/b).
     static func subjectTrackState(
         on: Bool,

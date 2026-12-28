@@ -21,6 +21,8 @@ final class PhoneCamHost {
     var onManualStick: ((Float, Float, Float) -> Void)?
     /// 추적 stickArmed이면 TCP stick=0이 aim을 덮지 않음.
     var trackingStickArmed: (() -> Bool)?
+    /// Control에서 고른 추적 속도 단.
+    var onSubjectTrackSpeed: ((Int?) -> Void)?
 
     fileprivate let workQueue = DispatchQueue(label: PhoneCamProto.hostQueueLabel)
     private var listener: NWListener?
@@ -408,6 +410,9 @@ final class PhoneCamHost {
                 self.onSubjectTrackTap?(nx, ny)
                 self.onLog?(String(format: "Control → 추적탭 %.2f,%.2f", nx, ny))
             }
+        case "subjectTrackSpeed":
+            let tier = (msg.fields["tier"] as? NSNumber)?.intValue
+            Task { @MainActor in self.onSubjectTrackSpeed?(tier) }
         case "subjectTrackRegion":
             let region = (msg.fields["region"] as? String) ?? "upperBody"
             Task { @MainActor in

@@ -186,11 +186,33 @@ enum SubjectTrackLock {
         hypot(a.midX - b.midX, a.midY - b.midY)
     }
 
-    /// 감지 박스(얼굴·인물)가 잠금 박스와 같은 대상으로 볼 수 있는지.
-    static func nearLock(_ det: CGRect, locked: CGRect) -> Bool {
-        let pad = locked.insetBy(dx: -0.05, dy: -0.05)
-        if pad.contains(CGPoint(x: det.midX, y: det.midY)) { return true }
-        return centerDistance(det, locked) <= maxCenterJump
+    /// 겹친 넓이 / 합친 넓이.
+    static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let inter = a.intersection(b)
+        if inter.isNull { return 0 }
+        let u = a.width * a.height + b.width * b.height - inter.width * inter.height
+        return u > 0 ? inter.width * inter.height / u : 0
+    }
+
+    /// Control이 「지금 박스로 잠금」을 뜻할 때 보내는 고정 탭 자리(iPhone·Android Control 공통).
+    static let togglePoint = CGPoint(x: 0.5, y: 0.42)
+
+    /// 탭으로 잠글 자리. 주황 박스 안(약간 여유)이나 잠금 버튼이면 박스 중심, 다른 곳을 찍었으면 찍은 자리.
+    static func tapSeed(tap: CGPoint, orange: CGRect?) -> CGPoint {
+        guard let orange else { return tap }
+        let isToggle = hypot(tap.x - togglePoint.x, tap.y - togglePoint.y) < 0.002
+        if isToggle || orange.insetBy(dx: -0.04, dy: -0.04).contains(tap) {
+            return CGPoint(x: orange.midX, y: orange.midY)
+        }
+        return tap
+    }
+
+    /// 탭한 사람 고르기. 탭이 들어간 박스가 먼저, 없으면 아주 가까운 박스만. 멀면 nil(찍은 자리를 그대로 잠금).
+    static func tapped(_ tap: CGPoint, regionRects: [CGRect]) -> Int? {
+        func d(_ i: Int) -> CGFloat { hypot(regionRects[i].midX - tap.x, regionRects[i].midY - tap.y) }
+        let inside = regionRects.indices.filter { regionRects[$0].contains(tap) }
+        if let hit = inside.min(by: { d($0) < d($1) }) { return hit }
+        return regionRects.indices.filter { d($0) < 0.15 }.min(by: { d($0) < d($1) })
     }
 
     /// 객체 추적 박스가 한 프레임에 너무 뛰거나 크기가 급변하면 버린다.
@@ -201,6 +223,124 @@ enum SubjectTrackLock {
         if wr > maxSizeRatio || wr < minSizeRatio { return false }
         if hr > maxSizeRatio || hr < minSizeRatio { return false }
         return true
+    }
+}
+
+/// 고른 대상의 색 지문(색상·밝기 분포). 다시 잡을 때 같은 대상인지 비교만 하고 저장·전송하지 않는다.
+struct SubjectAppearance: Equatable {
+    static let hueBins = 12
+    static let grayBins = 6
+    static let binCount = hueBins * 2 + grayBins
+    /// 합 1.
+    private(set) var bins: [Float]
+
+    init?(bins raw: [Float]) {
+        let total = raw.reduce(0, +)
+        guard raw.count == Self.binCount, total > 0 else { return nil }
+        bins = raw.map { $0 / total }
+    }
+
+    /// 0…1. 1 = 같은 분포(Bhattacharyya 계수).
+    func similarity(to other: SubjectAppearance) -> Float {
+        var sum: Float = 0
+        for i in 0..<Self.binCount { sum += (bins[i] * other.bins[i]).squareRoot() }
+        return min(1, sum)
+    }
+
+    /// 조명·자세가 천천히 바뀌는 만큼만 따라간다.
+    func blended(with next: SubjectAppearance, keep: Float) -> SubjectAppearance {
+        var out = self
+        for i in 0..<Self.binCount { out.bins[i] = keep * bins[i] + (1 - keep) * next.bins[i] }
+        return out
+    }
+
+    /// 한 화소를 칸에 나눠 담는다. 이웃 칸에도 나눠 경계의 작은 색 변화로 값이 튀지 않게.
+    static func add(r: Float, g: Float, b: Float, to bins: inout [Float]) {
+        let maxV = max(r, g, b), minV = min(r, g, b), delta = maxV - minV
+        let sat = maxV > 0 ? delta / maxV : 0
+        if sat < 0.2 || maxV < 0.15 {
+            let pos = maxV * Float(grayBins - 1)
+            let lo = min(grayBins - 1, Int(pos)), hi = min(grayBins - 1, lo + 1)
+            let f = pos - Float(lo)
+            bins[hueBins * 2 + lo] += 1 - f
+            bins[hueBins * 2 + hi] += f
+            return
+        }
+        var hue: Float
+        if maxV == r { hue = (g - b) / delta } else if maxV == g { hue = 2 + (b - r) / delta } else { hue = 4 + (r - g) / delta }
+        if hue < 0 { hue += 6 }
+        let pos = hue / 6 * Float(hueBins)
+        let lo = Int(pos) % hueBins, hi = (lo + 1) % hueBins
+        let f = pos - Float(Int(pos))
+        let base = maxV < 0.5 ? 0 : hueBins
+        bins[base + lo] += 1 - f
+        bins[base + hi] += f
+    }
+
+    /// 색을 잴 칸. 머리만 고르면 피부색은 다들 비슷해서 옷까지 내려 잰다.
+    static func sampleRect(for box: CGRect, region: SubjectTrackRegion) -> CGRect {
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        if region == .head {
+            return CGRect(x: box.minX - box.width * 0.3, y: box.minY,
+                          width: box.width * 1.6, height: box.height * 2.2).intersection(unit)
+        }
+        return box.insetBy(dx: box.width * 0.15, dy: box.height * 0.10).intersection(unit)
+    }
+}
+
+/// 놓친 뒤 「같은 대상」만 다시 고르는 규칙. 확실하지 않으면 nil — 멈춰서 기다린다.
+enum SubjectReacquire {
+    struct Candidate: Equatable {
+        /// 구역 박스.
+        var rect: CGRect
+        /// 고른 대상과의 색 비슷함. nil = 못 잼(조명 급변 등) → 겹침으로만 판단.
+        var similarity: Float?
+    }
+
+    static let minSimilarity: Float = 0.75
+    /// 자리가 멀수록 색이 더 비슷해야 한다.
+    static let farPenalty: Float = 0.35
+    static let maxSimilarityNeeded: Float = 0.90
+    static let minOverlapWithoutColor: CGFloat = 0.3
+    /// 비슷함 차이가 이보다 작으면 색만으로 구분하지 못한 것으로 본다.
+    static let ambiguousMargin: Float = 0.06
+
+    /// 놓친 시간만큼 찾는 범위를 넓힌다(화면 비율).
+    static func radius(lostFor: TimeInterval) -> CGFloat {
+        min(0.6, 0.16 + 0.12 * CGFloat(max(0, lostFor)))
+    }
+
+    static func requiredSimilarity(distance: CGFloat) -> Float {
+        min(maxSimilarityNeeded, minSimilarity + farPenalty * Float(distance))
+    }
+
+    static func pick(lock: CGRect, candidates: [Candidate], lostFor: TimeInterval) -> Int? {
+        let reach = radius(lostFor: lostFor)
+        let passed = candidates.indices.filter { i in
+            let c = candidates[i]
+            let d = SubjectTrackLock.centerDistance(c.rect, lock)
+            let ratio = c.rect.height / max(lock.height, 0.02)
+            guard d <= reach, ratio > 0.5, ratio < 2.0 else { return false }
+            if let s = c.similarity { return s >= requiredSimilarity(distance: d) }
+            return SubjectTrackLock.overlap(c.rect, lock) >= minOverlapWithoutColor
+        }
+        func looks(_ i: Int) -> Float { candidates[i].similarity ?? 0 }
+        guard let best = passed.max(by: { looks($0) < looks($1) }) else { return nil }
+        // 같은 사람의 얼굴·몸 박스는 한 명으로 친다.
+        let rivals = passed.filter { i in
+            i != best && looks(best) - looks(i) < ambiguousMargin
+                && SubjectTrackLock.overlap(candidates[i].rect, candidates[best].rect) < 0.3
+                && SubjectTrackLock.centerDistance(candidates[i].rect, candidates[best].rect) > 0.06
+        }
+        guard !rivals.isEmpty else { return best }
+        // 옷이 비슷한 사람이 여럿이면 마지막 자리에 뚜렷하게 가까운 쪽만. 아니면 기다린다.
+        let byDistance = (rivals + [best]).sorted {
+            SubjectTrackLock.centerDistance(candidates[$0].rect, lock)
+                < SubjectTrackLock.centerDistance(candidates[$1].rect, lock)
+        }
+        let near = SubjectTrackLock.centerDistance(candidates[byDistance[0]].rect, lock)
+        let next = SubjectTrackLock.centerDistance(candidates[byDistance[1]].rect, lock)
+        return near <= 0.10 && near < next * 0.5 ? byDistance[0] : nil
     }
 }
 
@@ -363,6 +503,34 @@ struct SubjectTrackOutput: Equatable {
     var modelMul: Float = 1
 }
 
+/// 추적이 따라가는 속도 3단. 손 조작 표(`OsmoStickSpeed`)와 따로다. Android `SubjectTrackSpeed`와 같은 값.
+enum SubjectTrackSpeed {
+    struct Profile: Equatable {
+        /// 최대 출력(0~1).
+        let ceiling: Float
+        /// 화면 오차 1.0당 출력. 크면 빨리 붙지만 지나치기 쉽다.
+        let gain: Float
+        /// 초당 출력 증가·감소 한도.
+        let accel: Float
+        let brake: Float
+    }
+
+    static let normal = 1
+    static let om4: [Profile] = [
+        Profile(ceiling: 0.35, gain: 2.2, accel: 0.8, brake: 1.2),
+        Profile(ceiling: 0.60, gain: 3.0, accel: 1.3, brake: 2.4),
+        Profile(ceiling: 0.90, gain: 3.2, accel: 2.0, brake: 3.4),
+    ]
+    /// OM5/6/7은 보통이 이전 속도 그대로.
+    static let otherFactor: [Float] = [0.6, 1.0, 1.25]
+
+    /// 모르는 값·빠진 값은 보통.
+    static func tier(_ raw: Int?) -> Int {
+        guard let raw, om4.indices.contains(raw) else { return normal }
+        return raw
+    }
+}
+
 /// PD + EMA · 데드존(5–7%) · 기종 배율(한곳) · 줌 스케일.
 final class SubjectTrackingController {
     static let defaultLostSearchSeconds: TimeInterval = 1.5
@@ -379,15 +547,23 @@ final class SubjectTrackingController {
     /// OM5 데드존 하한(정규화 반폭).
     static let om5DeadzoneFloor: Float = 0.07
     /// OM4 추적 EMA. 0이면 감지 흔들림이 그대로 짐벌로 간다.
-    static let om4EmaAlpha: Float = 0.30
-    /// OM4 한 갱신당 정규화 stick 최대 변화. 큰 오차는 금방 천장까지 간다.
-    static let om4SlewPerUpdate: Float = 0.18
-    /// OM4 P 하한 — 따라잡기. 천장·mul은 그대로.
+    static let om4EmaAlpha: Float = 0.20
+    /// OM4 P 기준. 설정에서 이보다 올린 만큼만 단별 반응에 곱한다.
     static let om4PGainFloor: Float = 2.2
+    /// 인식 간격이 이보다 길면 그 비율만큼 반응을 낮춘다(늦은 위치로 세게 밀면 지나친다).
+    static let om4GainRefSeconds: Float = 0.06
+    /// 한 번에 이 시간분보다 크게 속도를 바꾸지 않는다.
+    static let om4MaxStepSeconds: Float = 0.12
     /// OM4 데드존 하한(~5%).
     static let om4DeadzoneFloor: Float = 0.05
 
     var settings: SubjectTrackingSettings
+    /// 0 느림 · 1 보통 · 2 빠름. 추적 중에 바꿔도 가감속 한도 안에서 이어진다.
+    var speedTier = SubjectTrackSpeed.normal
+    private var goalYaw: Float = 0
+    private var goalPitch: Float = 0
+    private var averageDt: Float = 0
+    private var lastStepAt: Date?
     private(set) var phase: SubjectTrackPhase = .idle
     private var emaYaw: Float = 0
     private var emaPitch: Float = 0
@@ -410,6 +586,7 @@ final class SubjectTrackingController {
         prevErrX = 0
         prevErrY = 0
         hasPrevErr = false
+        clearOm4Motion()
         lastSeenAt = nil
         pendingStopLeft = 0
         lastTarget = nil
@@ -429,10 +606,36 @@ final class SubjectTrackingController {
         emaYaw = 0
         emaPitch = 0
         hasPrevErr = false
+        clearOm4Motion()
         lastTarget = nil
         return SubjectTrackOutput(
             yaw: 0, pitch: 0, phase: .stopping, target: nil,
             errX: 0, errY: 0, centerX: 0.5, centerY: 0.5, modelMul: 1
+        )
+    }
+
+    /// 고른 대상을 놓쳐 기다리는 동안. OM4는 감속해서 0, 다른 기종은 바로 0 · 추적은 켜 둠(1.5초 자동 종료 없음).
+    func hold(rect: CGRect, now: Date = Date(), modelKind: OsmoMobileKind = .unknown) -> SubjectTrackOutput {
+        if pendingStopLeft > 0 || phase == .idle {
+            return update(targetCenter: nil, targetRect: nil, locked: false, now: now, modelKind: modelKind)
+        }
+        phase = .searching
+        lastSeenAt = now
+        if modelKind == .om4 {
+            let dt = Float(lastStepAt.map { now.timeIntervalSince($0) } ?? 0)
+            goalYaw = 0
+            goalPitch = 0
+            stepOm4(dt: dt, now: now)
+        } else {
+            emaYaw = 0
+            emaPitch = 0
+        }
+        hasPrevErr = false
+        lastTarget = SubjectTrackTarget(rect: rect, locked: true)
+        return SubjectTrackOutput(
+            yaw: emaYaw, pitch: emaPitch, phase: .searching, target: lastTarget, errX: 0, errY: 0,
+            centerX: Float(rect.midX), centerY: Float(rect.midY),
+            modelMul: OsmoModelGain.trackMultiplier(for: modelKind)
         )
     }
 
@@ -505,6 +708,7 @@ final class SubjectTrackingController {
                 emaYaw = 0
                 emaPitch = 0
                 hasPrevErr = false
+                clearOm4Motion()
                 return SubjectTrackOutput(
                     yaw: 0, pitch: 0, phase: phase,
                     target: lastTarget, errX: errX, errY: errY,
@@ -522,9 +726,27 @@ final class SubjectTrackingController {
             // 요→roll 닫힌루프: 화면 오른쪽(+errX)에 +roll 넣으면 더 멀어져 빙글 폭주(준 TF89).
             // 부호 반전(−errX)으로 중앙으로 끌어옴. 패드 개루프 요 부호와 별개.
             // PD × 기종 배율(한곳). Adapter에서 다시 곱하지 않음.
-            let p = modelKind == .om4 ? max(settings.pGain, Self.om4PGainFloor) : settings.pGain
-            var yawCmd = (p * (-errX) + settings.dGain * (-dErrX)) * mul
-            var pitchCmd = (p * (-errY) + settings.dGain * (-dErrY)) * mul
+            let zoom = max(1, settings.zoomFactor)
+            let tier = SubjectTrackSpeed.tier(speedTier)
+            let pGain: Float
+            let dGain: Float
+            let maxSp: Float
+            if modelKind == .om4 {
+                averageDt = averageDt == 0 ? dt : 0.7 * averageDt + 0.3 * dt
+                let profile = SubjectTrackSpeed.om4[tier]
+                let userScale = max(settings.pGain, Self.om4PGainFloor) / Self.om4PGainFloor
+                // 줌이면 같은 회전도 화면에서 더 크게 움직이므로 반응도 같이 나눈다.
+                pGain = profile.gain * userScale * min(1, Self.om4GainRefSeconds / averageDt) / zoom
+                dGain = pGain * settings.dGain
+                maxSp = profile.ceiling / zoom
+            } else {
+                let factor = SubjectTrackSpeed.otherFactor[tier]
+                pGain = settings.pGain * mul * factor
+                dGain = settings.dGain * mul * factor
+                maxSp = settings.maxSpeed * factor / zoom
+            }
+            var yawCmd = pGain * (-errX) + dGain * (-dErrX)
+            var pitchCmd = pGain * (-errY) + dGain * (-dErrY)
 
             // 축 매핑
             if settings.portraitSwapAxes {
@@ -534,9 +756,6 @@ final class SubjectTrackingController {
             if settings.invertX { yawCmd = -yawCmd }
             if settings.invertY { pitchCmd = -pitchCmd }
 
-            let zoom = max(1, settings.zoomFactor)
-            // OM4(04/01): 추적 천장 1. 아날로그 유지(예전 ±1 양자화=계단 끊김·준).
-            let maxSp = (modelKind == .om4 ? max(settings.maxSpeed, 1) : settings.maxSpeed) / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
@@ -549,10 +768,9 @@ final class SubjectTrackingController {
                 emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om5SlewPerUpdate)
             } else if modelKind == .om4 {
                 let a = Self.om4EmaAlpha
-                let filteredYaw = a * emaYaw + (1 - a) * yawCmd
-                let filteredPitch = a * emaPitch + (1 - a) * pitchCmd
-                emaYaw = Self.approach(emaYaw, toward: filteredYaw, maxStep: Self.om4SlewPerUpdate)
-                emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om4SlewPerUpdate)
+                goalYaw = a * goalYaw + (1 - a) * yawCmd
+                goalPitch = a * goalPitch + (1 - a) * pitchCmd
+                stepOm4(dt: dt, now: now)
             } else {
                 let a = clamp(settings.emaAlpha, 0, 0.95)
                 emaYaw = a * emaYaw + (1 - a) * yawCmd
@@ -589,6 +807,29 @@ final class SubjectTrackingController {
             )
         }
         return requestStopBurst()
+    }
+
+    /// 목표 속도까지 단별 가감속 한도 안에서만 움직인다. 출발·정지·반전·단 변경·놓침이 모두 여기를 지난다.
+    private func stepOm4(dt: Float, now: Date) {
+        lastStepAt = now
+        let profile = SubjectTrackSpeed.om4[SubjectTrackSpeed.tier(speedTier)]
+        let seconds = min(max(dt, 0), Self.om4MaxStepSeconds)
+        emaYaw = Self.ramp(emaYaw, toward: goalYaw, profile: profile, seconds: seconds)
+        emaPitch = Self.ramp(emaPitch, toward: goalPitch, profile: profile, seconds: seconds)
+    }
+
+    private static func ramp(
+        _ current: Float, toward goal: Float, profile: SubjectTrackSpeed.Profile, seconds: Float
+    ) -> Float {
+        let braking = abs(goal) < abs(current) || goal * current < 0
+        return approach(current, toward: goal, maxStep: (braking ? profile.brake : profile.accel) * seconds)
+    }
+
+    private func clearOm4Motion() {
+        goalYaw = 0
+        goalPitch = 0
+        averageDt = 0
+        lastStepAt = nil
     }
 
     private func clamp(_ v: Float, _ lo: Float, _ hi: Float) -> Float {

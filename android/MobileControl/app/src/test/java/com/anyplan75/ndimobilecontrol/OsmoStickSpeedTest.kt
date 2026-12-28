@@ -21,20 +21,37 @@ class OsmoStickSpeedTest {
     @Test
     fun om4AndroidClearThreeTiers() {
         val k = OsmoMobileKind.OM4
-        // v44: 세 단 모두 올림. 풀스틱도 느림<보통<빠름.
+        // 느림·빠름은 v44 그대로. 보통만 느림 바로 위까지 낮춤.
         assertEquals(0.78f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
-        assertEquals(0.94f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
+        assertEquals(0.82f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
         assertEquals(1.0f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
         val raw = 0.25f
         val s = OsmoStickSpeed.scale(0, raw, k)
         val n = OsmoStickSpeed.scale(1, raw, k)
         val f = OsmoStickSpeed.scale(2, raw, k)
         assertEquals(0.468f, s, 1e-4f)
-        assertEquals(0.705f, n, 1e-4f)
+        assertEquals(0.492f, n, 1e-4f)
         assertEquals(1.0f, f, 1e-4f)
-        assertTrue(s < n && n < f)
+        for (i in 1..100) {
+            val r = i / 100f
+            val (a, b, c) = (0..2).map { OsmoStickSpeed.scale(it, r, k) }
+            assertTrue("$r", a < b && b < c)
+        }
         assertTrue(OsmoStickSpeed.scale(2, 0.25f, k) > 0.25f)
         assertEquals(44, OsmoStickSpeed.SCALE_VERSION)
+    }
+
+    /** 요는 보통 팬·틸트를 낮춘 뒤에도 이전 값 그대로. */
+    @Test
+    fun om4YawKeepsPreviousSpeed() {
+        val before = listOf(0.78f to 2.4f, 0.94f to 3.0f, 1.0f to 4.0f)
+        for ((tier, v) in before.withIndex()) for (raw in listOf(-1f, -0.2f, 0.1f, 0.3f, 1f)) {
+            val want = (raw * v.second).coerceIn(-1f, 1f) * v.first
+            assertEquals("$tier $raw", want, OsmoStickSpeed.scaleYaw(tier, raw, OsmoMobileKind.OM4), 1e-5f)
+        }
+        for (k in OsmoMobileKind.values().filter { it != OsmoMobileKind.OM4 }) {
+            assertEquals("$k", OsmoStickSpeed.scale(1, 0.5f, k), OsmoStickSpeed.scaleYaw(1, 0.5f, k), 0f)
+        }
     }
 
     @Test

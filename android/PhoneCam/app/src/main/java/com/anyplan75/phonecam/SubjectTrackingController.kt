@@ -331,6 +331,31 @@ data class SubjectTrackOutput(
     val modelMul: Float = 1f,
 )
 
+/** 추적이 따라가는 속도 3단. 손 조작 표(`OsmoStickSpeed`)와 따로다. 아이폰 `SubjectTrackSpeed`와 같은 값. */
+object SubjectTrackSpeed {
+    data class Profile(
+        /** 최대 출력(0~1). */
+        val ceiling: Float,
+        /** 화면 오차 1.0당 출력. 크면 빨리 붙지만 지나치기 쉽다. */
+        val gain: Float,
+        /** 초당 출력 증가·감소 한도. */
+        val accel: Float,
+        val brake: Float,
+    )
+
+    const val NORMAL = 1
+    val OM4 = listOf(
+        Profile(0.35f, 2.2f, 0.8f, 1.2f),
+        Profile(0.60f, 3.0f, 1.3f, 2.4f),
+        Profile(0.90f, 3.2f, 2.0f, 3.4f),
+    )
+    /** OM5/6/7은 보통이 이전 속도 그대로. */
+    val OTHER_FACTOR = listOf(0.6f, 1.0f, 1.25f)
+
+    /** 모르는 값·빠진 값은 보통. */
+    fun tier(raw: Int?): Int = raw?.takeIf { it in OM4.indices } ?: NORMAL
+}
+
 /**
  * PD + EMA · 데드존(5–7%) · 기종 배율(한곳) · 줌 스케일.
  * BLE ~33ms(~30Hz) · 유실 1.5초 탐색 후 정지 · 정지 패킷 3회.
@@ -351,11 +376,15 @@ class SubjectTrackingController(
          * OM4 추적 EMA. 0이면 감지 흔들림이 그대로 짐벌로 간다.
          * OM5 settings 경로 미변경.
          */
-        const val OM4_EMA_ALPHA = 0.30f
-        /** OM4 한 갱신당 stick 최대 변화. 큰 오차는 금방 천장. */
-        const val OM4_SLEW_PER_UPDATE = 0.18f
-        /** OM4 P 하한 — 따라잡기. 천장·mul은 그대로. */
+        const val OM4_EMA_ALPHA = 0.20f
+        /** OM4 P 기준. 설정에서 이보다 올린 만큼만 단별 반응에 곱한다. */
         const val OM4_P_GAIN_FLOOR = 2.2f
+        /** 인식 간격이 이보다 길면 그 비율만큼 반응을 낮춘다(늦은 위치로 세게 밀면 지나친다). */
+        const val OM4_GAIN_REF_SECONDS = 0.06f
+        /** 한 번에 이 시간분보다 크게 속도를 바꾸지 않는다. */
+        const val OM4_MAX_STEP_SECONDS = 0.12f
+        /** 이 시간보다 오래 못 찾으면 옛 자리로 계속 밀지 않고 감속해서 멈춘다. */
+        const val OM4_STALE_GRACE_SECONDS = 0.05f
         /** 데드존 하한(~5%). */
         const val DEADZONE_FLOOR = 0.05f
         /** FACE↔POSE 전환 직후 D항 절대 상한(정규화/초). */
@@ -373,6 +402,13 @@ class SubjectTrackingController(
             return current + if (d > 0f) maxStep else -maxStep
         }
     }
+
+    /** 0 느림 · 1 보통 · 2 빠름. 추적 중에 바꿔도 가감속 한도 안에서 이어진다. */
+    @Volatile var speedTier: Int = SubjectTrackSpeed.NORMAL
+    private var goalYaw = 0f
+    private var goalPitch = 0f
+    private var averageDt = 0f
+    private var staleSeconds = 0f
 
     var phase: SubjectTrackPhase = SubjectTrackPhase.IDLE
         private set
@@ -395,6 +431,7 @@ class SubjectTrackingController(
         prevErrX = 0f
         prevErrY = 0f
         hasPrevErr = false
+        clearOm4Motion()
         lastSeenAtMs = 0L
         pendingStopLeft = 0
         lastTarget = null
@@ -418,6 +455,7 @@ class SubjectTrackingController(
         emaYaw = 0f
         emaPitch = 0f
         hasPrevErr = false
+        clearOm4Motion()
         lastTarget = null
         return SubjectTrackOutput(0f, 0f, SubjectTrackPhase.STOPPING, null, 0f, 0f, 0.5f, 0.5f, 1f)
     }
@@ -430,6 +468,8 @@ class SubjectTrackingController(
         nowMs: Long = System.currentTimeMillis(),
         dtSeconds: Double = 1.0 / 18.0,
         modelKind: OsmoMobileKind = OsmoMobileKind.UNKNOWN,
+        /** false = 이번 프레임에서 못 찾아 마지막 자리를 쓰는 중. */
+        fresh: Boolean = true,
     ): SubjectTrackOutput {
         val mul = OsmoModelGain.trackMultiplier(modelKind)
         if (pendingStopLeft > 0) {
@@ -470,6 +510,7 @@ class SubjectTrackingController(
                 emaYaw = 0f
                 emaPitch = 0f
                 hasPrevErr = false
+                clearOm4Motion()
                 return SubjectTrackOutput(0f, 0f, phase, lastTarget, errX, errY, centerX, centerY, mul)
             }
 
@@ -489,13 +530,27 @@ class SubjectTrackingController(
             // 화면 Y는 아래가 +. 대상이 위(errY<0) → 카메라 위(tilt+) → pitch에 -errY.
             // 요→roll 닫힌루프: +errX에 +roll이면 폭주(준 TF89). −errX로 중앙 복귀.
             // PD × 기종 배율(한곳). Adapter에서 다시 곱하지 않음.
-            val p = if (modelKind == OsmoMobileKind.OM4) {
-                max(settings.pGain, OM4_P_GAIN_FLOOR)
+            val zoom = max(1f, settings.zoomFactor)
+            val tier = SubjectTrackSpeed.tier(speedTier)
+            val pGain: Float
+            val dGain: Float
+            val maxSp: Float
+            if (modelKind == OsmoMobileKind.OM4) {
+                averageDt = if (averageDt == 0f) dt else 0.7f * averageDt + 0.3f * dt
+                val profile = SubjectTrackSpeed.OM4[tier]
+                val userScale = max(settings.pGain, OM4_P_GAIN_FLOOR) / OM4_P_GAIN_FLOOR
+                // 줌이면 같은 회전도 화면에서 더 크게 움직이므로 반응도 같이 나눈다.
+                pGain = profile.gain * userScale * min(1f, OM4_GAIN_REF_SECONDS / averageDt) / zoom
+                dGain = pGain * settings.dGain
+                maxSp = profile.ceiling / zoom
             } else {
-                settings.pGain
+                val factor = SubjectTrackSpeed.OTHER_FACTOR[tier]
+                pGain = settings.pGain * mul * factor
+                dGain = settings.dGain * mul * factor
+                maxSp = settings.maxSpeed * factor / zoom
             }
-            var yawCmd = (p * (-errX) + settings.dGain * (-dErrX)) * mul
-            var pitchCmd = (p * (-errY) + settings.dGain * (-dErrY)) * mul
+            var yawCmd = pGain * (-errX) + dGain * (-dErrX)
+            var pitchCmd = pGain * (-errY) + dGain * (-dErrY)
             if (settings.portraitSwapAxes) {
                 val t = yawCmd
                 yawCmd = pitchCmd
@@ -505,27 +560,15 @@ class SubjectTrackingController(
             if (settings.invertX) yawCmd = -yawCmd
             if (settings.invertY) pitchCmd = -pitchCmd
 
-            val zoom = max(1f, settings.zoomFactor)
-            // OM4 추적 천장 1. 아날로그 유지(예전 ±1 양자화=계단 끊김).
-            val ceiling = if (modelKind == OsmoMobileKind.OM4) max(settings.maxSpeed, 1f) else settings.maxSpeed
-            val maxSp = ceiling / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
-            // OM4: 고정 EMA 0.05(settings와 무관 → 따라잡기). OM5/6/7 settings 그대로.
-            val a = if (modelKind == OsmoMobileKind.OM4) {
-                OM4_EMA_ALPHA
-            } else {
-                clamp(settings.emaAlpha, 0f, 0.95f)
-            }
-            val filteredYaw = a * emaYaw + (1 - a) * yawCmd
-            val filteredPitch = a * emaPitch + (1 - a) * pitchCmd
             if (modelKind == OsmoMobileKind.OM4) {
-                emaYaw = approach(emaYaw, filteredYaw, OM4_SLEW_PER_UPDATE)
-                emaPitch = approach(emaPitch, filteredPitch, OM4_SLEW_PER_UPDATE)
+                stepOm4(yawCmd, pitchCmd, dt, fresh)
             } else {
-                emaYaw = filteredYaw
-                emaPitch = filteredPitch
+                val a = clamp(settings.emaAlpha, 0f, 0.95f)
+                emaYaw = a * emaYaw + (1 - a) * yawCmd
+                emaPitch = a * emaPitch + (1 - a) * pitchCmd
             }
 
             if (nowMs - lastEmitAtMs >= (BLE_THROTTLE_SECONDS * 1000).toLong()) {
@@ -550,6 +593,38 @@ class SubjectTrackingController(
     }
 
     private fun clamp(v: Float, lo: Float, hi: Float) = min(hi, max(lo, v))
+
+    /** 목표 속도까지 단별 가감속 한도 안에서만 움직인다. 출발·정지·반전·단 변경·놓침이 모두 여기를 지난다. */
+    private fun stepOm4(yawCmd: Float, pitchCmd: Float, dt: Float, fresh: Boolean) {
+        if (fresh) {
+            staleSeconds = 0f
+            goalYaw = OM4_EMA_ALPHA * goalYaw + (1 - OM4_EMA_ALPHA) * yawCmd
+            goalPitch = OM4_EMA_ALPHA * goalPitch + (1 - OM4_EMA_ALPHA) * pitchCmd
+        } else {
+            staleSeconds += dt
+            hasPrevErr = false
+            if (staleSeconds > OM4_STALE_GRACE_SECONDS) {
+                goalYaw = 0f
+                goalPitch = 0f
+            }
+        }
+        val profile = SubjectTrackSpeed.OM4[SubjectTrackSpeed.tier(speedTier)]
+        val seconds = min(dt, OM4_MAX_STEP_SECONDS)
+        emaYaw = ramp(emaYaw, goalYaw, profile, seconds)
+        emaPitch = ramp(emaPitch, goalPitch, profile, seconds)
+    }
+
+    private fun ramp(current: Float, goal: Float, profile: SubjectTrackSpeed.Profile, seconds: Float): Float {
+        val braking = abs(goal) < abs(current) || goal * current < 0f
+        return approach(current, goal, (if (braking) profile.brake else profile.accel) * seconds)
+    }
+
+    private fun clearOm4Motion() {
+        goalYaw = 0f
+        goalPitch = 0f
+        averageDt = 0f
+        staleSeconds = 0f
+    }
 }
 
 /** 자동 인물 선택: 면적 크거나 중앙에 가까운 박스. */

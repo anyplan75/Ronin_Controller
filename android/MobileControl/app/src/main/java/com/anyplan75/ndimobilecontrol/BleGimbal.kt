@@ -64,6 +64,8 @@ class BleGimbal(
     @Volatile private var stickWasLive = false
     /** 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종). */
     @Volatile private var stopFramesLeft = 0
+    /** OM4 요(04/0C) 뒤 04/01·홈으로 넘어가기 전에 보낼 속도 0 프레임 수. writeExec에서만 씀. */
+    private var yawStopLeft = 0
     @Volatile private var lastStickWriteMs = 0L
     private val writeExec = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, ControlProto.BLE_WRITE_QUEUE).apply {
@@ -367,6 +369,7 @@ class BleGimbal(
     private fun startWriteLoop() {
         stopWriteLoop()
         writeCredit = true
+        writeExec.execute { yawStopLeft = 0 }
         lastKeepaliveMs = 0L
         writeFuture = writeExec.scheduleAtFixedRate({
             tickWrite()
@@ -387,6 +390,15 @@ class BleGimbal(
         val stickLive = kotlin.math.abs(s[0]) > 0.001f ||
             kotlin.math.abs(s[1]) > 0.001f ||
             kotlin.math.abs(s[2]) > 0.001f
+        // OM4: 요를 놓으면 속도 0을 먼저 보낸다. 안 보내면 마지막 04/0C가 0.3초 남아 홈·팬과 겹침.
+        if (yawStopLeft > 0 && !(stickLive && adapter.commandFor(s[2]) == OsmoStickCommand.SPEED)) {
+            val at = System.currentTimeMillis()
+            if (at - lastStickWriteMs < ControlProto.BLE_WRITE_INTERVAL_MS) return
+            lastStickWriteMs = at
+            yawStopLeft--
+            writeFrame(DumlFrame.speed(seq++, 0f, 0f, 0f, 1), requeueOnFail = false)
+            return
+        }
         if (stickLive) {
             synchronized(pendingOneShots) { pendingOneShots.removeAll { DumlFrame.isKeepalive(it) } }
         }
@@ -424,6 +436,9 @@ class BleGimbal(
         if (adapter.stickMinIntervalMs > 0L && now - lastStickWriteMs < adapter.stickMinIntervalMs) return
         lastStickWriteMs = now
         phase = Phase.WRITING
+        if (adapter.stickCommand == OsmoStickCommand.JOYSTICK && adapter.commandFor(s[2]) == OsmoStickCommand.SPEED) {
+            yawStopLeft = YAW_STOP_COUNT
+        }
         writeFrame(adapter.stickFrame(seq++, s[0], s[1], s[2]), requeueOnFail = false)
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
@@ -620,6 +635,8 @@ class BleGimbal(
     private fun keyLastName(): String = "${KEY_LAST_NAME}_$slotIndex"
 
     companion object {
+        /** OM4 요를 놓을 때 보낼 속도 0 프레임 수. 한두 장 빠져도 멈추게 3장. */
+        private const val YAW_STOP_COUNT = 3
         private const val PREFS = "[로닌컨트롤]_control_osmo"
         private const val KEY_LAST_ADDR = "last_addr"
         private const val KEY_LAST_NAME = "last_name"
