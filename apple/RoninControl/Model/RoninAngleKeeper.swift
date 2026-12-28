@@ -147,5 +147,5 @@ struct RoninAngleKeeper: Equatable {
         return "보드가 잰 각은 팬 \(Int(pan.rounded()))° 틸트 \(Int(tilt.rounded()))°"
     }
 
-    static let unknownReason = "지금 각도를 몰라 저장하지 않았습니다. 홈을 누르거나 팬·틸트를 움직인 뒤 저장하세요."
+    static let unknownReason = "저장 안 함 · 각도를 모릅니다. 홈을 먼저 누르세요."
 }

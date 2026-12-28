@@ -553,7 +553,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
 
     func savePose(to number: Int) {
         guard out.linkFlags(bay).canSend else {
-            say("연결된 뒤에 저장할 수 있습니다. 지금은 실제 각도를 모릅니다.")
+            say("저장 안 함 · 연결된 뒤에 저장할 수 있습니다.")
             return
         }
         checkAngle()
@@ -581,8 +581,11 @@ final class RoninMotionModel: ObservableObject, Identifiable {
         presets[index].saved = true
         currentFixed = number
         onSettingsChanged?()
-        let gap = angle.difference(from: out.linkFlags(bay).reported).map { " \($0)" } ?? ""
-        say("\(presets[index].name) 에 지금 각을 저장했습니다.\(gap)")
+        if let gap = angle.difference(from: out.linkFlags(bay).reported) {
+            say("\(presets[index].name) 저장 · \(gap)")
+        } else {
+            say("\(presets[index].name) 에 지금 각을 저장했습니다.")
+        }
     }
 
     func renamePreset(_ number: Int, to name: String) {
