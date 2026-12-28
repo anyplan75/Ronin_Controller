@@ -1171,6 +1171,13 @@ final class Studio: ObservableObject {
         }
     }
 
+    /// 보드 펌웨어에 맞는 방향의 요입니다. SC 보드의 버전을 모르면 nil 이고, 요를 보내지 않습니다.
+    private func wireRoll(_ roll: Double, board: C3BoardRecord) -> Double? {
+        let sign = RoninRollSign.wire(roll, slot: board.boardSlot, firmware: c3Socket(for: board).firmware)
+        if sign == nil { noteOffline("\(board.listTitle) 펌웨어 버전을 몰라 요를 보내지 않았습니다.") }
+        return sign
+    }
+
     /// SC Force: 패드 누름 유지 속도(°/s). SC는 UDP 8282 바이너리, RS2는 WS.
     /// 손 떼면 stopRonin. 절대홈·soft 가드는 보드 FW. 끊김 시 보드가 재페어·깨우기.
     func holdRoninRate(panDps: Double, pitchDps: Double, rollDps: Double = 0, boardId: UUID? = nil) async {
@@ -1179,7 +1186,7 @@ final class Studio: ObservableObject {
         if board.boardSlot == .rmsid {
             // 저지연 패드: WS fire 대신 UDP rate. ensureOnline은 최초 1회만(페어·상태용).
             _ = await c3Socket(for: board).ensureOnline(board)
-            RoninUdp.sendRate(host: board.socketHost, panDps: panDps, pitchDps: pitchDps, rollDps: rollDps)
+            RoninUdp.sendRate(host: board.socketHost, panDps: panDps, pitchDps: pitchDps, rollDps: wireRoll(rollDps, board: board) ?? 0)
             return
         }
         if !(await c3Socket(for: board).ensureOnline(board)) { return }
@@ -1247,7 +1254,7 @@ final class Studio: ObservableObject {
             return
         }
         var payload: [String: Any] = ["op": "ronin", "pan": yaw, "yaw": yaw, "pitch": pitch]
-        if roll != 0 { payload["roll"] = roll }
+        if roll != 0, let sendRoll = wireRoll(roll, board: board) { payload["roll"] = sendRoll }
         if home { payload["home"] = true }
         // 연속 팬·틸트(quiet): ack 대기 없이 fire — 체감 <0.5s. 제자리·일반은 command.
         if quiet && !home {
@@ -1340,7 +1347,8 @@ final class Studio: ObservableObject {
             if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
             return
         }
-        let payload: [String: Any] = ["op": "ronin", "action": "yaw", "roll": roll, "yaw": roll]
+        guard let sendRoll = wireRoll(roll, board: board) else { return }
+        let payload: [String: Any] = ["op": "ronin", "action": "yaw", "roll": sendRoll, "yaw": sendRoll]
         let result = await c3Socket(for: board).command(payload, timeout: quiet ? 1.5 : 4)
         if quiet && result.ack { return }
         note(result.sent ? result.reason : "\(board.listTitle) 에 요를 보내지 않았습니다. \(result.reason)")
