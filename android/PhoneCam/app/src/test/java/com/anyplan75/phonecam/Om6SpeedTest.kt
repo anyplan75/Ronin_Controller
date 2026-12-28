@@ -76,6 +76,22 @@ class Om6SpeedTest {
         )
     }
 
+    /** OM4 요만 04/0C. 팬·틸트만이면 04/01 바이트 그대로 · 요를 팬에 섞지 않음. */
+    @Test
+    fun om4YawUsesSpeedFrame() {
+        assertEquals(OsmoStickCommand.JOYSTICK, om4.commandFor(0f))
+        assertEquals(OsmoStickCommand.JOYSTICK, om4.commandFor(0.019f))
+        assertEquals(OsmoStickCommand.SPEED, om4.commandFor(-0.02f))
+        assertArrayEquals(intArrayOf(0, 0, 300), DumlFrame.speedValues(om4.stickFrame(7, 0f, 0f, 1f)))
+        assertArrayEquals(intArrayOf(0, 0, -150), DumlFrame.speedValues(om4.stickFrame(7, 0f, 0f, -0.5f)))
+        // 같이 누른 팬·틸트는 04/01 실측 속도. 틸트 부호는 04/01과 반대.
+        assertArrayEquals(intArrayOf(180, -180, 300), DumlFrame.speedValues(om4.stickFrame(7, 1f, -1f, 1f)))
+        assertNull(DumlFrame.speedValues(om4.stickFrame(7, 1f, 1f, 0f)))
+        // 다른 기종은 기본 명령 그대로.
+        assertEquals(OsmoStickCommand.SPEED, om6.commandFor(0f))
+        assertEquals(OsmoStickCommand.JOYSTICK, GimbalProtocolAdapters.make(OsmoMobileKind.OSMO_OTHER).commandFor(1f))
+    }
+
     /**
      * OM5: 준 2026-12-19 줌만·스틱 무반응 → OM6와 같이 04/0C.
      * 축은 그대로(팬/틸트/롤 분리). 홈 수평 맞춤은 아직 끔.

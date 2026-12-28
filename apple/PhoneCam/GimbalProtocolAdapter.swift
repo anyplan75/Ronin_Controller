@@ -132,6 +132,10 @@ protocol GimbalProtocolAdapter {
     func clampStick(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float)
     /// 앱 이동 명령. 기본 04/01(OM4 기준).
     var stickCommand: OsmoStickCommand { get }
+    /// 이번 입력을 실제로 보낼 명령. 기본은 `stickCommand`. OM4만 요가 있을 때 04/0C.
+    func command(forRoll roll: Float) -> OsmoStickCommand
+    /// 04/0C로 보낼 때 축별 °/s.
+    func speedDps(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float)
     /// stick 프레임 최소 간격(초). 0 = 공통 BLE 간격.
     var stickMinInterval: TimeInterval { get }
     /// 연결 직후 04/4C 모드. 2 = FPV(OM4 기준: 요=roll 개방) · 1 = Follow.
@@ -151,20 +155,26 @@ extension GimbalProtocolAdapter {
     /// speed에서 입력 1.0의 °/s(OM 공개 상한 120).
     var speedPeakDps: Float { 120 }
     func heartbeatFrames(seq: inout UInt16) -> [[UInt8]] { [] }
+    func command(forRoll roll: Float) -> OsmoStickCommand { stickCommand }
+    func speedDps(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
+        let dps = clampStick(pan: pan, tilt: tilt, roll: roll)
+        let k = speedPeakDps / maxStickDps
+        return (dps.panDps * k, dps.pitchDps * k, dps.rollDps * k)
+    }
 
     /// 정규화 입력 → 이 기종이 받는 이동 프레임 한 장.
     /// `rollScale`은 eps·클램프 **뒤**에만 곱함. 반으로 줄여도 원래 움직이던 요는 패킷에 남음.
     func stickFrame(seq: UInt16, pan: Float, tilt: Float, roll: Float, rollScale: Float = 1) -> [UInt8] {
-        let dps = clampStick(pan: pan, tilt: tilt, roll: roll)
-        let rollDps = dps.rollDps * rollScale
-        switch stickCommand {
+        switch command(forRoll: roll) {
         case .joystick:
-            return DumlFrame.stick(seq: seq, panDps: dps.panDps, pitchDps: dps.pitchDps, rollDps: rollDps,
+            let dps = clampStick(pan: pan, tilt: tilt, roll: roll)
+            return DumlFrame.stick(seq: seq, panDps: dps.panDps, pitchDps: dps.pitchDps,
+                                   rollDps: dps.rollDps * rollScale,
                                    refDps: maxStickDps, peakDelta: stickAxisPeakDelta)
         case .speed:
-            let k = speedPeakDps / maxStickDps
-            return DumlFrame.speed(seq: seq, panDps: dps.panDps * k, pitchDps: dps.pitchDps * k,
-                                   rollDps: rollDps * k)
+            let dps = speedDps(pan: pan, tilt: tilt, roll: roll)
+            return DumlFrame.speed(seq: seq, panDps: dps.panDps, pitchDps: dps.pitchDps,
+                                   rollDps: dps.rollDps * rollScale)
         }
     }
 
@@ -196,7 +206,9 @@ extension GimbalProtocolAdapter {
     }
 }
 
-/// OM4 기준(실기 성공). **04/01 Assist Δ660** · Mimo 없음.
+/// OM4 기준(실기 성공). 팬·틸트 = **04/01 Assist Δ660** · Mimo 없음.
+/// 요(roll) = **04/0C 속도**. 04/01의 roll 칸은 실기에서 계속 무반응이고(12-10~12-28),
+/// 공개 자료 om-research(OM2~4)도 roll은 속도 모드에서만 돌았다고 적음.
 /// 준 TF103: 04/0C로 바꾸자 전 단 최고속·틸트 반대·요 과속·추적 인식 급락 → 성공 경로로 복구.
 struct OM4Adapter: GimbalProtocolAdapter {
     let kind: OsmoMobileKind = .om4
@@ -220,6 +232,21 @@ struct OM4Adapter: GimbalProtocolAdapter {
         }
         let m = maxStickDps
         return (unit(pan) * m, unit(-tilt) * m, unit(roll) * m)
+    }
+
+    /// 요 입력 1.0의 °/s. TF103은 78~120이라 「요 과속」 → OM5 보통~빠름(24~42) 사이.
+    static let yawPeakDps: Float = 30
+    /// 요와 함께 누른 팬·틸트. 04/01 풀스틱 실측(약 15~19°/s)에 맞춰 명령이 바뀌어도 속도가 튀지 않게.
+    static let mixedPeakDps: Float = 18
+
+    func command(forRoll roll: Float) -> OsmoStickCommand {
+        abs(roll) >= OsmoModelGain.speedEps ? .speed : .joystick
+    }
+
+    /// 틸트 부호는 04/01과 반대(TF103에서 −를 그대로 써 위아래가 뒤집힘).
+    func speedDps(pan: Float, tilt: Float, roll: Float) -> (panDps: Float, pitchDps: Float, rollDps: Float) {
+        func unit(_ v: Float) -> Float { abs(v) < OsmoModelGain.speedEps ? 0 : max(-1, min(1, v)) }
+        return (unit(pan) * Self.mixedPeakDps, unit(tilt) * Self.mixedPeakDps, unit(roll) * Self.yawPeakDps)
     }
 }
 

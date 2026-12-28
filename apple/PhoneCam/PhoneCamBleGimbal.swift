@@ -406,6 +406,11 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private var lastStickEmitAt = Date.distantPast
     /// bleWriteQueue 전용. 손 뗀 뒤 남은 정지 프레임 수(04/0C 기종).
     private var stopFramesLeft = 0
+    /// bleWriteQueue 전용. OM4 요(04/0C) 뒤 04/01·홈으로 넘어가기 전에 보낼 속도 0 프레임 수.
+    private var yawStopLeft = 0
+    private static let yawStopCount = 3
+    /// 마지막으로 보낸 이동 명령이 04/0C인지(진단 줄 표시용).
+    private var lastMotionWasSpeed = false
 
     /// 홈 뒤 수평 맞춤(OM6·OM7). 사람이 패드를 움직이면 바로 그만둠. 0 입력(손 뗌 반복)은 무시.
     private var levelGen = 0
@@ -754,6 +759,9 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }
         stickLock.unlock()
         let frame = adapter.stickFrame(seq: nextSeq(), pan: pan, tilt: tilt, roll: roll, rollScale: rollScale)
+        if adapter.stickCommand == .joystick, adapter.command(forRoll: roll) == .speed {
+            yawStopLeft = Self.yawStopCount
+        }
         remember(frame)
         writeFrame(frame, requeueOnFail: false)
         return frame
@@ -811,11 +819,13 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
                 lastTiltAxis = axes.tilt
                 lastRollAxis = axes.roll
                 lastPanAxis = axes.pan
+                lastMotionWasSpeed = false
                 lastStickSentSeq = DumlFrame.seq(frame)
                 lastWasRecenter = false
                 publishDiag(txHint: "stick")
             } else if let v = DumlFrame.speedValues(frame) {
                 lastSpeedDeci = v
+                lastMotionWasSpeed = true
                 lastStickSentSeq = DumlFrame.seq(frame)
                 lastWasRecenter = false
                 publishDiag(txHint: "speed")
@@ -842,7 +852,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         }()
         let ack = lastStickAckCode.map { String(format: "%02x", $0) } ?? "-"
         // 04/0C 기종은 축값 대신 보낸 속도(0.1°/s 팬/틸트/롤)를 보여 줌.
-        let motion = adapter.stickCommand == .speed
+        let motion = adapter.stickCommand == .speed || lastMotionWasSpeed
             ? "cmd=0C spd=\(lastSpeedDeci.pan)/\(lastSpeedDeci.tilt)/\(lastSpeedDeci.roll)"
             : String(format: "axis=%u/%u/%u Δ=%d/%d/%d",
                      lastTiltAxis, lastRollAxis, lastPanAxis, dTilt, dRoll, dPan)
@@ -969,6 +979,7 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
     private func startWriteLoop() {
         stopWriteLoop()
         bleWriteCredit = true
+        bleWriteQueue.async { [weak self] in self?.yawStopLeft = 0 }
         lastKeepaliveAt = .distantPast
         let t = DispatchSource.makeTimerSource(queue: bleWriteQueue)
         t.schedule(deadline: .now() + PhoneCamProto.bleWriteInterval,
@@ -995,6 +1006,16 @@ final class PhoneCamBleGimbal: NSObject, ObservableObject {
         let pan = stickPan, tilt = stickTilt, roll = stickRoll
         stickLock.unlock()
         let stickLive = abs(pan) > 0.001 || abs(tilt) > 0.001 || abs(roll) > 0.001
+        // OM4: 요를 놓으면 속도 0을 먼저 보낸다. 안 보내면 마지막 04/0C가 0.3초 남아 홈·팬과 겹침.
+        if yawStopLeft > 0, !(stickLive && adapter.command(forRoll: roll) == .speed) {
+            if now.timeIntervalSince(lastStickEmitAt) < PhoneCamProto.bleWriteInterval * 0.9 { return }
+            lastStickEmitAt = now
+            yawStopLeft -= 1
+            let stop = DumlFrame.speed(seq: nextSeq(), panDps: 0, pitchDps: 0, holdDeci: 1)
+            remember(stop)
+            writeFrame(stop, requeueOnFail: false)
+            return
+        }
         // stick 중엔 하트비트·one-shot이 틱을 훔치지 않게(준 멈칫).
         if !stickLive, writeChar != nil, now.timeIntervalSince(lastHeartbeatAt) >= 1.0 {
             lastHeartbeatAt = now

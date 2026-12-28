@@ -38,6 +38,8 @@ final class SubjectTrackingService: ObservableObject {
     private var stickArmed = false
     /// 탐색 중 연속 인식(표시용). 자동 LOCKED는 끔 — ON만으로 요·자세가 움직이던 문제(준 TF89).
     private var huntHitFrames = 0
+    /// 고른 대상을 놓쳐 멈춰서 기다리는 중.
+    private var waitingForTarget = false
     private let autoLockAfterHits = Int.max
 
     /// Control TCP stick=0이 추적 aim을 덮어쓰지 않게 Host가 조회.
@@ -104,15 +106,11 @@ final class SubjectTrackingService: ObservableObject {
         return false
     }
 
-    /// 미리보기 탭. 주황 박스가 있으면 그 중심으로 시드(탭 좌표 빗나가도 LOCKED).
+    /// 미리보기 탭. 주황 박스 안이면 그 중심, 다른 곳이면 찍은 자리를 잠근다(어디를 찍어도 LOCKED).
     func tap(at normalized: CGPoint) {
         guard enabled else { return }
-        if let t = output.target, output.phase == .hunting || !t.locked {
-            let c = CGPoint(x: t.rect.midX, y: t.rect.midY)
-            applyLockSeed(at: c)
-            return
-        }
-        applyLockSeed(at: normalized)
+        let orange = output.target.flatMap { output.phase == .hunting || !$0.locked ? $0.rect : nil }
+        applyLockSeed(at: SubjectTrackLock.tapSeed(tap: normalized, orange: orange))
     }
 
     /// 현재 인식/가이드 박스 또는 화면 상단 중앙으로 즉시 LOCKED·stickArmed.
@@ -131,6 +129,7 @@ final class SubjectTrackingService: ObservableObject {
             y: min(1, max(0, normalized.y))
         )
         stickArmed = true
+        waitingForTarget = false
         huntHitFrames = 0
         boxSmooth.reset()
         vision.region = settings.region
@@ -185,6 +184,7 @@ final class SubjectTrackingService: ObservableObject {
     private func stopWithBurst(reason: String) {
         enabled = false
         stickArmed = false
+        waitingForTarget = false
         huntHitFrames = 0
         boxSmooth.reset()
         vision.clearLock()
@@ -231,7 +231,15 @@ final class SubjectTrackingService: ObservableObject {
         vision.frameAspect = bw / bh
         vision.region = settings.region
         vision.modelKind = ble?.linkedKind ?? .unknown
-        var det = vision.process(pixelBuffer: small)
+        var det = vision.process(pixelBuffer: small, now: now)
+        if stickArmed, let lost = det, lost.waiting {
+            holdForTarget(rect: lost.rect, now: now)
+            return
+        }
+        if waitingForTarget {
+            waitingForTarget = false
+            boxSmooth.reset()
+        }
         if ble?.linkedKind == .om4, let raw = det {
             let smoothed = boxSmooth.apply(raw.rect)
             det = SubjectVisionTracker.Detection(
@@ -302,6 +310,23 @@ final class SubjectTrackingService: ObservableObject {
         // 추적 가로=팬, 세로=틸트. 요(roll)는 쓰지 않음. 패드 요는 그대로.
         // 요 명령은 −errX. 패드 +팬은 오른쪽이므로 팬 = −yaw(= +errX).
         ble?.setTrackingStick(pan: -out.yaw, tilt: out.pitch, roll: 0)
+    }
+
+    /// 놓친 동안 짐벌을 세우고 마지막 자리에 박스를 둔다. 마지막 오차로 계속 밀면 대상에서 더 멀어진다.
+    private func holdForTarget(rect: CGRect, now: Date) {
+        let out = controller.hold(rect: rect, now: now, modelKind: ble?.linkedKind ?? .unknown)
+        lastProcessAt = now
+        // 단계 이름은 locked 유지 — Control이 다른 값이면 「잠금 전」으로 읽어 끄기 버튼이 다시 잠그기가 된다.
+        output = SubjectTrackOutput(
+            yaw: 0, pitch: 0, phase: .locked,
+            target: SubjectTrackTarget(rect: out.target?.rect ?? rect, locked: true), errX: 0, errY: 0
+        )
+        if waitingForTarget {
+            ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
+        } else {
+            waitingForTarget = true
+            ble?.requestTrackingStopBurst(count: SubjectTrackingController.stopPacketCount)
+        }
     }
 
     private func downscaleIfNeeded(_ src: CVPixelBuffer) -> CVPixelBuffer? {

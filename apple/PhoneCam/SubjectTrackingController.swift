@@ -186,11 +186,33 @@ enum SubjectTrackLock {
         hypot(a.midX - b.midX, a.midY - b.midY)
     }
 
-    /// 감지 박스(얼굴·인물)가 잠금 박스와 같은 대상으로 볼 수 있는지.
-    static func nearLock(_ det: CGRect, locked: CGRect) -> Bool {
-        let pad = locked.insetBy(dx: -0.05, dy: -0.05)
-        if pad.contains(CGPoint(x: det.midX, y: det.midY)) { return true }
-        return centerDistance(det, locked) <= maxCenterJump
+    /// 겹친 넓이 / 합친 넓이.
+    static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let inter = a.intersection(b)
+        if inter.isNull { return 0 }
+        let u = a.width * a.height + b.width * b.height - inter.width * inter.height
+        return u > 0 ? inter.width * inter.height / u : 0
+    }
+
+    /// Control이 「지금 박스로 잠금」을 뜻할 때 보내는 고정 탭 자리(iPhone·Android Control 공통).
+    static let togglePoint = CGPoint(x: 0.5, y: 0.42)
+
+    /// 탭으로 잠글 자리. 주황 박스 안(약간 여유)이나 잠금 버튼이면 박스 중심, 다른 곳을 찍었으면 찍은 자리.
+    static func tapSeed(tap: CGPoint, orange: CGRect?) -> CGPoint {
+        guard let orange else { return tap }
+        let isToggle = hypot(tap.x - togglePoint.x, tap.y - togglePoint.y) < 0.002
+        if isToggle || orange.insetBy(dx: -0.04, dy: -0.04).contains(tap) {
+            return CGPoint(x: orange.midX, y: orange.midY)
+        }
+        return tap
+    }
+
+    /// 탭한 사람 고르기. 탭이 들어간 박스가 먼저, 없으면 아주 가까운 박스만. 멀면 nil(찍은 자리를 그대로 잠금).
+    static func tapped(_ tap: CGPoint, regionRects: [CGRect]) -> Int? {
+        func d(_ i: Int) -> CGFloat { hypot(regionRects[i].midX - tap.x, regionRects[i].midY - tap.y) }
+        let inside = regionRects.indices.filter { regionRects[$0].contains(tap) }
+        if let hit = inside.min(by: { d($0) < d($1) }) { return hit }
+        return regionRects.indices.filter { d($0) < 0.15 }.min(by: { d($0) < d($1) })
     }
 
     /// 객체 추적 박스가 한 프레임에 너무 뛰거나 크기가 급변하면 버린다.
@@ -201,6 +223,124 @@ enum SubjectTrackLock {
         if wr > maxSizeRatio || wr < minSizeRatio { return false }
         if hr > maxSizeRatio || hr < minSizeRatio { return false }
         return true
+    }
+}
+
+/// 고른 대상의 색 지문(색상·밝기 분포). 다시 잡을 때 같은 대상인지 비교만 하고 저장·전송하지 않는다.
+struct SubjectAppearance: Equatable {
+    static let hueBins = 12
+    static let grayBins = 6
+    static let binCount = hueBins * 2 + grayBins
+    /// 합 1.
+    private(set) var bins: [Float]
+
+    init?(bins raw: [Float]) {
+        let total = raw.reduce(0, +)
+        guard raw.count == Self.binCount, total > 0 else { return nil }
+        bins = raw.map { $0 / total }
+    }
+
+    /// 0…1. 1 = 같은 분포(Bhattacharyya 계수).
+    func similarity(to other: SubjectAppearance) -> Float {
+        var sum: Float = 0
+        for i in 0..<Self.binCount { sum += (bins[i] * other.bins[i]).squareRoot() }
+        return min(1, sum)
+    }
+
+    /// 조명·자세가 천천히 바뀌는 만큼만 따라간다.
+    func blended(with next: SubjectAppearance, keep: Float) -> SubjectAppearance {
+        var out = self
+        for i in 0..<Self.binCount { out.bins[i] = keep * bins[i] + (1 - keep) * next.bins[i] }
+        return out
+    }
+
+    /// 한 화소를 칸에 나눠 담는다. 이웃 칸에도 나눠 경계의 작은 색 변화로 값이 튀지 않게.
+    static func add(r: Float, g: Float, b: Float, to bins: inout [Float]) {
+        let maxV = max(r, g, b), minV = min(r, g, b), delta = maxV - minV
+        let sat = maxV > 0 ? delta / maxV : 0
+        if sat < 0.2 || maxV < 0.15 {
+            let pos = maxV * Float(grayBins - 1)
+            let lo = min(grayBins - 1, Int(pos)), hi = min(grayBins - 1, lo + 1)
+            let f = pos - Float(lo)
+            bins[hueBins * 2 + lo] += 1 - f
+            bins[hueBins * 2 + hi] += f
+            return
+        }
+        var hue: Float
+        if maxV == r { hue = (g - b) / delta } else if maxV == g { hue = 2 + (b - r) / delta } else { hue = 4 + (r - g) / delta }
+        if hue < 0 { hue += 6 }
+        let pos = hue / 6 * Float(hueBins)
+        let lo = Int(pos) % hueBins, hi = (lo + 1) % hueBins
+        let f = pos - Float(Int(pos))
+        let base = maxV < 0.5 ? 0 : hueBins
+        bins[base + lo] += 1 - f
+        bins[base + hi] += f
+    }
+
+    /// 색을 잴 칸. 머리만 고르면 피부색은 다들 비슷해서 옷까지 내려 잰다.
+    static func sampleRect(for box: CGRect, region: SubjectTrackRegion) -> CGRect {
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        if region == .head {
+            return CGRect(x: box.minX - box.width * 0.3, y: box.minY,
+                          width: box.width * 1.6, height: box.height * 2.2).intersection(unit)
+        }
+        return box.insetBy(dx: box.width * 0.15, dy: box.height * 0.10).intersection(unit)
+    }
+}
+
+/// 놓친 뒤 「같은 대상」만 다시 고르는 규칙. 확실하지 않으면 nil — 멈춰서 기다린다.
+enum SubjectReacquire {
+    struct Candidate: Equatable {
+        /// 구역 박스.
+        var rect: CGRect
+        /// 고른 대상과의 색 비슷함. nil = 못 잼(조명 급변 등) → 겹침으로만 판단.
+        var similarity: Float?
+    }
+
+    static let minSimilarity: Float = 0.75
+    /// 자리가 멀수록 색이 더 비슷해야 한다.
+    static let farPenalty: Float = 0.35
+    static let maxSimilarityNeeded: Float = 0.90
+    static let minOverlapWithoutColor: CGFloat = 0.3
+    /// 비슷함 차이가 이보다 작으면 색만으로 구분하지 못한 것으로 본다.
+    static let ambiguousMargin: Float = 0.06
+
+    /// 놓친 시간만큼 찾는 범위를 넓힌다(화면 비율).
+    static func radius(lostFor: TimeInterval) -> CGFloat {
+        min(0.6, 0.16 + 0.12 * CGFloat(max(0, lostFor)))
+    }
+
+    static func requiredSimilarity(distance: CGFloat) -> Float {
+        min(maxSimilarityNeeded, minSimilarity + farPenalty * Float(distance))
+    }
+
+    static func pick(lock: CGRect, candidates: [Candidate], lostFor: TimeInterval) -> Int? {
+        let reach = radius(lostFor: lostFor)
+        let passed = candidates.indices.filter { i in
+            let c = candidates[i]
+            let d = SubjectTrackLock.centerDistance(c.rect, lock)
+            let ratio = c.rect.height / max(lock.height, 0.02)
+            guard d <= reach, ratio > 0.5, ratio < 2.0 else { return false }
+            if let s = c.similarity { return s >= requiredSimilarity(distance: d) }
+            return SubjectTrackLock.overlap(c.rect, lock) >= minOverlapWithoutColor
+        }
+        func looks(_ i: Int) -> Float { candidates[i].similarity ?? 0 }
+        guard let best = passed.max(by: { looks($0) < looks($1) }) else { return nil }
+        // 같은 사람의 얼굴·몸 박스는 한 명으로 친다.
+        let rivals = passed.filter { i in
+            i != best && looks(best) - looks(i) < ambiguousMargin
+                && SubjectTrackLock.overlap(candidates[i].rect, candidates[best].rect) < 0.3
+                && SubjectTrackLock.centerDistance(candidates[i].rect, candidates[best].rect) > 0.06
+        }
+        guard !rivals.isEmpty else { return best }
+        // 옷이 비슷한 사람이 여럿이면 마지막 자리에 뚜렷하게 가까운 쪽만. 아니면 기다린다.
+        let byDistance = (rivals + [best]).sorted {
+            SubjectTrackLock.centerDistance(candidates[$0].rect, lock)
+                < SubjectTrackLock.centerDistance(candidates[$1].rect, lock)
+        }
+        let near = SubjectTrackLock.centerDistance(candidates[byDistance[0]].rect, lock)
+        let next = SubjectTrackLock.centerDistance(candidates[byDistance[1]].rect, lock)
+        return near <= 0.10 && near < next * 0.5 ? byDistance[0] : nil
     }
 }
 
@@ -433,6 +573,24 @@ final class SubjectTrackingController {
         return SubjectTrackOutput(
             yaw: 0, pitch: 0, phase: .stopping, target: nil,
             errX: 0, errY: 0, centerX: 0.5, centerY: 0.5, modelMul: 1
+        )
+    }
+
+    /// 고른 대상을 놓쳐 기다리는 동안. 속도 0 · 추적은 켜 둠(1.5초 자동 종료 없음).
+    func hold(rect: CGRect, now: Date = Date(), modelKind: OsmoMobileKind = .unknown) -> SubjectTrackOutput {
+        if pendingStopLeft > 0 || phase == .idle {
+            return update(targetCenter: nil, targetRect: nil, locked: false, now: now, modelKind: modelKind)
+        }
+        phase = .searching
+        lastSeenAt = now
+        emaYaw = 0
+        emaPitch = 0
+        hasPrevErr = false
+        lastTarget = SubjectTrackTarget(rect: rect, locked: true)
+        return SubjectTrackOutput(
+            yaw: 0, pitch: 0, phase: .searching, target: lastTarget, errX: 0, errY: 0,
+            centerX: Float(rect.midX), centerY: Float(rect.midY),
+            modelMul: OsmoModelGain.trackMultiplier(for: modelKind)
         )
     }
 

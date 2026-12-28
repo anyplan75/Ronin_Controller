@@ -21,20 +21,40 @@ class OsmoStickSpeedTest {
     @Test
     fun om4AndroidClearThreeTiers() {
         val k = OsmoMobileKind.OM4
-        // v44: 세 단 모두 올림. 풀스틱도 느림<보통<빠름.
-        assertEquals(0.78f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
-        assertEquals(0.94f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
+        // 12-28: v44 × 1.2. 풀스틱은 출력 상한 1.0에 걸려 보통=빠름.
+        assertEquals(0.936f, OsmoStickSpeed.scale(0, 1f, k), 1e-6f)
+        assertEquals(1.0f, OsmoStickSpeed.scale(1, 1f, k), 1e-6f)
         assertEquals(1.0f, OsmoStickSpeed.scale(2, 1f, k), 1e-6f)
-        val raw = 0.25f
+        val raw = 0.2f
         val s = OsmoStickSpeed.scale(0, raw, k)
         val n = OsmoStickSpeed.scale(1, raw, k)
         val f = OsmoStickSpeed.scale(2, raw, k)
-        assertEquals(0.468f, s, 1e-4f)
-        assertEquals(0.705f, n, 1e-4f)
-        assertEquals(1.0f, f, 1e-4f)
+        assertEquals(0.44928f, s, 1e-4f)
+        assertEquals(0.6768f, n, 1e-4f)
+        assertEquals(0.96f, f, 1e-4f)
         assertTrue(s < n && n < f)
         assertTrue(OsmoStickSpeed.scale(2, 0.25f, k) > 0.25f)
         assertEquals(44, OsmoStickSpeed.SCALE_VERSION)
+    }
+
+    /** 모든 입력에서 v44 출력 × 1.2, 상한 1.0. */
+    @Test
+    fun om4AndroidIsTwentyPercentFasterUntilClamp() {
+        val v44 = listOf(0.78f to 2.4f, 0.94f to 3.0f, 1.0f to 4.0f)
+        for ((tier, old) in v44.withIndex()) {
+            for (step in 1..20) {
+                val raw = step / 20f
+                val before = (raw * old.second).coerceAtMost(1f) * old.first
+                val expected = (before * 1.2f).coerceAtMost(1f)
+                val now = OsmoStickSpeed.scale(tier, raw, OsmoMobileKind.OM4)
+                // 보통은 꺾이는 지점이 달라 상한 근처에서만 조금 더 빠를 수 있음.
+                assertTrue("단 $tier 입력 $raw", now >= expected - 1e-3f && now <= 1f)
+                assertEquals("단 $tier 반대 방향", -now, OsmoStickSpeed.scale(tier, -raw, OsmoMobileKind.OM4), 1e-6f)
+            }
+        }
+        assertEquals(1.2f, OsmoStickSpeed.scale(0, 0.1f, OsmoMobileKind.OM4) / (0.1f * 2.4f * 0.78f), 1e-3f)
+        assertEquals(1.2f, OsmoStickSpeed.scale(1, 0.1f, OsmoMobileKind.OM4) / (0.1f * 3.0f * 0.94f), 1e-3f)
+        assertEquals(1.2f, OsmoStickSpeed.scale(2, 0.1f, OsmoMobileKind.OM4) / (0.1f * 4.0f), 1e-3f)
     }
 
     @Test

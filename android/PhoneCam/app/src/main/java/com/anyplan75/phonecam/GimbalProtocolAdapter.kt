@@ -188,6 +188,14 @@ interface GimbalProtocolAdapter {
     val hardTiltDeg: Float? get() = null
     /** 앱 이동 명령. 기본 04/01(OM4 기준). */
     val stickCommand: OsmoStickCommand get() = OsmoStickCommand.JOYSTICK
+    /** 이번 입력을 실제로 보낼 명령. 기본은 `stickCommand`. OM4만 요가 있을 때 04/0C. */
+    fun commandFor(roll: Float): OsmoStickCommand = stickCommand
+    /** 04/0C로 보낼 때 축별 °/s(팬·틸트·롤). */
+    fun speedDps(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        val (p, t, r) = clampStick(pan, tilt, roll)
+        val k = speedPeakDps / maxStickDps
+        return Triple(p * k, t * k, r * k)
+    }
     /** SPEED에서 입력 1.0의 °/s(OM 공개 상한 120). */
     val speedPeakDps: Float get() = 120f
     /** stick 프레임 최소 간격(ms). 0 = 공통 BLE 간격(~30Hz). */
@@ -200,16 +208,17 @@ interface GimbalProtocolAdapter {
     val levelsAfterRecenter: Boolean get() = false
 
     /** 정규화 입력 → 이 기종이 받는 이동 프레임 한 장. */
-    fun stickFrame(seq: Int, pan: Float, tilt: Float, roll: Float): ByteArray {
-        val (p, t, r) = clampStick(pan, tilt, roll)
-        return when (stickCommand) {
-            OsmoStickCommand.JOYSTICK -> DumlFrame.stick(seq, p, t, r, maxStickDps, stickAxisPeakDelta)
+    fun stickFrame(seq: Int, pan: Float, tilt: Float, roll: Float): ByteArray =
+        when (commandFor(roll)) {
+            OsmoStickCommand.JOYSTICK -> {
+                val (p, t, r) = clampStick(pan, tilt, roll)
+                DumlFrame.stick(seq, p, t, r, maxStickDps, stickAxisPeakDelta)
+            }
             OsmoStickCommand.SPEED -> {
-                val k = speedPeakDps / maxStickDps
-                DumlFrame.speed(seq, p * k, t * k, r * k)
+                val (p, t, r) = speedDps(pan, tilt, roll)
+                DumlFrame.speed(seq, p, t, r)
             }
         }
-    }
 
     /** 손을 뗄 때 한 번 보낼 정지 프레임. 04/01 기종은 짐벌 쪽 시간 초과로 멈춰 null. */
     fun stopFrame(seq: Int): ByteArray? =
@@ -240,7 +249,7 @@ interface GimbalProtocolAdapter {
 }
 
 /**
- * OM4 기준. **04/01 Assist**. 준 TF103: 04/0C로 바꾸자 과속·틸트 반대·추적 급락 → 복구.
+ * OM4 기준. 팬·틸트 **04/01 Assist** · 요만 **04/0C**. 준 TF103: 04/0C로 바꾸자 과속·틸트 반대·추적 급락 → 복구.
  */
 class OM4Adapter : GimbalProtocolAdapter {
     override val kind = OsmoMobileKind.OM4
@@ -255,6 +264,23 @@ class OM4Adapter : GimbalProtocolAdapter {
         fun u(v: Float) = v.coerceIn(-1f, 1f)
         val m = maxStickDps
         return Triple(u(pan) * m, u(-tilt) * m, u(roll) * m)
+    }
+
+    /** 요 = 04/0C(04/01 roll 칸은 실기 무반응 · om-research도 roll은 속도 모드에서만). iOS `OM4Adapter`와 같은 값. */
+    override fun commandFor(roll: Float): OsmoStickCommand =
+        if (kotlin.math.abs(roll) >= 0.02f) OsmoStickCommand.SPEED else OsmoStickCommand.JOYSTICK
+
+    /** 틸트 부호는 04/01과 반대(TF103에서 −를 그대로 써 위아래가 뒤집힘). */
+    override fun speedDps(pan: Float, tilt: Float, roll: Float): Triple<Float, Float, Float> {
+        fun u(v: Float) = if (kotlin.math.abs(v) < 0.02f) 0f else v.coerceIn(-1f, 1f)
+        return Triple(u(pan) * MIXED_PEAK_DPS, u(tilt) * MIXED_PEAK_DPS, u(roll) * YAW_PEAK_DPS)
+    }
+
+    companion object {
+        /** 요 입력 1.0의 °/s. TF103은 78~120이라 「요 과속」 → OM5 보통~빠름(24~42) 사이. */
+        const val YAW_PEAK_DPS = 30f
+        /** 요와 함께 누른 팬·틸트. 04/01 풀스틱 실측(약 15~19°/s)에 맞춤. */
+        const val MIXED_PEAK_DPS = 18f
     }
 }
 
