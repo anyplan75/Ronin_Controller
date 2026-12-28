@@ -18,6 +18,9 @@
 		D40000000000000000000002 /* SmartControlRonin-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "SmartControlRonin-Info.plist"; sourceTree = "<group>"; };
 		D40000000000000000000003 /* SmartControlRonin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SmartControlRonin.entitlements; sourceTree = "<group>"; };
 		D40000000000000000000101 /* SmartControlRoninTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SmartControlRoninTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		E50000000000000000000001 /* SmartControlGoPro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SmartControlGoPro.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E50000000000000000000002 /* SmartControlGoPro-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "SmartControlGoPro-Info.plist"; sourceTree = "<group>"; };
+		E50000000000000000000101 /* SmartControlGoProTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SmartControlGoProTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -72,6 +75,42 @@
 			);
 			target = D40000000000000000000109 /* SmartControlRoninTests */;
 		};
+		E50000000000000000000201 /* Exceptions for "RoninControl" folder in "SmartControlGoPro" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Model/Profile.swift,
+				Model/RoninAngleKeeper.swift,
+				Protocol/BoardOta.swift,
+				Protocol/BoardSocket.swift,
+				Protocol/C3Board.swift,
+				Protocol/DeviceHTTP.swift,
+				Protocol/GoProCatalog.swift,
+				Protocol/RoninRuntimeConfig.swift,
+			);
+			target = E50000000000000000000009 /* SmartControlGoPro */;
+		};
+		E50000000000000000000202 /* Exceptions for "RoninControl" folder in "SmartControlGoProTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Model/Profile.swift,
+				Model/RoninAngleKeeper.swift,
+				Protocol/BoardOta.swift,
+				Protocol/BoardSocket.swift,
+				Protocol/C3Board.swift,
+				Protocol/DeviceHTTP.swift,
+				Protocol/GoProCatalog.swift,
+				Protocol/RoninRuntimeConfig.swift,
+			);
+			target = E50000000000000000000109 /* SmartControlGoProTests */;
+		};
+		E50000000000000000000203 /* Exceptions for "SmartControlGoPro" folder in "SmartControlGoProTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Model/GoProDesk.swift,
+				Model/HubState.swift,
+			);
+			target = E50000000000000000000109 /* SmartControlGoProTests */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -80,6 +119,8 @@
 			exceptions = (
 				D40000000000000000000201 /* Exceptions for "RoninControl" folder in "SmartControlRonin" target */,
 				D40000000000000000000202 /* Exceptions for "RoninControl" folder in "SmartControlRoninTests" target */,
+				E50000000000000000000201 /* Exceptions for "RoninControl" folder in "SmartControlGoPro" target */,
+				E50000000000000000000202 /* Exceptions for "RoninControl" folder in "SmartControlGoProTests" target */,
 			);
 			path = RoninControl;
 			sourceTree = "<group>";
@@ -105,6 +146,19 @@
 		D40000000000000000000104 /* SmartControlRoninTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = SmartControlRoninTests;
+			sourceTree = "<group>";
+		};
+		E50000000000000000000004 /* SmartControlGoPro */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				E50000000000000000000203 /* Exceptions for "SmartControlGoPro" folder in "SmartControlGoProTests" target */,
+			);
+			path = SmartControlGoPro;
+			sourceTree = "<group>";
+		};
+		E50000000000000000000104 /* SmartControlGoProTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = SmartControlGoProTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -138,6 +192,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E50000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E50000000000000000000106 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -149,6 +217,8 @@
 				B20000000000000000000004 /* NDIMobileCamera */,
 				D40000000000000000000004 /* SmartControlRonin */,
 				D40000000000000000000104 /* SmartControlRoninTests */,
+				E50000000000000000000004 /* SmartControlGoPro */,
+				E50000000000000000000104 /* SmartControlGoProTests */,
 				A10000000000000000000007 /* Support */,
 				A10000000000000000000008 /* Products */,
 			);
@@ -163,6 +233,7 @@
 				B20000000000000000000002 /* NDIMobileCamera-Info.plist */,
 				B20000000000000000000003 /* NDIMobileCamera.entitlements */,
 				D40000000000000000000002 /* SmartControlRonin-Info.plist */,
+				E50000000000000000000002 /* SmartControlGoPro-Info.plist */,
 				D40000000000000000000003 /* SmartControlRonin.entitlements */,
 			);
 			path = Support;
@@ -175,6 +246,8 @@
 				B20000000000000000000001 /* NDIMobileCamera.app */,
 				D40000000000000000000001 /* SmartControlRonin.app */,
 				D40000000000000000000101 /* SmartControlRoninTests.xctest */,
+				E50000000000000000000001 /* SmartControlGoPro.app */,
+				E50000000000000000000101 /* SmartControlGoProTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -270,6 +343,49 @@
 			productReference = D40000000000000000000101 /* SmartControlRoninTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		E50000000000000000000009 /* SmartControlGoPro */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E5000000000000000000000C /* Build configuration list for PBXNativeTarget "SmartControlGoPro" */;
+			buildPhases = (
+				E5000000000000000000000A /* Sources */,
+				E50000000000000000000006 /* Frameworks */,
+				E5000000000000000000000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				E50000000000000000000004 /* SmartControlGoPro */,
+			);
+			name = SmartControlGoPro;
+			packageProductDependencies = (
+			);
+			productName = SmartControlGoPro;
+			productReference = E50000000000000000000001 /* SmartControlGoPro.app */;
+			productType = "com.apple.product-type.application";
+		};
+		E50000000000000000000109 /* SmartControlGoProTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E5000000000000000000010C /* Build configuration list for PBXNativeTarget "SmartControlGoProTests" */;
+			buildPhases = (
+				E5000000000000000000010A /* Sources */,
+				E50000000000000000000106 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				E50000000000000000000104 /* SmartControlGoProTests */,
+			);
+			name = SmartControlGoProTests;
+			packageProductDependencies = (
+			);
+			productName = SmartControlGoProTests;
+			productReference = E50000000000000000000101 /* SmartControlGoProTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -289,6 +405,12 @@
 						CreatedOnToolsVersion = 16.0;
 					};
 					D40000000000000000000109 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					E50000000000000000000009 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					E50000000000000000000109 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -312,6 +434,8 @@
 				B20000000000000000000009 /* NDIMobileCamera */,
 				D40000000000000000000009 /* SmartControlRonin */,
 				D40000000000000000000109 /* SmartControlRoninTests */,
+				E50000000000000000000009 /* SmartControlGoPro */,
+				E50000000000000000000109 /* SmartControlGoProTests */,
 			);
 		};
 /* End PBXProject section */
@@ -332,6 +456,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		D4000000000000000000000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E5000000000000000000000B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -363,6 +494,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		D4000000000000000000010A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E5000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E5000000000000000000010A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -685,6 +830,98 @@
 			};
 			name = Release;
 		};
+		E50000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Support/SmartControlGoPro-Info.plist";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlGoPro;
+				PRODUCT_NAME = SmartControlGoPro;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		E50000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Support/SmartControlGoPro-Info.plist";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlGoPro;
+				PRODUCT_NAME = SmartControlGoPro;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		E50000000000000000000111 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlGoProTests;
+				PRODUCT_NAME = SmartControlGoProTests;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		E50000000000000000000112 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlGoProTests;
+				PRODUCT_NAME = SmartControlGoProTests;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -729,6 +966,24 @@
 			buildConfigurations = (
 				D40000000000000000000111 /* Debug */,
 				D40000000000000000000112 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E5000000000000000000000C /* Build configuration list for PBXNativeTarget "SmartControlGoPro" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E50000000000000000000011 /* Debug */,
+				E50000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E5000000000000000000010C /* Build configuration list for PBXNativeTarget "SmartControlGoProTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E50000000000000000000111 /* Debug */,
+				E50000000000000000000112 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

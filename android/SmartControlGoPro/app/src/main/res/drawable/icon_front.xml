@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 아이폰 아이콘과 같은 그림. 둥글게 잘려도 남도록 가운데 66dp 안에 둡니다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1270"
+    android:viewportHeight="1270">
+    <group android:translateX="123" android:translateY="127">
+        <path
+            android:pathData="M296,312 L728,312 A84,84 0 0 1 812,396 L812,668 A84,84 0 0 1 728,752 L296,752 A84,84 0 0 1 212,668 L212,396 A84,84 0 0 1 296,312 Z M484,512 a128,128 0 1 0 256,0 a128,128 0 1 0 -256,0 M552,512 a60,60 0 1 0 120,0 a60,60 0 1 0 -120,0 M300,664 L412,664 M320,312 L320,264 L440,264 L440,312"
+            android:strokeWidth="36"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="200" android:startY="250"
+                    android:endX="820" android:endY="760"
+                    android:startColor="#35E0C8" android:endColor="#3A7BF7" />
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#F04545" android:pathData="M300,460 a56,56 0 1 0 112,0 a56,56 0 1 0 -112,0" />
+    </group>
+</vector>

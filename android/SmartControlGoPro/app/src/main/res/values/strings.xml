@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 홈 화면 아이콘 밑의 짧은 이름. 앱 안 제목은 「Smart Control - GOPRO」 입니다. -->
+    <string name="app_name">Smart GOPRO</string>
+</resources>

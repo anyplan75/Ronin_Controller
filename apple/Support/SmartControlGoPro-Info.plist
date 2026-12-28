@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 홈 화면 아이콘 밑의 짧은 이름. 앱 안 제목은 「Smart Control - GOPRO」 입니다. -->
+	<key>CFBundleDisplayName</key>
+	<string>Smart GOPRO</string>
+	<key>CFBundleName</key>
+	<string>Smart Control - GOPRO</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>같은 와이파이에 있는 올리맥스 보드에 연결해 고프로와 액션 5 프로를 조작합니다.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+</dict>
+</plist>
