@@ -7,7 +7,7 @@ struct RoninStickPad: View {
 
     @ObservedObject var model: RoninMotionModel
     @ObservedObject var link: RoninLinkStore
-    @ObservedObject private var limits = StageAxisLimitsStore.shared
+    @ObservedObject private var limits: StageAxisLimitsStore
     @State private var knob = CGSize.zero
     @State private var zone: Zone?
     @State private var zoomKnob: CGFloat = 0
@@ -22,6 +22,12 @@ struct RoninStickPad: View {
     private var isPhone: Bool { RoninTheme.isPhone }
     private let ink = RoninTheme.ink
 
+    init(model: RoninMotionModel, link: RoninLinkStore) {
+        self.model = model
+        self.link = link
+        limits = model.limits
+    }
+
     var body: some View {
         VStack(spacing: 6) {
             GeometryReader { geo in
@@ -33,7 +39,7 @@ struct RoninStickPad: View {
             }
             if model.limitSetup == .limits {
                 limitBar
-            } else if link.linkFlags(model.slot).online && !limits.hasSavedLimits {
+            } else if link.linkFlags(model.bay).online && !limits.hasSavedLimits {
                 Text("처음 쓰는 기기입니다. 「기본 방향」에서 움직일 범위를 먼저 정하세요.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -94,7 +100,7 @@ struct RoninStickPad: View {
                 }
                 .stroke(Color.white.opacity(0.16), lineWidth: 1)
                 Circle()
-                    .fill(Color.white.opacity(link.linkFlags(model.slot).canSend ? 0.95 : 0.45))
+                    .fill(Color.white.opacity(link.linkFlags(model.bay).canSend ? 0.95 : 0.45))
                     .frame(width: 26, height: 26)
                     .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
                     .offset(x: knob.width * reach, y: knob.height * reach)
@@ -107,7 +113,7 @@ struct RoninStickPad: View {
                     .onEnded { _ in releasePad() }
             )
         }
-        .accessibilityLabel("\(model.slot.roleTitle) 팬 틸트 패드")
+        .accessibilityLabel("\(model.title) 팬 틸트 패드")
     }
 
     private func mark(_ symbol: String, _ target: Zone) -> some View {
@@ -248,22 +254,28 @@ struct RoninStickPad: View {
     @ViewBuilder
     private var bottomBar: some View {
         if isPhone {
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    speedSegment(compact: true)
-                    Spacer(minLength: 0)
-                    barButton("기본 방향") { confirmSetup = true }
-                    barButton("잠금 해제") { model.unlock() }
-                }
-                HStack(spacing: 8) {
-                    barButton("홈", stretch: true) { model.home() }
-                    barButton("정지", fill: RoninTheme.stop, stretch: true) { model.stop() }
-                }
-            }
+            twoRows
         } else {
+            // 세 대를 나란히 두면 한 줄에 다 들어가지 않으므로 아이폰처럼 두 줄로 나눕니다.
             ViewThatFits(in: .horizontal) {
                 desktopRow(compact: false)
                 desktopRow(compact: true)
+                twoRows
+            }
+        }
+    }
+
+    private var twoRows: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                speedSegment(compact: true)
+                Spacer(minLength: 0)
+                barButton("기본 방향") { confirmSetup = true }
+                barButton("잠금 해제") { model.unlock() }
+            }
+            HStack(spacing: 8) {
+                barButton("홈", stretch: true) { model.home() }
+                barButton("정지", fill: RoninTheme.stop, stretch: true) { model.stop() }
             }
         }
     }

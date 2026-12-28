@@ -3,9 +3,14 @@ import SwiftUI
 /// 무대·로닌 공통 soft/hard(도). UI·보드 setConfig와 동기.
 /// RS·SC 공통. soft 감속 규칙은 `RoninSoftAbsolute`.
 final class StageAxisLimitsStore: ObservableObject {
-    static let shared = StageAxisLimitsStore()
     /// v2: 기본 soft/hard를 여유 있게(옛 ±45 저장값 폐기).
-    private let key = "[로닌컨트롤]_stage_axis_limits_v2"
+    static let sharedKey = "[로닌컨트롤]_stage_axis_limits_v2"
+    /// RoninControl 은 모든 로닌이 이 한 벌을 같이 씁니다. Smart Control - RONIN 은 칸마다 따로 만듭니다.
+    static let shared = StageAxisLimitsStore(
+        saved: UserDefaults.standard.dictionary(forKey: sharedKey) as? [String: Double],
+        onSave: { UserDefaults.standard.set($0, forKey: sharedKey) }
+    )
+    private let onSave: ([String: Double]) -> Void
 
     @Published var softPanHalf: Double = StageAxisLimits.panSoftHalfDefault
     @Published var hardPanHalf: Double = StageAxisLimits.panHardHalfCap
@@ -17,9 +22,20 @@ final class StageAxisLimitsStore: ObservableObject {
     @Published var hardTiltDown: Double = StageAxisLimits.tiltHardDownCap
 
     /// 이 기기에 저장해 둔 한계가 있는지. 없으면 처음 연결 때 보드에 저장된 값을 읽어 옵니다.
-    var hasSavedLimits: Bool { UserDefaults.standard.dictionary(forKey: key) != nil }
+    private(set) var hasSavedLimits = false
 
-    private init() { load() }
+    init(saved: [String: Double]? = nil, onSave: @escaping ([String: Double]) -> Void = { _ in }) {
+        self.onSave = onSave
+        if let saved { load(saved) }
+    }
+
+    /// 다른 장소의 값으로 통째로 바꿉니다. nil 이면 기본값으로 돌아갑니다. 저장은 하지 않습니다.
+    func replace(with saved: [String: Double]?) {
+        hasSavedLimits = false
+        load(StageAxisLimitsStore().box)
+        hasSavedLimits = false
+        if let saved { load(saved) }
+    }
 
     /// 보드 decideg 설정을 앱 공통 ° 한계로 반영(모든 로닌 동일).
     func apply(from cfg: RoninRuntimeConfig) {
@@ -82,17 +98,21 @@ final class StageAxisLimitsStore: ObservableObject {
     }
 
     private func save() {
-        let box: [String: Double] = [
+        hasSavedLimits = true
+        onSave(box)
+    }
+
+    private var box: [String: Double] {
+        [
             "softPan": softPanHalf, "hardPan": hardPanHalf,
             "softYaw": softYawHalf, "hardYaw": hardYawHalf,
             "softTiltUp": softTiltUp, "softTiltDown": softTiltDown,
             "hardTiltUp": hardTiltUp, "hardTiltDown": hardTiltDown,
         ]
-        UserDefaults.standard.set(box, forKey: key)
     }
 
-    private func load() {
-        guard let box = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] else { return }
+    private func load(_ box: [String: Double]) {
+        hasSavedLimits = true
         if let v = box["softPan"] { softPanHalf = v }
         if let v = box["hardPan"] { hardPanHalf = v }
         if let v = box["softYaw"] { softYawHalf = v }
@@ -127,25 +147,21 @@ enum StageAxisLimits {
     static let softMinHalf = 8.0
     static let softMinTilt = 5.0
 
-    static func softPanHalf(_ configured: Double? = nil) -> Double {
-        let store = StageAxisLimitsStore.shared
+    static func softPanHalf(_ configured: Double? = nil, in store: StageAxisLimitsStore = .shared) -> Double {
         let raw = configured ?? store.softPanHalf
         return min(store.hardPanHalf, max(softMinHalf, raw))
     }
 
-    static func softYawHalf(_ configured: Double? = nil) -> Double {
-        let store = StageAxisLimitsStore.shared
+    static func softYawHalf(_ configured: Double? = nil, in store: StageAxisLimitsStore = .shared) -> Double {
         let raw = configured ?? store.softYawHalf
         return min(store.hardYawHalf, max(softMinHalf, raw))
     }
 
-    static func softTiltUp(_ configured: Double? = nil) -> Double {
-        let store = StageAxisLimitsStore.shared
+    static func softTiltUp(_ configured: Double? = nil, in store: StageAxisLimitsStore = .shared) -> Double {
         return min(store.hardTiltUp, max(softMinTilt, configured ?? store.softTiltUp))
     }
 
-    static func softTiltDown(_ configured: Double? = nil) -> Double {
-        let store = StageAxisLimitsStore.shared
+    static func softTiltDown(_ configured: Double? = nil, in store: StageAxisLimitsStore = .shared) -> Double {
         return min(store.hardTiltDown, max(softMinTilt, configured ?? store.softTiltDown))
     }
 
@@ -158,10 +174,12 @@ enum StageAxisLimits {
     static let softApproachMargin = 3.0
 
     /// 절대홈 기준 각을 soft 안에 클램프.
-    static func clampPose(pan: Double, tilt: Double) -> (pan: Double, tilt: Double) {
-        let panSoft = softPanHalf()
-        let tiltUp = softTiltUp()
-        let tiltDown = softTiltDown()
+    static func clampPose(
+        pan: Double, tilt: Double, in store: StageAxisLimitsStore = .shared
+    ) -> (pan: Double, tilt: Double) {
+        let panSoft = softPanHalf(in: store)
+        let tiltUp = softTiltUp(in: store)
+        let tiltDown = softTiltDown(in: store)
         return (min(panSoft, max(-panSoft, pan)), min(tiltUp, max(-tiltDown, tilt)))
     }
 
@@ -238,16 +256,17 @@ enum RoninSoftAbsolute {
         panDps: Double,
         tiltDps: Double,
         yawDps: Double,
-        dt: TimeInterval
+        dt: TimeInterval,
+        limits: StageAxisLimitsStore = .shared
     ) -> Pose {
-        let panSoft = StageAxisLimits.softPanHalf()
-        let yawSoft = StageAxisLimits.softYawHalf()
-        let tiltUp = StageAxisLimits.softTiltUp()
-        let tiltDown = StageAxisLimits.softTiltDown()
-        let panHard = StageAxisLimits.panHardHalfCapLive
-        let yawHard = StageAxisLimits.yawHardHalfCapLive
-        let tiltHardUp = StageAxisLimits.tiltHardUpCapLive
-        let tiltHardDown = StageAxisLimits.tiltHardDownCapLive
+        let panSoft = StageAxisLimits.softPanHalf(in: limits)
+        let yawSoft = StageAxisLimits.softYawHalf(in: limits)
+        let tiltUp = StageAxisLimits.softTiltUp(in: limits)
+        let tiltDown = StageAxisLimits.softTiltDown(in: limits)
+        let panHard = limits.hardPanHalf
+        let yawHard = limits.hardYawHalf
+        let tiltHardUp = limits.hardTiltUp
+        let tiltHardDown = limits.hardTiltDown
 
         var next = current
         if panActive, abs(panNorm) > 0.001 {

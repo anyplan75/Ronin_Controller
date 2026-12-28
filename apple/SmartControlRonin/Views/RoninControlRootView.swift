@@ -13,7 +13,7 @@ enum RoninTheme {
     static let online = Color(red: 0.35, green: 0.82, blue: 0.45)
     static let waiting = Color(red: 0.95, green: 0.78, blue: 0.28)
 
-    /// 아이폰은 한 칸 세로 화면, 맥·아이패드는 나란히 두 칸입니다.
+    /// 아이폰은 한 칸 세로 화면, 맥·아이패드는 나란히 세 칸입니다.
     static var isPhone: Bool {
         #if os(iOS)
         return UIDevice.current.userInterfaceIdiom == .phone
@@ -25,15 +25,18 @@ enum RoninTheme {
 
 struct RoninControlRootView: View {
     private enum Layout: String, CaseIterable, Identifiable {
-        case rs2, sc, both
+        case rs2, sc, third, both
         var id: String { rawValue }
-        var title: String {
+        /// 크게 볼 칸. 나란히면 nil 입니다.
+        var bay: RoninBay? {
             switch self {
-            case .rs2: return "RS2"
-            case .sc: return "SC"
-            case .both: return "나란히"
+            case .rs2: return .first
+            case .sc: return .second
+            case .third: return .third
+            case .both: return nil
             }
         }
+        var title: String { bay?.shortTitle ?? "나란히" }
     }
 
     @ObservedObject var desk: RoninDesk
@@ -41,8 +44,9 @@ struct RoninControlRootView: View {
     @ObservedObject private var link: RoninLinkStore
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("[스마트로닌]_보기") private var layoutRaw = Layout.both.rawValue
-    @AppStorage("[스마트로닌]_아이폰칸") private var phoneSlotRaw = C3Slot.oled.rawValue
+    @AppStorage("[스마트로닌]_아이폰칸") private var phoneBayRaw = RoninBay.first.rawValue
     @State private var showSettings = false
+    @State private var showAdd = false
     @State private var showNewPlace = false
     @State private var showRenamePlace = false
     @State private var showDeletePlace = false
@@ -75,12 +79,13 @@ struct RoninControlRootView: View {
         .preferredColorScheme(.dark)
         .tint(RoninTheme.accent)
         .sheet(isPresented: $showSettings) { RoninSettingsSheet(desk: desk) }
+        .sheet(isPresented: $showAdd) { RoninAddSheet(desk: desk) }
         .alert("새 장소로 저장", isPresented: $showNewPlace) {
             TextField("장소 이름(예: 본당)", text: $placeName)
             Button("취소", role: .cancel) {}
             Button("저장") { places.saveAsNew(placeName) }
         } message: {
-            Text("지금 두 짐벌의 주소·속도·고정 프리셋을 새 장소로 복사합니다.")
+            Text("지금 등록된 모든 로닌의 주소·속도·한계·고정 프리셋을 새 장소로 복사합니다.")
         }
         .alert("장소 이름 바꾸기", isPresented: $showRenamePlace) {
             TextField("장소 이름", text: $placeName)
@@ -89,9 +94,9 @@ struct RoninControlRootView: View {
         }
         .alert("「\(places.current.name)」 지우기", isPresented: $showDeletePlace) {
             Button("취소", role: .cancel) {}
-            Button("지우기", role: .destructive) { desk.deletePlace() }
+            Button("지우기", role: .destructive) { Task { await desk.deletePlace() } }
         } message: {
-            Text("이 장소의 고정 프리셋도 함께 지워집니다.")
+            Text("이 장소의 고정 프리셋과 한계도 함께 지워집니다.")
         }
         .onAppear { follow(scenePhase) }
         .onChange(of: scenePhase) { follow($0) }
@@ -184,8 +189,8 @@ struct RoninControlRootView: View {
 
     private var layoutPicker: some View {
         HStack(spacing: 0) {
-            ForEach(Layout.allCases) { item in
-                let selected = layoutRaw == item.rawValue
+            ForEach(Layout.allCases.filter { $0.bay == nil || desk.model($0.bay!) != nil }) { item in
+                let selected = layout == item
                 Button { layoutRaw = item.rawValue } label: {
                     Text(item.title)
                         .font(.subheadline.weight(.bold))
@@ -205,24 +210,53 @@ struct RoninControlRootView: View {
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
     }
 
+    /// 크게 보던 셋째 로닌이 이 장소에 없으면 나란히로 봅니다.
+    private var layout: Layout {
+        let saved = Layout(rawValue: layoutRaw) ?? .both
+        if let bay = saved.bay, desk.model(bay) == nil { return .both }
+        return saved
+    }
+
     private var desktopLayout: some View {
         HStack(spacing: 4) {
-            switch Layout(rawValue: layoutRaw) ?? .both {
-            case .rs2: slotView(.oled, wide: true)
-            case .sc: slotView(.rmsid, wide: true)
-            case .both:
-                slotView(.oled, wide: false)
-                slotView(.rmsid, wide: false)
+            if let bay = layout.bay {
+                slotView(bay, wide: true)
+            } else {
+                ForEach(RoninBay.allCases) { slotView($0, wide: false) }
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 4)
     }
 
-    private func slotView(_ slot: C3Slot, wide: Bool) -> some View {
-        RoninSlotView(model: desk.model(slot), link: link, wide: wide)
-            .id(slot)
+    @ViewBuilder
+    private func slotView(_ bay: RoninBay, wide: Bool) -> some View {
+        if let model = desk.model(bay) {
+            RoninSlotView(model: model, link: link, wide: wide)
+                .id(ObjectIdentifier(model))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            addSlot
+        }
+    }
+
+    /// 셋째 로닌이 없을 때의 자리입니다. 상태나 조종판을 그리지 않아 기기가 있는 것처럼 보이지 않습니다.
+    private var addSlot: some View {
+        Button { showAdd = true } label: {
+            VStack(spacing: 10) {
+                Image(systemName: "plus").font(.system(size: 34, weight: .bold))
+                Text("로닌 추가").font(.title3.weight(.bold))
+            }
+            .foregroundStyle(ink.opacity(0.75))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 아이폰
@@ -263,20 +297,34 @@ struct RoninControlRootView: View {
     }
 
     private var phoneLayout: some View {
-        let slot = C3Slot(rawValue: phoneSlotRaw) == .rmsid ? C3Slot.rmsid : .oled
+        let bay = RoninBay(rawValue: phoneBayRaw) ?? .first
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
-                ForEach(RoninLinkStore.slots) { item in
-                    RoninPhoneTab(model: desk.model(item), link: link, selected: item == slot) {
-                        phoneSlotRaw = item.rawValue
+                ForEach(RoninBay.allCases) { item in
+                    if let model = desk.model(item) {
+                        RoninPhoneTab(model: model, link: link, selected: item == bay) { phoneBayRaw = item.rawValue }
+                    } else {
+                        phoneAddTab(selected: item == bay) { phoneBayRaw = item.rawValue }
                     }
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            slotView(slot, wide: false)
+            slotView(bay, wide: false)
                 .padding(.horizontal, 12)
         }
+    }
+
+    private func phoneAddTab(selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("추가", systemImage: "plus")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(ink.opacity(0.7))
+                .modifier(PhoneTabBox(selected: selected))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("로닌 추가")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: - 장소 메뉴
@@ -284,7 +332,7 @@ struct RoninControlRootView: View {
     @ViewBuilder
     private var placeMenuItems: some View {
         ForEach(places.places) { place in
-            Button { desk.choosePlace(place.id) } label: {
+            Button { Task { await desk.choosePlace(place.id) } } label: {
                 if place.id == places.currentId {
                     Label(place.name, systemImage: "checkmark")
                 } else {
@@ -318,7 +366,23 @@ private struct HeaderBox: ViewModifier {
     }
 }
 
-/// 아이폰의 RS2 / SC 탭. 상태 점은 숨은 쪽 짐벌도 보여 줍니다.
+private struct PhoneTabBox: ViewModifier {
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(selected ? 0.18 : 0.06)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .stroke(selected ? Color.cyan.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+    }
+}
+
+/// 아이폰의 로닌 탭. 상태 점은 숨은 쪽 짐벌도 보여 줍니다.
 private struct RoninPhoneTab: View {
     @ObservedObject var model: RoninMotionModel
     @ObservedObject var link: RoninLinkStore
@@ -326,28 +390,19 @@ private struct RoninPhoneTab: View {
     let action: () -> Void
 
     var body: some View {
-        let status = RoninLinkStatus(flags: link.linkFlags(model.slot), model: model)
+        let status = RoninLinkStatus(flags: link.linkFlags(model.bay), model: model)
         Button(action: action) {
             HStack(spacing: 5) {
                 Circle().fill(status.color).frame(width: 7, height: 7)
-                Text(model.slot.roleTitle)
+                Text(model.bay.tabTitle)
                     .font(.subheadline.weight(.bold))
                     .lineLimit(1)
             }
             .foregroundStyle(RoninTheme.ink)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(selected ? 0.18 : 0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(selected ? Color.cyan.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 1)
-            )
-            .contentShape(Rectangle())
+            .modifier(PhoneTabBox(selected: selected))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(model.slot.roleTitle), \(status.text)")
+        .accessibilityLabel("\(model.title), \(status.text)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

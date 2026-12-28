@@ -5,6 +5,8 @@ import SwiftUI
 struct RoninDeviceSettingsPanel<Host: ObservableObject & RoninBoardCommanding>: View {
     @ObservedObject var studio: Host
     let board: C3BoardRecord
+    /// 읽어 온 한계를 적어 둘 곳. RoninControl 은 한 벌을 같이 쓰고, Smart Control - RONIN 은 칸마다 따로입니다.
+    var limits: StageAxisLimitsStore = .shared
 
     @State private var cfg = RoninRuntimeConfig()
     @State private var busy = false
@@ -136,7 +138,7 @@ struct RoninDeviceSettingsPanel<Host: ObservableObject & RoninBoardCommanding>: 
         if let next = await studio.fetchRoninRuntimeConfig(boardId: board.id) {
             cfg = next
             await MainActor.run {
-                StageAxisLimitsStore.shared.apply(from: next)
+                limits.apply(from: next)
             }
             note = "보드에서 불러옴 · 공통 soft/hard 반영"
         } else {
@@ -149,14 +151,14 @@ struct RoninDeviceSettingsPanel<Host: ObservableObject & RoninBoardCommanding>: 
         defer { busy = false }
         cfg.clampToCeilings()
         await MainActor.run {
-            StageAxisLimitsStore.shared.apply(from: cfg)
+            limits.apply(from: cfg)
         }
         let reason = await studio.applyRoninRuntimeConfig(cfg, boardId: board.id, persist: persist)
         // 보드가 실제로 받은 값으로 UI를 맞춤(천장 clamp·NVS 반영 확인).
         if let next = await studio.fetchRoninRuntimeConfig(boardId: board.id) {
             cfg = next
             await MainActor.run {
-                StageAxisLimitsStore.shared.apply(from: next)
+                limits.apply(from: next)
             }
             note = persist ? "저장·적용됨 · \(reason)" : "즉시적용됨 · \(reason)"
         } else {

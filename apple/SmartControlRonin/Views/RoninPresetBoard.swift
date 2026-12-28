@@ -1,5 +1,14 @@
 import SwiftUI
 
+/// 칸 너비에 맞춘 글자 크기입니다. 좁은 칸은 세 대를 나란히 볼 때의 아이패드입니다.
+enum RoninCellSize {
+    case narrow, medium, large
+
+    init(width: CGFloat) {
+        self = width < 420 ? .narrow : (width < 620 ? .medium : .large)
+    }
+}
+
 /// 미리보기가 있던 자리의 큰 프리셋 판입니다. 고정 9 · 이동 9 · 뮤뱅.
 struct RoninPresetBoard: View {
     private enum Tab: String, CaseIterable, Identifiable {
@@ -15,8 +24,7 @@ struct RoninPresetBoard: View {
     }
 
     @ObservedObject var model: RoninMotionModel
-    /// 한 대만 크게 볼 때는 글자도 칸에 맞춰 키웁니다.
-    let wide: Bool
+    let cell: RoninCellSize
     @AppStorage private var tabRaw: String
     @State private var renaming: Int?
     @State private var renameText = ""
@@ -24,15 +32,20 @@ struct RoninPresetBoard: View {
 
     private let gap: CGFloat = 6
     private var isPhone: Bool { RoninTheme.isPhone }
-    private func size(_ phone: CGFloat, _ half: CGFloat, _ full: CGFloat) -> CGFloat {
-        isPhone ? phone : (wide ? full : half)
+    private var tight: Bool { isPhone || cell == .narrow }
+    private func size(_ narrow: CGFloat, _ medium: CGFloat, _ large: CGFloat) -> CGFloat {
+        switch cell {
+        case .narrow: return narrow
+        case .medium: return medium
+        case .large: return large
+        }
     }
     private var tab: Tab { Tab(rawValue: tabRaw) ?? .fixed }
 
-    init(model: RoninMotionModel, wide: Bool) {
+    init(model: RoninMotionModel, cell: RoninCellSize) {
         self.model = model
-        self.wide = wide
-        _tabRaw = AppStorage(wrappedValue: Tab.fixed.rawValue, "[스마트로닌]_프리셋탭_\(model.slot.rawValue)")
+        self.cell = cell
+        _tabRaw = AppStorage(wrappedValue: Tab.fixed.rawValue, "[스마트로닌]_프리셋탭_\(model.bay.rawValue)")
     }
 
     var body: some View {
@@ -97,7 +110,7 @@ struct RoninPresetBoard: View {
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(RoninTheme.ink)
                 .fixedSize()
-                .padding(.horizontal, 12)
+                .padding(.horizontal, tight ? 8 : 12)
                 .padding(.vertical, isPhone ? 8 : 10)
                 .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
@@ -125,23 +138,28 @@ struct RoninPresetBoard: View {
         let ref = RoninPresetRef.fixed(preset.number)
         let armed = model.armed == ref
         return cellButton(ref, lit: model.currentFixed == preset.number) {
-            VStack(alignment: .leading, spacing: 2) {
+            // 칸이 낮으면 이름이 아니라 번호부터 작아집니다.
+            VStack(alignment: .leading, spacing: tight ? 1 : 2) {
                 Text("\(preset.number)")
-                    .font(.system(size: size(20, 30, 44), weight: .heavy))
+                    .font(.system(size: size(22, 30, 44), weight: .heavy))
                     .foregroundStyle(RoninTheme.ink.opacity(preset.saved ? 1 : 0.35))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                 Spacer(minLength: 0)
                 if preset.saved {
                     Text(preset.name)
-                        .font(.system(size: size(13, 18, 24), weight: .bold))
+                        .font(.system(size: size(14, 18, 24), weight: .bold))
                         .foregroundStyle(RoninTheme.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
+                        .layoutPriority(1)
                 }
                 Text(caption(preset, armed: armed))
-                    .font(.system(size: size(10, 13, 16), weight: .semibold))
+                    .font(.system(size: size(11, 13, 16), weight: .semibold))
                     .foregroundStyle(armed ? Color.white : Color.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .layoutPriority(1)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
@@ -165,7 +183,8 @@ struct RoninPresetBoard: View {
     private func caption(_ preset: RoninFixedPreset, armed: Bool) -> String {
         if armed { return preset.saved ? "다시 눌러 실행" : "다시 눌러 저장" }
         guard preset.saved else { return "비어 있음" }
-        return "팬 \(Int(preset.pan.rounded()))° · 틸트 \(Int(preset.tilt.rounded()))°"
+        let pan = Int(preset.pan.rounded()), tilt = Int(preset.tilt.rounded())
+        return tight ? "팬 \(pan) 틸트 \(tilt)" : "팬 \(pan)° · 틸트 \(tilt)°"
     }
 
     private func moveCell(_ move: StageMovePreset) -> some View {
@@ -187,21 +206,21 @@ struct RoninPresetBoard: View {
         let running = model.running == ref
         let armed = model.armed == ref
         return cellButton(ref, lit: running) {
-            VStack(spacing: isPhone ? 3 : 6) {
+            VStack(spacing: tight ? 3 : 6) {
                 if let symbol {
                     Image(systemName: symbol)
-                        .font(.system(size: size(18, 28, 40), weight: .bold))
+                        .font(.system(size: size(20, 28, 40), weight: .bold))
                         .foregroundStyle(RoninTheme.ink.opacity(0.85))
                 }
                 Text(title)
-                    .font(.system(size: size(12, 16, 19), weight: .bold))
+                    .font(.system(size: size(13, 16, 19), weight: .bold))
                     .foregroundStyle(RoninTheme.ink)
                     .multilineTextAlignment(.center)
                     .lineLimit(armed || running ? 1 : 2)
                     .minimumScaleFactor(0.7)
                 if armed || running {
                     Text(running ? "눌러 정지" : "다시 눌러 실행")
-                        .font(.system(size: size(10, 13, 16), weight: .semibold))
+                        .font(.system(size: size(11, 13, 16), weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -218,8 +237,8 @@ struct RoninPresetBoard: View {
         let usable = model.isAvailable(ref)
         return Button { model.tap(ref) } label: {
             label()
-                .padding(.horizontal, isPhone ? 8 : 10)
-                .padding(.vertical, isPhone ? 5 : 8)
+                .padding(.horizontal, tight ? 7 : 10)
+                .padding(.vertical, tight ? 5 : 8)
                 .background(
                     armed ? RoninTheme.accent.opacity(0.55) : Color.white.opacity(lit ? 0.16 : 0.07),
                     in: RoundedRectangle(cornerRadius: 8)

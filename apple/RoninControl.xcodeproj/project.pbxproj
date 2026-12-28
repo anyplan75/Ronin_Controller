@@ -62,6 +62,7 @@
 		D40000000000000000000203 /* Exceptions for "SmartControlRonin" folder in "SmartControlRoninTests" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Model/RoninBay.swift,
 				Model/RoninDesk.swift,
 				Model/RoninLinkStore.swift,
 				Model/RoninMotionModel.swift,

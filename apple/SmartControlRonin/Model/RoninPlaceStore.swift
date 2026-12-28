@@ -32,16 +32,55 @@ struct RoninSlotSetup: Codable, Equatable {
     var gimbalName = ""
     var speedTier = SpeedTier.normal.rawValue
     var presets = RoninFixedPreset.filled([])
+    // 아래 셋은 나중에 생긴 값이라 예전 저장본에는 없습니다. 그래서 비어 있을 수 있게 둡니다.
+    /// 셋째 칸의 기종(oled = RS2, rmsid = SC).
+    var kind: String?
+    /// 이 칸에 등록된 보드의 고유 번호(와이파이 MAC). 기종이 같은 두 보드를 구분합니다.
+    var boardMac: String?
+    /// 이 칸의 한계 각도.
+    var limits: [String: Double]?
 }
 
-/// 장소 하나. 장소를 바꾸면 두 짐벌의 주소·속도·고정 프리셋이 함께 바뀝니다.
+/// 장소 하나. 장소를 바꾸면 모든 로닌의 주소·속도·고정 프리셋이 함께 바뀝니다.
 struct RoninPlace: Codable, Equatable, Identifiable {
     var id = UUID()
     var name: String
-    /// 열쇠는 보드 자리 이름(oled, rmsid)입니다.
+    /// 열쇠는 칸 이름(oled, rmsid, third)입니다.
     var slots: [String: RoninSlotSetup] = [:]
 
-    func setup(_ slot: C3Slot) -> RoninSlotSetup { slots[slot.rawValue] ?? RoninSlotSetup() }
+    func setup(_ bay: RoninBay) -> RoninSlotSetup { slots[bay.rawValue] ?? RoninSlotSetup() }
+
+    /// 이 칸에 등록된 기종. 셋째 칸이 비어 있으면 nil 입니다.
+    func kind(_ bay: RoninBay) -> C3Slot? {
+        if let fixed = bay.fixedKind { return fixed }
+        guard let kind = C3Slot.from(text: slots[bay.rawValue]?.kind), kind != .s3 else { return nil }
+        return kind
+    }
+
+    var registered: [RoninBay] { RoninBay.allCases.filter { kind($0) != nil } }
+
+    /// 같은 보드를 두 칸에 두지 못하게 막습니다. 겹치면 그 까닭을, 괜찮으면 nil 을 돌려줍니다.
+    func conflict(_ bay: RoninBay, kind: C3Slot, host: String, linkMode: String) -> String? {
+        let mine = Self.record(kind, host: host, linkMode: linkMode)
+        guard mine.link.shoots else { return nil }
+        for other in registered where other != bay {
+            guard let otherKind = self.kind(other) else { continue }
+            let saved = setup(other)
+            let theirs = Self.record(otherKind, host: saved.host, linkMode: saved.linkMode)
+            guard theirs.socketHost == mine.socketHost else { continue }
+            // 직접 연결은 모든 보드의 주소가 같습니다. 기종이 다르면 다른 보드이고, 붙은 뒤에 기종으로 구분합니다.
+            if mine.link == .ap, otherKind != kind { continue }
+            return "\(other.title(otherKind)) 칸에서 이미 쓰는 보드입니다(\(mine.socketHost)). 다른 주소를 적어 주세요."
+        }
+        return nil
+    }
+
+    private static func record(_ kind: C3Slot, host: String, linkMode: String) -> C3BoardRecord {
+        C3BoardRecord(
+            id: UUID(), name: "", job: C3Job.ronin.rawValue, slot: kind.rawValue, linkMode: linkMode,
+            lanHost: host.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
 }
 
 @MainActor
@@ -68,14 +107,39 @@ final class RoninPlaceStore: ObservableObject {
             places = [first]
             currentId = first.id
         }
+        splitSharedLimits()
+    }
+
+    /// 예전에는 두 로닌이 한계 한 벌을 같이 썼습니다. 그 값을 두 칸에 똑같이 옮겨, 쓰던 범위가 그대로 이어지게 합니다.
+    private func splitSharedLimits() {
+        guard let old = defaults.dictionary(forKey: StageAxisLimitsStore.sharedKey) as? [String: Double] else { return }
+        var moved = false
+        for index in places.indices {
+            for bay in [RoninBay.first, .second] {
+                var setup = places[index].setup(bay)
+                guard setup.limits == nil else { continue }
+                setup.limits = old
+                places[index].slots[bay.rawValue] = setup
+                moved = true
+            }
+        }
+        if moved { save() }
+        defaults.removeObject(forKey: StageAxisLimitsStore.sharedKey)
     }
 
     var current: RoninPlace { places.first { $0.id == currentId } ?? places[0] }
 
-    func update(_ slot: C3Slot, _ setup: RoninSlotSetup) {
+    func update(_ bay: RoninBay, _ setup: RoninSlotSetup) {
         guard let index = places.firstIndex(where: { $0.id == currentId }),
-              places[index].slots[slot.rawValue] != setup else { return }
-        places[index].slots[slot.rawValue] = setup
+              places[index].slots[bay.rawValue] != setup else { return }
+        places[index].slots[bay.rawValue] = setup
+        save()
+    }
+
+    /// 셋째 칸을 비웁니다. 그 칸의 프리셋과 한계도 함께 지워집니다.
+    func removeThird() {
+        guard let index = places.firstIndex(where: { $0.id == currentId }) else { return }
+        places[index].slots[RoninBay.third.rawValue] = nil
         save()
     }
 
