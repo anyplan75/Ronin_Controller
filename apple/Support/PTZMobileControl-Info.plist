@@ -3,9 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>PTZ Mobile Control</string>
+	<string>Smart PTZ</string>
 	<key>CFBundleName</key>
-	<string>PTZ Mobile Control</string>
+	<string>Smart PTZ</string>
+	<key>SmartAppTitle</key>
+	<string>Smart Control - PTZ</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSBluetoothAlwaysUsageDescription</key>

@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NDI Mobile Control</string>
+    <!-- 앱 안 제목. ptz 앱은 src/ptz 의 값이 대신 쓰인다. -->
+    <string name="app_title">NDI Mobile Control</string>
+    <string name="app_title_phone">NDI Control</string>
 </resources>

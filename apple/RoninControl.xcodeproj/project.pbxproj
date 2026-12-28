@@ -919,7 +919,7 @@
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "MacAppStore-PTZMobileControl-AppleDist";
 				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "675b4624-68c0-4e4f-838b-f4a4297faeb2";
 
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -982,7 +982,7 @@
 				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Support/PTZMobileControl-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "PTZ Mobile Control";
+				INFOPLIST_KEY_CFBundleDisplayName = "Smart PTZ";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
@@ -1027,7 +1027,7 @@
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "MacAppStore-PTZMobileControl-AppleDist";
 				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "675b4624-68c0-4e4f-838b-f4a4297faeb2";
 
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = ZJYZ656BL8;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -1090,7 +1090,7 @@
 				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Support/PTZMobileControl-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "PTZ Mobile Control";
+				INFOPLIST_KEY_CFBundleDisplayName = "Smart PTZ";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";

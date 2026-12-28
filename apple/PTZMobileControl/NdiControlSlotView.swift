@@ -50,43 +50,12 @@ struct NdiControlSlotView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // 아이폰: 탭에 이름·점 있음 → 중복「카메라 ∨」바 제거. 송출/절전만 얇은 줄.
+        Group {
             if isPhone {
-                phoneUtilityBar
+                phoneBody
             } else {
-                camBar
+                columnBody
             }
-            // 미리보기 16:9 · 열/화면 가로 100%.
-            ndiPreview
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .fixedSize(horizontal: false, vertical: true)
-                .background(Color.black)
-            Divider().overlay(Color.white.opacity(0.12))
-            driveBar
-                .padding(.horizontal, isPhone ? 0 : 6)
-                .padding(.vertical, isPhone ? 2 : 4)
-                .frame(minHeight: isPhone ? 34 : nil)
-                .frame(maxWidth: .infinity)
-            Divider().overlay(Color.white.opacity(0.12))
-            // 프리셋: 아이폰은 높이·글자 축소·접기. 맥 3열은 기존.
-            presetsSection
-                .padding(.horizontal, isPhone ? 0 : 6)
-                .padding(.vertical, isPhone ? 2 : 2)
-                .frame(maxWidth: .infinity)
-                .layoutPriority(-1)
-            Divider().overlay(Color.white.opacity(0.12))
-            // 남는 사각 = 패드(미리보기 위·조종 아래 구조 유지).
-            NdiControlPad(slot: slot)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .layoutPriority(1)
-            if showTcpAdvanced {
-                tcpAdvancedBar
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-            }
-            // PTZ IP/포트는 메인에 안 둠 — 카메라 시트 「고급」만.
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(board)
@@ -103,6 +72,69 @@ struct NdiControlSlotView: View {
         .onChange(of: openNdiToken) { _ in
             guard isPhone, openNdiToken > 0 else { return }
             showNdiSheet = true
+        }
+    }
+
+    /// 맥·아이패드 한 열: 카메라 → 미리보기 → 상태 → 프리셋 → 패드.
+    private var columnBody: some View {
+        VStack(spacing: 0) {
+            camBar
+            // 미리보기 16:9 · 열/화면 가로 100%.
+            ndiPreview
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(Color.black)
+            Divider().overlay(Color.white.opacity(0.12))
+            driveBar
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity)
+            Divider().overlay(Color.white.opacity(0.12))
+            presetsSection
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .frame(maxWidth: .infinity)
+                .layoutPriority(-1)
+            Divider().overlay(Color.white.opacity(0.12))
+            // 남는 사각 = 패드(미리보기 위·조종 아래 구조 유지).
+            NdiControlPad(slot: slot)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
+            if showTcpAdvanced {
+                tcpAdvancedBar
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            }
+            // PTZ IP/포트는 메인에 안 둠 — 카메라 시트 「고급」만.
+        }
+    }
+
+    /// 아이폰은 가로 전용. 세로로 쌓으면 16:9 미리보기가 화면보다 커져 제목과 패드를 덮는다.
+    /// 왼쪽 = 미리보기·상태·프리셋, 오른쪽 = 패드.
+    private var phoneBody: some View {
+        HStack(spacing: 8) {
+            VStack(spacing: 0) {
+                phoneUtilityBar
+                ndiPreview
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .background(Color.black)
+                    .frame(maxWidth: .infinity)
+                    .layoutPriority(1)
+                driveBar
+                    .padding(.horizontal, 6)
+                ScrollView(.vertical, showsIndicators: false) {
+                    presetsSection
+                        .padding(.horizontal, 6)
+                }
+                .frame(minHeight: 24)
+                if showTcpAdvanced {
+                    tcpAdvancedBar
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            NdiControlPad(slot: slot)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
