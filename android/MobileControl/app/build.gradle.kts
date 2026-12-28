@@ -13,9 +13,10 @@ android {
     defaultConfig {
         applicationId = "com.anyplan75.ndimobilecontrol"
         minSdk = 26
+        // 36 이상으로 올리기 전에 res/values-v35/themes.xml 설명을 볼 것(머리줄 가림).
         targetSdk = 35
-        versionCode = 107
-        versionName = "3.86"
+        versionCode = 108
+        versionName = "3.87"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -67,6 +68,11 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        // 화면을 실제로 띄워 보는 시험(MainActivityLaunchTest)에 앱 리소스가 필요하다.
+        unitTests.isIncludeAndroidResources = true
+    }
+
     packaging {
         jniLibs {
             keepDebugSymbols += listOf("**/libndi.so", "**/libndimobilecontrol_ndi.so")
@@ -78,4 +84,5 @@ dependencies {
     // NDI Find/Recv JNI · TCP 클라이언트. 카메라·BLE는 PhoneCam.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }

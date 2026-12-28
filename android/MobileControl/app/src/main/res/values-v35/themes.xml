@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        안드로이드 15부터는 앱을 상태줄·내비게이션 막대·카메라 구멍 밑까지 강제로 넓혀 머리줄이 가려진다.
+        이전 버전처럼 막대 안쪽에만 그린다.
+        targetSdk를 36 이상으로 올리면 안드로이드 16이 이 설정을 무시하므로, 그때는 여백을 직접 계산해야 한다.
+    -->
+    <style name="ControlTheme" parent="android:Theme.DeviceDefault.Light.DarkActionBar">
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>

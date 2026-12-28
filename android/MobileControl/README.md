@@ -1,11 +1,11 @@
-# NDI Mobile Control (Android)
+# Smart Control - OZMO (Android)
 
-표시 제목 **NDI Mobile Control**. 카메라 폰을 TCP 9091로 조종하는 **컨트롤러**.
+표시 제목 **Smart Control - OZMO**, 아이콘 밑 이름 **Smart OZMO**(예전 이름 NDI Mobile Control). 카메라 폰을 TCP 9091로 조종하는 **컨트롤러**.
 
 | 앱 | 폴더 | 역할 |
 | --- | --- | --- |
 | NDI Mobile Camera | `android/PhoneCam` | 송출·OM BLE·TCP 서버 |
-| NDI Mobile Control | `android/MobileControl` | 조작(이 폴더) · 칸별 NDI 미리보기 |
+| Smart Control - OZMO | `android/MobileControl` | 조작(이 폴더) · 칸별 NDI 미리보기 |
 
 ## 1.3 의도 (iOS TF17 + Osmo 가림 제거)
 
