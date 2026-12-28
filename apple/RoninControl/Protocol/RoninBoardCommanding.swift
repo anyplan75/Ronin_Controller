@@ -1,13 +1,5 @@
 import Foundation
 
-/// 보드로 나가는 요(롤) 부호입니다. SC 만 뒤집어 RS2 와 같은 쪽으로 기울게 합니다(#34).
-/// 보드 펌웨어는 뒤집지 않으므로, 뒤집는 곳은 여기 한 곳뿐이어야 합니다.
-enum RoninRollSign {
-    static func wire(_ roll: Double, slot: C3Slot?) -> Double {
-        slot == .rmsid ? -roll : roll
-    }
-}
-
 /// 로닌 보드(OLED C3=RS2 · RMSID C3=SC)에 명령을 보내는 공통 코드입니다.
 /// RoninControl 의 `Studio` 와 Smart Control - RONIN 의 `RoninLinkStore` 가 같이 씁니다.
 /// 보드와 주고받는 말(프로토콜)을 고칠 때는 여기 한 곳만 고칩니다.
@@ -24,6 +16,13 @@ protocol RoninBoardCommanding: AnyObject {
 }
 
 extension RoninBoardCommanding {
+    /// 보드 펌웨어에 맞는 방향의 요입니다. SC 보드의 버전을 모르면 nil 이고, 요를 보내지 않습니다.
+    private func wireRoll(_ roll: Double, board: C3BoardRecord) -> Double? {
+        let sign = RoninRollSign.wire(roll, slot: board.boardSlot, firmware: c3Socket(for: board).firmware)
+        if sign == nil { noteOffline("\(board.listTitle) 펌웨어 버전을 몰라 요를 보내지 않았습니다.") }
+        return sign
+    }
+
     /// RS2 줌(다이얼). speed +줌인 / -줌아웃 / 0멈춤. SC 보드는 자리만(거부 안내).
     func zoomRonin(speed: Int, boardId: UUID? = nil, quiet: Bool = false) async {
         guard let board = roninBoard(boardId) else {
@@ -95,9 +94,8 @@ extension RoninBoardCommanding {
         guard board.link.shoots else { return }
         if board.boardSlot == .rmsid {
             // 저지연 패드: WS fire 대신 UDP rate. ensureOnline은 최초 1회만(페어·상태용).
-            // SC 요(roll)만 부호 반전(#34). 팬·틸트는 그대로. FW RMSID 반전은 두지 않음(이중 반전 금지).
             _ = await c3Socket(for: board).ensureOnline(board)
-            RoninUdp.sendRate(host: board.socketHost, panDps: panDps, pitchDps: pitchDps, rollDps: RoninRollSign.wire(rollDps, slot: board.boardSlot))
+            RoninUdp.sendRate(host: board.socketHost, panDps: panDps, pitchDps: pitchDps, rollDps: wireRoll(rollDps, board: board) ?? 0)
             return
         }
         if !(await c3Socket(for: board).ensureOnline(board)) { return }
@@ -165,10 +163,7 @@ extension RoninBoardCommanding {
             return
         }
         var payload: [String: Any] = ["op": "ronin", "pan": yaw, "yaw": yaw, "pitch": pitch]
-        if roll != 0 {
-            // SC 요만 부호 반전(#34). RS2는 그대로. FW쪽 RMSID 반전은 TF124에서 제거됨.
-            payload["roll"] = RoninRollSign.wire(roll, slot: board.boardSlot)
-        }
+        if roll != 0, let sendRoll = wireRoll(roll, board: board) { payload["roll"] = sendRoll }
         if home { payload["home"] = true }
         // 연속 팬·틸트(quiet): ack 대기 없이 fire — 체감 <0.5s. 제자리·일반은 command.
         if quiet && !home {
@@ -272,8 +267,7 @@ extension RoninBoardCommanding {
             if !quiet { note("\(board.listTitle) 에 붙지 못했습니다. \(board.socketHost):82") }
             return
         }
-        // SC만 요 부호 반전(#34, 카메라가 보는 방향). RS2·PTZ 팬과 섞지 않음.
-        let sendRoll = RoninRollSign.wire(roll, slot: board.boardSlot)
+        guard let sendRoll = wireRoll(roll, board: board) else { return }
         let payload: [String: Any] = ["op": "ronin", "action": "yaw", "roll": sendRoll, "yaw": sendRoll]
         let result = await c3Socket(for: board).command(payload, timeout: quiet ? 1.5 : 4)
         if quiet && result.ack { return }

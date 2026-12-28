@@ -40,6 +40,11 @@ def main():
         "/tmp/test_duml_frame",
         "DUML 프레임 통과",
     )
+    run(
+        ["g++", "-std=c++17", "-Wall", "-Wextra", "-o", "/tmp/test_duml_stream", "test/test_duml_stream.cpp"],
+        "/tmp/test_duml_stream",
+        "짐벌 각도 받기 통과",
+    )
 
     duml_swift = (ROOT / "apple/PhoneCam/DumlFrame.swift").read_text()
     for needle in ("0x55", "0x77", "0x3692", "cmdId: 0x01", "0xFE, 0x01"):

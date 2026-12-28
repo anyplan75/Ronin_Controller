@@ -610,18 +610,19 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
     private(set) var reportedAngle: RoninReportedAngle?
     /// 짐벌 블루투스가 마지막으로 끊긴 때.
     private(set) var bleLostAt: Date?
-    @Published private(set) var otaNote = ""
+    /// 보드가 알려 준 펌웨어 버전. 아직 모르면 빈 글자입니다. 버전이 달라도 연결만으로 올리지 않습니다.
+    @Published private(set) var firmware = ""
     /// 최근 ack JSON(getConfig/setConfig 등). 한계·속도 읽기용.
     private(set) var lastAckObject: [String: Any] = [:]
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
     private var generation = 0
     private var waiter: ((Bool, String) -> Void)?
-    private var otaStarted = false
     /// 기판 hello 가 알려 준 host. 등록 lanHost 와 맞춰 둘 때 씁니다.
     @Published private(set) var lastHost = ""
     @Published private(set) var lastSlot = ""
-    private var lastFw = ""
+    /// 보드가 센 짐벌 끊김 횟수. 상태를 물어보는 사이에 잠깐 끊겼다 붙은 것도 알아챕니다.
+    private var lastDrops: Int?
     private var lastBoard: C3BoardRecord?
     private var keepAliveTimer: Timer?
     private var reconnectWork: DispatchWorkItem?
@@ -675,11 +676,10 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             limitHomeCool = false
             panFromHome = nil
             reportedAngle = nil
-            otaStarted = false
             lastHost = ""
             lastSlot = ""
-            lastFw = ""
-            otaNote = ""
+            firmware = ""
+            lastDrops = nil
         }
         let host = board.socketHost
         detail = "\(host):\(board.link.c3Port) 에 붙는 중"
@@ -728,11 +728,10 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         state = .offline
         boardId = nil
         detail = "오프라인"
-        otaStarted = false
         lastHost = ""
         lastSlot = ""
-        lastFw = ""
-        otaNote = ""
+        firmware = ""
+        lastDrops = nil
         reconnectDelay = 1
     }
 
@@ -853,7 +852,7 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             if nextDetail != detail { detail = nextDetail }
         }
         if let slot = object["slot"] as? String, !slot.isEmpty, slot != lastSlot { lastSlot = slot }
-        if let fw = object["fw"] as? String, !fw.isEmpty, fw != lastFw { lastFw = fw }
+        if let fw = object["fw"] as? String, !fw.isEmpty, fw != firmware { firmware = fw }
         if let paired = object["paired"] as? String, !paired.isEmpty, paired != pairedName {
             pairedName = paired
         }
@@ -864,11 +863,13 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         } else if let bleBool = object["bleLinked"] as? Bool {
             bleLinked = bleBool
         }
-        if wasLinked, !bleLinked {
+        let drops = jsonInt(object["linkDropCount"])
+        if (wasLinked && !bleLinked) || (drops ?? 0) > (lastDrops ?? drops ?? 0) {
             bleLostAt = Date()
             reportedAngle = nil
         }
-        if bleLinked, let reported = RoninReportedAngle(status: object) { reportedAngle = reported }
+        if let drops { lastDrops = drops }
+        if object["telemOk"] != nil { reportedAngle = bleLinked ? RoninReportedAngle(status: object) : nil }
         if let lh = jsonInt(object["limitHome"]) {
             limitHome = lh != 0
         } else if let lhBool = object["limitHome"] as? Bool {
@@ -889,7 +890,6 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         } else if let panI = jsonInt(object["panFromHome"]) {
             panFromHome = Double(panI)
         }
-        maybeStartOta()
         let lightRows = (object["lights"] as? [[String: Any]]) ?? (object["gimbals"] as? [[String: Any]])
         if let rows = lightRows {
             gimbals = rows.compactMap { row in
@@ -1027,33 +1027,6 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
         if let data = try? JSONSerialization.data(withJSONObject: ["op": "ping"]),
            let text = String(data: data, encoding: .utf8) {
             Task { try? await task.send(.string(text)) }
-        }
-    }
-
-    private func maybeStartOta() {
-        guard state == .online, !otaStarted else { return }
-        guard !lastHost.isEmpty, !lastSlot.isEmpty else { return }
-        otaStarted = true
-        let host = lastHost
-        let slot = lastSlot
-        let fw = lastFw
-        let board = lastBoard
-        Task { @MainActor in
-            // TF124: 첫 화면·WS 안정화 뒤에 OTA(기동 직후 3대 동시 업로드 jetsam 완화).
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard self.state == .online else { return }
-            otaNote = "펌웨어 확인 중…"
-            let outcome = await BoardOta.ensureOnConnect(host: host, slot: slot, reportedFw: fw)
-            switch outcome {
-            case .skipped(let text), .failed(let text):
-                otaNote = text
-            case .updated(let text):
-                otaNote = text
-                detail = "OTA 반영 후 다시 붙는 중… \(text)"
-                // 보드 재부팅 뒤 「지금 연결」을 다시 누르지 않게 자동 재연결합니다.
-                try? await Task.sleep(nanoseconds: 3_500_000_000)
-                if let board { connect(board) }
-            }
         }
     }
 }

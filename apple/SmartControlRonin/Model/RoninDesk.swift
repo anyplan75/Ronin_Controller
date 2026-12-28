@@ -138,6 +138,7 @@ final class RoninDesk: ObservableObject {
             let model = model(bay).flatMap { $0.kind == kind ? $0 : nil } ?? makeModel(bay, kind)
             if moved { model.forgetPose() }
             model.limits.replace(with: setup.limits)
+            model.load(trust: setup.trust ?? RoninAngleTrust())
             model.load(presets: setup.presets, speedTier: SpeedTier(rawValue: setup.speedTier) ?? .normal)
             next.append(model)
         }
@@ -165,6 +166,7 @@ final class RoninDesk: ObservableObject {
         var setup = places.current.setup(model.bay)
         setup.presets = model.presets
         setup.speedTier = model.speedTier.rawValue
+        setup.trust = model.trust == RoninAngleTrust() ? nil : model.trust
         setup.gimbalName = board.gimbalName
         setup.boardMac = board.wifiMac.isEmpty ? nil : board.wifiMac
         places.update(model.bay, setup)

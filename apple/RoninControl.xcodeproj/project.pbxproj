@@ -26,7 +26,7 @@
 			membershipExceptions = (
 				Model/Profile.swift,
 				Model/RoninAngleKeeper.swift,
-				Protocol/BoardOta.swift,
+				Protocol/BoardFirmware.swift,
 				Protocol/BoardSocket.swift,
 				Protocol/C3Board.swift,
 				Protocol/DeviceHTTP.swift,
@@ -36,6 +36,7 @@
 				Views/DeskChrome.swift,
 				Views/MusicBankPanel.swift,
 				Views/PtzControlPad.swift,
+				Views/RoninAngleTrustRows.swift,
 				Views/RoninDeviceSettingsPanel.swift,
 				Views/StageFanControl.swift,
 			);
@@ -46,7 +47,7 @@
 			membershipExceptions = (
 				Model/Profile.swift,
 				Model/RoninAngleKeeper.swift,
-				Protocol/BoardOta.swift,
+				Protocol/BoardFirmware.swift,
 				Protocol/BoardSocket.swift,
 				Protocol/C3Board.swift,
 				Protocol/DeviceHTTP.swift,
@@ -56,6 +57,7 @@
 				Views/DeskChrome.swift,
 				Views/MusicBankPanel.swift,
 				Views/PtzControlPad.swift,
+				Views/RoninAngleTrustRows.swift,
 				Views/RoninDeviceSettingsPanel.swift,
 				Views/StageFanControl.swift,
 			);

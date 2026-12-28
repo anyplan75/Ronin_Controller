@@ -17,6 +17,8 @@ struct RoninLinkStatus {
             (text, color) = (flags.limitHomeKind == 2 ? "한계 → 홈 (hard)" : "한계 → 홈 (soft)", RoninTheme.waiting)
         } else if flags.online && (model.padMoving || model.running != nil) {
             (text, color) = ("이동 중", RoninTheme.waiting)
+        } else if flags.online && flags.bleLinked, let reason = model.angle.waitReason {
+            (text, color) = (reason, RoninTheme.waiting)
         } else if flags.online && flags.bleLinked {
             (text, color) = (flags.gimbalName.isEmpty ? "연결됨" : flags.gimbalName, RoninTheme.online)
         } else if flags.online {

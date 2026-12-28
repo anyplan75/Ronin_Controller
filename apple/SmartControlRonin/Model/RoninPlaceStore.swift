@@ -32,13 +32,15 @@ struct RoninSlotSetup: Codable, Equatable {
     var gimbalName = ""
     var speedTier = SpeedTier.normal.rawValue
     var presets = RoninFixedPreset.filled([])
-    // 아래 셋은 나중에 생긴 값이라 예전 저장본에는 없습니다. 그래서 비어 있을 수 있게 둡니다.
+    // 아래 넷은 나중에 생긴 값이라 예전 저장본에는 없습니다. 그래서 비어 있을 수 있게 둡니다.
     /// 셋째 칸의 기종(oled = RS2, rmsid = SC).
     var kind: String?
     /// 이 칸에 등록된 보드의 고유 번호(와이파이 MAC). 기종이 같은 두 보드를 구분합니다.
     var boardMac: String?
     /// 이 칸의 한계 각도.
     var limits: [String: Double]?
+    /// 이 칸에서 보드가 잰 각도를 쓸지와 0 점 보정값.
+    var trust: RoninAngleTrust?
 }
 
 /// 장소 하나. 장소를 바꾸면 모든 로닌의 주소·속도·고정 프리셋이 함께 바뀝니다.

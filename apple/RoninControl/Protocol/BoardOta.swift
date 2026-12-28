@@ -1,20 +1,15 @@
 import Foundation
 
-/// C3·S3 보드 와이파이 OTA. USB는 비상만. 연결되면 `/version` 을 보고 다르면 `/update` 로 올립니다.
-/// TF124: 기동 직후 3대 동시 OTA + bin 메모리 적재가 iPad jetsam/강제종료 원인이라
-/// **한 번에 하나만** 올리고, multipart는 임시 파일로 스트리밍합니다.
+/// C3·S3 보드에 와이파이로 펌웨어를 올립니다. USB 는 비상용입니다.
+///
+/// 연결만으로는 올리지 않습니다. 사용자가 `BoardFirmwareRow` 의 확인 단추를 눌렀을 때만, 그것도
+/// 보드가 확실히 더 옛 버전일 때만 올립니다. 옛 버전으로 되돌리는 길은 없습니다.
 enum BoardOta {
-    /// 이 앱이 보드에 펌웨어를 올려도 되는지. 펌웨어 관리는 RoninControl 이 맡고,
-    /// Smart Control - RONIN 은 시작할 때 false 로 꺼 둡니다.
-    @MainActor static var uploadsEnabled = true
-
-    /// 슬롯별 기대 펌웨어. RMSID(SC Force)·OLED(RS2)를 섞어 올리지 않습니다.
-    static func expectedFw(slot: String) -> String {
+    /// 이 앱에 들어 있는 펌웨어 버전입니다. C3 두 보드는 `BoardFirmware.c3` 한 곳에서 정합니다.
+    static func bundledFw(slot: String) -> String {
         switch slot {
-        case "rmsid", "sc": return "1.0.111"
-        case "oled", "rs2": return "1.0.111"
         case "s3", "light": return "1.0.90"
-        default: return "1.0.111"
+        default: return BoardFirmware.c3
         }
     }
 
@@ -34,17 +29,13 @@ enum BoardOta {
         }
     }
 
-    static func readVersion(host: String) async -> String? {
-        guard let url = LocalHTTP.url(host: host, port: 80, path: "/version") else { return nil }
-        do {
-            let (_, text) = try await LocalHTTP.get(url, timeout: 4)
-            guard let data = text.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let fw = obj["fw"] as? String else { return nil }
-            return fw
-        } catch {
-            return nil
-        }
+    static func readVersion(host: String) async -> (fw: String, slot: String)? {
+        guard let url = LocalHTTP.url(host: host, port: 80, path: "/version"),
+              let (_, text) = try? await LocalHTTP.get(url, timeout: 4),
+              let data = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let fw = obj["fw"] as? String else { return nil }
+        return (fw, obj["slot"] as? String ?? "")
     }
 
     static func firmwareURL(slot: String) -> URL? {
@@ -123,42 +114,35 @@ enum BoardOta {
         }
     }
 
-    /// 연결 직후 호출. 판본이 같으면 건너뛰고, 다르면 **해당 슬롯** bin 만 올립니다(전역 직렬).
-    static func ensureOnConnect(host: String, slot: String, reportedFw: String) async -> Outcome {
-        guard await uploadsEnabled else { return .skipped("펌웨어는 RoninControl 앱에서만 올립니다.") }
-        return await BoardOtaGate.shared.run {
-            await ensureOnConnectUnlocked(host: host, slot: slot, reportedFw: reportedFw)
+    /// 보드에 지금 버전을 직접 물어본 뒤, 더 옛 버전일 때만 올립니다. 한 번에 한 보드만 올립니다.
+    @MainActor
+    static func raise(host: String, slot: String) async -> Outcome {
+        guard !raising else { return .failed("다른 보드에 올리는 중입니다. 끝난 뒤 다시 눌러 주세요.") }
+        raising = true
+        defer { raising = false }
+        let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let want = bundledFw(slot: slot)
+        guard let board = await readVersion(host: host) else {
+            return .failed("보드 버전을 읽지 못해 올리지 않았습니다.")
         }
+        guard board.slot.isEmpty || board.slot == slot else {
+            return .failed("이 주소에는 다른 보드(\(board.slot))가 있어 올리지 않았습니다.")
+        }
+        guard BoardFirmware.canRaise(from: board.fw, to: want) else {
+            return .skipped("보드가 \(board.fw) 라 올리지 않았습니다.")
+        }
+        guard let file = firmwareURL(slot: slot), let bin = try? Data(contentsOf: file, options: .mappedIfSafe),
+              bin.range(of: Data((want + "\0").utf8)) != nil else {
+            return .failed("앱에 \(want) 펌웨어 파일이 없습니다.")
+        }
+        let result = await upload(host: host, file: file)
+        guard case .updated = result else { return result }
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        guard await readVersion(host: host)?.fw == want else {
+            return .updated("보냈습니다. 다시 연결된 뒤 버전을 확인하세요.")
+        }
+        return .updated("\(want) 로 올렸습니다.")
     }
 
-    private static func ensureOnConnectUnlocked(host: String, slot: String, reportedFw: String) async -> Outcome {
-        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanHost.isEmpty else { return .failed("보드 주소가 없습니다.") }
-        let want = expectedFw(slot: slot)
-        let current = reportedFw.isEmpty ? await readVersion(host: cleanHost) : reportedFw
-        if let current, current == want {
-            return .skipped("펌웨어 \(current) 이미 최신입니다.")
-        }
-        // OLED(.152)·RMSID(.154) bin 을 서로 올리지 않음.
-        guard let file = firmwareURL(slot: slot) else {
-            return .failed("슬롯 \(slot) 용 펌웨어 bin 이 앱에 없습니다.")
-        }
-        let result = await upload(host: cleanHost, file: file)
-        if case .updated = result {
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
-            if let after = await readVersion(host: cleanHost), after == want {
-                return .updated("OTA 후 fw \(after) 확인.")
-            }
-            return .updated("OTA 전송은 끝났습니다. 재연결 후 fw 를 확인하세요.")
-        }
-        return result
-    }
-}
-
-/// 앱 전역 OTA 한 줄. 기동 시 3대 동시 `/update` 금지.
-actor BoardOtaGate {
-    static let shared = BoardOtaGate()
-    func run<T: Sendable>(_ work: @Sendable () async -> T) async -> T {
-        await work()
-    }
+    @MainActor private static var raising = false
 }

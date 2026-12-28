@@ -7,8 +7,6 @@ struct SmartControlRoninApp: App {
     @StateObject private var desk: RoninDesk
 
     init() {
-        // 보드 펌웨어 올리기는 RoninControl 이 맡습니다. 이 앱은 조종만 합니다.
-        BoardOta.uploadsEnabled = false
         _desk = StateObject(wrappedValue: RoninDesk())
     }
 

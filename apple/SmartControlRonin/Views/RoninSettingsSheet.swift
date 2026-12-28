@@ -194,6 +194,16 @@ private struct RoninBoardSection: View {
         let flags = link.linkFlags(bay)
         Section {
             LabeledContent("상태", value: RoninLinkStatus(flags: flags, model: model).text)
+            LabeledContent("보드 펌웨어", value: flags.firmware.isEmpty ? "확인 전" : flags.firmware)
+            if BoardFirmware.canRaise(from: flags.firmware, to: BoardFirmware.c3) {
+                Text("새 펌웨어 \(BoardFirmware.c3) 는 RoninControl 의 로닌 설정에서 올릴 수 있습니다. 그 전에는 빠르게 움직이다 멈춘 뒤 홈을 눌러야 할 때가 있습니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            RoninAngleTrustRows(
+                trust: Binding(get: { model.trust }, set: { model.setTrust($0) }),
+                homeGap: model.angle.homeGap
+            )
             if flags.canReplaceBoard {
                 Text("등록한 보드와 고유 번호가 다릅니다. 보드를 새것으로 바꾼 것이 맞을 때만 누르세요.")
                     .font(.caption)
