@@ -41,6 +41,12 @@ def main():
         "DUML 프레임 통과",
     )
 
+    run(
+        ["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-o", "/tmp/test_i420_convert", "test/test_i420_convert.cpp"],
+        "/tmp/test_i420_convert",
+        "송출 축소·회전 시험 통과",
+    )
+
     duml_swift = (ROOT / "apple/PhoneCam/DumlFrame.swift").read_text()
     for needle in ("0x55", "0x77", "0x3692", "cmdId: 0x01", "0xFE, 0x01"):
         if needle not in duml_swift:
