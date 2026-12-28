@@ -32,7 +32,7 @@ def screen_errors() -> list[str]:
         if "persistAimAfterMotion" in code:
             errors.append(f"{name}: 보드의 0° 는 그대로인데 기본 시선을 옮깁니다.")
     saves = re.findall(r"roninScenes\[idx\]\.saved = true", screen)
-    guarded = "func saveRoninScene(" in screen and "aimKnown" in body(screen, "func saveRoninScene(")
+    guarded = "func saveRoninScene(" in screen and "canSave" in body(screen, "func saveRoninScene(")
     if not guarded:
         errors.append("각도를 모를 때 프리셋 저장을 막지 않습니다.")
     if len(saves) - ("roninScenes[idx].name = \"로닌 1\"" in screen) > 1:
