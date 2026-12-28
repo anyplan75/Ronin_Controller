@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 앱 이름은 여기 두 줄만 바꾸면 됩니다. 위는 홈 화면 아이콘 밑, 아래는 앱 안 제목입니다. -->
+    <string name="app_name">Smart LIGHT</string>
+    <string name="app_title">Smart Control - LIGHT</string>
+</resources>
