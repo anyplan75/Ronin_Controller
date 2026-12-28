@@ -79,6 +79,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Model/Profile.swift,
+				Model/RoninAngleKeeper.swift,
 				Protocol/BoardOta.swift,
 				Protocol/BoardSocket.swift,
 				Protocol/C3Board.swift,
@@ -92,6 +93,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Model/Profile.swift,
+				Model/RoninAngleKeeper.swift,
 				Protocol/BoardOta.swift,
 				Protocol/BoardSocket.swift,
 				Protocol/C3Board.swift,

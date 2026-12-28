@@ -174,6 +174,7 @@ final class GoProDesk: ObservableObject {
     private func tick() {
         let now = clock()
         change { $0.tick(now: now) }
+        darkenNext(now)
         guard active, hub.connection == .online, now - heardAt > Self.silence else { return }
         note("보드가 답하지 않아 다시 붙습니다.")
         reopen()
@@ -259,6 +260,12 @@ final class GoProDesk: ObservableObject {
     func setTally(_ id: String, on: Bool) {
         guard hub.canSend(id, .tally), let camera = hub.camera(id), !camera.isAction else { return }
         send([id], HubState.Job(kind: .tally, start: on), HubState.tallyMessage(camera, on: on))
+    }
+
+    /// 정지를 마친 고프로의 LED를 한 대씩 끕니다. 정지와 따로 보내, LED가 실패해도 정지에는 영향이 없습니다.
+    private func darkenNext(_ now: TimeInterval) {
+        guard let id = hub.nextDarken(now: now), let camera = hub.camera(id) else { return }
+        send([id], HubState.Job(kind: .tally, start: false, quiet: true), HubState.tallyMessage(camera, on: false))
     }
 
     private func send(_ ids: [String], _ job: HubState.Job, _ payload: [String: Any]) {

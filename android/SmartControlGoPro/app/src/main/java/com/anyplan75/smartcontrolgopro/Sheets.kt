@@ -124,7 +124,7 @@ class CameraSheet(context: Context, private val desk: GoProDesk, private val cam
         }
     }
 
-    private fun led() = section("LED 탈리", "녹화를 누르면 켜기가 함께 나갑니다. 정지를 눌러도 꺼지지 않으니 여기서 끄세요.") {
+    private fun led() = section("LED 탈리", "녹화를 누르면 켜기가 함께 나가고, 정지가 확인되면 끄기가 나갑니다. 여기서 켜 둔 것도 정지하면 끕니다.") {
         val items = listOf(GoProOption(1, "켜기"), GoProOption(0, "끄기"))
         choices(this, items, 2, HubState.JobKind.TALLY, { camera, item -> camera.tally == (item.value == 1) }) {
             desk.setTally(cameraId, it.value == 1)

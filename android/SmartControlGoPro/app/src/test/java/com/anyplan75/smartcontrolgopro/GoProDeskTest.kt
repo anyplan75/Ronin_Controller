@@ -72,6 +72,8 @@ class GoProDeskTest {
             desk.recordTarget(false)
         }
         wait("묶음 A 정지") { desk.hub.count(HubState.Record.STOPPED) == 2 && desk.hub.count(HubState.Record.RECORDING) == 1 }
+        wait("정지 뒤 LED 끄기") { desk.hub.camera(g1)?.tally == false && desk.quiet() }
+        assertEquals("정지하지 않은 카메라의 LED는 그대로입니다", true, on { desk.hub.camera(g2)?.tally })
         on {
             desk.setSetting(g1, 2, 9)
             desk.setSetting(g1, 3, 8)
@@ -79,17 +81,43 @@ class GoProDeskTest {
         }
         wait("설정") { desk.hub.camera(g1)?.settings == mapOf(2 to 9) && desk.hub.camera(a5)?.settings == mapOf(0 to 1) }
         on {
-            desk.setTally(g1, false)
+            desk.setTally(g1, true)
             desk.setTally(a5, true)
         }
-        wait("LED") { desk.hub.camera(g1)?.tally == false && desk.quiet() }
+        wait("LED") { desk.hub.camera(g1)?.tally == true && desk.quiet() }
 
-        val sent = fake.commands(5)
-        assertEquals(listOf("record", "record", "camera", "camera", "tally"), sent.map { it.getString("op") })
+        val sent = fake.commands(6)
+        assertEquals(listOf("record", "record", "tally", "camera", "camera", "tally"), sent.map { it.getString("op") })
         assertTrue(sent[0].similar(JSONObject("""{"op":"record","group":"all","start":true,"tally":true,"ids":["$g1","$g2","$a5"]}""")))
         assertTrue(sent[1].similar(JSONObject("""{"op":"record","group":"A","start":false,"tally":false,"ids":["$g1","$a5"]}""")))
-        assertEquals("2" to "9", sent[2].get("setting") to sent[2].get("value"))
-        assertEquals("mode" to "1", sent[3].get("setting") to sent[3].get("value"))
+        assertEquals(g1 to false, sent[2].get("id") to sent[2].get("on"))
+        assertEquals("2" to "9", sent[3].get("setting") to sent[3].get("value"))
+        assertEquals("mode" to "1", sent[4].get("setting") to sent[4].get("value"))
+        assertEquals(true, sent[5].get("on"))
+    }
+
+    @Test
+    fun ledFailureNeitherDelaysNorSpoilsStop() {
+        val (desk, fake) = start("--cameras", "3", "--fail-time", "1.5", "--led-fail", g1)
+        wait("목록") { desk.hub.board == HubState.Board.ONLINE && desk.hub.cameras.size == 3 }
+
+        val pressed = System.nanoTime()
+        on { desk.recordTarget(false) }
+        wait("모두 정지") { desk.hub.count(HubState.Record.STOPPED) == 3 }
+        assertTrue("LED가 정지를 늦추지 않습니다", System.nanoTime() - pressed < 1_200_000_000L)
+        wait("LED 끄기 두 번", 10) {
+            desk.hub.camera(g2)?.tally == false && desk.hub.nextDarken(Double.MAX_VALUE) == null && desk.quiet()
+        }
+        assertEquals(3, on { desk.hub.count(HubState.Record.STOPPED) })
+        assertEquals(listOf("", "", ""), on { desk.hub.cameras.map { it.error } })
+        assertEquals(null, on { desk.hub.camera(g1)?.tally })
+
+        on { desk.record(g2, false) }
+        wait("한 대 정지 뒤 LED") { desk.hub.camera(g2)?.darken == false && desk.quiet() }
+        val sent = fake.commands(5)
+        assertEquals(listOf("record", "tally", "tally", "record-one", "tally"), sent.map { it.getString("op") })
+        assertEquals(listOf("", g2, g1, g2, g2), sent.map { it.optString("id") })
+        assertFalse(sent.any { it.optBoolean("tally") || it.optBoolean("on") })
     }
 
     @Test

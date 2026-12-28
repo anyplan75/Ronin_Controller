@@ -33,7 +33,8 @@ final class HubStateTests: XCTestCase {
             case "begin":
                 let kind = try XCTUnwrap(HubState.JobKind(rawValue: step["kind"] as? String ?? ""))
                 hub.begin(id, HubState.Job(kind: kind, start: step["start"] as? Bool ?? false,
-                                           setting: step["setting"] as? Int ?? 0, value: step["value"] as? Int ?? 0), now: now)
+                                           setting: step["setting"] as? Int ?? 0, value: step["value"] as? Int ?? 0,
+                                           quiet: step["quiet"] as? Bool ?? false), now: now)
             case "cancel": hub.cancel(id, try XCTUnwrap(HubState.JobKind(rawValue: step["kind"] as? String ?? "")))
             case "tick": hub.tick(now: now)
             case "forget": hub.forget(id)
@@ -51,6 +52,7 @@ final class HubStateTests: XCTestCase {
         if let ids = want["ids"] as? [String] { XCTAssertEqual(hub.cameras.map(\.id), ids, at) }
         if let ids = want["everyoneStart"] as? [String] { XCTAssertEqual(Set(hub.everyone(start: true, now: now)), Set(ids), at) }
         if let ids = want["everyoneStop"] as? [String] { XCTAssertEqual(Set(hub.everyone(start: false, now: now)), Set(ids), at) }
+        if want.keys.contains("darken") { XCTAssertEqual(hub.nextDarken(now: now), want["darken"] as? String, at) }
         for row in want["cameras"] as? [[String: Any]] ?? [] {
             let id = row["id"] as? String ?? ""
             let camera = try XCTUnwrap(hub.camera(id), at)
@@ -59,6 +61,7 @@ final class HubStateTests: XCTestCase {
             if let record = row["record"] as? String { XCTAssertEqual(camera.record.rawValue, record, spot) }
             if let busy = row["busy"] as? Bool { XCTAssertEqual(camera.busy, busy, spot) }
             if let error = row["error"] as? String { XCTAssertTrue(camera.error.contains(error), "\(spot) \(camera.error)") }
+            if row["noError"] as? Bool == true { XCTAssertEqual(camera.error, "", spot) }
             if let last = row["last"] as? Bool { XCTAssertEqual(camera.lastStart, last, spot) }
             if row.keys.contains("tally") { XCTAssertEqual(camera.tally, row["tally"] as? Bool, spot) }
             if let settings = row["settings"] as? [String: Int] {

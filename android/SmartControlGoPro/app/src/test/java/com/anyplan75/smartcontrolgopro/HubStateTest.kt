@@ -33,7 +33,12 @@ class HubStateTest {
                 "connect" -> hub.connect(HubState.Connection.valueOf(step.getString("state").uppercase()))
                 "message" -> hub.receive(step.getJSONObject("message"), now)
                 "begin" -> hub.begin(
-                    id, HubState.Job(kind(step), step.optBoolean("start"), step.optInt("setting"), step.optInt("value")), now,
+                    id,
+                    HubState.Job(
+                        kind(step), step.optBoolean("start"), step.optInt("setting"), step.optInt("value"),
+                        quiet = step.optBoolean("quiet"),
+                    ),
+                    now,
                 )
                 "cancel" -> hub.cancel(id, kind(step))
                 "tick" -> hub.tick(now)
@@ -53,6 +58,7 @@ class HubStateTest {
         want.optJSONArray("ids")?.let { assertEquals(at, it.strings(), hub.cameras.map { camera -> camera.id }) }
         want.optJSONArray("everyoneStart")?.let { assertEquals(at, it.strings().toSet(), hub.everyone(true, now).toSet()) }
         want.optJSONArray("everyoneStop")?.let { assertEquals(at, it.strings().toSet(), hub.everyone(false, now).toSet()) }
+        if (want.has("darken")) assertEquals(at, want.opt("darken") as? String, hub.nextDarken(now))
         for (row in want.optJSONArray("cameras")?.objects().orEmpty()) {
             val id = row.getString("id")
             val camera = hub.camera(id) ?: error("$at $id 없음")
@@ -61,6 +67,7 @@ class HubStateTest {
             if (row.has("record")) assertEquals(spot, row.getString("record"), camera.record.name.lowercase())
             if (row.has("busy")) assertEquals(spot, row.getBoolean("busy"), camera.busy)
             if (row.has("error")) assertTrue("$spot ${camera.error}", row.getString("error") in camera.error)
+            if (row.optBoolean("noError")) assertEquals(spot, "", camera.error)
             if (row.has("last")) assertEquals(spot, row.getBoolean("last"), camera.lastStart)
             if (row.has("tally")) assertEquals(spot, row.opt("tally") as? Boolean, camera.tally)
             row.optJSONObject("settings")?.let { settings ->

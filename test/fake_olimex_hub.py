@@ -10,6 +10,7 @@
 표준 입력(한 줄에 JSON 하나)으로 상황을 바꿉니다.
     {"hide": ["id"]} {"show": ["id"]}   스캔에서 빼기·넣기
     {"fail": ["id"]} {"heal": ["id"]}   카메라가 붙지 않게 하기·되돌리기
+    {"ledFail": ["id"]} {"ledHeal": ["id"]}   LED 명령만 실패하게 하기·되돌리기
     {"drop": true}                      모든 연결 끊기
     {"mute": true}                      연결은 둔 채 아무 답도 하지 않기
 """
@@ -39,6 +40,8 @@ class Hub:
         self.near = {row["id"]: dict(row) for row in CAMERAS[: args.cameras]}
         self.hidden = set(args.hide)
         self.failing = set(args.fail)
+        self.led_failing = set(args.led_fail)
+        self.held = ""
         self.live = []
         self.jobs = []
         self.wake = threading.Event()
@@ -130,7 +133,9 @@ class Hub:
         while True:
             self.wake.wait(max(0.01, next_scan - time.monotonic()))
             with self.lock:
-                job = self.jobs.pop(0) if self.jobs else None
+                # 펌웨어의 pickJobIndex 처럼, 이미 붙어 있는 카메라의 명령을 먼저 합니다.
+                at = next((at for at, old in enumerate(self.jobs) if old["id"] == self.held), 0)
+                job = self.jobs.pop(at) if self.jobs else None
                 if job is None:
                     self.wake.clear()
             if job is not None:
@@ -149,13 +154,21 @@ class Hub:
         elif job["ble"] == "FFF0" and job["kind"] == "tally":
             note = "액션 5 앞 화면 탈리는 블루투스 명령에 없습니다."
         elif away:
+            self.held = ""
             time.sleep(self.args.fail_time)
             note = f"{name} 에 세 번 붙지 못했습니다. 명령을 보내지 않았습니다."
         else:
+            self.held = job["id"]
             time.sleep(self.args.job_time)
             ok = True
+            led_fails = job["id"] in self.led_failing and job["ble"] != "FFF0"
             if job["ble"] == "FFF0":
                 note = f"{name} 액션 5가 상태 0으로 받았습니다." + tail
+            elif led_fails and (job["kind"] == "tally" or (job["kind"] == "record" and job["led"])):
+                time.sleep(self.args.fail_time)
+                ok = job["kind"] == "record"
+                note = (f"{name} 셔터는 상태 0입니다. LED 91은 상태 0이 아닙니다." if ok
+                        else f"{name} 고프로 LED 91이 상태 0으로 답하지 않았습니다.") + tail
             elif job["kind"] == "record":
                 note = f"{name} 고프로가 상태 0으로 받았습니다." + tail
             elif job["kind"] == "tally":
@@ -176,6 +189,7 @@ class Hub:
         ids = lambda key: set(order.get(key, []))
         self.hidden = (self.hidden | ids("hide")) - ids("show")
         self.failing = (self.failing | ids("fail")) - ids("heal")
+        self.led_failing = (self.led_failing | ids("ledFail")) - ids("ledHeal")
         if "mute" in order:
             self.mute = bool(order["mute"])
         if order.get("drop"):
@@ -260,6 +274,7 @@ def main():
     parser.add_argument("--fail-time", type=float, default=1.0, help="붙지 못할 때 걸리는 시간. 실제 보드는 30초 안팎")
     parser.add_argument("--hide", nargs="*", default=[])
     parser.add_argument("--fail", nargs="*", default=[])
+    parser.add_argument("--led-fail", nargs="*", default=[])
     args = parser.parse_args()
     server = socket.create_server(("127.0.0.1", args.port))
     args.port = server.getsockname()[1]

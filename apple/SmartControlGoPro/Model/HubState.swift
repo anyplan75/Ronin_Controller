@@ -35,6 +35,8 @@ struct HubState: Equatable {
         var deadline: TimeInterval = 0
         /// 답이 오기 전에 반대 명령을 또 보냈는지. 그러면 먼저 온 답 하나는 앞 명령의 것일 수 있습니다.
         var overlapped = false
+        /// 정지에 딸려 앱이 스스로 보낸 LED 끄기. 실패해도 카메라 오류로 보이지 않고 기록에만 남습니다.
+        var quiet = false
     }
 
     struct Camera: Equatable, Identifiable {
@@ -54,6 +56,8 @@ struct HubState: Equatable {
         /// 이 앱이 보내고 카메라가 받은 설정 값. 카메라에서 읽어 온 값이 아닙니다.
         var settings: [Int: Int] = [:]
         var tally: Bool?
+        /// 이 앱이 보낸 정지를 카메라가 받아, LED 끄기를 보낼 차례를 기다리는지.
+        var darken = false
 
         var isAction: Bool { ble == "FFF0" }
         /// 인스타360은 보드가 이름만 알려 주고 명령은 거절합니다.
@@ -68,11 +72,14 @@ struct HubState: Equatable {
     static let recentFor: TimeInterval = 30
     /// 보드가 한 대에 붙어 보려고 쓰는 가장 긴 시간에 여유를 더한 값입니다.
     static let jobWait: TimeInterval = 40
+    /// 녹화·정지가 오간 뒤 이만큼 조용해야 LED 끄기를 보냅니다. 카메라를 잇달아 정지할 때 끼어들지 않으려는 틈입니다.
+    static let darkenAfter: TimeInterval = 1
 
     private(set) var connection = Connection.offline
     private(set) var hasList = false
     private(set) var cameras: [Camera] = []
     private(set) var firmware = ""
+    private var recordAt: TimeInterval = 0
 
     init(remembered: [Camera] = []) {
         cameras = remembered
@@ -109,10 +116,11 @@ struct HubState: Equatable {
     private mutating func forgetLive() {
         hasList = false
         for index in cameras.indices {
-            if cameras[index].busy {
+            if cameras[index].jobs.contains(where: { !$0.quiet }) {
                 cameras[index].error = "보드 연결이 끊겨 결과를 확인하지 못했습니다."
             }
             cameras[index].jobs = []
+            cameras[index].darken = false
             cameras[index].listed = false
             cameras[index].seenAt = nil
             cameras[index].answeredAt = nil
@@ -175,6 +183,7 @@ struct HubState: Equatable {
         cameras[index].record = start ? .recording : .stopped
         cameras[index].lastStart = start
         cameras[index].lastAt = now
+        if start { cameras[index].darken = false }
     }
 
     /// 보드의 답에는 어떤 명령의 답인지가 없어, 글과 보낸 순서로 가립니다.
@@ -187,17 +196,19 @@ struct HubState: Equatable {
 
     private mutating func readAnswer(_ id: String, ok: Bool, reason: String, recording: Bool, now: TimeInterval) {
         guard let index = cameras.firstIndex(where: { $0.id == id }) else { return }
+        let kind = Self.answerKind(reason)
+        let found = cameras[index].jobs.firstIndex { kind == nil || $0.kind == kind }
         if ok {
             cameras[index].answeredAt = now
-            cameras[index].error = ""
+            if found.map({ cameras[index].jobs[$0].quiet }) != true { cameras[index].error = "" }
         }
-        let kind = Self.answerKind(reason)
-        guard let at = cameras[index].jobs.firstIndex(where: { kind == nil || $0.kind == kind }) else {
+        guard let at = found else {
             // 다른 기기가 보낸 명령이거나 늦게 온 답입니다.
             if ok, recording { confirm(index, start: true, now: now) }
             return
         }
         let job = cameras[index].jobs[at]
+        if job.kind == .record { recordAt = now }
         if ok {
             switch job.kind {
             case .setting: cameras[index].settings[job.setting] = job.value
@@ -209,34 +220,36 @@ struct HubState: Equatable {
             case .record:
                 let started = job.overlapped ? recording : job.start
                 confirm(index, start: started, now: now)
-                // 녹화를 켤 때만 LED 켜기가 함께 갑니다. 정지는 LED를 건드리지 않습니다.
+                // 녹화 명령에는 LED 켜기가 함께 갑니다. 끄기는 정지가 끝난 뒤 따로 보냅니다(`nextDarken`).
                 if started, !cameras[index].isAction, !reason.contains("LED 91은") { cameras[index].tally = true }
                 if started != job.start {
                     cameras[index].jobs[at].overlapped = false
                     return
                 }
+                if !started, !cameras[index].isAction { cameras[index].darken = true }
             }
         } else {
             if job.kind == .record, job.overlapped {
                 cameras[index].jobs[at].overlapped = false
                 return
             }
-            fail(index, job.kind, reason.isEmpty ? "카메라가 명령을 받지 않았습니다." : reason)
+            fail(index, job, reason.isEmpty ? "카메라가 명령을 받지 않았습니다." : reason)
         }
         cameras[index].jobs.remove(at: at)
     }
 
     /// 실패한 녹화 명령은 카메라가 실제로 어떤지 알 수 없습니다. 보드가 녹화로 알고 있을 때만 그대로 둡니다.
-    private mutating func fail(_ index: Int, _ kind: JobKind, _ reason: String) {
+    private mutating func fail(_ index: Int, _ job: Job, _ reason: String) {
+        if job.quiet { return }
         cameras[index].error = reason
-        if kind == .record, cameras[index].record != .recording { cameras[index].record = .unknown }
+        if job.kind == .record, cameras[index].record != .recording { cameras[index].record = .unknown }
     }
 
     mutating func tick(now: TimeInterval) {
         for index in cameras.indices {
             if let at = cameras[index].answeredAt, now - at >= Self.answeredFor { cameras[index].answeredAt = nil }
             for job in cameras[index].jobs where now >= job.deadline {
-                fail(index, job.kind, "보드 답이 오지 않았습니다. 카메라를 확인하세요.")
+                fail(index, job, "보드 답이 오지 않았습니다. 카메라를 확인하세요.")
             }
             cameras[index].jobs.removeAll { now >= $0.deadline }
         }
@@ -257,7 +270,10 @@ struct HubState: Equatable {
         let ahead = cameras.reduce(0) { $0 + $1.jobs.count }
         var next = job
         next.deadline = now + Self.jobWait * Double(ahead + 1)
-        cameras[index].error = ""
+        if !job.quiet { cameras[index].error = "" }
+        if job.kind == .record { recordAt = now }
+        // 다시 녹화하거나 LED를 손으로 고르면, 남아 있던 LED 끄기는 보내지 않습니다.
+        if job.kind == .tally || (job.kind == .record && job.start) { cameras[index].darken = false }
         if let at = cameras[index].jobs.firstIndex(where: { $0.kind == job.kind }) {
             next.overlapped = true
             cameras[index].jobs[at] = next
@@ -269,8 +285,18 @@ struct HubState: Equatable {
     /// 웹소켓에 쓰지 못했을 때. 카메라에는 아무것도 가지 않았습니다.
     mutating func cancel(_ id: String, _ kind: JobKind) {
         guard let index = cameras.firstIndex(where: { $0.id == id }) else { return }
+        let quiet = cameras[index].pending(kind)?.quiet == true
         cameras[index].jobs.removeAll { $0.kind == kind }
-        cameras[index].error = "보드에 보내지 못했습니다."
+        if !quiet { cameras[index].error = "보드에 보내지 못했습니다." }
+    }
+
+    /// 지금 LED 끄기를 보낼 카메라 한 대. 보드는 명령을 한 번에 하나만 하므로, 기다리는 녹화·정지가
+    /// 하나라도 있으면 보내지 않고 한 대씩만 보냅니다. 보드가 아직 붙어 있을 마지막 카메라부터 끕니다.
+    func nextDarken(now: TimeInterval) -> String? {
+        guard now - recordAt >= Self.darkenAfter,
+              !cameras.contains(where: { $0.pending(.record) != nil || $0.pending(.tally)?.quiet == true }) else { return nil }
+        return cameras.filter { $0.darken && canSend($0.id, .tally) }
+            .max { ($0.lastAt ?? 0) < ($1.lastAt ?? 0) }?.id
     }
 
     mutating func reject(_ id: String, _ reason: String) {

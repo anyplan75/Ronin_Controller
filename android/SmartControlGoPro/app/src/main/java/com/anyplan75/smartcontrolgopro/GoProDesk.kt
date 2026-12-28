@@ -109,6 +109,7 @@ class GoProDesk(
 
     private fun tick() {
         change { tick(clock()) }
+        darkenNext()
         cancelTick = loop.post(1_000) { tick() }
     }
 
@@ -186,6 +187,12 @@ class GoProDesk(
         val camera = hub.camera(id) ?: return
         if (camera.isAction || !hub.canSend(id, HubState.JobKind.TALLY)) return
         send(listOf(id), HubState.Job(HubState.JobKind.TALLY, on), HubState.tallyMessage(camera, on))
+    }
+
+    /** 정지를 마친 고프로의 LED를 한 대씩 끕니다. 정지와 따로 보내, LED가 실패해도 정지에는 영향이 없습니다. */
+    private fun darkenNext() {
+        val camera = hub.nextDarken(clock())?.let { hub.camera(it) } ?: return
+        send(listOf(camera.id), HubState.Job(HubState.JobKind.TALLY, quiet = true), HubState.tallyMessage(camera, false))
     }
 
     private fun send(ids: List<String>, job: HubState.Job, message: JSONObject) {

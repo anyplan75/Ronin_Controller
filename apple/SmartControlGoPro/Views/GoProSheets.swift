@@ -61,7 +61,7 @@ struct GoProCameraSheet: View {
     }
 
     private func led(_ camera: HubState.Camera) -> some View {
-        GoProSection("LED 탈리", note: "녹화를 누르면 켜기가 함께 나갑니다. 정지를 눌러도 꺼지지 않으니 여기서 끄세요.") {
+        GoProSection("LED 탈리", note: "녹화를 누르면 켜기가 함께 나가고, 정지가 확인되면 끄기가 나갑니다. 여기서 켜 둔 것도 정지하면 끕니다.") {
             HStack(spacing: 6) {
                 choice("켜기", selected: camera.tally == true) { desk.setTally(camera.id, on: true) }
                 choice("끄기", selected: camera.tally == false) { desk.setTally(camera.id, on: false) }

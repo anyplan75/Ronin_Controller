@@ -2122,5 +2122,882 @@
     ]
    }
   ]
+ },
+ {
+  "name": "LED 끄기는 모든 정지가 끝난 뒤 한 대씩, 액션 5에는 보내지 않는다",
+  "remembered": [],
+  "steps": [
+   {
+    "at": 0,
+    "do": "connect",
+    "state": "connecting"
+   },
+   {
+    "at": 1,
+    "do": "connect",
+    "state": "online"
+   },
+   {
+    "at": 1,
+    "do": "message",
+    "message": {
+     "cameras": [
+      {
+       "id": "g1",
+       "name": "GoPro 1",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      },
+      {
+       "id": "g2",
+       "name": "GoPro 2",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      },
+      {
+       "id": "a5",
+       "name": "OsmoAction5Pro-5C2A",
+       "kind": "osmo",
+       "ble": "FFF0",
+       "recording": true
+      }
+     ],
+     "fw": "1.0-hub"
+    }
+   },
+   {
+    "at": 1,
+    "do": "expect",
+    "darken": null
+   },
+   {
+    "at": 2,
+    "do": "begin",
+    "id": "g1",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 2,
+    "do": "begin",
+    "id": "g2",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 2,
+    "do": "begin",
+    "id": "a5",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 3,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g1",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 5,
+    "do": "expect",
+    "darken": null,
+    "cameras": [
+     {
+      "id": "g1",
+      "record": "stopped",
+      "busy": false
+     }
+    ]
+   },
+   {
+    "at": 6,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 2 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g2",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 2 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 8,
+    "do": "expect",
+    "darken": null
+   },
+   {
+    "at": 9,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "OsmoAction5Pro-5C2A 액션 5가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "a5",
+     "recording": false,
+     "tally": {
+      "note": "OsmoAction5Pro-5C2A 액션 5가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 9.5,
+    "do": "expect",
+    "darken": null
+   },
+   {
+    "at": 10,
+    "do": "expect",
+    "darken": "g2",
+    "stopped": 3
+   },
+   {
+    "at": 10,
+    "do": "begin",
+    "id": "g2",
+    "kind": "tally",
+    "start": false,
+    "quiet": true
+   },
+   {
+    "at": 12,
+    "do": "expect",
+    "darken": null,
+    "cameras": [
+     {
+      "id": "g2",
+      "sendRecord": true,
+      "sendStop": true
+     }
+    ]
+   },
+   {
+    "at": 12,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 2 고프로 LED를 껐습니다. 상태 0입니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g2",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 2 고프로 LED를 껐습니다. 상태 0입니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 12,
+    "do": "expect",
+    "darken": "g1",
+    "cameras": [
+     {
+      "id": "g2",
+      "tally": false,
+      "record": "stopped"
+     }
+    ]
+   },
+   {
+    "at": 12,
+    "do": "begin",
+    "id": "g1",
+    "kind": "tally",
+    "start": false,
+    "quiet": true
+   },
+   {
+    "at": 13,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 1 고프로 LED를 껐습니다. 상태 0입니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g1",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 1 고프로 LED를 껐습니다. 상태 0입니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 20,
+    "do": "expect",
+    "darken": null,
+    "stopped": 3,
+    "cameras": [
+     {
+      "id": "a5",
+      "tally": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "LED 끄기가 실패하거나 답이 없어도 정지는 그대로이고 오류로 보이지 않는다",
+  "remembered": [],
+  "steps": [
+   {
+    "at": 0,
+    "do": "connect",
+    "state": "connecting"
+   },
+   {
+    "at": 1,
+    "do": "connect",
+    "state": "online"
+   },
+   {
+    "at": 1,
+    "do": "message",
+    "message": {
+     "cameras": [
+      {
+       "id": "g1",
+       "name": "GoPro 1",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      },
+      {
+       "id": "g2",
+       "name": "GoPro 2",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      }
+     ],
+     "fw": "1.0-hub"
+    }
+   },
+   {
+    "at": 2,
+    "do": "begin",
+    "id": "g1",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 3,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g1",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 4,
+    "do": "begin",
+    "id": "g1",
+    "kind": "tally",
+    "start": false,
+    "quiet": true
+   },
+   {
+    "at": 6,
+    "do": "message",
+    "message": {
+     "ack": false,
+     "reason": "GoPro 1 고프로 LED 91이 상태 0으로 답하지 않았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g1",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 1 고프로 LED 91이 상태 0으로 답하지 않았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 6,
+    "do": "expect",
+    "darken": null,
+    "cameras": [
+     {
+      "id": "g1",
+      "record": "stopped",
+      "busy": false,
+      "noError": true
+     }
+    ]
+   },
+   {
+    "at": 7,
+    "do": "begin",
+    "id": "g2",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 8,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 2 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g2",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 2 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 9,
+    "do": "begin",
+    "id": "g2",
+    "kind": "tally",
+    "start": false,
+    "quiet": true
+   },
+   {
+    "at": 49,
+    "do": "tick"
+   },
+   {
+    "at": 49,
+    "do": "expect",
+    "darken": null,
+    "cameras": [
+     {
+      "id": "g2",
+      "record": "stopped",
+      "busy": false,
+      "noError": true
+     }
+    ]
+   },
+   {
+    "at": 50,
+    "do": "begin",
+    "id": "g1",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 51,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g1",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 52,
+    "do": "begin",
+    "id": "g1",
+    "kind": "tally",
+    "start": false,
+    "quiet": true
+   },
+   {
+    "at": 52,
+    "do": "cancel",
+    "id": "g1",
+    "kind": "tally"
+   },
+   {
+    "at": 52,
+    "do": "expect",
+    "darken": null,
+    "cameras": [
+     {
+      "id": "g1",
+      "record": "stopped",
+      "busy": false,
+      "noError": true
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "정지가 확인되지 않으면 LED를 끄지 않는다",
+  "remembered": [],
+  "steps": [
+   {
+    "at": 0,
+    "do": "connect",
+    "state": "connecting"
+   },
+   {
+    "at": 1,
+    "do": "connect",
+    "state": "online"
+   },
+   {
+    "at": 1,
+    "do": "message",
+    "message": {
+     "cameras": [
+      {
+       "id": "g1",
+       "name": "GoPro 1",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      }
+     ],
+     "fw": "1.0-hub"
+    }
+   },
+   {
+    "at": 2,
+    "do": "begin",
+    "id": "g1",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 4,
+    "do": "message",
+    "message": {
+     "ack": false,
+     "reason": "GoPro 1 고프로가 셔터에 상태 0으로 답하지 않았습니다.",
+     "id": "g1",
+     "recording": true,
+     "tally": {
+      "note": "GoPro 1 고프로가 셔터에 상태 0으로 답하지 않았습니다."
+     }
+    }
+   },
+   {
+    "at": 10,
+    "do": "expect",
+    "darken": null,
+    "cameras": [
+     {
+      "id": "g1",
+      "record": "recording"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "다시 녹화하거나 다른 기기가 녹화하면 남은 LED 끄기를 버린다",
+  "remembered": [],
+  "steps": [
+   {
+    "at": 0,
+    "do": "connect",
+    "state": "connecting"
+   },
+   {
+    "at": 1,
+    "do": "connect",
+    "state": "online"
+   },
+   {
+    "at": 1,
+    "do": "message",
+    "message": {
+     "cameras": [
+      {
+       "id": "g1",
+       "name": "GoPro 1",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      },
+      {
+       "id": "g2",
+       "name": "GoPro 2",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      }
+     ],
+     "fw": "1.0-hub"
+    }
+   },
+   {
+    "at": 2,
+    "do": "begin",
+    "id": "g1",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 2,
+    "do": "begin",
+    "id": "g2",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 3,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g1",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 3,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 2 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g2",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 2 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 4,
+    "do": "expect",
+    "darken": "g1"
+   },
+   {
+    "at": 4,
+    "do": "begin",
+    "id": "g1",
+    "kind": "record",
+    "start": true
+   },
+   {
+    "at": 5,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g1",
+     "recording": true,
+     "tally": {
+      "note": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 6,
+    "do": "expect",
+    "darken": "g2",
+    "cameras": [
+     {
+      "id": "g1",
+      "tally": true
+     }
+    ]
+   },
+   {
+    "at": 6,
+    "do": "message",
+    "message": {
+     "cameras": [
+      {
+       "id": "g1",
+       "name": "GoPro 1",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      },
+      {
+       "id": "g2",
+       "name": "GoPro 2",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      }
+     ],
+     "fw": "1.0-hub"
+    }
+   },
+   {
+    "at": 9,
+    "do": "expect",
+    "darken": null
+   }
+  ]
+ },
+ {
+  "name": "손으로 켠 LED도 정지하면 끄고, 정지한 뒤 손으로 고른 것은 그대로 둔다",
+  "remembered": [],
+  "steps": [
+   {
+    "at": 0,
+    "do": "connect",
+    "state": "connecting"
+   },
+   {
+    "at": 1,
+    "do": "connect",
+    "state": "online"
+   },
+   {
+    "at": 1,
+    "do": "message",
+    "message": {
+     "cameras": [
+      {
+       "id": "g1",
+       "name": "GoPro 1",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      }
+     ],
+     "fw": "1.0-hub"
+    }
+   },
+   {
+    "at": 2,
+    "do": "begin",
+    "id": "g1",
+    "kind": "tally",
+    "start": true
+   },
+   {
+    "at": 3,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 1 고프로 LED를 켰습니다. 상태 0입니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g1",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 1 고프로 LED를 켰습니다. 상태 0입니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 3,
+    "do": "expect",
+    "cameras": [
+     {
+      "id": "g1",
+      "tally": true
+     }
+    ]
+   },
+   {
+    "at": 4,
+    "do": "begin",
+    "id": "g1",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 5,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g1",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 1 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 6,
+    "do": "expect",
+    "darken": "g1"
+   },
+   {
+    "at": 6,
+    "do": "begin",
+    "id": "g1",
+    "kind": "tally",
+    "start": true
+   },
+   {
+    "at": 8,
+    "do": "expect",
+    "darken": null
+   },
+   {
+    "at": 8,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 1 고프로 LED를 켰습니다. 상태 0입니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g1",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 1 고프로 LED를 켰습니다. 상태 0입니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 20,
+    "do": "expect",
+    "darken": null,
+    "cameras": [
+     {
+      "id": "g1",
+      "tally": true
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "다른 기기가 정지한 카메라와 끊긴 뒤에는 LED 끄기를 보내지 않는다",
+  "remembered": [],
+  "steps": [
+   {
+    "at": 0,
+    "do": "connect",
+    "state": "connecting"
+   },
+   {
+    "at": 1,
+    "do": "connect",
+    "state": "online"
+   },
+   {
+    "at": 1,
+    "do": "message",
+    "message": {
+     "cameras": [
+      {
+       "id": "g1",
+       "name": "GoPro 1",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      },
+      {
+       "id": "g2",
+       "name": "GoPro 2",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      }
+     ],
+     "fw": "1.0-hub"
+    }
+   },
+   {
+    "at": 2,
+    "do": "message",
+    "message": {
+     "cameras": [
+      {
+       "id": "g1",
+       "name": "GoPro 1",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": false
+      },
+      {
+       "id": "g2",
+       "name": "GoPro 2",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": true
+      }
+     ],
+     "fw": "1.0-hub"
+    }
+   },
+   {
+    "at": 5,
+    "do": "expect",
+    "darken": null,
+    "cameras": [
+     {
+      "id": "g1",
+      "record": "stopped"
+     }
+    ]
+   },
+   {
+    "at": 6,
+    "do": "begin",
+    "id": "g2",
+    "kind": "record",
+    "start": false
+   },
+   {
+    "at": 7,
+    "do": "message",
+    "message": {
+     "ack": true,
+     "reason": "GoPro 2 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다.",
+     "id": "g2",
+     "recording": false,
+     "tally": {
+      "note": "GoPro 2 고프로가 상태 0으로 받았습니다. 앞 화면 글자는 그리지 않습니다."
+     }
+    }
+   },
+   {
+    "at": 8,
+    "do": "begin",
+    "id": "g2",
+    "kind": "tally",
+    "start": false,
+    "quiet": true
+   },
+   {
+    "at": 9,
+    "do": "connect",
+    "state": "connecting"
+   },
+   {
+    "at": 10,
+    "do": "connect",
+    "state": "online"
+   },
+   {
+    "at": 10,
+    "do": "message",
+    "message": {
+     "cameras": [
+      {
+       "id": "g1",
+       "name": "GoPro 1",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": false
+      },
+      {
+       "id": "g2",
+       "name": "GoPro 2",
+       "kind": "gopro",
+       "ble": "FEA6",
+       "recording": false
+      }
+     ],
+     "fw": "1.0-hub"
+    }
+   },
+   {
+    "at": 15,
+    "do": "expect",
+    "darken": null,
+    "cameras": [
+     {
+      "id": "g2",
+      "busy": false,
+      "noError": true
+     }
+    ]
+   }
+  ]
  }
 ]
