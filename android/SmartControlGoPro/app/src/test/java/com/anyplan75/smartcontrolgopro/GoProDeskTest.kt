@@ -65,6 +65,7 @@ class GoProDeskTest {
             desk.hub.count(HubState.Record.RECORDING)
         })
         wait("모두 녹화") { desk.hub.count(HubState.Record.RECORDING) == 3 && desk.quiet() }
+        wait("녹화 뒤 LED 켜기", 8) { desk.hub.camera(g1)?.tally == true && desk.hub.camera(g2)?.tally == true }
         on {
             desk.toggle(g1, "A")
             desk.toggle(a5, "A")
@@ -77,6 +78,7 @@ class GoProDeskTest {
         on {
             desk.setSetting(g1, 2, 9)
             desk.setSetting(g1, 3, 8)
+            desk.setTally(g1, true)
             desk.setSetting(a5, 0, 1)
         }
         wait("설정") { desk.hub.camera(g1)?.settings == mapOf(2 to 9) && desk.hub.camera(a5)?.settings == mapOf(0 to 1) }
@@ -86,38 +88,41 @@ class GoProDeskTest {
         }
         wait("LED") { desk.hub.camera(g1)?.tally == true && desk.quiet() }
 
-        val sent = fake.commands(6)
-        assertEquals(listOf("record", "record", "tally", "camera", "camera", "tally"), sent.map { it.getString("op") })
-        assertTrue(sent[0].similar(JSONObject("""{"op":"record","group":"all","start":true,"tally":true,"ids":["$g1","$g2","$a5"]}""")))
-        assertTrue(sent[1].similar(JSONObject("""{"op":"record","group":"A","start":false,"tally":false,"ids":["$g1","$a5"]}""")))
-        assertEquals(g1 to false, sent[2].get("id") to sent[2].get("on"))
-        assertEquals("2" to "9", sent[3].get("setting") to sent[3].get("value"))
-        assertEquals("mode" to "1", sent[4].get("setting") to sent[4].get("value"))
-        assertEquals(true, sent[5].get("on"))
+        val sent = fake.commands()
+        assertEquals(listOf("record", "camera", "camera", "record", "camera", "camera", "camera", "camera"), sent.map { it.getString("op") })
+        assertTrue(sent[0].similar(JSONObject("""{"op":"record","group":"all","start":true,"tally":false,"ids":["$g1","$g2","$a5"]}""")))
+        assertTrue(sent[3].similar(JSONObject("""{"op":"record","group":"A","start":false,"tally":false,"ids":["$g1","$a5"]}""")))
+        assertEquals("mode" to "1", sent[6].get("setting") to sent[6].get("value"))
+        assertEquals(listOf("셔터 1", "91=3", "셔터 0", "91=4", "2=9", "91=3"), fake.writes(g1))
+        assertEquals(listOf("셔터 1", "91=3"), fake.writes(g2))
+        assertEquals("액션 5에는 LED를 보내지 않습니다", listOf("셔터 1", "셔터 0", "0=1"), fake.writes(a5))
     }
 
     @Test
-    fun ledFailureNeitherDelaysNorSpoilsStop() {
+    fun ledFailureNeitherDelaysNorSpoilsRecordOrStop() {
         val (desk, fake) = start("--cameras", "3", "--fail-time", "1.5", "--led-fail", g1)
         wait("목록") { desk.hub.board == HubState.Board.ONLINE && desk.hub.cameras.size == 3 }
 
-        val pressed = System.nanoTime()
-        on { desk.recordTarget(false) }
-        wait("모두 정지") { desk.hub.count(HubState.Record.STOPPED) == 3 }
-        assertTrue("LED가 정지를 늦추지 않습니다", System.nanoTime() - pressed < 1_200_000_000L)
-        wait("LED 끄기 두 번", 10) {
-            desk.hub.camera(g2)?.tally == false && desk.hub.nextDarken(Double.MAX_VALUE) == null && desk.quiet()
+        for (start in listOf(true, false)) {
+            val want = if (start) HubState.Record.RECORDING else HubState.Record.STOPPED
+            val pressed = System.nanoTime()
+            on { desk.recordTarget(start) }
+            wait("모두 $want") { desk.hub.count(want) == 3 }
+            assertTrue("LED가 녹화·정지를 늦추지 않습니다", System.nanoTime() - pressed < 1_200_000_000L)
+            wait("LED 두 번", 10) {
+                desk.hub.camera(g2)?.tally == start && desk.hub.nextLamp(Double.MAX_VALUE) == null && desk.quiet()
+            }
+            assertEquals(3, on { desk.hub.count(want) })
+            assertEquals(listOf("", "", ""), on { desk.hub.cameras.map { it.error } })
+            assertEquals(null, on { desk.hub.camera(g1)?.tally })
         }
-        assertEquals(3, on { desk.hub.count(HubState.Record.STOPPED) })
-        assertEquals(listOf("", "", ""), on { desk.hub.cameras.map { it.error } })
-        assertEquals(null, on { desk.hub.camera(g1)?.tally })
 
         on { desk.record(g2, false) }
-        wait("한 대 정지 뒤 LED") { desk.hub.camera(g2)?.darken == false && desk.quiet() }
-        val sent = fake.commands(5)
-        assertEquals(listOf("record", "tally", "tally", "record-one", "tally"), sent.map { it.getString("op") })
-        assertEquals(listOf("", g2, g1, g2, g2), sent.map { it.optString("id") })
-        assertFalse(sent.any { it.optBoolean("tally") || it.optBoolean("on") })
+        wait("한 대 정지 뒤 LED") { desk.hub.camera(g2)?.lamp == null && desk.quiet() }
+        val sent = fake.commands()
+        assertEquals(listOf("record", "camera", "camera", "record", "camera", "camera", "record-one", "camera"), sent.map { it.getString("op") })
+        assertEquals(listOf("", g2, g1, "", g2, g1, g2, g2), sent.map { it.optString("id") })
+        assertEquals(listOf("셔터 1", "91=3", "셔터 0", "91=4", "셔터 0", "91=4"), fake.writes(g2))
     }
 
     @Test
@@ -153,7 +158,7 @@ class GoProDeskTest {
         wait("안 보임") { desk.hub.camera(g2)?.listed == false }
         on { desk.recordTarget(true) }
         wait("끝") { desk.quiet() }
-        val sent = fake.commands(2)
+        val sent = fake.commands()
         assertEquals(listOf("record", "record-one"), sent.map { it.getString("op") })
         assertEquals("GoPro 7730", sent[1].getString("name"))
         on { desk.setActive(false) }
@@ -176,7 +181,7 @@ class GoProDeskTest {
         }
         wait("끝") { desk.quiet() }
         assertEquals(2, on { desk.hub.count(HubState.Record.STOPPED) })
-        assertEquals(listOf(true, false), fake.commands(2).map { it.getBoolean("start") })
+        assertEquals(listOf(true, false), fake.commands().map { it.getBoolean("start") })
     }
 
     @Test
@@ -209,7 +214,16 @@ private class FakeBoard(options: List<String>) {
         process.outputStream.flush()
     }
 
-    fun commands(count: Int) = List(count) { JSONObject(lines.readLine()) }
+    private val heard = mutableListOf<JSONObject>()
+
+    /** 지금까지 받은 명령. 가짜 보드는 명령을 받는 즉시 적습니다. */
+    fun commands(): List<JSONObject> {
+        while (lines.ready()) heard += JSONObject(lines.readLine())
+        return heard.filter { it.has("op") }
+    }
+
+    /** `commands()` 로 읽어 둔 것 가운데, 보드가 이 카메라에 쓴 값을 쓴 순서대로 봅니다. */
+    fun writes(id: String) = heard.map { it.optString("wrote") }.filter { it.startsWith("$id ") }.map { it.removePrefix("$id ") }
 
     fun stop() {
         process.destroy()

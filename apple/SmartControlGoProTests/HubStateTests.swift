@@ -52,7 +52,10 @@ final class HubStateTests: XCTestCase {
         if let ids = want["ids"] as? [String] { XCTAssertEqual(hub.cameras.map(\.id), ids, at) }
         if let ids = want["everyoneStart"] as? [String] { XCTAssertEqual(Set(hub.everyone(start: true, now: now)), Set(ids), at) }
         if let ids = want["everyoneStop"] as? [String] { XCTAssertEqual(Set(hub.everyone(start: false, now: now)), Set(ids), at) }
-        if want.keys.contains("darken") { XCTAssertEqual(hub.nextDarken(now: now), want["darken"] as? String, at) }
+        if want.keys.contains("lamp") {
+            XCTAssertEqual(hub.nextLamp(now: now)?.id, want["lamp"] as? String, at)
+            XCTAssertEqual(hub.nextLamp(now: now)?.lamp, want["lampOn"] as? Bool, at)
+        }
         for row in want["cameras"] as? [[String: Any]] ?? [] {
             let id = row["id"] as? String ?? ""
             let camera = try XCTUnwrap(hub.camera(id), at)
@@ -70,6 +73,7 @@ final class HubStateTests: XCTestCase {
             if let can = row["sendRecord"] as? Bool { XCTAssertEqual(hub.canSend(id, .record, start: true), can, spot) }
             if let can = row["sendStop"] as? Bool { XCTAssertEqual(hub.canSend(id, .record, start: false), can, spot) }
             if let can = row["sendSetting"] as? Bool { XCTAssertEqual(hub.canSend(id, .setting), can, spot) }
+            if let can = row["sendLed"] as? Bool { XCTAssertEqual(hub.canSend(id, .tally), can, spot) }
         }
     }
 }

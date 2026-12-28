@@ -7,6 +7,7 @@
     python3 test/fake_olimex_hub.py --port 8181
 
 표준 출력: 첫 줄은 {"port": N}, 그다음은 받은 명령 한 줄씩.
+보드가 카메라에 썼을 값은 {"wrote": "<id> 셔터 1"}, {"wrote": "<id> 91=3"} 처럼 쓴 순서대로 나옵니다.
 표준 입력(한 줄에 JSON 하나)으로 상황을 바꿉니다.
     {"hide": ["id"]} {"show": ["id"]}   스캔에서 빼기·넣기
     {"fail": ["id"]} {"heal": ["id"]}   카메라가 붙지 않게 하기·되돌리기
@@ -144,6 +145,9 @@ class Hub:
                 self.scan()
                 next_scan = time.monotonic() + self.args.scan
 
+    def wrote(self, job, what):
+        print(json.dumps({"wrote": f"{job['id']} {what}"}, ensure_ascii=False), flush=True)
+
     def run(self, job):
         away = job["id"] in self.hidden or job["id"] in self.failing or job["id"] not in self.near
         name = job["name"]
@@ -161,6 +165,16 @@ class Hub:
             self.held = job["id"]
             time.sleep(self.args.job_time)
             ok = True
+            # 펌웨어가 스스로 보내는 LED 값은 켜기 4, 끄기 0 입니다.
+            own_led = f"91={4 if job['start'] else 0}"
+            if job["kind"] == "record":
+                self.wrote(job, f"셔터 {int(job['start'])}")
+                if job["led"] and job["ble"] != "FFF0":
+                    self.wrote(job, own_led)
+            elif job["kind"] == "tally":
+                self.wrote(job, own_led)
+            else:
+                self.wrote(job, f"{job['setting']}={job['option']}")
             led_fails = job["id"] in self.led_failing and job["ble"] != "FFF0"
             if job["ble"] == "FFF0":
                 note = f"{name} 액션 5가 상태 0으로 받았습니다." + tail
@@ -169,6 +183,10 @@ class Hub:
                 ok = job["kind"] == "record"
                 note = (f"{name} 셔터는 상태 0입니다. LED 91은 상태 0이 아닙니다." if ok
                         else f"{name} 고프로 LED 91이 상태 0으로 답하지 않았습니다.") + tail
+            elif led_fails and job["setting"] == 91:
+                time.sleep(self.args.fail_time)
+                ok = False
+                note = f"{name} 고프로 설정 91 가 상태 0으로 답하지 않았습니다."
             elif job["kind"] == "record":
                 note = f"{name} 고프로가 상태 0으로 받았습니다." + tail
             elif job["kind"] == "tally":

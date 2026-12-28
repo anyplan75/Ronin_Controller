@@ -35,7 +35,7 @@ struct HubState: Equatable {
         var deadline: TimeInterval = 0
         /// 답이 오기 전에 반대 명령을 또 보냈는지. 그러면 먼저 온 답 하나는 앞 명령의 것일 수 있습니다.
         var overlapped = false
-        /// 정지에 딸려 앱이 스스로 보낸 LED 끄기. 실패해도 카메라 오류로 보이지 않고 기록에만 남습니다.
+        /// 녹화·정지에 딸려 앱이 스스로 보낸 LED 명령. 실패해도 카메라 오류로 보이지 않고 기록에만 남습니다.
         var quiet = false
     }
 
@@ -56,8 +56,8 @@ struct HubState: Equatable {
         /// 이 앱이 보내고 카메라가 받은 설정 값. 카메라에서 읽어 온 값이 아닙니다.
         var settings: [Int: Int] = [:]
         var tally: Bool?
-        /// 이 앱이 보낸 정지를 카메라가 받아, LED 끄기를 보낼 차례를 기다리는지.
-        var darken = false
+        /// 이 앱이 보낸 녹화·정지를 카메라가 받아, 차례를 기다리는 LED 켜기(true)·끄기(false).
+        var lamp: Bool?
 
         var isAction: Bool { ble == "FFF0" }
         /// 인스타360은 보드가 이름만 알려 주고 명령은 거절합니다.
@@ -72,8 +72,13 @@ struct HubState: Equatable {
     static let recentFor: TimeInterval = 30
     /// 보드가 한 대에 붙어 보려고 쓰는 가장 긴 시간에 여유를 더한 값입니다.
     static let jobWait: TimeInterval = 40
-    /// 녹화·정지가 오간 뒤 이만큼 조용해야 LED 끄기를 보냅니다. 카메라를 잇달아 정지할 때 끼어들지 않으려는 틈입니다.
-    static let darkenAfter: TimeInterval = 1
+    /// 녹화·정지가 오간 뒤 이만큼 조용해야 LED 명령을 보냅니다. 카메라를 잇달아 누를 때 끼어들지 않으려는 틈입니다.
+    static let lampAfter: TimeInterval = 1
+    /// 고프로 LED 설정 번호와 값(공식 SDK 의 모두 켬 3 · 모두 끔 4). 보드의 `tally` 명령은 켜기에 4, 끄기에 0 을 보내
+    /// 실기에서 켜지지 않았습니다. 그래서 `tally` 를 쓰지 않고 값을 그대로 넘기는 `camera` 명령으로 보냅니다.
+    static let ledSetting = 91
+    static let ledOn = 3
+    static let ledOff = 4
 
     private(set) var connection = Connection.offline
     private(set) var hasList = false
@@ -120,7 +125,7 @@ struct HubState: Equatable {
                 cameras[index].error = "보드 연결이 끊겨 결과를 확인하지 못했습니다."
             }
             cameras[index].jobs = []
-            cameras[index].darken = false
+            cameras[index].lamp = nil
             cameras[index].listed = false
             cameras[index].seenAt = nil
             cameras[index].answeredAt = nil
@@ -183,13 +188,13 @@ struct HubState: Equatable {
         cameras[index].record = start ? .recording : .stopped
         cameras[index].lastStart = start
         cameras[index].lastAt = now
-        if start { cameras[index].darken = false }
+        if cameras[index].lamp != start { cameras[index].lamp = nil }
     }
 
     /// 보드의 답에는 어떤 명령의 답인지가 없어, 글과 보낸 순서로 가립니다.
     private static func answerKind(_ reason: String) -> JobKind? {
+        if reason.contains("고프로 설정 \(ledSetting) ") { return .tally }
         if reason.contains("고프로 설정") { return .setting }
-        if reason.contains("LED를") || reason.contains("LED 91이") { return .tally }
         if reason.contains("셔터") || reason.contains("고프로가 상태 0으로") { return .record }
         return nil
     }
@@ -197,7 +202,9 @@ struct HubState: Equatable {
     private mutating func readAnswer(_ id: String, ok: Bool, reason: String, recording: Bool, now: TimeInterval) {
         guard let index = cameras.firstIndex(where: { $0.id == id }) else { return }
         let kind = Self.answerKind(reason)
-        let found = cameras[index].jobs.firstIndex { kind == nil || $0.kind == kind }
+        // 이 앱은 보드의 `tally` 명령을 쓰지 않으니, 그 답은 다른 기기의 것입니다.
+        let others = reason.contains("LED를") || reason.contains("LED 91이")
+        let found = others ? nil : cameras[index].jobs.firstIndex { kind == nil || $0.kind == kind }
         if ok {
             cameras[index].answeredAt = now
             if found.map({ cameras[index].jobs[$0].quiet }) != true { cameras[index].error = "" }
@@ -220,13 +227,11 @@ struct HubState: Equatable {
             case .record:
                 let started = job.overlapped ? recording : job.start
                 confirm(index, start: started, now: now)
-                // 녹화 명령에는 LED 켜기가 함께 갑니다. 끄기는 정지가 끝난 뒤 따로 보냅니다(`nextDarken`).
-                if started, !cameras[index].isAction, !reason.contains("LED 91은") { cameras[index].tally = true }
+                if !cameras[index].isAction { cameras[index].lamp = started }
                 if started != job.start {
                     cameras[index].jobs[at].overlapped = false
                     return
                 }
-                if !started, !cameras[index].isAction { cameras[index].darken = true }
             }
         } else {
             if job.kind == .record, job.overlapped {
@@ -258,10 +263,12 @@ struct HubState: Equatable {
     // MARK: - 명령
 
     /// 지금 이 명령을 보내도 되는지. 보드는 같은 카메라의 설정을 하나만 기억해, 겹치면 앞의 것이 사라집니다.
+    /// LED 도 설정으로 보내므로 촬영 설정과 함께 보내지 않습니다.
     func canSend(_ id: String, _ kind: JobKind, start: Bool = false) -> Bool {
         guard board == .online, let camera = camera(id), camera.controllable else { return false }
-        guard let job = camera.pending(kind) else { return true }
-        return kind == .record && job.start != start
+        if kind != .record { return camera.pending(.setting) == nil && camera.pending(.tally) == nil }
+        guard let job = camera.pending(.record) else { return true }
+        return job.start != start
     }
 
     /// 보내기 직전에 부릅니다. 답이 먼저 와도 놓치지 않습니다.
@@ -272,8 +279,8 @@ struct HubState: Equatable {
         next.deadline = now + Self.jobWait * Double(ahead + 1)
         if !job.quiet { cameras[index].error = "" }
         if job.kind == .record { recordAt = now }
-        // 다시 녹화하거나 LED를 손으로 고르면, 남아 있던 LED 끄기는 보내지 않습니다.
-        if job.kind == .tally || (job.kind == .record && job.start) { cameras[index].darken = false }
+        // 반대로 녹화·정지하거나 LED를 손으로 고르면, 남아 있던 LED 명령은 보내지 않습니다.
+        if job.kind == .tally || (job.kind == .record && cameras[index].lamp != job.start) { cameras[index].lamp = nil }
         if let at = cameras[index].jobs.firstIndex(where: { $0.kind == job.kind }) {
             next.overlapped = true
             cameras[index].jobs[at] = next
@@ -290,13 +297,13 @@ struct HubState: Equatable {
         if !quiet { cameras[index].error = "보드에 보내지 못했습니다." }
     }
 
-    /// 지금 LED 끄기를 보낼 카메라 한 대. 보드는 명령을 한 번에 하나만 하므로, 기다리는 녹화·정지가
-    /// 하나라도 있으면 보내지 않고 한 대씩만 보냅니다. 보드가 아직 붙어 있을 마지막 카메라부터 끕니다.
-    func nextDarken(now: TimeInterval) -> String? {
-        guard now - recordAt >= Self.darkenAfter,
+    /// 지금 LED 명령(`lamp`)을 보낼 카메라 한 대. 보드는 명령을 한 번에 하나만 하므로, 기다리는 녹화·정지가
+    /// 하나라도 있으면 보내지 않고 한 대씩만 보냅니다. 보드가 아직 붙어 있을 마지막 카메라부터 보냅니다.
+    func nextLamp(now: TimeInterval) -> Camera? {
+        guard now - recordAt >= Self.lampAfter,
               !cameras.contains(where: { $0.pending(.record) != nil || $0.pending(.tally)?.quiet == true }) else { return nil }
-        return cameras.filter { $0.darken && canSend($0.id, .tally) }
-            .max { ($0.lastAt ?? 0) < ($1.lastAt ?? 0) }?.id
+        return cameras.filter { $0.lamp != nil && canSend($0.id, .tally) }
+            .max { ($0.lastAt ?? 0) < ($1.lastAt ?? 0) }
     }
 
     mutating func reject(_ id: String, _ reason: String) {
@@ -323,17 +330,18 @@ struct HubState: Equatable {
 
     // MARK: - 보드로 보내는 글
 
+    /// `tally` 를 켜면 보드가 셔터 뒤에 LED 값 4 를 스스로 보냅니다. 늘 꺼서 셔터만 보내고, LED 는 확인된 뒤 따로 보냅니다.
     static func recordMessage(_ camera: Camera, start: Bool) -> [String: Any] {
         ["op": "record-one", "id": camera.id, "name": camera.name, "kind": camera.kind, "ble": camera.ble,
-         "start": start, "tally": start]
+         "start": start, "tally": false]
     }
 
     static func recordMessage(group: String, ids: [String], start: Bool) -> [String: Any] {
-        ["op": "record", "group": group, "start": start, "ids": ids, "tally": start]
+        ["op": "record", "group": group, "start": start, "ids": ids, "tally": false]
     }
 
     static func tallyMessage(_ camera: Camera, on: Bool) -> [String: Any] {
-        ["op": "tally", "id": camera.id, "name": camera.name, "kind": camera.kind, "ble": camera.ble, "on": on]
+        settingMessage(camera, setting: ledSetting, value: on ? ledOn : ledOff)
     }
 
     /// 액션 5 프로는 `mode` 하나만 받습니다. 고프로는 Open GoPro 설정 번호입니다.

@@ -109,7 +109,7 @@ class GoProDesk(
 
     private fun tick() {
         change { tick(clock()) }
-        darkenNext()
+        lampNext()
         cancelTick = loop.post(1_000) { tick() }
     }
 
@@ -189,10 +189,11 @@ class GoProDesk(
         send(listOf(id), HubState.Job(HubState.JobKind.TALLY, on), HubState.tallyMessage(camera, on))
     }
 
-    /** 정지를 마친 고프로의 LED를 한 대씩 끕니다. 정지와 따로 보내, LED가 실패해도 정지에는 영향이 없습니다. */
-    private fun darkenNext() {
-        val camera = hub.nextDarken(clock())?.let { hub.camera(it) } ?: return
-        send(listOf(camera.id), HubState.Job(HubState.JobKind.TALLY, quiet = true), HubState.tallyMessage(camera, false))
+    /** 녹화·정지를 마친 고프로의 LED를 한 대씩 켜거나 끕니다. 따로 보내, LED가 실패해도 녹화·정지에는 영향이 없습니다. */
+    private fun lampNext() {
+        val camera = hub.nextLamp(clock()) ?: return
+        val on = camera.lamp ?: return
+        send(listOf(camera.id), HubState.Job(HubState.JobKind.TALLY, on, quiet = true), HubState.tallyMessage(camera, on))
     }
 
     private fun send(ids: List<String>, job: HubState.Job, message: JSONObject) {

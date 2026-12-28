@@ -32,6 +32,7 @@ final class GoProDeskTests: XCTestCase {
         desk.recordTarget(start: true)
         XCTAssertEqual(desk.hub.count(.recording), 0, "보내기만 해서는 녹화 중이 아닙니다")
         try await wait("모두 녹화") { desk.hub.count(.recording) == 3 && !desk.hub.cameras.contains(where: \.busy) }
+        try await wait("녹화 뒤 LED 켜기", 8) { desk.hub.camera(self.g1)?.tally == true && desk.hub.camera(self.g2)?.tally == true }
 
         desk.toggle(g1, in: "A")
         desk.toggle(a5, in: "A")
@@ -44,6 +45,7 @@ final class GoProDeskTests: XCTestCase {
 
         desk.setSetting(g1, setting: 2, value: 9)
         desk.setSetting(g1, setting: 3, value: 8)
+        desk.setTally(g1, on: true)
         desk.setSetting(a5, setting: 0, value: 1)
         try await wait("설정") { desk.hub.camera(self.g1)?.settings == [2: 9] && desk.hub.camera(self.a5)?.settings == [0: 1] }
         desk.setTally(g1, on: true)
@@ -51,20 +53,18 @@ final class GoProDeskTests: XCTestCase {
         try await wait("LED") { desk.hub.camera(self.g1)?.tally == true && desk.hub.camera(self.g1)?.busy == false }
 
         let sent = board.commands()
-        XCTAssertEqual(sent.map { $0["op"] as? String }, ["record", "record", "tally", "camera", "camera", "tally"])
+        XCTAssertEqual(sent.map { $0["op"] as? String }, ["record", "camera", "camera", "record", "camera", "camera", "camera", "camera"])
         XCTAssertEqual(sent[0]["group"] as? String, "all")
-        XCTAssertEqual(sent[0]["tally"] as? Bool, true)
-        XCTAssertEqual(sent[1]["ids"] as? [String], [g1, a5])
-        XCTAssertEqual(sent[1]["tally"] as? Bool, false)
-        XCTAssertEqual(sent[2]["id"] as? String, g1)
-        XCTAssertEqual(sent[2]["on"] as? Bool, false)
-        XCTAssertEqual(sent[3]["setting"] as? String, "2")
-        XCTAssertEqual(sent[3]["value"] as? String, "9")
-        XCTAssertEqual(sent[4]["setting"] as? String, "mode")
-        XCTAssertEqual(sent[5]["on"] as? Bool, true)
+        XCTAssertEqual(sent[0]["tally"] as? Bool, false, "켜면 보드가 LED 값 4 를 스스로 보냅니다")
+        XCTAssertEqual(sent[3]["ids"] as? [String], [g1, a5])
+        XCTAssertEqual(sent[3]["tally"] as? Bool, false)
+        XCTAssertEqual(sent[6]["setting"] as? String, "mode")
+        XCTAssertEqual(board.writes(g1), ["셔터 1", "91=3", "셔터 0", "91=4", "2=9", "91=3"])
+        XCTAssertEqual(board.writes(g2), ["셔터 1", "91=3"])
+        XCTAssertEqual(board.writes(a5), ["셔터 1", "셔터 0", "0=1"], "액션 5에는 LED를 보내지 않습니다")
     }
 
-    func testLedFailureNeitherDelaysNorSpoilsStop() async throws {
+    func testLedFailureNeitherDelaysNorSpoilsRecordOrStop() async throws {
         let board = try FakeBoard(["--cameras", "3", "--fail-time", "1.5", "--led-fail", g1])
         defer { board.stop() }
         let desk = GoProDesk(store: store, fake: ("127.0.0.1", board.port))
@@ -72,22 +72,25 @@ final class GoProDeskTests: XCTestCase {
         desk.setActive(true)
         try await wait("목록") { desk.hub.cameras.count == 3 && desk.hub.board == .online }
 
-        desk.recordTarget(start: false)
-        try await wait("모두 정지", 1.2) { desk.hub.count(.stopped) == 3 }
-        try await wait("LED 끄기 두 번", 10) {
-            desk.hub.camera(self.g2)?.tally == false && desk.hub.nextDarken(now: .infinity) == nil
-                && !desk.hub.cameras.contains(where: \.busy)
+        for start in [true, false] {
+            let want = start ? HubState.Record.recording : .stopped
+            desk.recordTarget(start: start)
+            try await wait("모두 \(want)", 1.2) { desk.hub.count(want) == 3 }
+            try await wait("LED 두 번", 10) {
+                desk.hub.camera(self.g2)?.tally == start && desk.hub.nextLamp(now: .infinity) == nil
+                    && !desk.hub.cameras.contains(where: \.busy)
+            }
+            XCTAssertEqual(desk.hub.count(want), 3)
+            XCTAssertEqual(desk.hub.cameras.map(\.error), ["", "", ""])
+            XCTAssertNil(desk.hub.camera(g1)?.tally)
         }
-        XCTAssertEqual(desk.hub.count(.stopped), 3)
-        XCTAssertEqual(desk.hub.cameras.map(\.error), ["", "", ""])
-        XCTAssertNil(desk.hub.camera(g1)?.tally)
 
         desk.record(g2, start: false)
-        try await wait("한 대 정지 뒤 LED") { desk.hub.camera(self.g2)?.darken == false && !desk.hub.camera(self.g2)!.busy }
+        try await wait("한 대 정지 뒤 LED") { desk.hub.camera(self.g2)?.lamp == nil && !desk.hub.camera(self.g2)!.busy }
         let sent = board.commands()
-        XCTAssertEqual(sent.map { $0["op"] as? String }, ["record", "tally", "tally", "record-one", "tally"])
-        XCTAssertEqual(sent.map { $0["id"] as? String }, [nil, g2, g1, g2, g2])
-        XCTAssertFalse(sent.contains { $0["tally"] as? Bool == true || $0["on"] as? Bool == true })
+        XCTAssertEqual(sent.map { $0["op"] as? String }, ["record", "camera", "camera", "record", "camera", "camera", "record-one", "camera"])
+        XCTAssertEqual(sent.map { $0["id"] as? String }, [nil, g2, g1, nil, g2, g1, g2, g2])
+        XCTAssertEqual(board.writes(g2), ["셔터 1", "91=3", "셔터 0", "91=4", "셔터 0", "91=4"])
     }
 
     func testFailureMissingAndDroppedBoardNeverLookRecording() async throws {
@@ -215,7 +218,14 @@ private final class FakeBoard {
         text += String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
         return text.split(separator: "\n").compactMap {
             try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
-        }
+        }.filter { $0["op"] != nil }
+    }
+
+    /// `commands()` 로 읽어 둔 것 가운데, 보드가 이 카메라에 쓴 값을 쓴 순서대로 봅니다.
+    func writes(_ id: String) -> [String] {
+        text.split(separator: "\n").compactMap {
+            (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["wrote"] as? String
+        }.filter { $0.hasPrefix(id + " ") }.map { String($0.dropFirst(id.count + 1)) }
     }
 
     func stop() {

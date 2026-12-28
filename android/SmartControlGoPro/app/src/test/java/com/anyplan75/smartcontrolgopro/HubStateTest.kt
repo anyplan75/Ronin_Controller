@@ -58,7 +58,10 @@ class HubStateTest {
         want.optJSONArray("ids")?.let { assertEquals(at, it.strings(), hub.cameras.map { camera -> camera.id }) }
         want.optJSONArray("everyoneStart")?.let { assertEquals(at, it.strings().toSet(), hub.everyone(true, now).toSet()) }
         want.optJSONArray("everyoneStop")?.let { assertEquals(at, it.strings().toSet(), hub.everyone(false, now).toSet()) }
-        if (want.has("darken")) assertEquals(at, want.opt("darken") as? String, hub.nextDarken(now))
+        if (want.has("lamp")) {
+            assertEquals(at, want.opt("lamp") as? String, hub.nextLamp(now)?.id)
+            assertEquals(at, want.opt("lampOn") as? Boolean, hub.nextLamp(now)?.lamp)
+        }
         for (row in want.optJSONArray("cameras")?.objects().orEmpty()) {
             val id = row.getString("id")
             val camera = hub.camera(id) ?: error("$at $id 없음")
@@ -77,6 +80,7 @@ class HubStateTest {
             if (row.has("sendRecord")) assertEquals(spot, row.getBoolean("sendRecord"), hub.canSend(id, record, true))
             if (row.has("sendStop")) assertEquals(spot, row.getBoolean("sendStop"), hub.canSend(id, record, false))
             if (row.has("sendSetting")) assertEquals(spot, row.getBoolean("sendSetting"), hub.canSend(id, HubState.JobKind.SETTING))
+            if (row.has("sendLed")) assertEquals(spot, row.getBoolean("sendLed"), hub.canSend(id, HubState.JobKind.TALLY))
         }
     }
 }

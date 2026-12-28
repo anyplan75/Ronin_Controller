@@ -43,7 +43,7 @@ class HubState(remembered: List<Camera> = emptyList()) {
         val deadline: Double = 0.0,
         /** 답이 오기 전에 반대 명령을 또 보냈는지. 그러면 먼저 온 답 하나는 앞 명령의 것일 수 있습니다. */
         var overlapped: Boolean = false,
-        /** 정지에 딸려 앱이 스스로 보낸 LED 끄기. 실패해도 카메라 오류로 보이지 않고 기록에만 남습니다. */
+        /** 녹화·정지에 딸려 앱이 스스로 보낸 LED 명령. 실패해도 카메라 오류로 보이지 않고 기록에만 남습니다. */
         val quiet: Boolean = false,
     )
 
@@ -64,8 +64,8 @@ class HubState(remembered: List<Camera> = emptyList()) {
         /** 이 앱이 보내고 카메라가 받은 설정 값. 카메라에서 읽어 온 값이 아닙니다. */
         val settings: MutableMap<Int, Int> = mutableMapOf(),
         var tally: Boolean? = null,
-        /** 이 앱이 보낸 정지를 카메라가 받아, LED 끄기를 보낼 차례를 기다리는지. */
-        var darken: Boolean = false,
+        /** 이 앱이 보낸 녹화·정지를 카메라가 받아, 차례를 기다리는 LED 켜기(true)·끄기(false). */
+        var lamp: Boolean? = null,
     ) {
         val isAction get() = ble == "FFF0"
 
@@ -114,7 +114,7 @@ class HubState(remembered: List<Camera> = emptyList()) {
         for (camera in cameras) {
             if (camera.jobs.any { !it.quiet }) camera.error = "보드 연결이 끊겨 결과를 확인하지 못했습니다."
             camera.jobs.clear()
-            camera.darken = false
+            camera.lamp = null
             camera.listed = false
             camera.seenAt = null
             camera.answeredAt = null
@@ -176,13 +176,13 @@ class HubState(remembered: List<Camera> = emptyList()) {
         camera.record = if (start) Record.RECORDING else Record.STOPPED
         camera.lastStart = start
         camera.lastAt = now
-        if (start) camera.darken = false
+        if (camera.lamp != start) camera.lamp = null
     }
 
     /** 보드의 답에는 어떤 명령의 답인지가 없어, 글과 보낸 순서로 가립니다. */
     private fun answerKind(reason: String) = when {
+        "고프로 설정 $LED_SETTING " in reason -> JobKind.TALLY
         "고프로 설정" in reason -> JobKind.SETTING
-        "LED를" in reason || "LED 91이" in reason -> JobKind.TALLY
         "셔터" in reason || "고프로가 상태 0으로" in reason -> JobKind.RECORD
         else -> null
     }
@@ -190,7 +190,9 @@ class HubState(remembered: List<Camera> = emptyList()) {
     private fun readAnswer(id: String, ok: Boolean, reason: String, recording: Boolean, now: Double) {
         val camera = camera(id) ?: return
         val kind = answerKind(reason)
-        val job = camera.jobs.firstOrNull { kind == null || it.kind == kind }
+        // 이 앱은 보드의 `tally` 명령을 쓰지 않으니, 그 답은 다른 기기의 것입니다.
+        val others = "LED를" in reason || "LED 91이" in reason
+        val job = if (others) null else camera.jobs.firstOrNull { kind == null || it.kind == kind }
         if (ok) {
             camera.answeredAt = now
             if (job?.quiet != true) camera.error = ""
@@ -209,7 +211,7 @@ class HubState(remembered: List<Camera> = emptyList()) {
                 camera.jobs.remove(job)
                 return
             }
-            if (ok) accept(camera, recording, reason, now)
+            if (ok) accept(camera, recording, now)
             if (!ok || recording != job.start) {
                 job.overlapped = false
                 return
@@ -219,10 +221,7 @@ class HubState(remembered: List<Camera> = emptyList()) {
             when (job.kind) {
                 JobKind.SETTING -> camera.settings[job.setting] = job.value
                 JobKind.TALLY -> camera.tally = job.start
-                JobKind.RECORD -> {
-                    accept(camera, job.start, reason, now)
-                    if (!job.start && !camera.isAction) camera.darken = true
-                }
+                JobKind.RECORD -> accept(camera, job.start, now)
             }
         } else {
             fail(camera, job, reason.ifEmpty { "카메라가 명령을 받지 않았습니다." })
@@ -230,10 +229,9 @@ class HubState(remembered: List<Camera> = emptyList()) {
         camera.jobs.remove(job)
     }
 
-    private fun accept(camera: Camera, start: Boolean, reason: String, now: Double) {
+    private fun accept(camera: Camera, start: Boolean, now: Double) {
         confirm(camera, start, now)
-        // 녹화 명령에는 LED 켜기가 함께 갑니다. 끄기는 정지가 끝난 뒤 따로 보냅니다(`nextDarken`).
-        if (start && !camera.isAction && "LED 91은" !in reason) camera.tally = true
+        if (!camera.isAction) camera.lamp = start
     }
 
     /** 실패한 녹화 명령은 카메라가 실제로 어떤지 알 수 없습니다. 보드가 녹화로 알고 있을 때만 그대로 둡니다. */
@@ -254,12 +252,16 @@ class HubState(remembered: List<Camera> = emptyList()) {
 
     // 명령
 
-    /** 지금 이 명령을 보내도 되는지. 보드는 같은 카메라의 설정을 하나만 기억해, 겹치면 앞의 것이 사라집니다. */
+    /**
+     * 지금 이 명령을 보내도 되는지. 보드는 같은 카메라의 설정을 하나만 기억해, 겹치면 앞의 것이 사라집니다.
+     * LED 도 설정으로 보내므로 촬영 설정과 함께 보내지 않습니다.
+     */
     fun canSend(id: String, kind: JobKind, start: Boolean = false): Boolean {
         val camera = camera(id) ?: return false
         if (board != Board.ONLINE || !camera.controllable) return false
-        val job = camera.pending(kind) ?: return true
-        return kind == JobKind.RECORD && job.start != start
+        if (kind != JobKind.RECORD) return camera.pending(JobKind.SETTING) == null && camera.pending(JobKind.TALLY) == null
+        val job = camera.pending(JobKind.RECORD) ?: return true
+        return job.start != start
     }
 
     /** 보내기 직전에 부릅니다. 답이 먼저 와도 놓치지 않습니다. */
@@ -269,8 +271,8 @@ class HubState(remembered: List<Camera> = emptyList()) {
         val next = job.copy(deadline = now + JOB_WAIT * (ahead + 1))
         if (!job.quiet) camera.error = ""
         if (job.kind == JobKind.RECORD) recordAt = now
-        // 다시 녹화하거나 LED를 손으로 고르면, 남아 있던 LED 끄기는 보내지 않습니다.
-        if (job.kind == JobKind.TALLY || (job.kind == JobKind.RECORD && job.start)) camera.darken = false
+        // 반대로 녹화·정지하거나 LED를 손으로 고르면, 남아 있던 LED 명령은 보내지 않습니다.
+        if (job.kind == JobKind.TALLY || (job.kind == JobKind.RECORD && camera.lamp != job.start)) camera.lamp = null
         val at = camera.jobs.indexOfFirst { it.kind == job.kind }
         if (at >= 0) camera.jobs[at] = next.copy(overlapped = true) else camera.jobs += next
     }
@@ -284,13 +286,13 @@ class HubState(remembered: List<Camera> = emptyList()) {
     }
 
     /**
-     * 지금 LED 끄기를 보낼 카메라 한 대. 보드는 명령을 한 번에 하나만 하므로, 기다리는 녹화·정지가
-     * 하나라도 있으면 보내지 않고 한 대씩만 보냅니다. 보드가 아직 붙어 있을 마지막 카메라부터 끕니다.
+     * 지금 LED 명령(`lamp`)을 보낼 카메라 한 대. 보드는 명령을 한 번에 하나만 하므로, 기다리는 녹화·정지가
+     * 하나라도 있으면 보내지 않고 한 대씩만 보냅니다. 보드가 아직 붙어 있을 마지막 카메라부터 보냅니다.
      */
-    fun nextDarken(now: Double): String? {
-        if (now - recordAt < DARKEN_AFTER) return null
+    fun nextLamp(now: Double): Camera? {
+        if (now - recordAt < LAMP_AFTER) return null
         if (cameras.any { it.pending(JobKind.RECORD) != null || it.pending(JobKind.TALLY)?.quiet == true }) return null
-        return cameras.filter { it.darken && canSend(it.id, JobKind.TALLY) }.maxByOrNull { it.lastAt ?: 0.0 }?.id
+        return cameras.filter { it.lamp != null && canSend(it.id, JobKind.TALLY) }.maxByOrNull { it.lastAt ?: 0.0 }
     }
 
     fun reject(id: String, reason: String) {
@@ -324,8 +326,16 @@ class HubState(remembered: List<Camera> = emptyList()) {
         /** 보드가 한 대에 붙어 보려고 쓰는 가장 긴 시간에 여유를 더한 값입니다. */
         const val JOB_WAIT = 40.0
 
-        /** 녹화·정지가 오간 뒤 이만큼 조용해야 LED 끄기를 보냅니다. 카메라를 잇달아 정지할 때 끼어들지 않으려는 틈입니다. */
-        const val DARKEN_AFTER = 1.0
+        /** 녹화·정지가 오간 뒤 이만큼 조용해야 LED 명령을 보냅니다. 카메라를 잇달아 누를 때 끼어들지 않으려는 틈입니다. */
+        const val LAMP_AFTER = 1.0
+
+        /**
+         * 고프로 LED 설정 번호와 값(공식 SDK 의 모두 켬 3 · 모두 끔 4). 보드의 `tally` 명령은 켜기에 4, 끄기에 0 을 보내
+         * 실기에서 켜지지 않았습니다. 그래서 `tally` 를 쓰지 않고 값을 그대로 넘기는 `camera` 명령으로 보냅니다.
+         */
+        const val LED_SETTING = 91
+        const val LED_ON = 3
+        const val LED_OFF = 4
 
         fun bleFor(kind: String): String {
             val text = kind.lowercase()
@@ -350,13 +360,15 @@ class HubState(remembered: List<Camera> = emptyList()) {
         private fun base(op: String, camera: Camera) = JSONObject()
             .put("op", op).put("id", camera.id).put("name", camera.name).put("kind", camera.kind).put("ble", camera.ble)
 
+        /** `tally` 를 켜면 보드가 셔터 뒤에 LED 값 4 를 스스로 보냅니다. 늘 꺼서 셔터만 보내고, LED 는 확인된 뒤 따로 보냅니다. */
         fun recordMessage(camera: Camera, start: Boolean): JSONObject =
-            base("record-one", camera).put("start", start).put("tally", start)
+            base("record-one", camera).put("start", start).put("tally", false)
 
         fun recordMessage(group: String, ids: List<String>, start: Boolean): JSONObject = JSONObject()
-            .put("op", "record").put("group", group).put("start", start).put("ids", JSONArray(ids)).put("tally", start)
+            .put("op", "record").put("group", group).put("start", start).put("ids", JSONArray(ids)).put("tally", false)
 
-        fun tallyMessage(camera: Camera, on: Boolean): JSONObject = base("tally", camera).put("on", on)
+        fun tallyMessage(camera: Camera, on: Boolean): JSONObject =
+            settingMessage(camera, LED_SETTING, if (on) LED_ON else LED_OFF)
 
         /** 액션 5 프로는 `mode` 하나만 받습니다. 고프로는 Open GoPro 설정 번호입니다. */
         fun settingMessage(camera: Camera, setting: Int, value: Int): JSONObject = base("camera", camera)
