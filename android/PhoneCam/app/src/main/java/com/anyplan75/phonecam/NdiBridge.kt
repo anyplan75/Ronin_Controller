@@ -849,14 +849,13 @@ class NdiBridge(
 
     private fun onFrame(image: Image, w: Int, h: Int) {
         frameCount++
-        // 피사체 추적: 원본 Image(닫기 전). 호출측이 fps·부하 제한.
-        if (frameCount % 2 == 0) {
-            try {
-                // 추적도 송출과 같이 화면 회전을 뺀 각도로 세움. 센서 각도만 쓰면 가로·거꾸로·누움에서 좌표가 화면과 어긋남.
-                val trackDeg = uprightDeg(sensorOrientation, rotationToDegrees(displayRotation()))
-                onTrackingFrame?.invoke(image, trackDeg, trackingPortrait(w, h, trackDeg))
-            } catch (_: Exception) {
-            }
+        // 피사체 추적: 원본 Image(닫기 전). 간격은 받는 쪽이 제한(45ms·처리 중이면 건너뜀).
+        // 여기서 한 장씩 거르면 추적 간격이 67ms 배수로만 떨어져, 처리가 조금 늦은 폰은 133ms로 느려진다.
+        try {
+            // 추적도 송출과 같이 화면 회전을 뺀 각도로 세움. 센서 각도만 쓰면 가로·거꾸로·누움에서 좌표가 화면과 어긋남.
+            val trackDeg = uprightDeg(sensorOrientation, rotationToDegrees(displayRotation()))
+            onTrackingFrame?.invoke(image, trackDeg, trackingPortrait(w, h, trackDeg))
+        } catch (_: Exception) {
         }
         val now = System.currentTimeMillis()
         if (now - fpsWindowStart >= 1000) {

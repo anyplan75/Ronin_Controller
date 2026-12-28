@@ -216,7 +216,8 @@ class NdiSendPolicyTest {
 
     @Test
     fun nv21PutsVBeforeU() {
-        val got = I420Planes.nv21(byteArrayOf(1, 2, 3, 4), byteArrayOf(50), byteArrayOf(60), 2, 2)
+        val got = byteArrayOf(1, 2, 3, 4, 0, 0)
+        I420Planes.fillNv21Chroma(got, byteArrayOf(50), byteArrayOf(60), 2, 2)
         assertArrayEquals(byteArrayOf(1, 2, 3, 4, 60, 50), got)
     }
 }

@@ -219,18 +219,30 @@ class SubjectVisionTracker {
             return scaled
         }
 
-        /** 카메라 스레드용. Image를 닫기 전에 복사만 한다. */
-        fun copyNv21(image: Image): ByteArray? {
+        /**
+         * 카메라 스레드용. Image를 닫기 전에 복사만 한다.
+         * 돌려준 배열은 [scratch] 것이므로 다 쓰기 전에 같은 [scratch]로 다시 부르지 않는다.
+         */
+        fun copyNv21(image: Image, scratch: Nv21Scratch = Nv21Scratch()): ByteArray? {
             if (image.format != ImageFormat.YUV_420_888) return null
             val w = image.width
             val h = image.height
             val planes = image.planes
             if (w <= 0 || h <= 0 || planes.size < 3) return null
-            val none = ByteArray(0)
-            val y = I420Planes.pack(planes[0].buffer, planes[0].rowStride, planes[0].pixelStride, w, h, none)
-            val u = I420Planes.pack(planes[1].buffer, planes[1].rowStride, planes[1].pixelStride, w / 2, h / 2, none)
-            val v = I420Planes.pack(planes[2].buffer, planes[2].rowStride, planes[2].pixelStride, w / 2, h / 2, none)
-            return I420Planes.nv21(y, u, v, w, h)
+            val need = w * h + (w / 2) * (h / 2) * 2
+            if (scratch.nv21.size < need) scratch.nv21 = ByteArray(need)
+            val out = I420Planes.pack(planes[0].buffer, planes[0].rowStride, planes[0].pixelStride, w, h, scratch.nv21)
+            scratch.u = I420Planes.pack(planes[1].buffer, planes[1].rowStride, planes[1].pixelStride, w / 2, h / 2, scratch.u)
+            scratch.v = I420Planes.pack(planes[2].buffer, planes[2].rowStride, planes[2].pixelStride, w / 2, h / 2, scratch.v)
+            I420Planes.fillNv21Chroma(out, scratch.u, scratch.v, w, h)
+            return out
         }
+    }
+
+    /** 추적 프레임 복사용 배열. 매번 새로 잡으면 메모리 정리가 잦아져 추적 간격이 흔들린다. */
+    class Nv21Scratch {
+        var nv21 = ByteArray(0)
+        var u = ByteArray(0)
+        var v = ByteArray(0)
     }
 }

@@ -33,6 +33,8 @@ class SubjectTrackingService(
         Thread(r, "subject-track-infer").apply { isDaemon = true }
     }
     private val inferBusy = AtomicBoolean(false)
+    /** [inferBusy]를 잡은 프레임만 쓴다. */
+    private val nv21Scratch = SubjectVisionTracker.Nv21Scratch()
 
     @Volatile var enabled = false
         private set
@@ -244,7 +246,7 @@ class SubjectTrackingService(
         val srcW = image.width
         val srcH = image.height
         val nv21 = try {
-            SubjectVisionTracker.copyNv21(image)
+            SubjectVisionTracker.copyNv21(image, nv21Scratch)
         } catch (_: Exception) {
             null
         }

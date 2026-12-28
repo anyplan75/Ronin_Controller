@@ -43,15 +43,12 @@ object I420Planes {
         return out
     }
 
-    /** 빈틈없는 Y·U·V → NV21(Y 다음 V·U 번갈아). */
-    fun nv21(y: ByteArray, u: ByteArray, v: ByteArray, width: Int, height: Int): ByteArray {
-        val ySize = width * height
-        val out = y.copyOf(ySize + ySize / 2)
-        var dst = ySize
+    /** NV21의 Y 뒤쪽을 채운다(V·U 번갈아). Y는 [out] 앞쪽에 이미 있어야 한다. */
+    fun fillNv21Chroma(out: ByteArray, u: ByteArray, v: ByteArray, width: Int, height: Int) {
+        var dst = width * height
         for (i in 0 until (width / 2) * (height / 2)) {
             out[dst++] = v[i]
             out[dst++] = u[i]
         }
-        return out
     }
 }
