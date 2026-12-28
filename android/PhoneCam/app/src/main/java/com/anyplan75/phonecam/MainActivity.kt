@@ -1215,17 +1215,8 @@ class MainActivity : Activity() {
     }
 
     private fun techLine(): String {
-        val res = prettyRes(ndi.resolutionText)
-        val fps = ndi.fpsText?.let { "${it}fps" } ?: "—fps"
-        return "$res · $fps · NDI"
-    }
-
-    private fun prettyRes(raw: String?): String {
-        val t = raw?.lowercase() ?: return "—"
-        if (t.contains("1920") || t.contains("1080")) return "1080p"
-        if (t.contains("1280") || t.contains("720")) return "720p"
-        if (t.contains("3840") || t.contains("2160")) return "4K"
-        return raw ?: "—"
+        // 해상도는 캡처 크기가 아니라 실제로 나간 크기. 아직 안 나갔으면 —.
+        return "송출 ${ndi.resolutionText ?: "—"} · ${ndi.fpsText ?: "—"}"
     }
 
     /** 연결되면 기종·이름 명확. 그 전은 검색/연결 중/미연결. */

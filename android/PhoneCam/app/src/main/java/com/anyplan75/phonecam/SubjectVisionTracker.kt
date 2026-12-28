@@ -11,7 +11,6 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
@@ -199,11 +198,12 @@ class SubjectVisionTracker {
 
         /** YUV_420_888 → JPEG → 스케일 Bitmap. 실패 시 null. */
         fun yuvToScaledBitmap(image: Image, longEdge: Int): Bitmap? {
-            if (image.format != ImageFormat.YUV_420_888) return null
-            val w = image.width
-            val h = image.height
-            if (w <= 0 || h <= 0) return null
-            val nv21 = yuv420ToNv21(image) ?: return null
+            val nv21 = copyNv21(image) ?: return null
+            return nv21ToScaledBitmap(nv21, image.width, image.height, longEdge)
+        }
+
+        /** NV21 → JPEG → 스케일 Bitmap. 실패 시 null. 느리므로 카메라 스레드에서 부르지 않는다. */
+        fun nv21ToScaledBitmap(nv21: ByteArray, w: Int, h: Int, longEdge: Int): Bitmap? {
             val yuv = YuvImage(nv21, ImageFormat.NV21, w, h, null)
             val baos = ByteArrayOutputStream()
             if (!yuv.compressToJpeg(Rect(0, 0, w, h), 85, baos)) return null
@@ -219,61 +219,30 @@ class SubjectVisionTracker {
             return scaled
         }
 
-        private fun yuv420ToNv21(image: Image): ByteArray? {
-            val yPlane = image.planes.getOrNull(0) ?: return null
-            val uPlane = image.planes.getOrNull(1) ?: return null
-            val vPlane = image.planes.getOrNull(2) ?: return null
-            val width = image.width
-            val height = image.height
-            val ySize = width * height
-            val out = ByteArray(ySize + ySize / 2)
-            copyPlane(yPlane.buffer, yPlane.rowStride, yPlane.pixelStride, width, height, out, 0)
-            // NV21 = YYYY + VUVU…
-            val chromaHeight = height / 2
-            val chromaWidth = width / 2
-            var offset = ySize
-            val vBuf = vPlane.buffer
-            val uBuf = uPlane.buffer
-            val vRow = vPlane.rowStride
-            val uRow = uPlane.rowStride
-            val vPix = vPlane.pixelStride
-            val uPix = uPlane.pixelStride
-            for (row in 0 until chromaHeight) {
-                for (col in 0 until chromaWidth) {
-                    val vIndex = row * vRow + col * vPix
-                    val uIndex = row * uRow + col * uPix
-                    out[offset++] = vBuf.get(vIndex)
-                    out[offset++] = uBuf.get(uIndex)
-                }
-            }
+        /**
+         * 카메라 스레드용. Image를 닫기 전에 복사만 한다.
+         * 돌려준 배열은 [scratch] 것이므로 다 쓰기 전에 같은 [scratch]로 다시 부르지 않는다.
+         */
+        fun copyNv21(image: Image, scratch: Nv21Scratch = Nv21Scratch()): ByteArray? {
+            if (image.format != ImageFormat.YUV_420_888) return null
+            val w = image.width
+            val h = image.height
+            val planes = image.planes
+            if (w <= 0 || h <= 0 || planes.size < 3) return null
+            val need = w * h + (w / 2) * (h / 2) * 2
+            if (scratch.nv21.size < need) scratch.nv21 = ByteArray(need)
+            val out = I420Planes.pack(planes[0].buffer, planes[0].rowStride, planes[0].pixelStride, w, h, scratch.nv21)
+            scratch.u = I420Planes.pack(planes[1].buffer, planes[1].rowStride, planes[1].pixelStride, w / 2, h / 2, scratch.u)
+            scratch.v = I420Planes.pack(planes[2].buffer, planes[2].rowStride, planes[2].pixelStride, w / 2, h / 2, scratch.v)
+            I420Planes.fillNv21Chroma(out, scratch.u, scratch.v, w, h)
             return out
         }
+    }
 
-        private fun copyPlane(
-            buf: ByteBuffer,
-            rowStride: Int,
-            pixelStride: Int,
-            width: Int,
-            height: Int,
-            out: ByteArray,
-            offset: Int,
-        ) {
-            val row = ByteArray(rowStride)
-            var dst = offset
-            for (y in 0 until height) {
-                buf.position(y * rowStride)
-                buf.get(row, 0, min(rowStride, buf.remaining()))
-                if (pixelStride == 1) {
-                    System.arraycopy(row, 0, out, dst, width)
-                    dst += width
-                } else {
-                    var sx = 0
-                    for (x in 0 until width) {
-                        out[dst++] = row[sx]
-                        sx += pixelStride
-                    }
-                }
-            }
-        }
+    /** 추적 프레임 복사용 배열. 매번 새로 잡으면 메모리 정리가 잦아져 추적 간격이 흔들린다. */
+    class Nv21Scratch {
+        var nv21 = ByteArray(0)
+        var u = ByteArray(0)
+        var v = ByteArray(0)
     }
 }

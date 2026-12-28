@@ -1,6 +1,7 @@
 package com.anyplan75.phonecam
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.Image
 import android.os.Handler
 import android.os.Looper
@@ -32,6 +33,8 @@ class SubjectTrackingService(
         Thread(r, "subject-track-infer").apply { isDaemon = true }
     }
     private val inferBusy = AtomicBoolean(false)
+    /** [inferBusy]를 잡은 프레임만 쓴다. */
+    private val nv21Scratch = SubjectVisionTracker.Nv21Scratch()
 
     @Volatile var enabled = false
         private set
@@ -239,12 +242,15 @@ class SubjectTrackingService(
         val uw = if (swap) image.height else image.width
         val uh = if (swap) image.width else image.height
         frameHelper.frameAspect = uw.toFloat() / max(uh, 1).toFloat()
-        val bmp = try {
-            frameHelper.snapshotForInfer(image, rotationDegrees)
+        // 여기는 카메라 스레드. Image가 닫히기 전에 복사만 하고, 무거운 JPEG 변환은 추적 스레드에서 해 송출을 막지 않는다.
+        val srcW = image.width
+        val srcH = image.height
+        val nv21 = try {
+            SubjectVisionTracker.copyNv21(image, nv21Scratch)
         } catch (_: Exception) {
             null
         }
-        if (bmp == null) {
+        if (nv21 == null) {
             inferBusy.set(false)
             return
         }
@@ -253,7 +259,14 @@ class SubjectTrackingService(
         @Suppress("UNUSED_VARIABLE")
         val unusedPortrait = portrait
         inferExec.execute {
+            var bmp: Bitmap? = null
             try {
+                bmp = try {
+                    SubjectVisionTracker.nv21ToScaledBitmap(nv21, srcW, srcH, SubjectVisionTracker.TARGET_LONG_EDGE)
+                } catch (_: Exception) {
+                    null
+                }
+                if (bmp == null) return@execute
                 settings.portraitSwapAxes = false
                 settings.frontCamera = false
                 settings.zoomFactor = zoom
@@ -264,8 +277,8 @@ class SubjectTrackingService(
                 try {
                     val input = TrackingFrameInput(
                         bitmap = upright,
-                        sourceWidth = image.width,
-                        sourceHeight = image.height,
+                        sourceWidth = srcW,
+                        sourceHeight = srcH,
                         rotationDegrees = 0,
                         roiNorm = null,
                         timestampMs = System.currentTimeMillis(),
@@ -280,7 +293,7 @@ class SubjectTrackingService(
                     if (ownedUpright && !upright.isRecycled) upright.recycle()
                 }
             } finally {
-                if (!bmp.isRecycled) bmp.recycle()
+                bmp?.let { if (!it.isRecycled) it.recycle() }
                 inferBusy.set(false)
             }
         }

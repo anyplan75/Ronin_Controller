@@ -1,11 +1,12 @@
 #include <jni.h>
 #include <android/log.h>
-#include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
 
 #include <Processing.NDI.Lib.h>
+
+#include "i420_convert.h"
 
 #define LOG_TAG "PhoneCamNdi"
 #define ALOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -17,6 +18,7 @@ bool g_inited = false;
 NDIlib_send_instance_t g_send = nullptr;
 std::string g_name;
 std::vector<uint8_t> g_i420;
+i420::Scratch g_scratch;
 
 bool ensure_init_locked() {
     if (g_inited) return true;
@@ -76,7 +78,7 @@ Java_com_anyplan75_phonecam_NdiNative_nativeStop(JNIEnv*, jclass) {
     }
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_anyplan75_phonecam_NdiNative_nativeSendI420(
     JNIEnv* env,
     jclass,
@@ -88,15 +90,16 @@ Java_com_anyplan75_phonecam_NdiNative_nativeSendI420(
     jint uStride,
     jbyteArray jV,
     jint vStride,
+    jint rotateDeg,
+    jint outWidth,
+    jint outHeight,
     jint fpsN,
     jint fpsD
 ) {
     std::lock_guard<std::mutex> lock(g_mu);
-    if (!g_send || width <= 0 || height <= 0) return;
+    if (!g_send || width <= 0 || height <= 0 || outWidth <= 0 || outHeight <= 0) return JNI_FALSE;
 
-    const size_t ySize = static_cast<size_t>(width) * static_cast<size_t>(height);
-    const size_t uvSize = ySize / 4;
-    const size_t need = ySize + uvSize * 2;
+    const size_t need = i420::packedSize(outWidth, outHeight);
     if (g_i420.size() < need) g_i420.resize(need);
 
     jbyte* yPtr = env->GetByteArrayElements(jY, nullptr);
@@ -106,30 +109,29 @@ Java_com_anyplan75_phonecam_NdiNative_nativeSendI420(
         if (yPtr) env->ReleaseByteArrayElements(jY, yPtr, JNI_ABORT);
         if (uPtr) env->ReleaseByteArrayElements(jU, uPtr, JNI_ABORT);
         if (vPtr) env->ReleaseByteArrayElements(jV, vPtr, JNI_ABORT);
-        return;
+        return JNI_FALSE;
     }
 
-    // planar I420 packed
-    uint8_t* dstY = g_i420.data();
-    uint8_t* dstU = dstY + ySize;
-    uint8_t* dstV = dstU + uvSize;
-    for (int row = 0; row < height; ++row) {
-        std::memcpy(dstY + row * width, yPtr + row * yStride, static_cast<size_t>(width));
-    }
-    const int uvH = height / 2;
-    const int uvW = width / 2;
-    for (int row = 0; row < uvH; ++row) {
-        std::memcpy(dstU + row * uvW, uPtr + row * uStride, static_cast<size_t>(uvW));
-        std::memcpy(dstV + row * uvW, vPtr + row * vStride, static_cast<size_t>(uvW));
-    }
+    const i420::Planes in{
+        reinterpret_cast<const uint8_t*>(yPtr),
+        reinterpret_cast<const uint8_t*>(uPtr),
+        reinterpret_cast<const uint8_t*>(vPtr),
+        yStride, uStride, vStride, width, height,
+    };
+    const bool ok = i420::convert(in, rotateDeg, outWidth, outHeight, g_i420.data(), g_scratch);
 
     env->ReleaseByteArrayElements(jY, yPtr, JNI_ABORT);
     env->ReleaseByteArrayElements(jU, uPtr, JNI_ABORT);
     env->ReleaseByteArrayElements(jV, vPtr, JNI_ABORT);
 
+    if (!ok) {
+        ALOGE("convert failed %dx%d -> %dx%d rot=%d", width, height, outWidth, outHeight, rotateDeg);
+        return JNI_FALSE;
+    }
+
     NDIlib_video_frame_v2_t frame{};
-    frame.xres = width;
-    frame.yres = height;
+    frame.xres = outWidth;
+    frame.yres = outHeight;
     frame.FourCC = NDIlib_FourCC_type_I420;
     frame.frame_rate_N = fpsN > 0 ? fpsN : 30000;
     frame.frame_rate_D = fpsD > 0 ? fpsD : 1001;
@@ -137,9 +139,10 @@ Java_com_anyplan75_phonecam_NdiNative_nativeSendI420(
     frame.frame_format_type = NDIlib_frame_format_type_progressive;
     frame.timecode = NDIlib_send_timecode_synthesize;
     frame.p_data = g_i420.data();
-    frame.line_stride_in_bytes = width;
+    frame.line_stride_in_bytes = outWidth;
     frame.p_metadata = nullptr;
     frame.timestamp = 0;
 
     NDIlib_send_send_video_v2(g_send, &frame);
+    return JNI_TRUE;
 }

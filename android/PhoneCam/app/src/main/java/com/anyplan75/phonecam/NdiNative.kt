@@ -28,6 +28,10 @@ object NdiNative {
     external fun nativeAvailable(): Boolean
     external fun nativeStart(name: String): Boolean
     external fun nativeStop()
+    /**
+     * 원본 I420을 줄이고 돌려 한 장 보낸다. [outWidth]·[outHeight]는 돌린 뒤 실제로 나가는 크기.
+     * @return 보냈으면 true
+     */
     external fun nativeSendI420(
         width: Int,
         height: Int,
@@ -37,7 +41,10 @@ object NdiNative {
         uStride: Int,
         v: ByteArray,
         vStride: Int,
+        rotateDeg: Int,
+        outWidth: Int,
+        outHeight: Int,
         fpsN: Int,
         fpsD: Int,
-    )
+    ): Boolean
 }

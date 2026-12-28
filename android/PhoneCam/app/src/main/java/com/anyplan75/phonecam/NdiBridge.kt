@@ -24,7 +24,6 @@ import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
-import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -104,15 +103,13 @@ class NdiBridge(
     private val framesDropped = java.util.concurrent.atomic.AtomicLong(0)
     /**
      * NDI 송출 적응 해상도 단계. 캡처·프리뷰는 1080p 유지, 송출만 낮춤/복귀.
-     * 끊김 방지: 기본 720p(1) · 혼잡 시 480p. 화질↓ OK · 끊김 불가.
-     * 0=1080p · 1=720p · 2=480p.
+     * 시작 단계는 [SendAdapt.START_TIER].
      */
-    @Volatile private var sendTier: Int = 1
-    private var adaptBadStreak = 0
-    private var adaptGoodStreak = 0
-    private var scaleY = ByteArray(0)
-    private var scaleU = ByteArray(0)
-    private var scaleV = ByteArray(0)
+    private val adapt = SendAdapt()
+    /** 마지막으로 실제 나간 크기. 화면 표시용. */
+    @Volatile private var lastSent: SendPlan? = null
+    /** 기기가 30~30 고정 노출 fps를 지원하는지. */
+    private var fixedFpsSupported = false
     /** 레이아웃 재조립 중 SurfaceTexture 파괴 방지. */
     @Volatile private var layoutRebuild = false
     /** Control 세로 줌 슬라이더(디지털 · Camera). 1…max. Osmo BLE 줌 아님. */
@@ -136,14 +133,6 @@ class NdiBridge(
     private var yBuf = ByteArray(0)
     private var uBuf = ByteArray(0)
     private var vBuf = ByteArray(0)
-    private var rotY = ByteArray(0)
-    private var rotY2 = ByteArray(0)
-    private var rotU2 = ByteArray(0)
-    private var rotV2 = ByteArray(0)
-    /** rotate 출력 슬롯(이중 회전 시 덮어쓰기 방지). */
-    private var rotOutAlt = false
-    private var rotU = ByteArray(0)
-    private var rotV = ByteArray(0)
 
     fun start(textureView: TextureView) {
         textureViewRef = textureView
@@ -614,6 +603,10 @@ class NdiBridge(
         if (Build.VERSION.SDK_INT >= 30) {
             zoomRatioRange = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
         }
+        fixedFpsSupported = CameraFps.supportsFixed(
+            chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                .orEmpty().map { it.lower to it.upper },
+        )
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         // 센서는 가로 버퍼(기본 1920×1080)로 잡고, 세로는 송출 시 회전만.
         val size = pickPreferredLandscape(map?.getOutputSizes(ImageFormat.YUV_420_888))
@@ -699,11 +692,21 @@ class NdiBridge(
                 imageReader?.surface?.let { addTarget(it) }
                 recorderSurface?.let { addTarget(it) }
                 set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                applyFixedFps(this)
                 applyZoomToRequest(this)
             }.build()
             s.setRepeatingRequest(req, null, cameraHandler)
         } catch (_: Exception) {
         }
+    }
+
+    /** 어두울 때 자동 노출이 fps를 낮추지 못하게 30으로 고정. 대신 어두운 곳은 더 어둡거나 거칠어질 수 있음. */
+    private fun applyFixedFps(builder: CaptureRequest.Builder) {
+        if (!fixedFpsSupported) return
+        builder.set(
+            CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+            android.util.Range(CameraFps.TARGET, CameraFps.TARGET),
+        )
     }
 
     /** CaptureRequest에 디지털 줌 반영. */
@@ -818,10 +821,10 @@ class NdiBridge(
                         imageReader?.surface?.let { addTarget(it) }
                         recorderSurface?.let { addTarget(it) }
                         set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                        applyFixedFps(this)
                         applyZoomToRequest(this)
                     }.build()
                     s.setRepeatingRequest(req, null, cameraHandler)
-                    resolutionText = sendLabel(w, h)
                     note = if (sending) {
                         "NDI 송출 $sourceName · ${orientNote()}"
                     } else if (NdiNative.loaded) {
@@ -844,24 +847,15 @@ class NdiBridge(
         }, cameraHandler)
     }
 
-    private fun sendLabel(capW: Int, capH: Int): String {
-        return if (sendPortrait) {
-            "${capH}x${capW}(회전자리 · 캡처 ${capW}x${capH})"
-        } else {
-            "${capW}x${capH}"
-        }
-    }
-
     private fun onFrame(image: Image, w: Int, h: Int) {
         frameCount++
-        // 피사체 추적: 원본 Image(닫기 전). 호출측이 fps·부하 제한.
-        if (frameCount % 2 == 0) {
-            try {
-                // 추적도 송출과 같이 화면 회전을 뺀 각도로 세움. 센서 각도만 쓰면 가로·거꾸로·누움에서 좌표가 화면과 어긋남.
-                val trackDeg = uprightDeg(sensorOrientation, rotationToDegrees(displayRotation()))
-                onTrackingFrame?.invoke(image, trackDeg, trackingPortrait(w, h, trackDeg))
-            } catch (_: Exception) {
-            }
+        // 피사체 추적: 원본 Image(닫기 전). 간격은 받는 쪽이 제한(45ms·처리 중이면 건너뜀).
+        // 여기서 한 장씩 거르면 추적 간격이 67ms 배수로만 떨어져, 처리가 조금 늦은 폰은 133ms로 느려진다.
+        try {
+            // 추적도 송출과 같이 화면 회전을 뺀 각도로 세움. 센서 각도만 쓰면 가로·거꾸로·누움에서 좌표가 화면과 어긋남.
+            val trackDeg = uprightDeg(sensorOrientation, rotationToDegrees(displayRotation()))
+            onTrackingFrame?.invoke(image, trackDeg, trackingPortrait(w, h, trackDeg))
+        } catch (_: Exception) {
         }
         val now = System.currentTimeMillis()
         if (now - fpsWindowStart >= 1000) {
@@ -870,14 +864,9 @@ class NdiBridge(
             val cap = frameCount
             frameCount = 0
             fpsWindowStart = now
-            evaluateSendAdapt(sent, dropped, cap)
-            val tierLabel = when (sendTier) {
-                1 -> "720p적응"
-                2 -> "480p적응"
-                else -> "1080p"
-            }
-            fpsText = "${cap}fps · NDI ${sent}/s · $tierLabel"
-            resolutionText = sendLabel(w, h) + if (sendTier > 0) " →$tierLabel" else ""
+            updateSendTier(sent, dropped, cap)
+            fpsText = "카메라 ${cap}fps · NDI ${sent}/s"
+            resolutionText = lastSent?.takeIf { sending }?.let { "${it.width}×${it.height}" }
             notifyUi()
         }
         if (!sending || !NdiNative.loaded) return
@@ -891,27 +880,29 @@ class NdiBridge(
                 sendBusy.set(false)
                 return
             }
-            copyPlane(planes[0].buffer, planes[0].rowStride, w, h)
-            copyChroma(planes[1], planes[2], w / 2, h / 2)
+            yBuf = I420Planes.pack(planes[0].buffer, planes[0].rowStride, planes[0].pixelStride, w, h, yBuf)
+            uBuf = I420Planes.pack(planes[1].buffer, planes[1].rowStride, planes[1].pixelStride, w / 2, h / 2, uBuf)
+            vBuf = I420Planes.pack(planes[2].buffer, planes[2].rowStride, planes[2].pixelStride, w / 2, h / 2, vBuf)
             // 송출만: 중력 기준 똑바로 + sendPortrait 가로/세로(프리뷰 Matrix와 분리).
             val sendDeg = uprightDeg(sensorOrientation, rotationToDegrees(displayRotation()))
-            val wantPortrait = sendPortrait
-            val tier = sendTier
+            val plan = SendPlan.of(w, h, sendDeg, sendPortrait, adapt.tier)
             val y = yBuf
             val u = uBuf
             val v = vBuf
             ndiExec.execute {
                 try {
-                    var oriented = orientI420ForSend(y, u, v, w, h, sendDeg, wantPortrait)
-                    oriented = downscaleI420ForTier(oriented, tier)
-                    NdiNative.nativeSendI420(
-                        oriented.width, oriented.height,
-                        oriented.y, oriented.width,
-                        oriented.u, oriented.width / 2,
-                        oriented.v, oriented.width / 2,
+                    val sent = NdiNative.nativeSendI420(
+                        w, h,
+                        y, w,
+                        u, w / 2,
+                        v, w / 2,
+                        plan.rotateDeg, plan.width, plan.height,
                         30000, 1001,
                     )
-                    framesSent.incrementAndGet()
+                    if (sent) {
+                        lastSent = plan
+                        framesSent.incrementAndGet()
+                    }
                 } finally {
                     sendBusy.set(false)
                 }
@@ -921,254 +912,14 @@ class NdiBridge(
         }
     }
 
-    /** 송출 FPS·드롭으로 단계 조절. 기본 720p, 나쁘면 바로 480, 좋아지면 천천히 복귀. */
-    private fun evaluateSendAdapt(sent: Int, dropped: Int, captured: Int) {
+    private fun updateSendTier(sent: Int, dropped: Int, captured: Int) {
         if (!sending) {
-            sendTier = 1
-            adaptBadStreak = 0
-            adaptGoodStreak = 0
+            adapt.reset()
             return
         }
-        val congested = sent < 22 || (captured > 0 && dropped * 3 >= captured)
-        val healthy = sent >= 26 && dropped == 0
-        if (congested) {
-            adaptBadStreak++
-            adaptGoodStreak = 0
-            if (adaptBadStreak >= 1 && sendTier < 2) {
-                sendTier++
-                adaptBadStreak = 0
-                note = "NDI 적응 ↓${tierName(sendTier)} · 끊김방지"
-            }
-        } else if (healthy) {
-            adaptGoodStreak++
-            adaptBadStreak = 0
-            if (adaptGoodStreak >= 8 && sendTier > 0) {
-                sendTier--
-                adaptGoodStreak = 0
-                note = "NDI 적응 ↑${tierName(sendTier)}"
-            }
-        } else {
-            adaptBadStreak = 0
-            adaptGoodStreak = 0
-        }
-    }
-
-    private fun tierName(tier: Int): String = when (tier) {
-        1 -> "720p"
-        2 -> "480p"
-        else -> "1080p"
-    }
-
-    /** 긴 변 상한: 1080p=1920 · 720p=1280 · 480p=854. 이미 작으면 그대로. */
-    private fun tierMaxLong(tier: Int): Int = when (tier) {
-        1 -> 1280
-        2 -> 854
-        else -> 1920
-    }
-
-    private fun downscaleI420ForTier(src: OrientedI420, tier: Int): OrientedI420 {
-        if (tier <= 0) return src
-        val maxLong = tierMaxLong(tier)
-        val longEdge = maxOf(src.width, src.height)
-        if (longEdge <= maxLong) return src
-        val scale = maxLong.toFloat() / longEdge.toFloat()
-        var nw = ((src.width * scale).toInt() / 2) * 2
-        var nh = ((src.height * scale).toInt() / 2) * 2
-        nw = nw.coerceAtLeast(2)
-        nh = nh.coerceAtLeast(2)
-        return scaleI420Nearest(src, nw, nh)
-    }
-
-    /** I420 최근접 축소(송출 전용 · 프리뷰 무관). */
-    private fun scaleI420Nearest(src: OrientedI420, nw: Int, nh: Int): OrientedI420 {
-        val needY = nw * nh
-        val needUv = (nw / 2) * (nh / 2)
-        if (scaleY.size < needY) scaleY = ByteArray(needY)
-        if (scaleU.size < needUv) scaleU = ByteArray(needUv)
-        if (scaleV.size < needUv) scaleV = ByteArray(needUv)
-        val sw = src.width
-        val sh = src.height
-        for (y in 0 until nh) {
-            val sy = (y * sh) / nh
-            val dstRow = y * nw
-            val srcRow = sy * sw
-            for (x in 0 until nw) {
-                val sx = (x * sw) / nw
-                scaleY[dstRow + x] = src.y[srcRow + sx]
-            }
-        }
-        val suw = sw / 2
-        val suh = sh / 2
-        val duw = nw / 2
-        val duh = nh / 2
-        for (y in 0 until duh) {
-            val sy = (y * suh) / duh
-            val dstRow = y * duw
-            val srcRow = sy * suw
-            for (x in 0 until duw) {
-                val sx = (x * suw) / duw
-                val si = srcRow + sx
-                scaleU[dstRow + x] = src.u[si]
-                scaleV[dstRow + x] = src.v[si]
-            }
-        }
-        return OrientedI420(scaleY, scaleU, scaleV, nw, nh)
-    }
-
-    private data class OrientedI420(
-        val y: ByteArray,
-        val u: ByteArray,
-        val v: ByteArray,
-        val width: Int,
-        val height: Int,
-    )
-
-    /**
-     * 1) uprightDeg(0/90/180/270)로 기기 기준으로 세움
-     * 2) wantPortrait와 세로/가로가 안 맞으면 +90
-     */
-    private fun orientI420ForSend(
-        y: ByteArray,
-        u: ByteArray,
-        v: ByteArray,
-        w: Int,
-        h: Int,
-        uprightDeg: Int,
-        wantPortrait: Boolean,
-    ): OrientedI420 {
-        var cy = y
-        var cu = u
-        var cv = v
-        var cw = w
-        var ch = h
-        val step1 = ((uprightDeg % 360) + 360) % 360
-        if (step1 != 0) {
-            val r = rotateI420(cy, cu, cv, cw, ch, step1)
-            cy = r.y; cu = r.u; cv = r.v; cw = r.width; ch = r.height
-        }
-        val isPortrait = ch > cw
-        if (wantPortrait != isPortrait) {
-            val r = rotateI420(cy, cu, cv, cw, ch, 90)
-            cy = r.y; cu = r.u; cv = r.v; cw = r.width; ch = r.height
-        }
-        return OrientedI420(cy, cu, cv, cw, ch)
-    }
-
-    /** I420를 degrees(90/180/270) 회전. 이중 호출 시 출력 버퍼를 번갈아 씀. */
-    private fun rotateI420(
-        y: ByteArray,
-        u: ByteArray,
-        v: ByteArray,
-        w: Int,
-        h: Int,
-        degrees: Int,
-    ): OrientedI420 {
-        val d = ((degrees % 360) + 360) % 360
-        if (d == 0) return OrientedI420(y, u, v, w, h)
-        rotOutAlt = !rotOutAlt
-        val needY = w * h
-        val needUv = (w / 2) * (h / 2)
-        val outY: ByteArray
-        val outU: ByteArray
-        val outV: ByteArray
-        if (rotOutAlt) {
-            if (rotY.size < needY) rotY = ByteArray(needY)
-            if (rotU.size < needUv) rotU = ByteArray(needUv)
-            if (rotV.size < needUv) rotV = ByteArray(needUv)
-            outY = rotY; outU = rotU; outV = rotV
-        } else {
-            if (rotY2.size < needY) rotY2 = ByteArray(needY)
-            if (rotU2.size < needUv) rotU2 = ByteArray(needUv)
-            if (rotV2.size < needUv) rotV2 = ByteArray(needUv)
-            outY = rotY2; outU = rotU2; outV = rotV2
-        }
-        if (d == 180) {
-            for (i in 0 until needY) outY[needY - 1 - i] = y[i]
-            for (i in 0 until needUv) {
-                outU[needUv - 1 - i] = u[i]
-                outV[needUv - 1 - i] = v[i]
-            }
-            return OrientedI420(outY, outU, outV, w, h)
-        }
-        val cw90 = d == 90
-        val nw = h
-        val nh = w
-        for (row in 0 until h) {
-            for (col in 0 until w) {
-                val src = row * w + col
-                val dst = if (cw90) {
-                    col * nw + (h - 1 - row)
-                } else {
-                    (w - 1 - col) * nw + row
-                }
-                outY[dst] = y[src]
-            }
-        }
-        val uw = w / 2
-        val uh = h / 2
-        val nuw = uh
-        for (row in 0 until uh) {
-            for (col in 0 until uw) {
-                val src = row * uw + col
-                val dst = if (cw90) {
-                    col * nuw + (uh - 1 - row)
-                } else {
-                    (uw - 1 - col) * nuw + row
-                }
-                outU[dst] = u[src]
-                outV[dst] = v[src]
-            }
-        }
-        return OrientedI420(outY, outU, outV, nw, nh)
-    }
-
-    private fun copyPlane(buf: ByteBuffer, rowStride: Int, width: Int, height: Int) {
-        val need = width * height
-        if (yBuf.size < need) yBuf = ByteArray(need)
-        var dst = 0
-        val row = ByteArray(rowStride)
-        val dup = buf.duplicate()
-        for (r in 0 until height) {
-            dup.position(r * rowStride)
-            val toRead = minOf(rowStride, dup.remaining())
-            dup.get(row, 0, toRead)
-            System.arraycopy(row, 0, yBuf, dst, width)
-            dst += width
-        }
-    }
-
-    private fun copyChroma(uPlane: Image.Plane, vPlane: Image.Plane, width: Int, height: Int) {
-        val need = width * height
-        if (uBuf.size < need) uBuf = ByteArray(need)
-        if (vBuf.size < need) vBuf = ByteArray(need)
-        extractChroma(uPlane, uBuf, width, height)
-        extractChroma(vPlane, vBuf, width, height)
-    }
-
-    private fun extractChroma(plane: Image.Plane, out: ByteArray, width: Int, height: Int) {
-        val buf = plane.buffer.duplicate()
-        val rowStride = plane.rowStride
-        val pixelStride = plane.pixelStride
-        var dst = 0
-        if (pixelStride == 1) {
-            for (r in 0 until height) {
-                buf.position(r * rowStride)
-                val toRead = minOf(width, buf.remaining())
-                buf.get(out, dst, toRead)
-                dst += width
-            }
-        } else {
-            val row = ByteArray(rowStride.coerceAtLeast(width * pixelStride))
-            for (r in 0 until height) {
-                buf.position(r * rowStride)
-                val toRead = minOf(row.size, buf.remaining())
-                buf.get(row, 0, toRead)
-                var c = 0
-                while (c < width) {
-                    out[dst++] = row[c * pixelStride]
-                    c++
-                }
-            }
+        when (adapt.onSecond(captured, sent, dropped)) {
+            1 -> note = "NDI 적응 ↓${SendAdapt.tierName(adapt.tier)} · 끊김방지"
+            -1 -> note = "NDI 적응 ↑${SendAdapt.tierName(adapt.tier)}"
         }
     }
 
