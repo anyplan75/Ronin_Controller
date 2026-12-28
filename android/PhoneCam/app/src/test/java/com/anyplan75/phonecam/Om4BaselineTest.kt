@@ -61,6 +61,19 @@ class Om4BaselineTest {
     }
 
     @Test
+    fun onlyOm4HandPanTiltIsSentFaster() {
+        assertEquals(10L, om4.stickIntervalMs(roll = 0f, fromPad = true))
+        assertEquals("추적", 33L, om4.stickIntervalMs(roll = 0f, fromPad = false))
+        assertEquals("요 04/0C", 33L, om4.stickIntervalMs(roll = 1f, fromPad = true))
+        for (k in OsmoMobileKind.values().filter { it != OsmoMobileKind.OM4 }) {
+            val a = GimbalProtocolAdapters.make(k)
+            for (pad in listOf(true, false)) {
+                assertEquals("$k 손조작=$pad", 33L, a.stickIntervalMs(0f, pad))
+            }
+        }
+    }
+
+    @Test
     fun modeFramesAreNotRecenter() {
         val fpv = DumlFrame.mode(8, 2)
         val follow = DumlFrame.mode(9, 1)

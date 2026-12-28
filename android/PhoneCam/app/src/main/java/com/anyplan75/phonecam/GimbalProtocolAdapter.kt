@@ -200,6 +200,15 @@ interface GimbalProtocolAdapter {
     val speedPeakDps: Float get() = 120f
     /** stick 프레임 최소 간격(ms). 0 = 공통 BLE 간격(~30Hz). */
     val stickMinIntervalMs: Long get() = 0L
+    /** 손 조작 04/01의 전송 간격(ms). 기본은 공통 간격. */
+    val padStickIntervalMs: Long get() = PhoneCamProto.BLE_WRITE_INTERVAL_MS
+    /** 이번 stick에 쓸 전송 간격. 추적과 04/0C(°/s를 직접 지정)는 공통 간격 그대로. */
+    fun stickIntervalMs(roll: Float, fromPad: Boolean): Long =
+        if (fromPad && commandFor(roll) == OsmoStickCommand.JOYSTICK) {
+            padStickIntervalMs
+        } else {
+            maxOf(PhoneCamProto.BLE_WRITE_INTERVAL_MS, stickMinIntervalMs)
+        }
     /** 연결 직후 04/4C 모드. 2 = FPV(OM4 기준: 요=roll 개방) · 1 = Follow. */
     val driveMode: Int get() = 2
     /** 손 뗀 뒤 정지 프레임을 몇 장 연속 보낼지(stick 간격마다). 한 장이 빠져도 잔여 속도가 남지 않게. */
@@ -256,6 +265,8 @@ class OM4Adapter : GimbalProtocolAdapter {
     override val maxStickDps: Float get() = 27f
     /** TF39 6600=조기포화 → Assist Δ660 전 패드 선형. */
     override val stickAxisPeakDelta: Float get() = 660f
+    /** 아이폰 Camera가 쓰기 뒤 10ms마다 다시 보내는 것과 맞춤. 33ms에서는 같은 축값인데도 느렸음(준 12-28). */
+    override val padStickIntervalMs: Long get() = 10L
     /**
      * Assist `04/01` = tilt|roll|pan. 요=roll · 팬=pan 분리.
      * 요→팬 합산은 요가 팬처럼만 움직임=실패. 틸트− 유지.

@@ -95,6 +95,8 @@ class BleGimbal(private val context: Context) {
     /** 마지막 stick 프레임 쓴 시각. iOS처럼 쓰기 간격 이상으로만 보냄(쓰기 완료 콜백마다 연사 금지). */
     @Volatile private var lastStickWriteMs = 0L
     private val stick = AtomicReference(floatArrayOf(0f, 0f, 0f))
+    /** 지금 stick이 손 조작인지(추적이면 false). 전송 간격을 고르는 데만 씀. */
+    @Volatile private var stickFromPad = false
     /** 04/01(joystick) 송신 EMA — 패드·추적 대각 계단·뚝뚝 끊김 완화. */
     private var smoothPan = 0f
     private var smoothTilt = 0f
@@ -529,6 +531,7 @@ class BleGimbal(private val context: Context) {
             if (!live) return
             cancelLevel("패드 조작으로 중단")
         }
+        stickFromPad = true
         applyStick(pan, tilt, roll, allowFpv = true)
     }
 
@@ -555,6 +558,7 @@ class BleGimbal(private val context: Context) {
         if (live && kotlin.math.abs(roll) > 0.001f && adapter.driveMode == 2 && !yawFpvEnsured) {
             ensureTrackingFpv()
         }
+        stickFromPad = false
         applyStick(pan, tilt, roll, allowFpv = true)
         if (live) {
             writeExec.execute {
@@ -1026,7 +1030,8 @@ class BleGimbal(private val context: Context) {
             return
         }
         val now = System.currentTimeMillis()
-        if (now - lastStickWriteMs < maxOf(PhoneCamProto.BLE_WRITE_INTERVAL_MS, adapter.stickMinIntervalMs)) return
+        val interval = adapter.stickIntervalMs(s[2], stickFromPad)
+        if (now - lastStickWriteMs < interval) return
         lastStickWriteMs = now
         phase = Phase.WRITING
         var pan = s[0]
@@ -1042,6 +1047,9 @@ class BleGimbal(private val context: Context) {
             yawStopLeft = YAW_STOP_COUNT
         }
         writeFrame(adapter.stickFrame(nextSeq(), pan, tilt, roll), requeueOnFail = false)
+        if (interval < PhoneCamProto.BLE_WRITE_INTERVAL_MS) {
+            writeExec.schedule({ tickWrite() }, interval, TimeUnit.MILLISECONDS)
+        }
         if (writeChar != null || loopbackEnabled) phase = Phase.READY
     }
 

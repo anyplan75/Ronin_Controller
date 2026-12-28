@@ -29,15 +29,13 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM4 Android** · Camera 04/01. 준 12-28: v44 값 × 1.2(출력 = 입력 × gain × ceiling).
-     * v44는 0.78·2.4 / 0.94·3.0 / 1.0·4.0. 출력 1.0(축 Δ660)이 상한이라 보통은 1.128 → 1.0으로 자르고
-     * 남은 배율을 gain에 넣음. 풀스틱에서는 느림 +20% · 보통 +6.4% · 빠름 0%.
-     * SCALE_VERSION은 그대로 — 올리면 저장된 단이 보통으로 돌아감.
+     * **OM4 Android** · Camera 04/01. v44 값. 더 빠르게는 이 표가 아니라 Camera의 전송 간격으로 올림
+     * (`OM4Adapter.padStickIntervalMs`) — 표는 출력 1.0(축 Δ660)이 상한이라 끝까지 밀 때 못 올림.
      */
     val OM4_TIERS = listOf(
-        Tier(0.936f, 2.4f, 1.0f),
-        Tier(1.0f, 3.384f, 1.0f),
-        Tier(1.0f, 4.8f, 1.0f),
+        Tier(0.78f, 2.4f, 1.0f),
+        Tier(0.94f, 3.0f, 1.0f),
+        Tier(1.0f, 4.0f, 1.0f),
     )
 
     /** **OM6=OM7 Android**. 보통·빠름 유지. 느림만 구 0.40의 ×1/3. */
