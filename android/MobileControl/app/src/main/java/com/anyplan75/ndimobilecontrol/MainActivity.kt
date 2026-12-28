@@ -76,6 +76,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 시스템 제목줄은 기본이 아이콘 밑 이름이라 앱 제목으로 맞춘다.
+        title = getString(R.string.app_title)
         // 미리보기·조종 중 화면 꺼짐 방지(Cam·Ctrl 상시).
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestRuntimePerms()
@@ -91,7 +93,7 @@ class MainActivity : Activity() {
 
         val titleLabel = TextView(this).apply {
             // 폰=압축 제목. 태블릿·와이드=기존.
-            text = if (isWide()) "NDI Mobile Control" else "NDI Control"
+            text = getString(if (isWide()) R.string.app_title else R.string.app_title_phone)
             setTextColor(ink)
             textSize = if (isWide()) 15f else 16f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -360,7 +362,7 @@ class MainActivity : Activity() {
         fun gap(weight: Float) = View(this).also {
             it.layoutParams = LinearLayout.LayoutParams(0, 1, weight)
         }
-        headerTitle.text = if (isWide()) "NDI Mobile Control" else "NDI Control"
+        headerTitle.text = getString(if (isWide()) R.string.app_title else R.string.app_title_phone)
         header.addView(headerTitle)
         if (isWide()) {
             header.addView(placeBtn, wrap(left = dp(10)))

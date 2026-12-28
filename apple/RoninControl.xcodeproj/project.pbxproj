@@ -982,7 +982,7 @@
 				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Support/PTZMobileControl-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "PTZ Mobile Control";
+				INFOPLIST_KEY_CFBundleDisplayName = "Smart PTZ";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
@@ -1090,7 +1090,7 @@
 				SWIFT_OBJC_BRIDGING_HEADER = "Support/PhoneCam-Bridging-Header.h";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Support/PTZMobileControl-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "PTZ Mobile Control";
+				INFOPLIST_KEY_CFBundleDisplayName = "Smart PTZ";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "이 앱은 Osmo BLE를 쓰지 않습니다.";

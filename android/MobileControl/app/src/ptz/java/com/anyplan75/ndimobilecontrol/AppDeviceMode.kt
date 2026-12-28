@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import com.anyplan75.ndimobilecontrol.track.PtzLocalTrackService
 import com.anyplan75.ndimobilecontrol.track.SubjectTrackRegion
 
-/** PTZ Mobile Control 빌드 — NDI→Visca 로컬 추적. */
+/** Smart Control - PTZ(예전 이름 PTZ Mobile Control) 빌드 — NDI→Visca 로컬 추적. */
 object AppDeviceMode {
     const val IS_PTZ_APP = true
     const val PREFS_PREFIX = "ptz_ctrl"
