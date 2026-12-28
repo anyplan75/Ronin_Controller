@@ -19,6 +19,11 @@ final class SubjectTrackingService: ObservableObject {
     @Published var showDebugOverlay = true
 
     private let controller = SubjectTrackingController()
+    /// Control에서 고른 느림·보통·빠름. Control이 없거나 옛 버전이면 보통.
+    var speedTier: Int {
+        get { controller.speedTier }
+        set { controller.speedTier = SubjectTrackSpeed.tier(newValue) }
+    }
     private let vision = SubjectVisionTracker()
     /// OM4만 네모 크기 흔들림을 줄인다. OM5/6/7 표시는 그대로.
     private var boxSmooth = SubjectTrackBoxSmooth()
@@ -40,6 +45,8 @@ final class SubjectTrackingService: ObservableObject {
     private var huntHitFrames = 0
     /// 고른 대상을 놓쳐 멈춰서 기다리는 중.
     private var waitingForTarget = false
+    /// 놓친 뒤 감속이 끝나 정지 패킷까지 보냈는지.
+    private var holdStopSent = false
     private let autoLockAfterHits = Int.max
 
     /// Control TCP stick=0이 추적 aim을 덮어쓰지 않게 Host가 조회.
@@ -316,15 +323,22 @@ final class SubjectTrackingService: ObservableObject {
     private func holdForTarget(rect: CGRect, now: Date) {
         let out = controller.hold(rect: rect, now: now, modelKind: ble?.linkedKind ?? .unknown)
         lastProcessAt = now
+        let stopped = out.yaw == 0 && out.pitch == 0
         // 단계 이름은 locked 유지 — Control이 다른 값이면 「잠금 전」으로 읽어 끄기 버튼이 다시 잠그기가 된다.
         output = SubjectTrackOutput(
-            yaw: 0, pitch: 0, phase: .locked,
+            yaw: out.yaw, pitch: out.pitch, phase: .locked,
             target: SubjectTrackTarget(rect: out.target?.rect ?? rect, locked: true), errX: 0, errY: 0
         )
-        if waitingForTarget {
+        if !waitingForTarget {
+            waitingForTarget = true
+            holdStopSent = false
+        }
+        if !stopped {
+            ble?.setTrackingStick(pan: -out.yaw, tilt: out.pitch, roll: 0)
+        } else if holdStopSent {
             ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
         } else {
-            waitingForTarget = true
+            holdStopSent = true
             ble?.requestTrackingStopBurst(count: SubjectTrackingController.stopPacketCount)
         }
     }

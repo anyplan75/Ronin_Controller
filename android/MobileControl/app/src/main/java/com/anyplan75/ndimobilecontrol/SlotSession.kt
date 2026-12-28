@@ -91,6 +91,10 @@ class SlotSession(
     @Volatile var ptzHostDraft: String = "192.168.10.203"
     @Volatile var ptzViscaPort: Int = 1259
     @Volatile var speedTier: Int = 1
+        set(v) {
+            field = v
+            client.trackSpeedTier = v
+        }
     @Volatile var selectedMode: Int = 1
     /** 피사체 추적(가운데 기준 → Follow). */
     @Volatile var subjectTracking: Boolean = false

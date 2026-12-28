@@ -29,14 +29,18 @@ object OsmoStickSpeed {
     )
 
     /**
-     * **OM4 Android** · Camera 04/01. v44 값. 더 빠르게는 이 표가 아니라 Camera의 전송 간격으로 올림
+     * **OM4 Android 팬·틸트** · Camera 04/01. 느림·빠름은 v44 값. 더 빠르게는 이 표가 아니라 Camera의 전송 간격으로 올림
      * (`OM4Adapter.padStickIntervalMs`) — 표는 출력 1.0(축 Δ660)이 상한이라 끝까지 밀 때 못 올림.
      */
     val OM4_TIERS = listOf(
         Tier(0.78f, 2.4f, 1.0f),
-        Tier(0.94f, 3.0f, 1.0f),
+        /** 준 12-28: 보통이 너무 빨라 절반으로. 절반(0.47)은 느림보다 느려져서 느림 바로 위까지만 낮춤. */
+        Tier(0.82f, 2.4f, 1.0f),
         Tier(1.0f, 4.0f, 1.0f),
     )
+
+    /** OM4 요. 보통 팬·틸트만 낮췄으므로 요는 이전 값을 따로 둔다. */
+    val OM4_YAW_TIERS = listOf(OM4_TIERS[0], Tier(0.94f, 3.0f, 1.0f), OM4_TIERS[2])
 
     /** **OM6=OM7 Android**. 보통·빠름 유지. 느림만 구 0.40의 ×1/3. */
     val WIDE_TIERS = listOf(
@@ -73,6 +77,9 @@ object OsmoStickSpeed {
 
     fun scale(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =
         apply(tiers(kind)[tier.coerceIn(0, 2)], raw)
+
+    fun scaleYaw(tier: Int, raw: Float, kind: OsmoMobileKind = OsmoMobileKind.UNKNOWN): Float =
+        if (kind == OsmoMobileKind.OM4) apply(OM4_YAW_TIERS[tier.coerceIn(0, 2)], raw) else scale(tier, raw, kind)
 
     fun scaleZoom(tier: Int, raw: Float): Float = apply(ZOOM_TIERS[tier.coerceIn(0, 2)], raw)
 

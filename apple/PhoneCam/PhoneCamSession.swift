@@ -697,6 +697,11 @@ final class PhoneCamSession: ObservableObject {
         lastCommandNote = "추적 탭 · Camera에 보냄"
     }
 
+    /// Control에서 고른 느림·보통·빠름을 Camera 추적에 전달.
+    func setTrackSpeed(_ tier: Int) {
+        socket.setTrackSpeed(tier)
+    }
+
     /// Control/Camera 구역(머리·상반신·몸전체).
     func setSubjectTrackRegion(_ region: SubjectTrackRegion) {
         remoteTrackRegion = region
@@ -814,6 +819,7 @@ final class PhoneCamSession: ObservableObject {
                 // Control이 끊기면(마지막 클라 0) 추적·스틱을 Camera에서 강제 정지.
                 if prev > 0, n == 0 {
                     self.subjectTracker.applyRemote(on: false)
+                    self.subjectTracker.speedTier = SubjectTrackSpeed.normal
                     self.subjectTracking = false
                     self.ble.deadman()
                     self.pushTrackStateToControl(force: true)
@@ -845,6 +851,9 @@ final class PhoneCamSession: ObservableObject {
                 self.pushTrackStateToControl(force: true)
                 self.lastCommandNote = "Control → 추적탭 LOCKED"
             }
+        }
+        h.onSubjectTrackSpeed = { [weak self] tier in
+            Task { @MainActor in self?.subjectTracker.speedTier = SubjectTrackSpeed.tier(tier) }
         }
         h.onSubjectTrackRegion = { [weak self] raw in
             Task { @MainActor in

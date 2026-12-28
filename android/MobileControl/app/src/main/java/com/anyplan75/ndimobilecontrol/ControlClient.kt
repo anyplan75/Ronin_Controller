@@ -39,6 +39,8 @@ class ControlClient(
     @Volatile private var latestTilt = 0f
     @Volatile private var latestRoll = 0f
     @Volatile private var stickDirty = false
+    /** 추적이 따라가는 속도(0 느림 · 1 보통 · 2 빠름). 연결 직후와 바뀔 때 stick 스레드가 보낸다. */
+    @Volatile var trackSpeedTier = OsmoStickSpeed.START_TIER
     @Volatile private var stickPump: ScheduledExecutorService? = null
     @Volatile var online: Boolean = false
         private set
@@ -105,8 +107,20 @@ class ControlClient(
                     Thread(r, "ndi.mobile.stick").apply { isDaemon = true }
                 }
                 stickPump = pump
+                var sentTrackSpeed = -1
                 pump.scheduleAtFixedRate({
                     if (!running.get()) return@scheduleAtFixedRate
+                    val tier = trackSpeedTier
+                    if (tier != sentTrackSpeed) {
+                        sentTrackSpeed = tier
+                        sendRaw(
+                            JSONObject()
+                                .put("op", "subjectTrackSpeed")
+                                .put("v", VERSION)
+                                .put("tier", tier)
+                                .put("ts", System.currentTimeMillis()),
+                        )
+                    }
                     // 논제로면 매 틱 재송신(터치 MOVE 없어도 Camera BLE가 최신 유지).
                     // iOS flush+BLE 루프와 맞춤 — Wide에서 dirty-only면 갱신 공백이 김.
                     val active = kotlin.math.abs(latestPan) > 0.001f ||

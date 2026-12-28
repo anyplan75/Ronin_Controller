@@ -53,15 +53,16 @@ ctl.start(hunting: false)
 let t0 = Date()
 let moving = ctl.update(targetCenter: CGPoint(x: 0.8, y: 0.5), targetRect: lock, locked: true, now: t0, modelKind: .om4)
 check(abs(moving.yaw) > 0.05, "보이면 움직임")
-var still = true
+var still = true, slowing = abs(moving.yaw)
 for i in 1...100 {
     let o = ctl.hold(rect: lock, now: t0.addingTimeInterval(Double(i) * 0.05), modelKind: .om4)
-    if o.yaw != 0 || o.pitch != 0 || o.phase != .searching { still = false }
+    if abs(o.yaw) > slowing || o.phase != .searching || (i > 10 && (o.yaw != 0 || o.pitch != 0)) { still = false }
+    slowing = abs(o.yaw)
 }
-check(still, "놓친 5초 동안 정지·추적 유지")
+check(still, "놓치면 0.5초 안에 줄어들며 정지·5초 동안 추적 유지")
 let again = ctl.update(targetCenter: CGPoint(x: 0.8, y: 0.5), targetRect: lock, locked: true,
                        now: t0.addingTimeInterval(5.1), modelKind: .om4)
-check(again.phase == .locked && abs(again.yaw) <= SubjectTrackingController.om4SlewPerUpdate + 1e-5, "다시 잡으면 부드럽게 출발")
+check(again.phase == .locked && abs(again.yaw) <= SubjectTrackSpeed.om4[1].accel * SubjectTrackingController.om4MaxStepSeconds + 1e-5, "다시 잡으면 부드럽게 출발")
 
 // MARK: 실제 Vision 추적기(물건 잠금)
 struct Obj { var x: Int; var color: (Int, Int, Int) }

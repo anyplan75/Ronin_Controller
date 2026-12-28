@@ -134,6 +134,16 @@ final class PhoneCamControlSocket {
         }
     }
 
+    /// queue 전용. 다시 연결돼도 같은 단을 보낸다.
+    private var trackSpeedTier = 1
+
+    func setTrackSpeed(_ tier: Int) {
+        queue.async {
+            self.trackSpeedTier = tier
+            if self.helloOk { self.send(PhoneCamMessage.subjectTrackSpeed(tier)) }
+        }
+    }
+
     func sendSubjectTrackTap(nx: Double, ny: Double) {
         queue.async {
             self.send(PhoneCamMessage.subjectTrackTap(nx: nx, ny: ny))
@@ -266,6 +276,7 @@ final class PhoneCamControlSocket {
             saveLast()
             // Camera Osmo 이미 연결이면 유지 · 아니면 smartConnect.
             send(PhoneCamMessage.bleEnsure())
+            send(PhoneCamMessage.subjectTrackSpeed(trackSpeedTier))
             DispatchQueue.main.async {
                 self.onHello?(id, name, ndi, gimbal, ble)
                 if !gimbal.isEmpty || !ble.isEmpty {

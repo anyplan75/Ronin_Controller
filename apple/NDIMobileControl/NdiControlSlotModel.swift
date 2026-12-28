@@ -34,7 +34,9 @@ final class NdiControlSlotModel: ObservableObject {
     @Published var ptzViscaPort: Int = 1259
     @Published var driveNote: String = ""
     /// 0느림 1보통 2빠름 — 장소 스냅샷에 포함
-    @Published var speedTier: Int = 1
+    @Published var speedTier: Int = 1 {
+        didSet { session.setTrackSpeed(speedTier) }
+    }
     /// Control25 세로 줌 페이더 표시값.
     @Published var zoomFactor: Float = 1.0
 
@@ -73,6 +75,7 @@ final class NdiControlSlotModel: ObservableObject {
         } else {
             speedTier = OsmoStickSpeed.startTier
         }
+        session.setTrackSpeed(speedTier)
         // Session/Osmo BLE 변경 → 칸·패드·상태줄 즉시 갱신(재진입 없이).
         session.objectWillChange
             .receive(on: RunLoop.main)
