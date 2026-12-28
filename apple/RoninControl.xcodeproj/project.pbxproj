@@ -14,11 +14,75 @@
 		B20000000000000000000001 /* NDIMobileCamera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NDIMobileCamera.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000000000000000000002 /* NDIMobileCamera-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "NDIMobileCamera-Info.plist"; sourceTree = "<group>"; };
 		B20000000000000000000003 /* NDIMobileCamera.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NDIMobileCamera.entitlements; sourceTree = "<group>"; };
+		D40000000000000000000001 /* SmartControlRonin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SmartControlRonin.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D40000000000000000000002 /* SmartControlRonin-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "SmartControlRonin-Info.plist"; sourceTree = "<group>"; };
+		D40000000000000000000003 /* SmartControlRonin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SmartControlRonin.entitlements; sourceTree = "<group>"; };
+		D40000000000000000000101 /* SmartControlRoninTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SmartControlRoninTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		D40000000000000000000201 /* Exceptions for "RoninControl" folder in "SmartControlRonin" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Model/Profile.swift,
+				Model/RoninAngleKeeper.swift,
+				Protocol/BoardFirmware.swift,
+				Protocol/BoardSocket.swift,
+				Protocol/C3Board.swift,
+				Protocol/DeviceHTTP.swift,
+				Protocol/RoninBoardCommanding.swift,
+				Protocol/RoninRuntimeConfig.swift,
+				Protocol/RoninUdp.swift,
+				Views/DeskChrome.swift,
+				Views/MusicBankPanel.swift,
+				Views/PtzControlPad.swift,
+				Views/RoninAngleTrustRows.swift,
+				Views/RoninDeviceSettingsPanel.swift,
+				Views/StageFanControl.swift,
+			);
+			target = D40000000000000000000009 /* SmartControlRonin */;
+		};
+		D40000000000000000000202 /* Exceptions for "RoninControl" folder in "SmartControlRoninTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Model/Profile.swift,
+				Model/RoninAngleKeeper.swift,
+				Protocol/BoardFirmware.swift,
+				Protocol/BoardSocket.swift,
+				Protocol/C3Board.swift,
+				Protocol/DeviceHTTP.swift,
+				Protocol/RoninBoardCommanding.swift,
+				Protocol/RoninRuntimeConfig.swift,
+				Protocol/RoninUdp.swift,
+				Views/DeskChrome.swift,
+				Views/MusicBankPanel.swift,
+				Views/PtzControlPad.swift,
+				Views/RoninAngleTrustRows.swift,
+				Views/RoninDeviceSettingsPanel.swift,
+				Views/StageFanControl.swift,
+			);
+			target = D40000000000000000000109 /* SmartControlRoninTests */;
+		};
+		D40000000000000000000203 /* Exceptions for "SmartControlRonin" folder in "SmartControlRoninTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Model/RoninBay.swift,
+				Model/RoninDesk.swift,
+				Model/RoninLinkStore.swift,
+				Model/RoninMotionModel.swift,
+				Model/RoninPlaceStore.swift,
+			);
+			target = D40000000000000000000109 /* SmartControlRoninTests */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A10000000000000000000004 /* RoninControl */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				D40000000000000000000201 /* Exceptions for "RoninControl" folder in "SmartControlRonin" target */,
+				D40000000000000000000202 /* Exceptions for "RoninControl" folder in "SmartControlRoninTests" target */,
+			);
 			path = RoninControl;
 			sourceTree = "<group>";
 		};
@@ -30,6 +94,19 @@
 		B20000000000000000000005 /* PhoneCam */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = PhoneCam;
+			sourceTree = "<group>";
+		};
+		D40000000000000000000004 /* SmartControlRonin */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				D40000000000000000000203 /* Exceptions for "SmartControlRonin" folder in "SmartControlRoninTests" target */,
+			);
+			path = SmartControlRonin;
+			sourceTree = "<group>";
+		};
+		D40000000000000000000104 /* SmartControlRoninTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = SmartControlRoninTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -49,6 +126,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D40000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D40000000000000000000106 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -58,6 +149,8 @@
 				A10000000000000000000004 /* RoninControl */,
 				B20000000000000000000005 /* PhoneCam */,
 				B20000000000000000000004 /* NDIMobileCamera */,
+				D40000000000000000000004 /* SmartControlRonin */,
+				D40000000000000000000104 /* SmartControlRoninTests */,
 				A10000000000000000000007 /* Support */,
 				A10000000000000000000008 /* Products */,
 			);
@@ -71,6 +164,8 @@
 				A10000000000000000000013 /* RoninControl-iOS.entitlements */,
 				B20000000000000000000002 /* NDIMobileCamera-Info.plist */,
 				B20000000000000000000003 /* NDIMobileCamera.entitlements */,
+				D40000000000000000000002 /* SmartControlRonin-Info.plist */,
+				D40000000000000000000003 /* SmartControlRonin.entitlements */,
 			);
 			path = Support;
 			sourceTree = "<group>";
@@ -80,6 +175,8 @@
 			children = (
 				A10000000000000000000001 /* RoninControl.app */,
 				B20000000000000000000001 /* NDIMobileCamera.app */,
+				D40000000000000000000001 /* SmartControlRonin.app */,
+				D40000000000000000000101 /* SmartControlRoninTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -132,6 +229,49 @@
 			productReference = B20000000000000000000001 /* NDIMobileCamera.app */;
 			productType = "com.apple.product-type.application";
 		};
+		D40000000000000000000009 /* SmartControlRonin */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D4000000000000000000000C /* Build configuration list for PBXNativeTarget "SmartControlRonin" */;
+			buildPhases = (
+				D4000000000000000000000A /* Sources */,
+				D40000000000000000000006 /* Frameworks */,
+				D4000000000000000000000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D40000000000000000000004 /* SmartControlRonin */,
+			);
+			name = SmartControlRonin;
+			packageProductDependencies = (
+			);
+			productName = SmartControlRonin;
+			productReference = D40000000000000000000001 /* SmartControlRonin.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D40000000000000000000109 /* SmartControlRoninTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D4000000000000000000010C /* Build configuration list for PBXNativeTarget "SmartControlRoninTests" */;
+			buildPhases = (
+				D4000000000000000000010A /* Sources */,
+				D40000000000000000000106 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D40000000000000000000104 /* SmartControlRoninTests */,
+			);
+			name = SmartControlRoninTests;
+			packageProductDependencies = (
+			);
+			productName = SmartControlRoninTests;
+			productReference = D40000000000000000000101 /* SmartControlRoninTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -145,6 +285,12 @@
 						CreatedOnToolsVersion = 16.0;
 					};
 					B20000000000000000000009 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					D40000000000000000000009 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					D40000000000000000000109 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -166,6 +312,8 @@
 			targets = (
 				A10000000000000000000009 /* RoninControl */,
 				B20000000000000000000009 /* NDIMobileCamera */,
+				D40000000000000000000009 /* SmartControlRonin */,
+				D40000000000000000000109 /* SmartControlRoninTests */,
 			);
 		};
 /* End PBXProject section */
@@ -185,6 +333,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D4000000000000000000000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -196,6 +351,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B2000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D4000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D4000000000000000000010A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -410,6 +579,114 @@
 			};
 			name = Release;
 		};
+		D40000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/SmartControlRonin.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Support/SmartControlRonin-Info.plist";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlRonin;
+				PRODUCT_NAME = SmartControlRonin;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D40000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Support/SmartControlRonin.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Support/SmartControlRonin-Info.plist";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlRonin;
+				PRODUCT_NAME = SmartControlRonin;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D40000000000000000000111 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlRoninTests;
+				PRODUCT_NAME = SmartControlRoninTests;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		D40000000000000000000112 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlRoninTests;
+				PRODUCT_NAME = SmartControlRoninTests;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -436,6 +713,24 @@
 			buildConfigurations = (
 				B20000000000000000000011 /* Debug */,
 				B20000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D4000000000000000000000C /* Build configuration list for PBXNativeTarget "SmartControlRonin" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D40000000000000000000011 /* Debug */,
+				D40000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D4000000000000000000010C /* Build configuration list for PBXNativeTarget "SmartControlRoninTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D40000000000000000000111 /* Debug */,
+				D40000000000000000000112 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

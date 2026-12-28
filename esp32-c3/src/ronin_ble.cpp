@@ -3,6 +3,7 @@
 #include "board_slot.h"
 #include "dji_duml.h"
 #include "dji_r_frame.h"
+#include "duml_stream.h"
 
 #include <Preferences.h>
 #include <ctype.h>
@@ -191,6 +192,11 @@ static volatile int16_t telemRoll = 0;
 static volatile int16_t telemYaw = 0;
 static volatile bool telemOk = false;
 static volatile uint32_t lastTelemMs = 0;
+// status 로 알리는 각도. 알림은 BLE 작업이, status 는 loop 가 다루므로 묶어서 잠급니다.
+static DumlStream notifyStream;
+static volatile bool notifyStreamStale = false;
+static GimbalAngleReport angleReport;
+static portMUX_TYPE angleMux = portMUX_INITIALIZER_UNLOCKED;
 
 static void clearRx() {
   rxLen = 0;
@@ -204,8 +210,38 @@ static void clearRx() {
   // telem 은 유지(연속 비교용). clearRx 로 지우지 않음.
 }
 
+/// 새 각도를 잘리지 않게 읽습니다. rxBuf 는 256바이트에서 끝이 잘려 각도를 놓칠 수 있습니다.
+static void ingestAngles(const uint8_t* data, size_t len) {
+  if (notifyStreamStale) {
+    notifyStreamStale = false;
+    notifyStream.reset();
+  }
+  notifyStream.feed(data, len, [](uint8_t cmdSet, uint8_t cmdId, const uint8_t* p, size_t plen) {
+    DumlAngles a;
+    if (cmdSet != 0x04) return;
+    if (cmdId == 0x05 && plen >= 6) {
+      // RS2·SC 캡처에는 없는 답입니다. 예전처럼 한계 계산에만 씁니다.
+      a.pitch = (int16_t)(p[0] | ((uint16_t)p[1] << 8));
+      a.roll = (int16_t)(p[2] | ((uint16_t)p[3] << 8));
+      a.yaw = (int16_t)(p[4] | ((uint16_t)p[5] << 8));
+    } else if (cmdId != 0x66 || !dumlReadAngles(p, plen, &a)) {
+      return;
+    }
+    const uint32_t now = millis();
+    portENTER_CRITICAL(&angleMux);
+    telemPitch = a.pitch;
+    telemRoll = a.roll;
+    telemYaw = a.yaw;
+    if (cmdId == 0x66) angleReport.received(a, now);
+    portEXIT_CRITICAL(&angleMux);
+    telemOk = true;
+    lastTelemMs = now;
+  });
+}
+
 static void ingestNotify(const uint8_t* data, size_t len) {
   if (data == nullptr || len == 0) return;
+  ingestAngles(data, len);
   size_t at = rxLen;
   if (at >= kRxCap) {
     at = 0;
@@ -242,39 +278,14 @@ static void ingestNotify(const uint8_t* data, size_t len) {
     lastDumlCmdSet = rxBuf[i + 9];
     lastDumlCmdId = rxBuf[i + 10];
     lastDumlSeen = true;
-    // 0x04/0x05 Push Position: pitch/roll/yaw int16 LE decideg
-    if (rxBuf[i + 9] == 0x04 && rxBuf[i + 10] == 0x05 && total >= 13 + 6) {
+    // 각도 값은 ingestAngles 가 넣습니다. 여기서는 칸에 각도 답이 남아 있는 동안 lastTelemMs 만 새로 고칩니다.
+    // SC 의 350ms 정지 감시가 이 시각에 맞춰져 있고 실제 각도는 1초에 한 번만 오므로, 없애면 조종이 끊깁니다.
+    if (rxBuf[i + 9] == 0x04) {
       const uint8_t* p = rxBuf + i + 11;
-      telemPitch = (int16_t)(p[0] | ((uint16_t)p[1] << 8));
-      telemRoll = (int16_t)(p[2] | ((uint16_t)p[3] << 8));
-      telemYaw = (int16_t)(p[4] | ((uint16_t)p[5] << 8));
-      telemOk = true;
-      lastTelemMs = millis();
-    }
-    // RS3: 0x04/0x66 TLV — tag 0x22 tilt, 0x23 roll, 0x24 pan (tenths deg).
-    if (rxBuf[i + 9] == 0x04 && rxBuf[i + 10] == 0x66 && total > 13) {
-      const uint8_t* p = rxBuf + i + 11;
-      size_t plen = total - 13;
-      if (plen >= 1) {
-        size_t off = 1;
-        bool got = false;
-        while (off + 2 <= plen) {
-          uint8_t tag = p[off];
-          uint8_t tlen = p[off + 1];
-          off += 2;
-          if (off + tlen > plen) break;
-          if (tlen == 2) {
-            int16_t v = (int16_t)(p[off] | ((uint16_t)p[off + 1] << 8));
-            if (tag == 0x22) { telemPitch = v; got = true; }
-            else if (tag == 0x23) { telemRoll = v; got = true; }
-            else if (tag == 0x24) { telemYaw = v; got = true; }
-          }
-          off += tlen;
-        }
-        if (got) {
-          telemOk = true;
-          lastTelemMs = millis();
-        }
+      DumlAngles seen;
+      if ((rxBuf[i + 10] == 0x05 && total >= 13 + 6) ||
+          (rxBuf[i + 10] == 0x66 && dumlReadAngles(p, total - 13, &seen))) {
+        lastTelemMs = millis();
       }
     }
   }
@@ -395,6 +406,10 @@ static void clearLink(bool keepPrefs) {
     NimBLEDevice::deleteClient(client);
     client = nullptr;
   }
+  notifyStreamStale = true;
+  portENTER_CRITICAL(&angleMux);
+  angleReport.linkLost();
+  portEXIT_CRITICAL(&angleMux);
   if (!keepPrefs) {
     linkedName[0] = 0;
     linkedId[0] = 0;
@@ -827,6 +842,10 @@ bool roninBleStop(char* reason, size_t reasonCap) {
 }
 
 void roninBleFillStatus(JsonDocument& doc) {
+  portENTER_CRITICAL(&angleMux);
+  GimbalAngleReport angle = angleReport;
+  portEXIT_CRITICAL(&angleMux);
+  if (!roninBleLinked()) angle.linkLost();
   doc["bleLinked"] = roninBleLinked() ? 1 : 0;
   if (linkedName[0]) doc["paired"] = linkedName;
   if (linkedId[0]) doc["pairedId"] = linkedId;
@@ -863,12 +882,12 @@ void roninBleFillStatus(JsonDocument& doc) {
 #if defined(BOARD_SLOT_RMSID)
   doc["absHomeLocked"] = absHomeLocked ? 1 : 0;
   doc["absHomeYaw"] = (int)softHomeYaw;
-  doc["panFromHome"] = telemOk ? ((int)telemYaw - (int)softHomeYaw) : 0;
+  doc["panFromHome"] = angle.live ? ((int)angle.angles.yaw - (int)softHomeYaw) : 0;
 #else
   doc["absHomeLocked"] = softLimOk ? 1 : 0;
   doc["absHomeYaw"] = (int)softHomeYaw;
   // OLED: soft 홈 대비 Δ(decideg). 예전 0 고정은 ±30 abort를 못 봄.
-  doc["panFromHome"] = (softLimOk && telemOk) ? ((int)telemYaw - (int)softHomeYaw) : 0;
+  doc["panFromHome"] = (softLimOk && angle.live) ? ((int)angle.angles.yaw - (int)softHomeYaw) : 0;
   doc["limitHome"] = limitHomePending ? 1 : 0;
   doc["limitHomeKind"] = (int)limitHomeKind;  // 1=soft 2=hard
   doc["limitHomeCool"] =
@@ -888,11 +907,14 @@ void roninBleFillStatus(JsonDocument& doc) {
   doc["lastDumlSet"] = (int)lastDumlCmdSet;
   doc["lastDumlId"] = (int)lastDumlCmdId;
   doc["lastDumlSeen"] = lastDumlSeen ? 1 : 0;
-  doc["telemOk"] = telemOk ? 1 : 0;
-  doc["telemPitch"] = (int)telemPitch;
-  doc["telemRoll"] = (int)telemRoll;
-  doc["telemYaw"] = (int)telemYaw;
   uint32_t now = millis();
+  // telemSeq: 켠 뒤로 새 각도를 받은 횟수. telemAgeMs: 그 각도를 받은 지 지난 시간(없으면 -1).
+  doc["telemOk"] = angle.live ? 1 : 0;
+  doc["telemSeq"] = angle.seq;
+  doc["telemAgeMs"] = angle.ageMs(now);
+  doc["telemPitch"] = (int)angle.angles.pitch;
+  doc["telemRoll"] = (int)angle.angles.roll;
+  doc["telemYaw"] = (int)angle.angles.yaw;
   doc["followAgeMs"] = (followModeSet && lastFollowMs) ? (int)(now - lastFollowMs) : -1;
   doc["bleAgeMs"] = lastBleSendMs ? (int)(now - lastBleSendMs) : -1;
   doc["adsRaw"] = lastScanDiag.adsRaw;

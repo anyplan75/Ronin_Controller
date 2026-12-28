@@ -937,6 +937,7 @@ struct StudioControlScreen: View {
             // soft/hard UI — RS·SC 공통 Store에 반영.
             if !volunteerLock {
                 RoninDeviceSettingsPanel(studio: studio, board: board)
+                BoardFirmwareRow(socket: c3Bag.socket(for: board.id), board: board) { studio.reconnectC3(board.id) }
             }
         }
         .padding(6)
@@ -958,6 +959,9 @@ struct StudioControlScreen: View {
             }
             .buttonStyle(DeskButtonStyle(selected: c3Link.boardId == board.id && c3Link.state == .online, expand: true))
             .disabled(c3Link.state == .connecting || !board.link.shoots)
+            if !volunteerLock {
+                BoardFirmwareRow(socket: c3Bag.socket(for: board.id), board: board) { studio.reconnectC3(board.id) }
+            }
             Text("밝기·색은 아래 조종칸")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
