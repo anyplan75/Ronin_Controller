@@ -70,7 +70,8 @@ struct LightSlider: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).font(.footnote).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
+            Text(title).font(.footnote).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.6).frame(width: 44, alignment: .leading)
             Slider(
                 value: Binding(
                     get: { finger ?? Double(value ?? rest) },

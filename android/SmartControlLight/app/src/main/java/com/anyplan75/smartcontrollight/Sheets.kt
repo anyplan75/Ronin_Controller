@@ -66,7 +66,9 @@ abstract class Sheet(context: Context) : Dialog(context, R.style.SmartLight_Shee
         textSize = 16f
         setTextColor(Theme.ink)
         setHintTextColor(Theme.dim)
-        minHeight = context.dp(44)
+        gravity = Gravity.CENTER_VERTICAL
+        // 글자 종류를 정하면 TextView 의 minHeight 는 지워집니다.
+        minimumHeight = context.dp(44)
         pad(10, 4)
         background = context.shape(Theme.box, 6, Theme.line)
     }

@@ -74,7 +74,7 @@ def test_ranges() -> None:
 def test_names() -> None:
     plist = read(ROOT / "apple/Support/SmartControlLight-Info.plist")
     strings = read(ANDROID / "res/values/strings.xml")
-    for apple, android in (("CFBundleDisplayName", "app_name"), ("CFBundleName", "app_title")):
+    for apple, android in (("CFBundleDisplayName", "app_name"), ("SmartAppTitle", "app_title")):
         name = re.search(rf"<key>{apple}</key>\s*<string>([^<]+)</string>", plist)[1]
         assert f'<string name="{android}">{name}</string>' in strings, f"앱 이름이 다릅니다: {name}"
 

@@ -128,7 +128,10 @@ final class LightDesk: ObservableObject {
         }
         var said: LightState.Note?
         change { said = $0.receive(message, now: clock()) }
-        if let said { note(said.id.isEmpty ? said.text : "\(name(said.id)): \(said.text)") }
+        if let said {
+            note(said.id.isEmpty ? said.text : "\(name(said.id)): \(said.text)")
+            saveLights()
+        }
         pump()
     }
 

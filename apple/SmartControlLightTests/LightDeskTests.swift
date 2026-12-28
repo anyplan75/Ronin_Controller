@@ -29,6 +29,7 @@ final class LightDeskTests: XCTestCase {
             try await wait("끝 값") { self.settled(desk) }
             XCTAssertEqual(desk.hub.light(a)?.told?.text, "밝기 90% · 4500K")
             XCTAssertEqual(desk.hub.light(b)?.told?.text, "밝기 40% · 5500K")
+            XCTAssertEqual(LightDesk(store: store, fake: ("127.0.0.1", 9)).hub.light(a)?.brightness, 90, "앱이 갑자기 꺼져도 남습니다")
             let count = board.commands().count
             XCTAssertEqual(board.writes(a).last, "밝기 90% · 4500K", firmware)
             XCTAssertEqual(board.writes(b).last, "밝기 40% · 5500K", firmware)

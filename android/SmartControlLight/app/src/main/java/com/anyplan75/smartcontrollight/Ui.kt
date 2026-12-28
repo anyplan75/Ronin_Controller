@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -43,6 +44,12 @@ fun TextView.oneLine(end: TextUtils.TruncateAt = TextUtils.TruncateAt.END) = app
     maxLines = 1
     isSingleLine = true
     ellipsize = end
+}
+
+/** 폰의 글씨를 크게 해도 정해진 폭 안에 들어가게 줄입니다. */
+fun TextView.fitted(size: Int) = apply {
+    maxLines = 1
+    setAutoSizeTextTypeUniformWithConfiguration(8, size, 1, TypedValue.COMPLEX_UNIT_SP)
 }
 
 fun Context.row(gap: Int = 0) = LinearLayout(this).apply {
@@ -123,8 +130,8 @@ class SliderView(
 ) : LinearLayout(context) {
     /** 값 하나를 여러 눈금으로 잘게 나눠, 막대가 칸칸이 튀지 않게 합니다. */
     private val fine = maxOf(1, 1000 / (range.last - range.first))
-    private val number = context.label("", 15f, bold = true).oneLine().apply {
-        gravity = Gravity.END
+    private val number = context.label("", 15f, bold = true).fitted(15).apply {
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
         fontFeatureSettings = "tnum"
     }
     private var touching = false
@@ -153,9 +160,10 @@ class SliderView(
 
     init {
         gravity = Gravity.CENTER_VERTICAL
-        addView(context.label(title, 13f, Theme.dim).oneLine(), LayoutParams(context.dp(44), WRAP))
+        val name = context.label(title, 13f, Theme.dim).fitted(13).apply { gravity = Gravity.CENTER_VERTICAL }
+        addView(name, LayoutParams(context.dp(44), context.dp(40)))
         addView(bar, share(context.dp(40)))
-        addView(number, LayoutParams(context.dp(58), WRAP))
+        addView(number, LayoutParams(context.dp(58), context.dp(40)))
     }
 
     /** `value` 가 비어 있으면 두 조명의 값이 서로 다릅니다. */

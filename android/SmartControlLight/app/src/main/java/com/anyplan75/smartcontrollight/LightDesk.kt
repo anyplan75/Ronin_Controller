@@ -100,7 +100,10 @@ class LightDesk(
         }
         var said: LightState.Note? = null
         change { said = receive(message, clock()) }
-        said?.let { note(if (it.id.isEmpty()) it.text else "${name(it.id)}: ${it.text}") }
+        said?.let {
+            note(if (it.id.isEmpty()) it.text else "${name(it.id)}: ${it.text}")
+            saveLights()
+        }
         pump()
     }
 

@@ -9,7 +9,7 @@ struct SmartControlLightApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     /// 앱 이름은 `Support/SmartControlLight-Info.plist` 에서만 바꿉니다.
-    static let title = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? ""
+    static let title = Bundle.main.object(forInfoDictionaryKey: "SmartAppTitle") as? String ?? ""
 
     var body: some Scene {
         WindowGroup {

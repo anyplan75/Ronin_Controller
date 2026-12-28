@@ -77,6 +77,7 @@ class LightDeskTest {
             wait("끝 값") { desk.settled() }
             assertEquals("밝기 90% · 4500K", on { desk.hub.light(a)?.told?.text })
             assertEquals("밝기 40% · 5500K", on { desk.hub.light(b)?.told?.text })
+            assertEquals("앱이 갑자기 꺼져도 남습니다", 90, on { LightDesk(store, loop, "127.0.0.1" to 9) }.hub.light(a)?.brightness)
             assertTrue("답을 기다리는 동안의 값은 합쳐집니다", board.commands().size < 100)
             assertEquals("밝기 90% · 4500K", board.writes(a).last())
             assertEquals("밝기 40% · 5500K", board.writes(b).last())
