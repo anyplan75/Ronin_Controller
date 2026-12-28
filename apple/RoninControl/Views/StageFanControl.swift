@@ -122,17 +122,13 @@ enum StageAxisLimits {
         return (min(panSoft, max(-panSoft, pan)), min(tiltUp, max(-tiltDown, tilt)))
     }
 
-    static func nearSoftLimit(pan: Double, tilt: Double) -> Bool {
+    /// 한계 가까이에서 바깥쪽으로 더 가려는지. 안쪽으로 돌아오는 움직임은 막지 않습니다.
+    static func pushesPastSoft(pan: Double, tilt: Double, panRate: Double, tiltRate: Double) -> Bool {
         let m = softApproachMargin
-        if abs(pan) >= softPanHalf() - m { return true }
-        if tilt >= softTiltUp() - m { return true }
-        if tilt <= -(softTiltDown() - m) { return true }
-        return false
-    }
-
-    static func pastHardLimit(pan: Double, tilt: Double) -> Bool {
-        if abs(pan) >= panHardHalfCapLive { return true }
-        if tilt >= tiltHardUpCapLive || tilt <= -tiltHardDownCapLive { return true }
+        if panRate > 0, pan >= softPanHalf() - m { return true }
+        if panRate < 0, pan <= -(softPanHalf() - m) { return true }
+        if tiltRate > 0, tilt >= softTiltUp() - m { return true }
+        if tiltRate < 0, tilt <= -(softTiltDown() - m) { return true }
         return false
     }
 }

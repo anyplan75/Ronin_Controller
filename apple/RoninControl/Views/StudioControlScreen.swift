@@ -15,6 +15,8 @@ struct StudioControlScreen: View {
     @State private var pitch = 0.0
     /// 요(롤 모터). 팬(좌우)과 다른 축입니다.
     @State private var rollYaw = 0.0
+    /// 로닌마다 마지막 각도와 그 각도를 아는지를 기억합니다. 위 세 값은 고른 로닌의 화면용 사본입니다.
+    @State private var roninAngles: [UUID: RoninAngleKeeper] = [:]
     /// 키: "보드UUID-칸index" — 울란지마다 밝기·색온도를 따로 둡니다.
     @State private var lightLevel: [String: Double] = [:]
     @State private var lightKelvin: [String: Double] = [:]
@@ -839,10 +841,7 @@ struct StudioControlScreen: View {
                 studio.note("시선 고정 · 로닌을 먼저 고르세요")
                 return
             }
-            let spot = studio.stageSpot(for: id)
-            studio.setHomeAim(id, yaw: wrapDegrees(spot.homeYaw + yaw), pitch: spot.homePitch + pitch)
-            yaw = 0
-            pitch = 0
+            lockRoninGaze(id)
         default:
             studio.note("시선 고정은 PTZ·로닌 탭에서 씁니다")
         }
@@ -1191,8 +1190,7 @@ struct StudioControlScreen: View {
     }
 
     private func roninCompactSettings(_ board: C3BoardRecord) -> some View {
-        let spot = studio.stageSpot(for: board.id)
-        return VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
             if !volunteerLock {
                 TextField("이름", text: Binding(get: { board.name }, set: { studio.renameC3(board.id, $0) }))
                     .textFieldStyle(.roundedBorder)
@@ -1232,9 +1230,7 @@ struct StudioControlScreen: View {
                 }
                 // 시선고정=리셋(지금 각을 기본 0으로). 제자리는 그 위치 복귀.
                 Button("시선고정·리셋") {
-                    studio.setHomeAim(board.id, yaw: wrapDegrees(spot.homeYaw + yaw), pitch: spot.homePitch + pitch)
-                    yaw = 0
-                    pitch = 0
+                    lockRoninGaze(board.id)
                 }
                 .buttonStyle(DeskButtonStyle(selected: true, expand: true))
                 .accessibilityLabel("시선고정 리셋. 지금 각을 기본으로 두고 제자리 복귀 기준으로 삼습니다.")
@@ -1243,6 +1239,7 @@ struct StudioControlScreen: View {
                 .font(.caption2)
             Slider(value: Binding(get: { rollYaw }, set: { next in
                 rollYaw = next
+                keepSentRoninAngle(board.id) { $0.commandedRoll(next) }
                 Task { await studio.nudgeRoninYaw(roll: next, boardId: board.id, quiet: true) }
             }), in: -StageAxisLimits.softYawHalf()...StageAxisLimits.softYawHalf(), step: 1)
             // soft/hard UI — RS·SC·Osmo 공통 Store에 반영.
@@ -1385,6 +1382,7 @@ struct StudioControlScreen: View {
             rollYaw = 0
             roninAutoHomeAt = Date()
         }
+        roninAngles[board.id, default: RoninAngleKeeper()].returnedHome()
     }
 
     private func ptzControlStage(_ camera: PtzRecord) -> some View {
@@ -1526,19 +1524,7 @@ struct StudioControlScreen: View {
                 onSelectScene: { roninSelectedScene = $0 },
                 onRecallScene: { recallRoninSelected() },
                 onSaveScene: volunteerLock ? nil : {
-                    if let idx = roninScenes.firstIndex(where: { $0.number == roninSelectedScene }) {
-                        let clamped = StageAxisLimits.clampPose(pan: yaw, tilt: pitch)
-                        yaw = clamped.pan
-                        pitch = clamped.tilt
-                        roninScenes[idx].pan = clamped.pan
-                        roninScenes[idx].tilt = clamped.tilt
-                        roninScenes[idx].zoom = roninZoomSlider
-                        roninScenes[idx].saved = true
-                        if roninScenes[idx].name.hasPrefix("장면") || roninScenes[idx].name.isEmpty {
-                            roninScenes[idx].name = "로닌 \(roninSelectedScene)"
-                        }
-                        studio.note("로닌 장면 \(roninSelectedScene) 을 저장했습니다.")
-                    }
+                    saveRoninScene(board)
                 },
                 onRenameScene: volunteerLock ? nil : { number, name in
                     sceneRenameIsRonin = true
@@ -1564,7 +1550,7 @@ struct StudioControlScreen: View {
             softTiltDownDegrees: StageAxisLimitsStore.shared.softTiltDown,
             showZoom: canZoom || uiTargetMock,
             compactChrome: true,
-            angleReadout: "팬 \(Int(yaw.rounded()))° · 틸트 \(Int(pitch.rounded()))°",
+            angleReadout: roninAngleReadout(board.id),
             showFocus: false,
             showIris: false,
             volunteerLock: volunteerLock,
@@ -1607,7 +1593,7 @@ struct StudioControlScreen: View {
                 let id = board.id
                 Task { await studio.stopRonin(boardId: id, quiet: true) }
                 if wasMoving {
-                    persistRoninAimAfterStop(boardId: board.id)
+                    keepRoninAngleAfterStop(board.id)
                 }
             },
             onHome: {
@@ -1644,12 +1630,11 @@ struct StudioControlScreen: View {
             await studio.prepareRonin(boardId: board.id, quiet: true)
             await studio.refreshRoninBleStatus(boardId: board.id)
             await MainActor.run {
-                // 다음 시작=저장된 시선고정. 상대각 0에서 출발.
-                yaw = 0
-                pitch = 0
-                rollYaw = 0
+                // 다른 로닌을 보고 와도 이 로닌의 각도는 그대로입니다. 처음이면 0 에서 시작하되 「모름」입니다.
+                showKeptRoninAngle(board.id)
                 syncRoninLimitHomeEstimate(for: board)
             }
+            await confirmRoninAngle(board.id)
             // status: 평소 30s. 홀드/한계홈 때는 0.8s로 limitHome 동기화(폭주 금지).
             while !Task.isCancelled {
                 let sock = c3Bag.socket(for: board.id)
@@ -1661,6 +1646,7 @@ struct StudioControlScreen: View {
                 }
                 await studio.refreshRoninBleStatus(boardId: board.id)
                 await MainActor.run { syncRoninLimitHomeEstimate(for: board) }
+                await confirmRoninAngle(board.id)
             }
         }
     }
@@ -2218,8 +2204,8 @@ struct StudioControlScreen: View {
                 homedForLimit = true
                 await studio.stopRonin(boardId: boardId, quiet: true)
                 if canZoom { await studio.zoomRonin(speed: 0, boardId: boardId, quiet: true) }
-                persistRoninAimAfterStop(boardId: boardId)
-                await studio.note("한계 정지 · 자세 저장 (\(reason))")
+                keepRoninAngleAfterStop(boardId)
+                await studio.note("한계 정지 (\(reason))")
             }
 
             if skill.isHomeWide {
@@ -2234,11 +2220,6 @@ struct StudioControlScreen: View {
             await studio.note("로닌 스킬 · \(skill.title)\(canZoom && skill.needsFocusWheelZoom ? " · 포커스휠 줌" : "")")
 
             while Date() < end && !Task.isCancelled {
-                if StageAxisLimits.pastHardLimit(pan: yaw, tilt: pitch)
-                    || StageAxisLimits.nearSoftLimit(pan: yaw, tilt: pitch) {
-                    await stopAtLimit(skill.title)
-                    break
-                }
                 let now = Date()
                 if skill.isOrbit, now >= mid { flip = true }
                 if skill.zigzagPan {
@@ -2250,6 +2231,11 @@ struct StudioControlScreen: View {
                 if skill.reversesPanAtMid, now >= mid { panRate = -panRate }
                 if skill.zigzagPan, zigFlip { panRate = -panRate }
                 var pitchRate = skill.isOrbit && flip ? -skill.tiltDps : skill.tiltDps
+                // 정지해도 각도를 기억하므로 한계 근처에서 시작할 수 있습니다. 안쪽으로 가는 동작은 막지 않습니다.
+                if StageAxisLimits.pushesPastSoft(pan: yaw, tilt: pitch, panRate: panRate, tiltRate: pitchRate) {
+                    await stopAtLimit(skill.title)
+                    break
+                }
                 if panRate > 0, yaw >= panSoft - 2 { panRate = 0 }
                 if panRate < 0, yaw <= -(panSoft - 2) { panRate = 0 }
                 if pitchRate > 0, pitch >= tiltUp - 2 { pitchRate = 0 }
@@ -2270,7 +2256,7 @@ struct StudioControlScreen: View {
                 await studio.zoomRonin(speed: 0, boardId: boardId, quiet: true)
             }
             if !homedForLimit {
-                persistRoninAimAfterStop(boardId: boardId)
+                keepRoninAngleAfterStop(boardId)
             }
             bankRunning = false
             padMoving = false
@@ -2298,15 +2284,14 @@ struct StudioControlScreen: View {
             var flip = false
             var homedForLimit = false
             while Date() < end && !Task.isCancelled {
-                if StageAxisLimits.pastHardLimit(pan: yaw, tilt: pitch)
-                    || StageAxisLimits.nearSoftLimit(pan: yaw, tilt: pitch) {
+                let tiltFrac = move.isArc ? (flip ? -move.tilt : move.tilt) : move.tilt
+                if StageAxisLimits.pushesPastSoft(pan: yaw, tilt: pitch, panRate: move.pan, tiltRate: tiltFrac) {
                     await studio.stopRonin(boardId: boardId, quiet: true)
-                    persistRoninAimAfterStop(boardId: boardId)
+                    keepRoninAngleAfterStop(boardId)
                     homedForLimit = true
-                    await studio.note("이동 한계 정지 · 자세 저장")
+                    await studio.note("이동 한계 정지")
                     break
                 }
-                let tiltFrac = move.isArc ? (flip ? -move.tilt : move.tilt) : move.tilt
                 var panDps = move.pan * 28
                 var pitchDps = tiltFrac * 28
                 if panDps > 0, yaw >= panSoft - 2 { panDps = 0 }
@@ -2320,7 +2305,7 @@ struct StudioControlScreen: View {
             }
             await studio.stopRonin(boardId: boardId, quiet: true)
             if !homedForLimit {
-                persistRoninAimAfterStop(boardId: boardId)
+                keepRoninAngleAfterStop(boardId)
             }
             bankRunning = false
             padMoving = false
@@ -2446,6 +2431,7 @@ struct StudioControlScreen: View {
                 Text("요 \(Int(rollYaw))° (롤·팬과 다름)")
                 Slider(value: Binding(get: { rollYaw }, set: { next in
                     rollYaw = next
+                    keepSentRoninAngle(board.id) { $0.commandedRoll(next) }
                     Task { await studio.nudgeRoninYaw(roll: next, boardId: board.id, quiet: true) }
                 }), in: -30...30, step: 1)
                 Text("프리셋")
@@ -2470,17 +2456,7 @@ struct StudioControlScreen: View {
                 Toggle("2단 조작", isOn: $roninTwoStep)
                     .font(.caption)
                 Button("지금 각을 장면 \(roninSelectedScene) 에 저장") {
-                    if let idx = roninScenes.firstIndex(where: { $0.number == roninSelectedScene }) {
-                        let clamped = StageAxisLimits.clampPose(pan: yaw, tilt: pitch)
-                        yaw = clamped.pan
-                        pitch = clamped.tilt
-                        roninScenes[idx].pan = clamped.pan
-                        roninScenes[idx].tilt = clamped.tilt
-                        roninScenes[idx].zoom = roninZoomSlider
-                        roninScenes[idx].saved = true
-                        roninScenes[idx].name = "로닌 \(roninSelectedScene)"
-                        studio.note("로닌 장면 \(roninSelectedScene) 저장(soft±45 안)")
-                    }
+                    saveRoninScene(board)
                 }
                 .buttonStyle(DeskButtonStyle(selected: true, expand: true))
                 if board.boardSlot == .rmsid {
@@ -2489,9 +2465,7 @@ struct StudioControlScreen: View {
                         .foregroundStyle(.secondary)
                 }
                 Button("시선고정·리셋") {
-                    studio.setHomeAim(board.id, yaw: wrapDegrees(spot.homeYaw + yaw), pitch: spot.homePitch + pitch)
-                    yaw = 0
-                    pitch = 0
+                    lockRoninGaze(board.id)
                 }
                 .buttonStyle(DeskButtonStyle(selected: true, expand: true))
             } else {
@@ -2821,9 +2795,11 @@ struct StudioControlScreen: View {
             }
             await studio.nudgeRonin(yaw: 0, pitch: 0, quiet: true, home: false, boardId: id)
             await MainActor.run {
-                yaw = 0
-                pitch = 0
-                rollYaw = 0
+                if let id {
+                    // 연결이 없어 못 보냈으면 마지막 각도를 다시 보여 줍니다.
+                    keepSentRoninAngle(id) { $0.returnedHome() }
+                    showKeptRoninAngle(id)
+                }
                 roninAutoHomeBusy = false
                 studio.note("\(reason) · 시선고정 제자리")
             }
@@ -2851,6 +2827,7 @@ struct StudioControlScreen: View {
                     pitch = 0
                     rollYaw = 0
                 }
+                roninAngles[id, default: RoninAngleKeeper()].returnedHome()
                 return
             }
             if sock.limitHomeCool {
@@ -2895,6 +2872,9 @@ struct StudioControlScreen: View {
         let absYaw = yaw
         let absPitch = pitch
         let absRoll = rollYaw
+        if let boardId {
+            keepSentRoninAngle(boardId) { $0.commanded(pan: absYaw, tilt: absPitch, roll: absRoll) }
+        }
         Task(priority: .userInitiated) {
             // 절대각 명령(홈 기준). rate 적분 경로 사용 안 함 → 위치 추정=보낸 절대값.
             await studio.nudgeRonin(
@@ -2968,6 +2948,10 @@ struct StudioControlScreen: View {
         let clamped = StageAxisLimits.clampPose(pan: yaw, tilt: self.pitch)
         yaw = clamped.pan
         self.pitch = clamped.tilt
+        if let boardId {
+            let reached = (pan: yaw, tilt: self.pitch)
+            keepSentRoninAngle(boardId) { $0.drifted(pan: reached.pan, tilt: reached.tilt) }
+        }
         Task(priority: .userInitiated) {
             await studio.holdRoninRate(panDps: pan, pitchDps: pitchRate, boardId: boardId)
         }
@@ -3008,6 +2992,9 @@ struct StudioControlScreen: View {
         roninPending = (yaw, pitch)
         let sendHome = home
         let boardId = selectedRoninId
+        if let boardId {
+            keepSentRoninAngle(boardId) { $0.commanded(pan: yaw, tilt: pitch) }
+        }
         guard roninTask == nil else { return }
         roninTask = Task {
             while let next = roninPending {
@@ -3116,14 +3103,85 @@ struct StudioControlScreen: View {
         setPose(camera.id, yaw: 0, pitch: 0, zoom: pose.zoom)
     }
 
-    private func persistRoninAimAfterStop(boardId: UUID) {
+    // MARK: - 로닌 각도 기억
+
+    /// 명령이 짐벌까지 갈 수 있을 때만 각도를 고칩니다. 끊긴 동안 패드를 밀어도 짐벌은 그대로이기 때문입니다.
+    private func keepSentRoninAngle(_ boardId: UUID, _ change: (inout RoninAngleKeeper) -> Void) {
+        let sock = c3Bag.socket(for: boardId)
+        guard sock.state == .online, sock.bleLinked else { return }
+        change(&roninAngles[boardId, default: RoninAngleKeeper()])
+    }
+
+    private func showKeptRoninAngle(_ boardId: UUID) {
+        guard boardId == selectedRoninId else { return }
+        let kept = (roninAngles[boardId] ?? RoninAngleKeeper()).estimate
+        yaw = kept.pan
+        pitch = kept.tilt
+        rollYaw = kept.roll
+    }
+
+    /// 정지해도 각도와 기본 시선은 그대로 둡니다. 보드의 0° 는 정지로 바뀌지 않으므로,
+    /// 화면만 0 으로 돌리면 다음 패드 입력과 프리셋 저장이 실제 각도와 어긋납니다.
+    private func keepRoninAngleAfterStop(_ boardId: UUID) {
+        showKeptRoninAngle(boardId)
+        Task {
+            // 멈춘 뒤 자리를 잡으면 짐벌이 잰 각도를 한 번 물어봅니다.
+            try? await Task.sleep(nanoseconds: UInt64((RoninAngleKeeper.settleSeconds + 0.2) * 1_000_000_000))
+            guard !padMoving, !bankRunning else { return }
+            await studio.refreshRoninBleStatus(boardId: boardId)
+            await confirmRoninAngle(boardId)
+        }
+    }
+
+    /// 상태를 물어본 뒤 답이 올 시간을 주고, 보드가 잰 각도와 맞는지 봅니다.
+    private func confirmRoninAngle(_ boardId: UUID) async {
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        let sock = c3Bag.socket(for: boardId)
+        roninAngles[boardId, default: RoninAngleKeeper()].noticeLoss(at: sock.bleLostAt)
+        roninAngles[boardId, default: RoninAngleKeeper()].confirm(with: sock.reportedAngle)
+    }
+
+    private func roninAngleReadout(_ boardId: UUID) -> String {
+        guard uiTargetMock || padMoving || roninAngles[boardId]?.aimKnown == true else { return "각도 확인 전" }
+        return "팬 \(Int(yaw.rounded()))° · 틸트 \(Int(pitch.rounded()))°"
+    }
+
+    /// 시선고정. 화면의 기본 시선만 옮깁니다. 보드의 0° 는 그대로라 옮긴 각도는 「모름」이 됩니다.
+    private func lockRoninGaze(_ boardId: UUID) {
         let spot = studio.stageSpot(for: boardId)
-        let absYaw = wrapDegrees(spot.homeYaw + yaw)
-        let absPitch = spot.homePitch + pitch
-        studio.persistAimAfterMotion(deviceId: boardId, absoluteYaw: absYaw, absolutePitch: absPitch)
+        studio.setHomeAim(boardId, yaw: wrapDegrees(spot.homeYaw + yaw), pitch: spot.homePitch + pitch)
         yaw = 0
         pitch = 0
-        rollYaw = 0
+        roninAngles[boardId, default: RoninAngleKeeper()].rebasedOnScreen()
+    }
+
+    private func saveRoninScene(_ board: C3BoardRecord) {
+        let number = roninSelectedScene
+        Task {
+            let sock = c3Bag.socket(for: board.id)
+            guard sock.state == .online, sock.bleLinked else {
+                studio.note("로닌 장면 \(number) · 짐벌이 연결되지 않아 저장하지 않았습니다.")
+                return
+            }
+            await studio.refreshRoninBleStatus(boardId: board.id)
+            await confirmRoninAngle(board.id)
+            let kept = roninAngles[board.id] ?? RoninAngleKeeper()
+            guard kept.aimKnown else {
+                studio.note("로닌 장면 \(number) · \(RoninAngleKeeper.unknownReason)")
+                return
+            }
+            guard let idx = roninScenes.firstIndex(where: { $0.number == number }) else { return }
+            let clamped = StageAxisLimits.clampPose(pan: kept.estimate.pan, tilt: kept.estimate.tilt)
+            roninScenes[idx].pan = clamped.pan
+            roninScenes[idx].tilt = clamped.tilt
+            roninScenes[idx].zoom = roninZoomSlider
+            roninScenes[idx].saved = true
+            if roninScenes[idx].name.hasPrefix("장면") || roninScenes[idx].name.isEmpty {
+                roninScenes[idx].name = "로닌 \(number)"
+            }
+            let gap = kept.difference(from: sock.reportedAngle).map { " · \($0)" } ?? ""
+            studio.note("로닌 장면 \(number) 저장 · 팬 \(Int(clamped.pan.rounded()))° 틸트 \(Int(clamped.tilt.rounded()))°(앱 추정)\(gap)")
+        }
     }
 
     private func refreshPtz(_ camera: PtzRecord) async {
