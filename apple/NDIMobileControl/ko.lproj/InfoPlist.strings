@@ -1,0 +1,2 @@
+/* 맥 메뉴 막대의 앱 이름. 아이콘 밑 이름과 같게 둔다. */
+CFBundleName = "Smart OZMO";

@@ -42,7 +42,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * NDI Mobile Control — iOS TF17 의도 동일.
+ * Smart Control - OZMO(예전 이름 NDI Mobile Control) — iOS TF17 의도 동일.
  * 탭=카메라명 · NDI 시트 · 16:9 미리보기 · 프리셋 2열(탭실행/길게이름저장) ·
  * 남는사각 원·모서리 줌/요 · Osmo 즉시표시 · 장소 · TCP 고급 숨김 · LOCALHOST 없음.
  * Osmo 선택(칩·페어·시트)은 하단 패드와 겹치지 않음 · 시스템 inset 반영.
@@ -89,6 +89,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 시스템 제목줄은 기본이 아이콘 밑 이름이라 앱 제목으로 맞춘다.
+        title = getString(R.string.app_title)
         // 미리보기·조종 중 화면 꺼짐 방지(Cam·Ctrl 상시).
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestRuntimePerms()
@@ -103,8 +105,7 @@ class MainActivity : Activity() {
         browser = NdiSourceBrowser(this) { runOnUiThread { /* sheet refreshes on open */ } }
 
         val titleLabel = TextView(this).apply {
-            // 폰=압축 제목. 태블릿·와이드=기존.
-            text = if (isWide()) "NDI Mobile Control" else "NDI Control"
+            text = getString(R.string.app_title)
             setTextColor(ink)
             textSize = if (isWide()) 15f else 16f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -403,7 +404,6 @@ class MainActivity : Activity() {
         fun gap(weight: Float) = View(this).also {
             it.layoutParams = LinearLayout.LayoutParams(0, 1, weight)
         }
-        headerTitle.text = if (isWide()) "NDI Mobile Control" else "NDI Control"
         header.addView(headerTitle)
         if (isWide()) {
             header.addView(placeBtn, wrap(left = dp(10)))

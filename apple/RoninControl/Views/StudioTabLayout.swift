@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 왼쪽 큰 탭. 순서: PTZ · 로닌 · 고정 · 조명. Osmo/폰캠은 NDI Mobile Control 앱으로 분리.
+/// 왼쪽 큰 탭. 순서: PTZ · 로닌 · 고정 · 조명. Osmo/폰캠은 Smart Control - OZMO 앱으로 분리.
 enum StudioSideTab: String, CaseIterable, Identifiable {
     case ptz
     case ronin

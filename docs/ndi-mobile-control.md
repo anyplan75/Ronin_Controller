@@ -1,4 +1,4 @@
-# NDI Mobile Control — 짧은 스펙 (준 확정 2026-12-08)
+# Smart Control - OZMO(예전 이름 NDI Mobile Control) — 짧은 스펙 (준 확정 2026-12-08, 이름 2026-12-28)
 
 전부 통과·실기 눈확인 전 「된다」·부분 TF 금지. 무대/#40 TF123과 파일 충돌 피함 → worktree `ronin-ndi-mobile-control` · 브랜치 `cursor/ndi-mobile-control-c472`.
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | **RoninControl** | RoninControl | PTZ·로닌·고정·조명만. **Osmo 탭/폰캠 연동 제거** |
 | **NDI Mobile Camera** | NDI Mobile Camera | 카메라 폰 호스트(NDI 송출 + OM BLE + TCP 9091 서버) |
-| **NDI Mobile Control** | NDI Mobile Control | 컨트롤러(NDI 간단 미리보기 + TCP 9091 클라이언트 + 패드). **별도 앱** |
+| **NDI Mobile Control**(코드 이름) | Smart Control - OZMO | 컨트롤러(NDI 간단 미리보기 + TCP 9091 클라이언트 + 패드). **별도 앱** |
 
 ## 플랫폼
 

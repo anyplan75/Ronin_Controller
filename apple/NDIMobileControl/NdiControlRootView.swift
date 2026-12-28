@@ -202,10 +202,10 @@ struct NdiControlRootView: View {
         .background(Color.black.opacity(0.4))
     }
 
-    /// 아이폰 전용 1줄 헤더: 좌 [NDI Control] · 우 [전체]+[NDI]+[설정]. 우측 잘림 금지.
+    /// 아이폰 전용 1줄 헤더: 좌 [앱 제목] · 우 [전체]+[NDI]+[설정]. 우측 잘림 금지.
     private var phoneHeader: some View {
         HStack(spacing: 4) {
-            Text("NDI Control")
+            Text(SmartAppName.title)
                 .font(.caption.weight(.bold))
                 .foregroundStyle(ink)
                 .lineLimit(1)
@@ -301,7 +301,7 @@ struct NdiControlRootView: View {
     }
 
     private var desktopTitleText: some View {
-        Text("NDI Mobile Control")
+        Text(SmartAppName.title)
             .font(.headline.weight(.bold))
             .foregroundStyle(ink)
             .lineLimit(1)
