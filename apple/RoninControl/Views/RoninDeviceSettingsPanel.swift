@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// 로닌 C3 soft/hard·속도 세팅. **접이식**(상시 자리 차지 안 함).
-struct RoninDeviceSettingsPanel: View {
-    @ObservedObject var studio: Studio
+/// 명령을 보내는 쪽(`studio`)은 RoninControl 의 Studio 또는 Smart Control - RONIN 의 RoninLinkStore 입니다.
+struct RoninDeviceSettingsPanel<Host: ObservableObject & RoninBoardCommanding>: View {
+    @ObservedObject var studio: Host
     let board: C3BoardRecord
 
     @State private var cfg = RoninRuntimeConfig()

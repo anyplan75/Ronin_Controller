@@ -16,6 +16,9 @@ final class StageAxisLimitsStore: ObservableObject {
     @Published var hardTiltUp: Double = StageAxisLimits.tiltHardUpCap
     @Published var hardTiltDown: Double = StageAxisLimits.tiltHardDownCap
 
+    /// 이 기기에 저장해 둔 한계가 있는지. 없으면 처음 연결 때 보드에 저장된 값을 읽어 옵니다.
+    var hasSavedLimits: Bool { UserDefaults.standard.dictionary(forKey: key) != nil }
+
     private init() { load() }
 
     /// 보드 decideg 설정을 앱 공통 ° 한계로 반영(모든 로닌 동일).

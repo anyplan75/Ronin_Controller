@@ -4,6 +4,10 @@ import Foundation
 /// TF124: 기동 직후 3대 동시 OTA + bin 메모리 적재가 iPad jetsam/강제종료 원인이라
 /// **한 번에 하나만** 올리고, multipart는 임시 파일로 스트리밍합니다.
 enum BoardOta {
+    /// 이 앱이 보드에 펌웨어를 올려도 되는지. 펌웨어 관리는 RoninControl 이 맡고,
+    /// Smart Control - RONIN 은 시작할 때 false 로 꺼 둡니다.
+    @MainActor static var uploadsEnabled = true
+
     /// 슬롯별 기대 펌웨어. RMSID(SC Force)·OLED(RS2)를 섞어 올리지 않습니다.
     static func expectedFw(slot: String) -> String {
         switch slot {
@@ -121,7 +125,8 @@ enum BoardOta {
 
     /// 연결 직후 호출. 판본이 같으면 건너뛰고, 다르면 **해당 슬롯** bin 만 올립니다(전역 직렬).
     static func ensureOnConnect(host: String, slot: String, reportedFw: String) async -> Outcome {
-        await BoardOtaGate.shared.run {
+        guard await uploadsEnabled else { return .skipped("펌웨어는 RoninControl 앱에서만 올립니다.") }
+        return await BoardOtaGate.shared.run {
             await ensureOnConnectUnlocked(host: host, slot: slot, reportedFw: reportedFw)
         }
     }
