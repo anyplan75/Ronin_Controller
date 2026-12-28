@@ -15,6 +15,13 @@ android {
         versionName = "1.0"
     }
 
+    buildTypes {
+        release {
+            // 기존 안드로이드 앱들과 같은 맥미니 로컬 키로 서명합니다. 키는 저장소에 넣지 않습니다.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
