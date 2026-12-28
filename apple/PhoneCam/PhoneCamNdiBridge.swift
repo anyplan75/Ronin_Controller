@@ -1070,12 +1070,18 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
                 done(want, 6)
                 return
             }
+            #if os(macOS)
+            // 맥 카메라에는 줌 기능이 없다.
+            done(1, 1)
+            #else
             let applied = self.applyZoomLocked(want, device: device)
             let maxZ = min(device.activeFormat.videoMaxZoomFactor, 6)
             done(applied, max(1, maxZ))
+            #endif
         }
     }
 
+    #if !os(macOS)
     @discardableResult
     private func applyZoomLocked(_ factor: CGFloat, device: AVCaptureDevice) -> CGFloat {
         // activeFormat.max만 쓰면 일부 기기·프리셋에서 1×로 굳어 줌 무반응.
@@ -1105,11 +1111,14 @@ private final class PhoneCamNdiEngine: NSObject, AVCaptureVideoDataOutputSampleB
             return device.videoZoomFactor
         }
     }
+    #endif
 
     private func applyPendingZoomLocked() {
+        #if !os(macOS)
         guard let device = cameraDevice else { return }
         guard pendingZoomFactor > 1.001 else { return }
         _ = applyZoomLocked(pendingZoomFactor, device: device)
+        #endif
     }
 
     private func destroySendLocked() {
