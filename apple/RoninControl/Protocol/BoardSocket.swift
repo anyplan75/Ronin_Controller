@@ -615,6 +615,10 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
     @Published private(set) var limitHomeCool = false
     /// 홈 기준 팬 추정(도). status에 오면 동기화용.
     @Published private(set) var panFromHome: Double?
+    /// 짐벌이 스스로 잰 각도. 앱이 셈한 각도와 섞지 않습니다.
+    private(set) var reportedAngle: RoninReportedAngle?
+    /// 짐벌 블루투스가 마지막으로 끊긴 때.
+    private(set) var bleLostAt: Date?
     @Published private(set) var otaNote = ""
     /// 최근 ack JSON(getConfig/setConfig 등). 한계·속도 읽기용.
     private(set) var lastAckObject: [String: Any] = [:]
@@ -679,6 +683,7 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             limitHomeKind = 0
             limitHomeCool = false
             panFromHome = nil
+            reportedAngle = nil
             otaStarted = false
             lastHost = ""
             lastSlot = ""
@@ -862,11 +867,17 @@ final class C3JobSocket: NSObject, ObservableObject, URLSessionWebSocketDelegate
             pairedName = paired
         }
         // bleLinked 는 status/hello 의 실제 링크 플래그만. paired 이름만으로 붙음 오인 금지.
+        let wasLinked = bleLinked
         if let ble = jsonInt(object["bleLinked"]) {
             bleLinked = ble != 0
         } else if let bleBool = object["bleLinked"] as? Bool {
             bleLinked = bleBool
         }
+        if wasLinked, !bleLinked {
+            bleLostAt = Date()
+            reportedAngle = nil
+        }
+        if bleLinked, let reported = RoninReportedAngle(status: object) { reportedAngle = reported }
         if let lh = jsonInt(object["limitHome"]) {
             limitHome = lh != 0
         } else if let lhBool = object["limitHome"] as? Bool {

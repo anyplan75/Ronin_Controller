@@ -26,9 +26,8 @@ struct RoninStick: Equatable {
 /// 짐벌 한 대의 조종 로직입니다. 칸마다 하나씩 가져서 각도·한계·속도·프리셋이 섞이지 않습니다.
 ///
 /// 숫자(속도·간격·여유 각도)는 RoninControl TF125 의 `StudioControlScreen` 과 같습니다.
-/// 다른 점은 하나입니다. RoninControl 은 손을 떼면 화면 각도를 0 으로 되돌리지만,
-/// 보드에는 제자리 기준 절대각이 나가므로 여기서는 마지막 각도를 그대로 기억합니다.
-/// 그래야 「지금 각 저장」이 실제 각도를 저장하고, 다시 밀 때 0° 쪽으로 튀지 않습니다.
+/// 각도는 RoninControl 과 같은 `RoninAngleKeeper` 가 기억합니다. 정지해도 0 으로 되돌리지 않고,
+/// 각도를 모르면 프리셋을 저장하지 않습니다.
 @MainActor
 final class RoninMotionModel: ObservableObject, Identifiable {
     enum LimitSetup: Equatable { case idle, limits }
@@ -39,7 +38,13 @@ final class RoninMotionModel: ObservableObject, Identifiable {
     let limits: StageAxisLimitsStore
     private unowned let out: RoninMotionOutput
 
-    @Published private(set) var pose = RoninSoftAbsolute.Pose(yaw: 0, pitch: 0, roll: 0)
+    @Published private(set) var angle = RoninAngleKeeper()
+    /// 앱이 셈한 각도입니다. 짐벌이 잰 값이 아닙니다.
+    var pose: RoninSoftAbsolute.Pose {
+        .init(yaw: angle.estimate.pan, pitch: angle.estimate.tilt, roll: angle.estimate.roll)
+    }
+    /// 프리셋에 저장해도 되는지. 요 0 은 「요를 움직이지 않음」이라 몰라도 괜찮습니다.
+    var poseKnown: Bool { angle.aimKnown && (angle.rollKnown || abs(angle.estimate.roll) < 0.05) }
     @Published private(set) var padMoving = false
     @Published private(set) var zoomDirection = 0
     @Published private(set) var running: RoninPresetRef?
@@ -81,6 +86,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
     private var queued: RoninSoftAbsolute.Pose?
     private var liveTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
+    private var settleTask: Task<Void, Never>?
 
     init(bay: RoninBay, kind: C3Slot, out: RoninMotionOutput, limits: StageAxisLimitsStore = StageAxisLimitsStore()) {
         self.bay = bay
@@ -178,6 +184,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
 
     func deactivate() {
         liveTask?.cancel()
+        settleTask?.cancel()
         liveTask = nil
         if padMoving || running != nil || zoomDirection != 0 { stop() }
         releaseEpoch += 1
@@ -186,6 +193,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
     /// 주소나 장소를 바꾸기 전에 부릅니다. 움직이던 짐벌의 정지가 옛 주소로 나간 뒤에 돌아옵니다.
     func halt() async {
         liveTask?.cancel()
+        settleTask?.cancel()
         liveTask = nil
         let moving = padMoving || running != nil || zoomDirection != 0
         clearMotion()
@@ -205,22 +213,45 @@ final class RoninMotionModel: ObservableObject, Identifiable {
         // 상태 답은 조금 뒤에 옵니다.
         try? await Task.sleep(nanoseconds: 150_000_000)
         syncLimitHome()
+        checkAngle()
+    }
+
+    /// 바로 한 번, 멈춘 뒤 자리를 잡으면 한 번 더 짐벌이 잰 각도를 물어봅니다.
+    private func refreshAfterSettling() async {
+        await refreshStatus()
+        settleTask?.cancel()
+        settleTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((RoninAngleKeeper.settleSeconds + 0.05) * 1_000_000_000))
+            guard !Task.isCancelled, let self, !self.padMoving, self.running == nil else { return }
+            await self.refreshStatus()
+        }
+    }
+
+    private func checkAngle() {
+        let flags = out.linkFlags(bay)
+        var next = angle
+        next.noticeLoss(at: flags.bleLostAt)
+        next.confirm(with: flags.reported)
+        if next != angle { angle = next }
     }
 
     /// 보드가 한계에서 스스로 제자리로 돌아갔으면 화면 각도도 0 으로 맞춥니다.
     func syncLimitHome() {
         let flags = out.linkFlags(bay)
         guard flags.limitHome || flags.limitHomeCool else { return }
-        zeroPose()
+        arriveHome()
         homeAt = Date()
     }
 
     /// 다른 보드에 붙게 되면 지금까지의 추정 각도는 그 로닌의 각도가 아닙니다.
-    func forgetPose() { zeroPose() }
+    func forgetPose() {
+        angle = RoninAngleKeeper()
+        currentFixed = nil
+    }
 
-    private func zeroPose() {
-        let zero = RoninSoftAbsolute.Pose(yaw: 0, pitch: 0, roll: 0)
-        if pose != zero { pose = zero }
+    /// 짐벌이 제자리로 갔거나 가는 중입니다. 이때의 0/0 은 진짜 각도입니다.
+    private func arriveHome() {
+        angle.returnedHome()
         currentFixed = nil
     }
 
@@ -302,7 +333,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
         let id = boardId
         Task {
             await out.stopRonin(boardId: id, quiet: true)
-            await refreshStatus()
+            await refreshAfterSettling()
         }
     }
 
@@ -320,20 +351,20 @@ final class RoninMotionModel: ObservableObject, Identifiable {
         guard stick.panActive || stick.tiltActive || stick.rollActive, !homeBusy, ready() else { return }
         let flags = out.linkFlags(bay)
         if flags.limitHome {
-            zeroPose()
+            arriveHome()
             return
         }
         if flags.limitHomeCool, !isInward(stick) { return }
         guard let dt = nextStep() else { return }
         padMoving = true
-        pose = RoninSoftAbsolute.step(
+        let target = RoninSoftAbsolute.step(
             current: pose,
             panNorm: stick.pan, tiltNorm: stick.tilt, rollNorm: stick.roll,
             panActive: stick.panActive, tiltActive: stick.tiltActive, rollActive: stick.rollActive,
             panDps: speedTier.panDpsAtFull, tiltDps: speedTier.tiltDpsAtFull, yawDps: speedTier.yawDpsAtFull,
             dt: dt, limits: limits
         )
-        let target = pose
+        angle.commanded(pan: target.yaw, tilt: target.pitch, roll: target.roll)
         let id = boardId
         Task(priority: .userInitiated) {
             await out.nudgeRonin(
@@ -369,7 +400,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
         clearMotion()
         Task {
             await sendStop()
-            await refreshStatus()
+            await refreshAfterSettling()
         }
     }
 
@@ -407,12 +438,12 @@ final class RoninMotionModel: ObservableObject, Identifiable {
         homeAt = Date()
         padMoving = false
         motionSentAt = .distantPast
-        zeroPose()
+        arriveHome()
         Task {
             await out.stopRonin(boardId: boardId, quiet: true)
             if unlockMotors { await out.prepareRonin(boardId: boardId, quiet: false, force: true) }
             await out.nudgeRonin(yaw: 0, pitch: 0, quiet: true, home: false, boardId: boardId, roll: 0)
-            zeroPose()
+            arriveHome()
             homeBusy = false
             say("\(reason) · 제자리로 보냈습니다.")
         }
@@ -424,7 +455,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
     func beginLimitSetup() {
         guard ready("기본 방향") else { return }
         cancelRun()
-        zeroPose()
+        arriveHome()
         let id = boardId
         Task { await out.nudgeRonin(yaw: 0, pitch: 0, quiet: true, home: true, boardId: id, roll: 0) }
         limits.applyGazeLimitDefaults()
@@ -522,9 +553,26 @@ final class RoninMotionModel: ObservableObject, Identifiable {
 
     func savePose(to number: Int) {
         guard out.linkFlags(bay).canSend else {
-            say("연결된 뒤에 저장할 수 있습니다. 지금은 실제 각도를 모릅니다.")
+            say("저장 안 함 · 연결된 뒤에 저장할 수 있습니다.")
             return
         }
+        checkAngle()
+        if poseKnown {
+            storePose(to: number)
+            return
+        }
+        // 짐벌이 잰 각도가 추정과 맞으면 저장할 수 있으니 한 번 물어보고 정합니다.
+        Task {
+            await refreshStatus()
+            if poseKnown {
+                storePose(to: number)
+            } else {
+                say(RoninAngleKeeper.unknownReason)
+            }
+        }
+    }
+
+    private func storePose(to number: Int) {
         guard let index = presets.firstIndex(where: { $0.number == number }) else { return }
         let clamped = StageAxisLimits.clampPose(pan: pose.yaw, tilt: pose.pitch, in: limits)
         presets[index].pan = clamped.pan
@@ -533,7 +581,11 @@ final class RoninMotionModel: ObservableObject, Identifiable {
         presets[index].saved = true
         currentFixed = number
         onSettingsChanged?()
-        say("\(presets[index].name) 에 지금 각을 저장했습니다.")
+        if let gap = angle.difference(from: out.linkFlags(bay).reported) {
+            say("\(presets[index].name) 저장 · \(gap)")
+        } else {
+            say("\(presets[index].name) 에 지금 각을 저장했습니다.")
+        }
     }
 
     func renamePreset(_ number: Int, to name: String) {
@@ -559,7 +611,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
         if abs(clamped.pan - scene.pan) > 0.5 || abs(clamped.tilt - scene.tilt) > 0.5 {
             say("\(scene.name) · 한계 안쪽 각도로 줄여 불렀습니다.")
         }
-        pose = .init(yaw: clamped.pan, pitch: clamped.tilt, roll: min(yawSoft, max(-yawSoft, scene.roll)))
+        angle.commanded(pan: clamped.pan, tilt: clamped.tilt, roll: min(yawSoft, max(-yawSoft, scene.roll)))
         currentFixed = number
         queue(pose)
     }
@@ -610,7 +662,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
         running = nil
         runTask = nil
         say(hitLimit ? "\(title) · 한계에서 멈췄습니다." : "\(title) 끝")
-        await refreshStatus()
+        await refreshAfterSettling()
     }
 
     /// 한계 바깥쪽으로 더 가려는지 봅니다. 안쪽으로 돌아오는 움직임은 막지 않습니다.
@@ -675,7 +727,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
             }
 
             if skill.isHomeWide {
-                zeroPose()
+                arriveHome()
                 queue(pose)
             }
 
@@ -723,8 +775,7 @@ final class RoninMotionModel: ObservableObject, Identifiable {
             room: tilt >= 0 ? StageAxisLimits.softTiltUp(in: limits) - pose.pitch : pose.pitch + StageAxisLimits.softTiltDown(in: limits)
         )
         let next = StageAxisLimits.clampPose(pan: pose.yaw + pan * dt, tilt: pose.pitch + tilt * dt, in: limits)
-        pose.yaw = next.pan
-        pose.pitch = next.tilt
+        angle.drifted(pan: next.pan, tilt: next.tilt)
         let id = boardId
         Task(priority: .userInitiated) {
             await out.holdRoninRate(panDps: pan, pitchDps: tilt, rollDps: 0, boardId: id)
