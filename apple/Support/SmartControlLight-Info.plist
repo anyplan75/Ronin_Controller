@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 앱 이름은 여기 두 줄만 바꾸면 됩니다. 위는 홈 화면 아이콘 밑, 아래는 앱 안 제목입니다. -->
+	<key>CFBundleDisplayName</key>
+	<string>Smart LIGHT</string>
+	<key>SmartAppTitle</key>
+	<string>Smart Control - LIGHT</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>같은 와이파이에 있는 S3 보드에 연결해 울란지 조명 두 대를 조작합니다.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+</dict>
+</plist>

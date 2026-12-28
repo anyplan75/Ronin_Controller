@@ -19,8 +19,11 @@
 		D40000000000000000000003 /* SmartControlRonin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SmartControlRonin.entitlements; sourceTree = "<group>"; };
 		D40000000000000000000101 /* SmartControlRoninTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SmartControlRoninTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E50000000000000000000001 /* SmartControlGoPro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SmartControlGoPro.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F60000000000000000000001 /* SmartControlLight.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SmartControlLight.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E50000000000000000000002 /* SmartControlGoPro-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "SmartControlGoPro-Info.plist"; sourceTree = "<group>"; };
+		F60000000000000000000002 /* SmartControlLight-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "SmartControlLight-Info.plist"; sourceTree = "<group>"; };
 		E50000000000000000000101 /* SmartControlGoProTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SmartControlGoProTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F60000000000000000000101 /* SmartControlLightTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SmartControlLightTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -111,6 +114,15 @@
 			);
 			target = E50000000000000000000109 /* SmartControlGoProTests */;
 		};
+		F60000000000000000000203 /* Exceptions for "SmartControlLight" folder in "SmartControlLightTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Model/BoardLink.swift,
+				Model/LightDesk.swift,
+				Model/LightState.swift,
+			);
+			target = F60000000000000000000109 /* SmartControlLightTests */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -156,9 +168,22 @@
 			path = SmartControlGoPro;
 			sourceTree = "<group>";
 		};
+		F60000000000000000000004 /* SmartControlLight */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				F60000000000000000000203 /* Exceptions for "SmartControlLight" folder in "SmartControlLightTests" target */,
+			);
+			path = SmartControlLight;
+			sourceTree = "<group>";
+		};
 		E50000000000000000000104 /* SmartControlGoProTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = SmartControlGoProTests;
+			sourceTree = "<group>";
+		};
+		F60000000000000000000104 /* SmartControlLightTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = SmartControlLightTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -199,7 +224,21 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F60000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E50000000000000000000106 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F60000000000000000000106 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -218,7 +257,9 @@
 				D40000000000000000000004 /* SmartControlRonin */,
 				D40000000000000000000104 /* SmartControlRoninTests */,
 				E50000000000000000000004 /* SmartControlGoPro */,
+				F60000000000000000000004 /* SmartControlLight */,
 				E50000000000000000000104 /* SmartControlGoProTests */,
+				F60000000000000000000104 /* SmartControlLightTests */,
 				A10000000000000000000007 /* Support */,
 				A10000000000000000000008 /* Products */,
 			);
@@ -234,6 +275,7 @@
 				B20000000000000000000003 /* NDIMobileCamera.entitlements */,
 				D40000000000000000000002 /* SmartControlRonin-Info.plist */,
 				E50000000000000000000002 /* SmartControlGoPro-Info.plist */,
+				F60000000000000000000002 /* SmartControlLight-Info.plist */,
 				D40000000000000000000003 /* SmartControlRonin.entitlements */,
 			);
 			path = Support;
@@ -247,7 +289,9 @@
 				D40000000000000000000001 /* SmartControlRonin.app */,
 				D40000000000000000000101 /* SmartControlRoninTests.xctest */,
 				E50000000000000000000001 /* SmartControlGoPro.app */,
+				F60000000000000000000001 /* SmartControlLight.app */,
 				E50000000000000000000101 /* SmartControlGoProTests.xctest */,
+				F60000000000000000000101 /* SmartControlLightTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -365,6 +409,28 @@
 			productReference = E50000000000000000000001 /* SmartControlGoPro.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F60000000000000000000009 /* SmartControlLight */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F6000000000000000000000C /* Build configuration list for PBXNativeTarget "SmartControlLight" */;
+			buildPhases = (
+				F6000000000000000000000A /* Sources */,
+				F60000000000000000000006 /* Frameworks */,
+				F6000000000000000000000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F60000000000000000000004 /* SmartControlLight */,
+			);
+			name = SmartControlLight;
+			packageProductDependencies = (
+			);
+			productName = SmartControlLight;
+			productReference = F60000000000000000000001 /* SmartControlLight.app */;
+			productType = "com.apple.product-type.application";
+		};
 		E50000000000000000000109 /* SmartControlGoProTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = E5000000000000000000010C /* Build configuration list for PBXNativeTarget "SmartControlGoProTests" */;
@@ -384,6 +450,27 @@
 			);
 			productName = SmartControlGoProTests;
 			productReference = E50000000000000000000101 /* SmartControlGoProTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		F60000000000000000000109 /* SmartControlLightTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F6000000000000000000010C /* Build configuration list for PBXNativeTarget "SmartControlLightTests" */;
+			buildPhases = (
+				F6000000000000000000010A /* Sources */,
+				F60000000000000000000106 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F60000000000000000000104 /* SmartControlLightTests */,
+			);
+			name = SmartControlLightTests;
+			packageProductDependencies = (
+			);
+			productName = SmartControlLightTests;
+			productReference = F60000000000000000000101 /* SmartControlLightTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
@@ -410,7 +497,13 @@
 					E50000000000000000000009 = {
 						CreatedOnToolsVersion = 16.0;
 					};
+					F60000000000000000000009 = {
+						CreatedOnToolsVersion = 16.0;
+					};
 					E50000000000000000000109 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					F60000000000000000000109 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -435,7 +528,9 @@
 				D40000000000000000000009 /* SmartControlRonin */,
 				D40000000000000000000109 /* SmartControlRoninTests */,
 				E50000000000000000000009 /* SmartControlGoPro */,
+				F60000000000000000000009 /* SmartControlLight */,
 				E50000000000000000000109 /* SmartControlGoProTests */,
+				F60000000000000000000109 /* SmartControlLightTests */,
 			);
 		};
 /* End PBXProject section */
@@ -463,6 +558,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		E5000000000000000000000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F6000000000000000000000B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -507,7 +609,21 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F6000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E5000000000000000000010A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F6000000000000000000010A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -861,6 +977,37 @@
 			};
 			name = Debug;
 		};
+		F60000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Support/SmartControlLight-Info.plist";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlLight;
+				PRODUCT_NAME = SmartControlLight;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
 		E50000000000000000000012 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -892,6 +1039,37 @@
 			};
 			name = Release;
 		};
+		F60000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = ZJYZ656BL8;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Support/SmartControlLight-Info.plist";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlLight;
+				PRODUCT_NAME = SmartControlLight;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 		E50000000000000000000111 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -907,6 +1085,21 @@
 			};
 			name = Debug;
 		};
+		F60000000000000000000111 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlLightTests;
+				PRODUCT_NAME = SmartControlLightTests;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
 		E50000000000000000000112 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -916,6 +1109,21 @@
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlGoProTests;
 				PRODUCT_NAME = SmartControlGoProTests;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		F60000000000000000000112 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.anyplan75.SmartControlLightTests;
+				PRODUCT_NAME = SmartControlLightTests;
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_VERSION = 5.0;
@@ -979,11 +1187,29 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		F6000000000000000000000C /* Build configuration list for PBXNativeTarget "SmartControlLight" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F60000000000000000000011 /* Debug */,
+				F60000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		E5000000000000000000010C /* Build configuration list for PBXNativeTarget "SmartControlGoProTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				E50000000000000000000111 /* Debug */,
 				E50000000000000000000112 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F6000000000000000000010C /* Build configuration list for PBXNativeTarget "SmartControlLightTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F60000000000000000000111 /* Debug */,
+				F60000000000000000000112 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
