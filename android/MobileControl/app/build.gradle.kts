@@ -15,8 +15,8 @@ android {
         minSdk = 26
         // 36 이상으로 올리기 전에 res/values-v35/themes.xml 설명을 볼 것(머리줄 가림).
         targetSdk = 35
-        versionCode = 107
-        versionName = "3.86"
+        versionCode = 108
+        versionName = "3.87"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
