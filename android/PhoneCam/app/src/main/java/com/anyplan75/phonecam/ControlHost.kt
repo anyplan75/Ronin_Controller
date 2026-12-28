@@ -34,6 +34,8 @@ class ControlHost(
     @Volatile var onSubjectTrack: ((Boolean) -> Unit)? = null
     /** Control → Vision 탭(정규화 0…1). */
     @Volatile var onSubjectTrackTap: ((Float, Float) -> Unit)? = null
+    /** Control → 추적 속도 단(0 느림 · 1 보통 · 2 빠름). */
+    @Volatile var onSubjectTrackSpeed: ((Int) -> Unit)? = null
     /** Control → Vision 구역(head/upperBody/fullBody). */
     @Volatile var onSubjectTrackRegion: ((String) -> Unit)? = null
     /** 수동 stick → 추적 양보. */
@@ -257,6 +259,8 @@ class ControlHost(
                 onSubjectTrackTap?.invoke(nx, ny)
                 log("Control → 추적탭 %.2f,%.2f".format(nx, ny))
             }
+            "subjectTrackSpeed" ->
+                onSubjectTrackSpeed?.invoke(msg.optInt("tier", SubjectTrackSpeed.NORMAL))
             "subjectTrackRegion" -> {
                 val region = msg.optString("region", "upperBody")
                 onSubjectTrackRegion?.invoke(region)

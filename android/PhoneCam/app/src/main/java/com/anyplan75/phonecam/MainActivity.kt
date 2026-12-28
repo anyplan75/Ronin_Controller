@@ -170,6 +170,7 @@ class MainActivity : Activity() {
                 // Control이 모두 끊기면 추적·스틱 강제 정지(해제 잔여 움직임 방지).
                 if (prev > 0 && n == 0) {
                     subjectTracker.applyRemote(false)
+                    subjectTracker.speedTier = SubjectTrackSpeed.NORMAL
                     ble.deadman()
                     refreshTrackUi()
                     pushTrackStateToControl(force = true)
@@ -191,6 +192,7 @@ class MainActivity : Activity() {
                 pushTrackStateToControl(force = true)
             }
         }
+        host.onSubjectTrackSpeed = { tier -> ui.post { subjectTracker.speedTier = tier } }
         host.onSubjectTrackRegion = { raw ->
             ui.post {
                 val region = SubjectTrackRegion.entries.find { it.key == raw } ?: SubjectTrackRegion.UPPER_BODY

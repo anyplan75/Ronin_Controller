@@ -61,9 +61,9 @@ class Om4BaselineTest {
     }
 
     @Test
-    fun onlyOm4HandPanTiltIsSentFaster() {
+    fun onlyOm4PanTiltIsSentFaster() {
         assertEquals(10L, om4.stickIntervalMs(roll = 0f, fromPad = true))
-        assertEquals("추적", 33L, om4.stickIntervalMs(roll = 0f, fromPad = false))
+        assertEquals("추적(아이폰과 같은 간격)", 10L, om4.stickIntervalMs(roll = 0f, fromPad = false))
         assertEquals("요 04/0C", 33L, om4.stickIntervalMs(roll = 1f, fromPad = true))
         for (k in OsmoMobileKind.values().filter { it != OsmoMobileKind.OM4 }) {
             val a = GimbalProtocolAdapters.make(k)

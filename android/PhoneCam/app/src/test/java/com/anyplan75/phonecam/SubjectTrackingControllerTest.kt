@@ -42,9 +42,8 @@ class SubjectTrackingControllerTest {
         )
         om4.start()
         val y4 = om4.update(0.8f, 0.5f, null, true, nowMs = 1_000L, modelKind = OsmoMobileKind.OM4).yaw
-        // mul·P 과감 → 큰 오차는 천장(±1)까지. 배율은 PD에 한 번.
         assertTrue("OM4 mul 적용 후 같은 부호", unk < 0f && y4 < 0f)
-        assertTrue("OM4가 UNKNOWN보다 셈", kotlin.math.abs(y4) + 1e-3f >= kotlin.math.abs(unk) * 0.5f)
+        assertTrue("OM4 첫 출발은 보통 단 가속 한도 안", kotlin.math.abs(y4) <= SubjectTrackSpeed.OM4[1].accel * SubjectTrackingController.OM4_MAX_STEP_SECONDS + 1e-4f)
         assertTrue("천장 클램프", kotlin.math.abs(y4) <= 1f + 1e-3f)
         assertEquals(5.0f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM6), 1e-6f)
@@ -134,8 +133,7 @@ class SubjectTrackingControllerTest {
     @Test
     fun om4EmaNearPassthroughForCatchup() {
         // OM4: 흔들림을 줄이되 천장·P는 유지.
-        assertEquals(0.30f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
-        assertEquals(0.18f, SubjectTrackingController.OM4_SLEW_PER_UPDATE, 1e-6f)
+        assertEquals(0.20f, SubjectTrackingController.OM4_EMA_ALPHA, 1e-6f)
         assertEquals(2.2f, SubjectTrackingController.OM4_P_GAIN_FLOOR, 1e-6f)
         assertEquals(5.0f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
     }

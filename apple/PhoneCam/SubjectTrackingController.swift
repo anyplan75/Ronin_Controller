@@ -503,6 +503,34 @@ struct SubjectTrackOutput: Equatable {
     var modelMul: Float = 1
 }
 
+/// 추적이 따라가는 속도 3단. 손 조작 표(`OsmoStickSpeed`)와 따로다. Android `SubjectTrackSpeed`와 같은 값.
+enum SubjectTrackSpeed {
+    struct Profile: Equatable {
+        /// 최대 출력(0~1).
+        let ceiling: Float
+        /// 화면 오차 1.0당 출력. 크면 빨리 붙지만 지나치기 쉽다.
+        let gain: Float
+        /// 초당 출력 증가·감소 한도.
+        let accel: Float
+        let brake: Float
+    }
+
+    static let normal = 1
+    static let om4: [Profile] = [
+        Profile(ceiling: 0.35, gain: 2.2, accel: 0.8, brake: 1.2),
+        Profile(ceiling: 0.60, gain: 3.0, accel: 1.3, brake: 2.4),
+        Profile(ceiling: 0.90, gain: 3.2, accel: 2.0, brake: 3.4),
+    ]
+    /// OM5/6/7은 보통이 이전 속도 그대로.
+    static let otherFactor: [Float] = [0.6, 1.0, 1.25]
+
+    /// 모르는 값·빠진 값은 보통.
+    static func tier(_ raw: Int?) -> Int {
+        guard let raw, om4.indices.contains(raw) else { return normal }
+        return raw
+    }
+}
+
 /// PD + EMA · 데드존(5–7%) · 기종 배율(한곳) · 줌 스케일.
 final class SubjectTrackingController {
     static let defaultLostSearchSeconds: TimeInterval = 1.5
@@ -519,15 +547,23 @@ final class SubjectTrackingController {
     /// OM5 데드존 하한(정규화 반폭).
     static let om5DeadzoneFloor: Float = 0.07
     /// OM4 추적 EMA. 0이면 감지 흔들림이 그대로 짐벌로 간다.
-    static let om4EmaAlpha: Float = 0.30
-    /// OM4 한 갱신당 정규화 stick 최대 변화. 큰 오차는 금방 천장까지 간다.
-    static let om4SlewPerUpdate: Float = 0.18
-    /// OM4 P 하한 — 따라잡기. 천장·mul은 그대로.
+    static let om4EmaAlpha: Float = 0.20
+    /// OM4 P 기준. 설정에서 이보다 올린 만큼만 단별 반응에 곱한다.
     static let om4PGainFloor: Float = 2.2
+    /// 인식 간격이 이보다 길면 그 비율만큼 반응을 낮춘다(늦은 위치로 세게 밀면 지나친다).
+    static let om4GainRefSeconds: Float = 0.06
+    /// 한 번에 이 시간분보다 크게 속도를 바꾸지 않는다.
+    static let om4MaxStepSeconds: Float = 0.12
     /// OM4 데드존 하한(~5%).
     static let om4DeadzoneFloor: Float = 0.05
 
     var settings: SubjectTrackingSettings
+    /// 0 느림 · 1 보통 · 2 빠름. 추적 중에 바꿔도 가감속 한도 안에서 이어진다.
+    var speedTier = SubjectTrackSpeed.normal
+    private var goalYaw: Float = 0
+    private var goalPitch: Float = 0
+    private var averageDt: Float = 0
+    private var lastStepAt: Date?
     private(set) var phase: SubjectTrackPhase = .idle
     private var emaYaw: Float = 0
     private var emaPitch: Float = 0
@@ -550,6 +586,7 @@ final class SubjectTrackingController {
         prevErrX = 0
         prevErrY = 0
         hasPrevErr = false
+        clearOm4Motion()
         lastSeenAt = nil
         pendingStopLeft = 0
         lastTarget = nil
@@ -569,6 +606,7 @@ final class SubjectTrackingController {
         emaYaw = 0
         emaPitch = 0
         hasPrevErr = false
+        clearOm4Motion()
         lastTarget = nil
         return SubjectTrackOutput(
             yaw: 0, pitch: 0, phase: .stopping, target: nil,
@@ -576,19 +614,26 @@ final class SubjectTrackingController {
         )
     }
 
-    /// 고른 대상을 놓쳐 기다리는 동안. 속도 0 · 추적은 켜 둠(1.5초 자동 종료 없음).
+    /// 고른 대상을 놓쳐 기다리는 동안. OM4는 감속해서 0, 다른 기종은 바로 0 · 추적은 켜 둠(1.5초 자동 종료 없음).
     func hold(rect: CGRect, now: Date = Date(), modelKind: OsmoMobileKind = .unknown) -> SubjectTrackOutput {
         if pendingStopLeft > 0 || phase == .idle {
             return update(targetCenter: nil, targetRect: nil, locked: false, now: now, modelKind: modelKind)
         }
         phase = .searching
         lastSeenAt = now
-        emaYaw = 0
-        emaPitch = 0
+        if modelKind == .om4 {
+            let dt = Float(lastStepAt.map { now.timeIntervalSince($0) } ?? 0)
+            goalYaw = 0
+            goalPitch = 0
+            stepOm4(dt: dt, now: now)
+        } else {
+            emaYaw = 0
+            emaPitch = 0
+        }
         hasPrevErr = false
         lastTarget = SubjectTrackTarget(rect: rect, locked: true)
         return SubjectTrackOutput(
-            yaw: 0, pitch: 0, phase: .searching, target: lastTarget, errX: 0, errY: 0,
+            yaw: emaYaw, pitch: emaPitch, phase: .searching, target: lastTarget, errX: 0, errY: 0,
             centerX: Float(rect.midX), centerY: Float(rect.midY),
             modelMul: OsmoModelGain.trackMultiplier(for: modelKind)
         )
@@ -663,6 +708,7 @@ final class SubjectTrackingController {
                 emaYaw = 0
                 emaPitch = 0
                 hasPrevErr = false
+                clearOm4Motion()
                 return SubjectTrackOutput(
                     yaw: 0, pitch: 0, phase: phase,
                     target: lastTarget, errX: errX, errY: errY,
@@ -680,9 +726,27 @@ final class SubjectTrackingController {
             // 요→roll 닫힌루프: 화면 오른쪽(+errX)에 +roll 넣으면 더 멀어져 빙글 폭주(준 TF89).
             // 부호 반전(−errX)으로 중앙으로 끌어옴. 패드 개루프 요 부호와 별개.
             // PD × 기종 배율(한곳). Adapter에서 다시 곱하지 않음.
-            let p = modelKind == .om4 ? max(settings.pGain, Self.om4PGainFloor) : settings.pGain
-            var yawCmd = (p * (-errX) + settings.dGain * (-dErrX)) * mul
-            var pitchCmd = (p * (-errY) + settings.dGain * (-dErrY)) * mul
+            let zoom = max(1, settings.zoomFactor)
+            let tier = SubjectTrackSpeed.tier(speedTier)
+            let pGain: Float
+            let dGain: Float
+            let maxSp: Float
+            if modelKind == .om4 {
+                averageDt = averageDt == 0 ? dt : 0.7 * averageDt + 0.3 * dt
+                let profile = SubjectTrackSpeed.om4[tier]
+                let userScale = max(settings.pGain, Self.om4PGainFloor) / Self.om4PGainFloor
+                // 줌이면 같은 회전도 화면에서 더 크게 움직이므로 반응도 같이 나눈다.
+                pGain = profile.gain * userScale * min(1, Self.om4GainRefSeconds / averageDt) / zoom
+                dGain = pGain * settings.dGain
+                maxSp = profile.ceiling / zoom
+            } else {
+                let factor = SubjectTrackSpeed.otherFactor[tier]
+                pGain = settings.pGain * mul * factor
+                dGain = settings.dGain * mul * factor
+                maxSp = settings.maxSpeed * factor / zoom
+            }
+            var yawCmd = pGain * (-errX) + dGain * (-dErrX)
+            var pitchCmd = pGain * (-errY) + dGain * (-dErrY)
 
             // 축 매핑
             if settings.portraitSwapAxes {
@@ -692,9 +756,6 @@ final class SubjectTrackingController {
             if settings.invertX { yawCmd = -yawCmd }
             if settings.invertY { pitchCmd = -pitchCmd }
 
-            let zoom = max(1, settings.zoomFactor)
-            // OM4(04/01): 추적 천장 1. 아날로그 유지(예전 ±1 양자화=계단 끊김·준).
-            let maxSp = (modelKind == .om4 ? max(settings.maxSpeed, 1) : settings.maxSpeed) / zoom
             yawCmd = clamp(yawCmd, -maxSp, maxSp)
             pitchCmd = clamp(pitchCmd, -maxSp, maxSp)
 
@@ -707,10 +768,9 @@ final class SubjectTrackingController {
                 emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om5SlewPerUpdate)
             } else if modelKind == .om4 {
                 let a = Self.om4EmaAlpha
-                let filteredYaw = a * emaYaw + (1 - a) * yawCmd
-                let filteredPitch = a * emaPitch + (1 - a) * pitchCmd
-                emaYaw = Self.approach(emaYaw, toward: filteredYaw, maxStep: Self.om4SlewPerUpdate)
-                emaPitch = Self.approach(emaPitch, toward: filteredPitch, maxStep: Self.om4SlewPerUpdate)
+                goalYaw = a * goalYaw + (1 - a) * yawCmd
+                goalPitch = a * goalPitch + (1 - a) * pitchCmd
+                stepOm4(dt: dt, now: now)
             } else {
                 let a = clamp(settings.emaAlpha, 0, 0.95)
                 emaYaw = a * emaYaw + (1 - a) * yawCmd
@@ -747,6 +807,29 @@ final class SubjectTrackingController {
             )
         }
         return requestStopBurst()
+    }
+
+    /// 목표 속도까지 단별 가감속 한도 안에서만 움직인다. 출발·정지·반전·단 변경·놓침이 모두 여기를 지난다.
+    private func stepOm4(dt: Float, now: Date) {
+        lastStepAt = now
+        let profile = SubjectTrackSpeed.om4[SubjectTrackSpeed.tier(speedTier)]
+        let seconds = min(max(dt, 0), Self.om4MaxStepSeconds)
+        emaYaw = Self.ramp(emaYaw, toward: goalYaw, profile: profile, seconds: seconds)
+        emaPitch = Self.ramp(emaPitch, toward: goalPitch, profile: profile, seconds: seconds)
+    }
+
+    private static func ramp(
+        _ current: Float, toward goal: Float, profile: SubjectTrackSpeed.Profile, seconds: Float
+    ) -> Float {
+        let braking = abs(goal) < abs(current) || goal * current < 0
+        return approach(current, toward: goal, maxStep: (braking ? profile.brake : profile.accel) * seconds)
+    }
+
+    private func clearOm4Motion() {
+        goalYaw = 0
+        goalPitch = 0
+        averageDt = 0
+        lastStepAt = nil
     }
 
     private func clamp(_ v: Float, _ lo: Float, _ hi: Float) -> Float {

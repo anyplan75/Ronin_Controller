@@ -68,6 +68,11 @@ class SubjectTrackingService(
     var onUi: (() -> Unit)? = null
     val frameAspect: Float get() = frameHelper.frameAspect
 
+    /** Control에서 고른 느림·보통·빠름. Control이 없거나 옛 버전이면 보통. */
+    var speedTier: Int
+        get() = controller.speedTier
+        set(v) { controller.speedTier = SubjectTrackSpeed.tier(v) }
+
     fun isStickArmed(): Boolean = stickArmed && enabled && !manualOverride
 
     fun attach(ble: BleGimbal, ndi: NdiBridge) {
@@ -339,6 +344,7 @@ class SubjectTrackingService(
             nowMs = now,
             dtSeconds = dt,
             modelKind = ble?.linkedKind ?: OsmoMobileKind.UNKNOWN,
+            fresh = smoothed.source == TargetSource.FACE || smoothed.source == TargetSource.POSE,
         )
 
         if (stickArmed) {

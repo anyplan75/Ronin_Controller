@@ -1267,7 +1267,7 @@ class MainActivity : Activity() {
                     session.setAxes(
                         OsmoStickSpeed.scale(tier, p, kind),
                         OsmoStickSpeed.scale(tier, t, kind),
-                        OsmoStickSpeed.scale(tier, y, kind),
+                        OsmoStickSpeed.scaleYaw(tier, y, kind),
                         OsmoStickSpeed.scaleZoom(tier, z),
                     )
                 } else {
