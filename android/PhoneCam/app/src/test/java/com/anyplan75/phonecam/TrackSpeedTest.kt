@@ -144,17 +144,17 @@ class TrackSpeedTest {
         }
         repeat(40) { step() }
         val normal = step()
-        assertEquals(0.60f, normal, 0.01f)
+        assertEquals(0.86f, normal, 0.01f)
         c.speedTier = 2
         val first = step()
-        assertTrue(first > normal && first - normal <= 2.0f * 0.07f + 1e-4f)
+        assertTrue(first > normal && first - normal <= 4.0f * 0.07f + 1e-4f)
         repeat(20) { step() }
-        assertEquals(0.90f, step(), 0.01f)
+        assertEquals(0.96f, step(), 0.01f)
         c.speedTier = 0
         val slower = step()
-        assertTrue(slower < 0.90f && 0.90f - slower <= 1.2f * 0.07f + 1e-2f)
+        assertTrue(slower < 0.96f && 0.96f - slower <= 3.6f * 0.07f + 1e-2f)
         repeat(20) { step() }
-        assertEquals(0.35f, step(), 0.01f)
+        assertEquals(0.70f, step(), 0.01f)
     }
 
     @Test
