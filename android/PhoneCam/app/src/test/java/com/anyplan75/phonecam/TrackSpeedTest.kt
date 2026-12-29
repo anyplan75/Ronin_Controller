@@ -57,7 +57,7 @@ class TrackSpeedTest {
                 next = ms + rig.periodMs + random.nextInt(17) - 8
                 val fresh = lost == null || t !in lost
                 if (fresh) seen = 0.5 + (target(t) - camera) / rig.fov + shake * (random.nextDouble() * 2 - 1)
-                ema = ema?.let { 0.35 * it + 0.65 * seen } ?: seen
+                ema = ema?.let { 0.15 * it + 0.85 * seen } ?: seen
                 smooth.apply(ema.toFloat(), 0.5f, 0.16f, 0.4f)
                 val out = if (tier == null) {
                     before.step(smooth.cx.toDouble(), dt)
@@ -144,17 +144,17 @@ class TrackSpeedTest {
         }
         repeat(40) { step() }
         val normal = step()
-        assertEquals(0.60f, normal, 0.01f)
+        assertEquals(0.76f, normal, 0.01f)
         c.speedTier = 2
         val first = step()
-        assertTrue(first > normal && first - normal <= 2.0f * 0.07f + 1e-4f)
+        assertTrue(first > normal && first - normal <= 2.3f * 0.07f + 1e-4f)
         repeat(20) { step() }
-        assertEquals(0.90f, step(), 0.01f)
+        assertEquals(0.88f, step(), 0.01f)
         c.speedTier = 0
         val slower = step()
-        assertTrue(slower < 0.90f && 0.90f - slower <= 1.2f * 0.07f + 1e-2f)
+        assertTrue(slower < 0.88f && 0.88f - slower <= 2.8f * 0.07f + 1e-2f)
         repeat(20) { step() }
-        assertEquals(0.35f, step(), 0.01f)
+        assertEquals(0.62f, step(), 0.01f)
     }
 
     @Test

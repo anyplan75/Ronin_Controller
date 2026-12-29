@@ -347,7 +347,7 @@ enum SubjectReacquire {
 /// 네모 중심은 가볍게, 크기는 더 천천히 따라가게 해서 크기 깜빡임을 줄인다.
 struct SubjectTrackBoxSmooth {
     var rect: CGRect?
-    var centerKeep: CGFloat = 0.22
+    var centerKeep: CGFloat = 0.10
     var sizeKeep: CGFloat = 0.62
     var maxSizeStep: CGFloat = 0.10
 
@@ -517,9 +517,11 @@ enum SubjectTrackSpeed {
 
     static let normal = 1
     static let om4: [Profile] = [
-        Profile(ceiling: 0.35, gain: 2.2, accel: 0.8, brake: 1.2),
-        Profile(ceiling: 0.60, gain: 3.0, accel: 1.3, brake: 2.4),
-        Profile(ceiling: 0.90, gain: 3.2, accel: 2.0, brake: 3.4),
+        // 2026-12-29: 배포본보다 빨리 따라가되, 계산 모형에서 지나치지 않는 값.
+        // 느림도 짐벌이 움직이는 출력 위에 두고, 가감속만으로 부드럽게 한다.
+        Profile(ceiling: 0.62, gain: 3.0, accel: 1.5, brake: 2.8),
+        Profile(ceiling: 0.76, gain: 3.5, accel: 1.9, brake: 3.3),
+        Profile(ceiling: 0.88, gain: 3.6, accel: 2.3, brake: 3.8),
     ]
     /// OM5/6/7은 보통이 이전 속도 그대로.
     static let otherFactor: [Float] = [0.6, 1.0, 1.25]

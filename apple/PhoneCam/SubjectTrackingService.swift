@@ -28,15 +28,28 @@ final class SubjectTrackingService: ObservableObject {
     /// OM4만 네모 크기 흔들림을 줄인다. OM5/6/7 표시는 그대로.
     private var boxSmooth = SubjectTrackBoxSmooth()
     /// 오버레이가 시드·박스와 같은 영상 비율을 쓰게.
-    var visionFrameAspect: CGFloat { vision.frameAspect }
+    var visionFrameAspect: CGFloat { withVision { vision.frameAspect } }
+
+    private func withVision<T>(_ body: () -> T) -> T {
+        visionLock.lock()
+        defer { visionLock.unlock() }
+        return body()
+    }
     private weak var ble: PhoneCamBleGimbal?
     private weak var ndi: PhoneCamNdiBridge?
 
     private var lastProcessAt = Date.distantPast
-    /// ~22fps(Android와 맞춤). 480→640 다운스케일과 함께 인식 기회↑.
-    private let minInferInterval: TimeInterval = 1.0 / 22.0
+    /// ~30fps. 인식이 화면 그리기와 따로 돌아가 미리보기가 바쁠 때도 따라가기가 늦지 않게.
+    private let minInferInterval: TimeInterval = 1.0 / 30.0
     private var lastInferAt = Date.distantPast
     private var scaledBuffer: CVPixelBuffer?
+    /// 인식은 메인 밖에서. 탭·켜고 끄기는 같은 잠금으로 추적기와 겹치지 않게.
+    private let trackQueue = DispatchQueue(label: "phonecam.subject-infer", qos: .userInitiated)
+    private let visionLock = NSLock()
+    private var inferBusy = false
+    /// 놓친 직후 짧게는 마지막 자리를 따라가, 인식이 한두 장 빠져도 짐벌이 바로 서지 않게.
+    private var waitingSince: Date?
+    private let waitFollowSeconds: TimeInterval = 0.18
     /// 수동 stick이 추적보다 우선 — Host가 알림.
     private(set) var manualOverrideActive = false
     /// 탭/자동시드 잠금 전엔 stick 금지(ON만으로 위를 보던 문제 · 준 TF75).
@@ -67,7 +80,8 @@ final class SubjectTrackingService: ObservableObject {
             boxSmooth.reset()
             controller.settings = settings
             controller.start(hunting: true)
-            vision.clearLock()
+            withVision { vision.clearLock() }
+            waitingSince = nil
             // 모드 바꾸지 않음. Follow(1)은 OM6/OM7에서 홈이 위로 감(준 2026-12-13).
             // 핸드셰이크 기본 FPV(2) 유지 — stick만으로 추적.
             ble?.setTrackingStick(pan: 0, tilt: 0, roll: 0)
@@ -75,7 +89,7 @@ final class SubjectTrackingService: ObservableObject {
             let guide = SubjectTrackRegionBox.seed(
                 around: CGPoint(x: 0.5, y: 0.42),
                 region: settings.region,
-                frameAspect: vision.frameAspect,
+                frameAspect: withVision { vision.frameAspect },
                 kind: ble?.linkedKind ?? .unknown
             )
             output = SubjectTrackOutput(
@@ -137,16 +151,21 @@ final class SubjectTrackingService: ObservableObject {
         )
         stickArmed = true
         waitingForTarget = false
+        waitingSince = nil
         huntHitFrames = 0
         boxSmooth.reset()
-        vision.region = settings.region
-        vision.modelKind = ble?.linkedKind ?? .unknown
-        vision.tapToTrack(at: p)
+        let frameAspect = withVision { () -> CGFloat in
+            vision.region = settings.region
+            vision.modelKind = ble?.linkedKind ?? .unknown
+            vision.tapToTrack(at: p)
+            return vision.frameAspect
+        }
+        let modelKind = withVision { vision.modelKind }
         // 탭마다 컨트롤러 재시작 — STOPPING/유실 잔여 상태 제거.
         controller.start(hunting: false)
         // 탭 즉시 구역 박스 표시(다음 프레임 감지 전).
         let seed = SubjectTrackRegionBox.seed(
-            around: p, region: settings.region, frameAspect: vision.frameAspect, kind: vision.modelKind
+            around: p, region: settings.region, frameAspect: frameAspect, kind: modelKind
         )
         output = SubjectTrackOutput(
             yaw: 0, pitch: 0,
@@ -163,14 +182,18 @@ final class SubjectTrackingService: ObservableObject {
     /// 튜닝에서 영역(머리/상반신/몸전체) 바꿀 때 중앙에 미리보기 박스.
     func applyRegion(_ region: SubjectTrackRegion) {
         settings.region = region
-        vision.region = region
-        vision.modelKind = ble?.linkedKind ?? .unknown
+        let aspect = withVision { () -> CGFloat in
+            vision.region = region
+            vision.modelKind = ble?.linkedKind ?? .unknown
+            return vision.frameAspect
+        }
+        let kind = withVision { vision.modelKind }
         guard enabled else { return }
         let seed = SubjectTrackRegionBox.seed(
             around: CGPoint(x: 0.5, y: 0.42),
             region: region,
-            frameAspect: vision.frameAspect,
-            kind: vision.modelKind
+            frameAspect: aspect,
+            kind: kind
         )
         output = SubjectTrackOutput(
             yaw: 0, pitch: 0,
@@ -193,8 +216,9 @@ final class SubjectTrackingService: ObservableObject {
         stickArmed = false
         waitingForTarget = false
         huntHitFrames = 0
+        waitingSince = nil
         boxSmooth.reset()
-        vision.clearLock()
+        withVision { vision.clearLock() }
         let out = controller.requestStopBurst(count: SubjectTrackingController.stopPacketCount)
         output = out
         // OM4(joystick)는 stopFrame=nil → setStick(0) 3회로 정지 전달.
@@ -210,17 +234,19 @@ final class SubjectTrackingService: ObservableObject {
         ble?.restoreLevelAfterTrack()
     }
 
-    /// NDI 캡처 콜백(백그라운드 큐)에서 호출 → 메인으로 hop.
+    /// NDI 캡처 콜백. 게이트만 메인에서 보고, Vision은 추적 큐에서 돌린다.
     nonisolated func ingestFrame(_ pixelBuffer: CVPixelBuffer, portrait: Bool, front: Bool, zoom: Float) {
         Task { @MainActor in
-            self.processFrame(pixelBuffer, portrait: portrait, front: front, zoom: zoom)
+            self.startInfer(pixelBuffer, portrait: portrait, front: front, zoom: zoom)
         }
     }
 
-    private func processFrame(_ pixelBuffer: CVPixelBuffer, portrait: Bool, front: Bool, zoom: Float) {
+    private func startInfer(_ pixelBuffer: CVPixelBuffer, portrait: Bool, front: Bool, zoom: Float) {
         guard enabled, !manualOverrideActive else { return }
         let now = Date()
         if now.timeIntervalSince(lastInferAt) < minInferInterval { return }
+        if inferBusy { return }
+        inferBusy = true
         lastInferAt = now
 
         let z = max(1, Float(ndi?.zoomFactor ?? CGFloat(zoom)))
@@ -231,17 +257,44 @@ final class SubjectTrackingService: ObservableObject {
         _ = portrait
         settings.zoomFactor = z
         controller.settings = settings
+        let region = settings.region
+        let kind = ble?.linkedKind ?? .unknown
 
-        guard let small = downscaleIfNeeded(pixelBuffer) else { return }
-        let bw = CGFloat(CVPixelBufferGetWidth(small))
-        let bh = CGFloat(max(CVPixelBufferGetHeight(small), 1))
-        vision.frameAspect = bw / bh
-        vision.region = settings.region
-        vision.modelKind = ble?.linkedKind ?? .unknown
-        var det = vision.process(pixelBuffer: small, now: now)
+        trackQueue.async { [weak self] in
+            guard let self else { return }
+            self.visionLock.lock()
+            let small = self.downscaleIfNeeded(pixelBuffer)
+            var det: SubjectVisionTracker.Detection?
+            var lockedRect: CGRect?
+            if let small {
+                let bw = CGFloat(CVPixelBufferGetWidth(small))
+                let bh = CGFloat(max(CVPixelBufferGetHeight(small), 1))
+                self.vision.frameAspect = bw / bh
+                self.vision.region = region
+                self.vision.modelKind = kind
+                det = self.vision.process(pixelBuffer: small, now: now)
+                lockedRect = self.vision.lockedRect
+            }
+            self.visionLock.unlock()
+            Task { @MainActor in
+                self.inferBusy = false
+                guard self.enabled, !self.manualOverrideActive, small != nil else { return }
+                self.finishInfer(det: det, lockedRect: lockedRect, now: now)
+            }
+        }
+    }
+
+    private func finishInfer(det startDet: SubjectVisionTracker.Detection?, lockedRect: CGRect?, now: Date) {
+        var det = startDet
         if stickArmed, let lost = det, lost.waiting {
-            holdForTarget(rect: lost.rect, now: now)
-            return
+            if waitingSince == nil { waitingSince = now }
+            // 한두 장 놓친 동안은 마지막 자리를 계속 따라간다. 그 뒤에야 세운다.
+            if now.timeIntervalSince(waitingSince!) >= waitFollowSeconds {
+                holdForTarget(rect: lost.rect, now: now)
+                return
+            }
+        } else {
+            waitingSince = nil
         }
         if waitingForTarget {
             waitingForTarget = false
@@ -250,7 +303,7 @@ final class SubjectTrackingService: ObservableObject {
         if ble?.linkedKind == .om4, let raw = det {
             let smoothed = boxSmooth.apply(raw.rect)
             det = SubjectVisionTracker.Detection(
-                rect: smoothed, confidence: raw.confidence, isHuman: raw.isHuman, isFace: raw.isFace
+                rect: smoothed, confidence: raw.confidence, isHuman: raw.isHuman, isFace: raw.isFace, waiting: raw.waiting
             )
         }
         // 탐색 중 인식이 이어지면 시드 자동 LOCKED(준 TF85: 주황만·초록 전환 실패).
@@ -267,7 +320,7 @@ final class SubjectTrackingService: ObservableObject {
             }
         }
         // 탭 잠금 후 얼굴 유실이어도 시드/잠금 박스로 조준(준: 박스·움직임 없음).
-        let lockRect = vision.lockedRect ?? (stickArmed ? output.target?.rect : nil)
+        let lockRect = lockedRect ?? (stickArmed ? output.target?.rect : nil)
         let center: CGPoint? = {
             if let d = det { return CGPoint(x: d.rect.midX, y: d.rect.midY) }
             if let r = lockRect { return CGPoint(x: r.midX, y: r.midY) }
@@ -319,7 +372,7 @@ final class SubjectTrackingService: ObservableObject {
         ble?.setTrackingStick(pan: -out.yaw, tilt: out.pitch, roll: 0)
     }
 
-    /// 놓친 동안 짐벌을 세우고 마지막 자리에 박스를 둔다. 마지막 오차로 계속 밀면 대상에서 더 멀어진다.
+    /// 놓친 뒤 0.18초가 지나면 짐벌을 세우고 마지막 자리에 박스를 둔다. 마지막 오차로 계속 밀면 대상에서 더 멀어진다.
     private func holdForTarget(rect: CGRect, now: Date) {
         let out = controller.hold(rect: rect, now: now, modelKind: ble?.linkedKind ?? .unknown)
         lastProcessAt = now
