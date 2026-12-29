@@ -174,7 +174,7 @@ object SubjectTrackLock {
 
 /** 네모 중심은 가볍게, 크기는 더 천천히. */
 class SubjectTrackBoxSmooth(
-    private val centerKeep: Float = 0.22f,
+    private val centerKeep: Float = 0.10f,
     private val sizeKeep: Float = 0.62f,
     private val maxSizeStep: Float = 0.10f,
 ) {
@@ -345,9 +345,11 @@ object SubjectTrackSpeed {
 
     const val NORMAL = 1
     val OM4 = listOf(
-        Profile(0.35f, 2.2f, 0.8f, 1.2f),
-        Profile(0.60f, 3.0f, 1.3f, 2.4f),
-        Profile(0.90f, 3.2f, 2.0f, 3.4f),
+        // 2026-12-29: 배포본보다 빨리 따라가되, 계산 모형에서 지나치지 않는 값.
+        // 느림도 짐벌이 움직이는 출력 위에 두고, 가감속만으로 부드럽게 한다.
+        Profile(0.62f, 3.0f, 1.5f, 2.8f),
+        Profile(0.76f, 3.5f, 1.9f, 3.3f),
+        Profile(0.88f, 3.6f, 2.3f, 3.8f),
     )
     /** OM5/6/7은 보통이 이전 속도 그대로. */
     val OTHER_FACTOR = listOf(0.6f, 1.0f, 1.25f)
