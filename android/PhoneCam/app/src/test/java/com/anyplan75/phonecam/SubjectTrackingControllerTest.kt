@@ -44,6 +44,7 @@ class SubjectTrackingControllerTest {
         val y4 = om4.update(0.8f, 0.5f, null, true, nowMs = 1_000L, modelKind = OsmoMobileKind.OM4).yaw
         assertTrue("OM4 mul 적용 후 같은 부호", unk < 0f && y4 < 0f)
         assertTrue("OM4 첫 출발은 보통 단 가속 한도 안", kotlin.math.abs(y4) <= SubjectTrackSpeed.OM4[1].accel * SubjectTrackingController.OM4_MAX_STEP_SECONDS + 1e-4f)
+        assertTrue("느림 최대 출력도 예전 추적 정지에 가깝던 0.60보다 큼", SubjectTrackSpeed.OM4[0].ceiling > 0.60f)
         assertTrue("천장 클램프", kotlin.math.abs(y4) <= 1f + 1e-3f)
         assertEquals(5.0f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM4), 1e-6f)
         assertEquals(0.35f, OsmoModelGain.trackMultiplier(OsmoMobileKind.OM6), 1e-6f)

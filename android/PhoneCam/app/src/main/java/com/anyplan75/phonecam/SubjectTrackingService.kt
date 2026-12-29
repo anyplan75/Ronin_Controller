@@ -346,7 +346,10 @@ class SubjectTrackingService(
             nowMs = now,
             dtSeconds = dt,
             modelKind = ble?.linkedKind ?: OsmoMobileKind.UNKNOWN,
-            fresh = smoothed.source == TargetSource.FACE || smoothed.source == TargetSource.POSE,
+            // HOLD는 방금 놓친 마지막 자리다. 여기서 멈추면 얼굴이 한 장만 빠져도 따라가기가 끊긴다.
+            fresh = smoothed.source == TargetSource.FACE ||
+                smoothed.source == TargetSource.POSE ||
+                smoothed.source == TargetSource.HOLD,
         )
 
         if (stickArmed) {

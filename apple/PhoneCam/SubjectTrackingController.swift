@@ -517,9 +517,11 @@ enum SubjectTrackSpeed {
 
     static let normal = 1
     static let om4: [Profile] = [
-        Profile(ceiling: 0.35, gain: 2.2, accel: 0.8, brake: 1.2),
-        Profile(ceiling: 0.60, gain: 3.0, accel: 1.3, brake: 2.4),
-        Profile(ceiling: 0.90, gain: 3.2, accel: 2.0, brake: 3.4),
+        // 2026-12-29: 흔들림을 줄이려다 최대 출력·반응이 너무 낮아 따라가기가 거의 멈춤.
+        // 느림도 짐벌이 움직이는 출력 위에 두고, 가감속만으로 부드럽게 한다.
+        Profile(ceiling: 0.70, gain: 4.4, accel: 2.2, brake: 3.6),
+        Profile(ceiling: 0.86, gain: 6.0, accel: 3.2, brake: 5.2),
+        Profile(ceiling: 0.96, gain: 6.4, accel: 4.0, brake: 6.2),
     ]
     /// OM5/6/7은 보통이 이전 속도 그대로.
     static let otherFactor: [Float] = [0.6, 1.0, 1.25]

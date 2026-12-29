@@ -345,9 +345,11 @@ object SubjectTrackSpeed {
 
     const val NORMAL = 1
     val OM4 = listOf(
-        Profile(0.35f, 2.2f, 0.8f, 1.2f),
-        Profile(0.60f, 3.0f, 1.3f, 2.4f),
-        Profile(0.90f, 3.2f, 2.0f, 3.4f),
+        // 2026-12-29: 흔들림을 줄이려다 최대 출력·반응이 너무 낮아 따라가기가 거의 멈춤.
+        // 느림도 짐벌이 움직이는 출력 위에 두고, 가감속만으로 부드럽게 한다.
+        Profile(0.70f, 4.4f, 2.2f, 3.6f),
+        Profile(0.86f, 6.0f, 3.2f, 5.2f),
+        Profile(0.96f, 6.4f, 4.0f, 6.2f),
     )
     /** OM5/6/7은 보통이 이전 속도 그대로. */
     val OTHER_FACTOR = listOf(0.6f, 1.0f, 1.25f)
