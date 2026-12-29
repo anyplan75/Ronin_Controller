@@ -143,7 +143,7 @@ ctl.speedTier = 2
 let faster = pushed(), fastOut = settled()
 ctl.speedTier = 0
 let slower = pushed(), slowOut = settled()
-check(abs(normalOut - 0.86) < 0.01 && abs(fastOut - 0.96) < 0.01 && abs(slowOut - 0.70) < 0.01, "단별 최대 출력")
+check(abs(normalOut - 0.76) < 0.01 && abs(fastOut - 0.88) < 0.01 && abs(slowOut - 0.62) < 0.01, "단별 최대 출력")
 check(faster > normalOut && faster < fastOut && slower < fastOut && slower > slowOut, "단을 바꾸면 바로, 튀지 않게 바뀜")
 
 // MARK: 다른 기종
