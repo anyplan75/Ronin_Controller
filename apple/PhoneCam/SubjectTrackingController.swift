@@ -347,7 +347,7 @@ enum SubjectReacquire {
 /// 네모 중심은 가볍게, 크기는 더 천천히 따라가게 해서 크기 깜빡임을 줄인다.
 struct SubjectTrackBoxSmooth {
     var rect: CGRect?
-    var centerKeep: CGFloat = 0.22
+    var centerKeep: CGFloat = 0.10
     var sizeKeep: CGFloat = 0.62
     var maxSizeStep: CGFloat = 0.10
 

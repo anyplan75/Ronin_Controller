@@ -15,7 +15,7 @@ final class SubjectVisionTracker {
         var isHuman: Bool
         /// 얼굴 박스면 true. 인물(상반신) 박스면 false.
         var isFace: Bool = true
-        /// 고른 대상을 놓쳐 마지막 자리만 보여 주는 중. 짐벌은 멈춘다.
+        /// 고른 대상을 놓쳐 마지막 자리만 보여 주는 중. 서비스가 짧게 따라간 뒤 짐벌을 세운다.
         var waiting: Bool = false
     }
 

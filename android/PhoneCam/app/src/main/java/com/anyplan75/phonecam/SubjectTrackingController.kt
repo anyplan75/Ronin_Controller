@@ -174,7 +174,7 @@ object SubjectTrackLock {
 
 /** 네모 중심은 가볍게, 크기는 더 천천히. */
 class SubjectTrackBoxSmooth(
-    private val centerKeep: Float = 0.22f,
+    private val centerKeep: Float = 0.10f,
     private val sizeKeep: Float = 0.62f,
     private val maxSizeStep: Float = 0.10f,
 ) {

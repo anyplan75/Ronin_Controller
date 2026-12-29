@@ -57,7 +57,7 @@ class TrackSpeedTest {
                 next = ms + rig.periodMs + random.nextInt(17) - 8
                 val fresh = lost == null || t !in lost
                 if (fresh) seen = 0.5 + (target(t) - camera) / rig.fov + shake * (random.nextDouble() * 2 - 1)
-                ema = ema?.let { 0.35 * it + 0.65 * seen } ?: seen
+                ema = ema?.let { 0.15 * it + 0.85 * seen } ?: seen
                 smooth.apply(ema.toFloat(), 0.5f, 0.16f, 0.4f)
                 val out = if (tier == null) {
                     before.step(smooth.cx.toDouble(), dt)

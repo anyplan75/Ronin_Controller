@@ -61,7 +61,7 @@ class SubjectTrackingService(
     private var emaH = 0f
     private var emaReady = false
     @Volatile private var lastSource: TargetSource = TargetSource.NONE
-    private val crossFadeAlpha = 0.35f
+    private val crossFadeAlpha = 0.15f
     /** OM4만 네모 크기 흔들림을 줄인다. */
     private val om4BoxSmooth = SubjectTrackBoxSmooth()
 
@@ -235,7 +235,7 @@ class SubjectTrackingService(
             output = output.copy(target = null)
         }
         val now = System.currentTimeMillis()
-        if (now - lastInferMs < 45L) return
+        if (now - lastInferMs < 33L) return
         if (!inferBusy.compareAndSet(false, true)) return
         lastInferMs = now
         val swap = rotationDegrees % 180 != 0
@@ -286,7 +286,7 @@ class SubjectTrackingService(
                     val rawState = pipeline.process(input)
                     lastInferDebug = pipeline.debug
                     val tNow = System.currentTimeMillis()
-                    val dt = if (lastProcessMs == 0L) 1.0 / 22.0 else (tNow - lastProcessMs) / 1000.0
+                    val dt = if (lastProcessMs == 0L) 1.0 / 30.0 else (tNow - lastProcessMs) / 1000.0
                     lastProcessMs = tNow
                     applyTargetState(rawState, dt, tNow)
                 } finally {
@@ -404,7 +404,7 @@ class SubjectTrackingService(
             emaReady = true
             return raw
         }
-        val a = crossFadeAlpha.coerceIn(0.25f, 0.45f)
+        val a = crossFadeAlpha.coerceIn(0.10f, 0.30f)
         emaCx = a * emaCx + (1f - a) * raw.cx
         emaCy = a * emaCy + (1f - a) * raw.cy
         emaW = a * emaW + (1f - a) * raw.width
