@@ -18,6 +18,7 @@ import kotlin.math.min
  * 2단 인식(하드웨어 독립).
  * 1) ML Kit Face ACCURATE → FACE
  * 2) 얼굴 0건일 때만 ML Kit Pose(Lite/STREAM) → POSE
+ *    잠금 뒤 얼굴이 120ms 안에 빠지면 자세 인식 없이 HOLD로 두고 다음 장에서 얼굴을 다시 본다.
  * 둘 다 유실 → HOLD(holdMs) → NONE
  * 2차는 폴백 전용. 예외 시 크래시 없이 HOLD/NONE.
  */
@@ -79,8 +80,14 @@ class SubjectDetectPipeline {
             if (cropped !== input.bitmap && !cropped.isRecycled) cropped.recycle()
 
             val faceBox = detectFace(letter)
+            val last = lastGood
+            // 얼굴이 한 장 빠졌다고 바로 자세 인식까지 돌리면 다음 얼굴 확인이 늦다.
+            val recentFace = holdLock && last != null && last.source == TargetSource.FACE &&
+                input.timestampMs - last.timestampMs <= FACE_RETRY_MS
             val raw = if (faceBox != null) {
                 faceBox to TargetSource.FACE
+            } else if (recentFace) {
+                null
             } else {
                 val poseBox = detectPoseSafe(letter)
                 val poseOk = poseBox != null && poseNearLock(poseBox)
@@ -334,5 +341,7 @@ class SubjectDetectPipeline {
         const val DEFAULT_HOLD_MS = 480L
         const val FACE_TIMEOUT_MS = 350L
         const val POSE_TIMEOUT_MS = 280L
+        /// 잠금 뒤 얼굴을 잠깐 놓치면 이 시간 동안은 자세 인식 없이 얼굴을 다시 본다.
+        const val FACE_RETRY_MS = 120L
     }
 }
